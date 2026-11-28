@@ -1170,6 +1170,9 @@ final class InboxService
 			if ($this->inboundBlocks?->unblockByActivityId($actor->actorId, trim($object)) === true) {
 				return;
 			}
+			if ($this->undoFollowById($actor, $object)) {
+				return;
+			}
 
 			$this->undoAnnounceById($actor, $object);
 
@@ -1245,10 +1248,51 @@ final class InboxService
 		}
 
 		$localUserId = $this->localUserFromActorId($target);
+		$edge = $this->followers->edge($localUserId, $actor->actorId);
 
 		// An Undo for a follow that is already gone is still a successful
 		// Undo: the peer's intent is satisfied.
+		if ($edge === null) {
+			return;
+		}
+
+		$followId = $follow['id'] ?? null;
+		$storedId = $edge->followActivity['id'] ?? null;
+		if (is_string($followId) && trim($followId) !== ''
+			&& is_string($storedId) && trim($storedId) !== ''
+		) {
+			if ($storedId !== trim($followId)) {
+				// The named lifecycle is already gone and the edge belongs
+				// to a newer Follow; a stale Undo must not delete it.
+				return;
+			}
+
+			$this->followers->unfollow($localUserId, $edge->id);
+
+			return;
+		}
+
+		// An Undo without a usable id — or an edge stored before the
+		// activity was kept — can only match on the actor pair.
 		$this->followers->unfollowByActor($localUserId, $actor->actorId);
+	}
+
+	/**
+	 * Handles an Undo whose object is only a Follow activity id.
+	 *
+	 * @return bool whether a stored edge matched; false lets the caller try
+	 *              the Announce interpretation of the same id
+	 */
+	private function undoFollowById(RemoteActor $actor, string $activityId): bool
+	{
+		$edge = $this->followers->edgeByFollowActivityId($actor->actorId, trim($activityId));
+		if ($edge === null) {
+			return false;
+		}
+
+		$this->followers->unfollow($edge->localUserId, $edge->id);
+
+		return true;
 	}
 
 	/**
