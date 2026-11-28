@@ -399,6 +399,60 @@ final class InboxTest extends TestCase
 		self::assertSame(0, $this->app->followers->count('alice'));
 	}
 
+	public function testAStaleUndoOfAnOlderFollowLeavesTheNewerEdge(): void
+	{
+		self::assertSame(202, $this->deliver($this->follow('https://remote.example/activities/follow-a'))->status);
+
+		$undoA = [
+			'id' => 'https://remote.example/activities/undo-a',
+			'type' => 'Undo',
+			'actor' => self::ACTOR,
+			'object' => $this->follow('https://remote.example/activities/follow-a'),
+		];
+		self::assertSame(202, $this->deliver($undoA)->status);
+		self::assertSame(0, $this->app->followers->count('alice'));
+
+		// A newer lifecycle starts before the peer's retried Undo of the old
+		// one arrives; the stale Undo names Follow A and must not take the
+		// Follow B edge down with it.
+		self::assertSame(202, $this->deliver($this->follow('https://remote.example/activities/follow-b'))->status);
+		self::assertSame(1, $this->app->followers->count('alice'));
+
+		$stale = $undoA;
+		$stale['id'] = 'https://remote.example/activities/undo-a-retry';
+		self::assertSame(202, $this->deliver($stale)->status);
+		self::assertSame(1, $this->app->followers->count('alice'));
+	}
+
+	public function testUndoByFollowActivityIdOnlyRemovesTheEdge(): void
+	{
+		self::assertSame(202, $this->deliver($this->follow('https://remote.example/activities/follow-iri'))->status);
+		self::assertSame(1, $this->app->followers->count('alice'));
+
+		$undo = [
+			'id' => 'https://remote.example/activities/undo-iri',
+			'type' => 'Undo',
+			'actor' => self::ACTOR,
+			'object' => 'https://remote.example/activities/follow-iri',
+		];
+
+		self::assertSame(202, $this->deliver($undo)->status);
+		self::assertSame(0, $this->app->followers->count('alice'));
+	}
+
+	public function testUndoByAnUnknownFollowActivityIdIsAccepted(): void
+	{
+		$undo = [
+			'id' => 'https://remote.example/activities/undo-unknown',
+			'type' => 'Undo',
+			'actor' => self::ACTOR,
+			'object' => 'https://remote.example/activities/follow-never-seen',
+		];
+
+		self::assertSame(202, $this->deliver($undo)->status);
+		self::assertSame(0, $this->app->followers->count('alice'));
+	}
+
 	public function testUndoForAnUnknownFollowIsStillAccepted(): void
 	{
 		self::assertSame(202, $this->deliver($this->undo())->status);
@@ -571,7 +625,7 @@ final class InboxTest extends TestCase
 			'id' => 'https://remote.example/activities/undo-1',
 			'type' => 'Undo',
 			'actor' => self::ACTOR,
-			'object' => $this->follow('https://remote.example/activities/follow-undone'),
+			'object' => $this->follow(),
 		];
 	}
 }
