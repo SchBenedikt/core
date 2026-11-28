@@ -53,6 +53,7 @@ final class TimelineService
 		?string $before = null,
 		?string $beforeId = null,
 		bool $hideReplies = false,
+		bool $hideBoosts = false,
 	): array
 	{
 		$target = $this->clamp($limit);
@@ -63,7 +64,7 @@ final class TimelineService
 		// Keep reading older chunks until the caller has a full page of unique,
 		// moderation-allowed entries or the timeline is exhausted.
 		while (count($entries) < $target) {
-			$batch = $this->homeTimeline->forUser($userId, $target, $cursor, $hideReplies);
+			$batch = $this->homeTimeline->forUser($userId, $target, $cursor, $hideReplies, $hideBoosts);
 			if ($batch === []) {
 				break;
 			}

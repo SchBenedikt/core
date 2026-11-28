@@ -51,6 +51,7 @@ final class PdoHomeTimelineRepository implements HomeTimelineRepository
 		int $limit,
 		DateTimeImmutable|TimelineCursor|null $before = null,
 		bool $hideReplies = false,
+		bool $hideBoosts = false,
 	): array {
 		$localCursor = $before === null ? '' : ($before instanceof TimelineCursor
 			? ' AND (p.published_at < :local_before OR (p.published_at = :local_before_equal AND p.id < :local_before_id))'
@@ -68,6 +69,24 @@ final class PdoHomeTimelineRepository implements HomeTimelineRepository
 			? ' AND p.in_reply_to_id IS NULL AND p.in_reply_to_remote_object_id IS NULL'
 			: '';
 		$remoteReplies = $hideReplies ? ' AND r.in_reply_to_id IS NULL' : '';
+		$remoteBoosts = $hideBoosts ? ' AND r.kind <> :boost_kind_hidden' : '';
+		$localBoosts = $hideBoosts ? '' : ' UNION ALL'
+			. ' SELECT b.id AS item_id, b.user_id AS author_id, p.id AS object_id, p.author_id AS object_author_id,'
+			. ' p.content AS content, p.content_warning AS content_warning, b.created_at AS published_at,'
+			. ' p.visibility AS visibility, b.user_id AS boosted_by,'
+			. ' COALESCE(p.in_reply_to_id, p.in_reply_to_remote_object_id) AS in_reply_to_id'
+			. ' FROM ' . BoostSchema::TABLE . ' b JOIN ' . PostSchema::TABLE . ' p ON p.id = b.post_id'
+			. ' WHERE b.user_id = :boost_user AND p.deleted_at IS NULL AND p.archived_at IS NULL'
+			. " AND p.visibility IN ('public', 'unlisted')"
+			. ' AND NOT EXISTS ('
+			. ' SELECT 1 FROM ' . BlockSchema::TABLE . ' bb'
+			. ' WHERE bb.local_user_id = :boost_block_user AND bb.actor_id = p.author_id'
+			. ')'
+			. ' AND NOT EXISTS ('
+			. ' SELECT 1 FROM ' . MuteSchema::TABLE . ' bm'
+			. ' WHERE bm.user_id = :boost_mute_user AND bm.actor_id = p.author_id'
+			. ' AND (bm.expires_at IS NULL OR bm.expires_at > :boost_mute_now)'
+			. ')' . $boostReplies . $boostCursor;
 
 		$sql = 'SELECT item_id, author_id, object_id, object_author_id, content,'
 			. ' content_warning, published_at, visibility, boosted_by, in_reply_to_id'
@@ -88,23 +107,7 @@ final class PdoHomeTimelineRepository implements HomeTimelineRepository
 			. ' WHERE pm.user_id = :local_mute_user AND pm.actor_id = p.author_id'
 			. ' AND (pm.expires_at IS NULL OR pm.expires_at > :local_mute_now)'
 			. ')' . $localCursor
-			. ' UNION ALL'
-			. ' SELECT b.id AS item_id, b.user_id AS author_id, p.id AS object_id, p.author_id AS object_author_id,'
-			. ' p.content AS content, p.content_warning AS content_warning, b.created_at AS published_at,'
-			. ' p.visibility AS visibility, b.user_id AS boosted_by,'
-			. ' COALESCE(p.in_reply_to_id, p.in_reply_to_remote_object_id) AS in_reply_to_id'
-			. ' FROM ' . BoostSchema::TABLE . ' b JOIN ' . PostSchema::TABLE . ' p ON p.id = b.post_id'
-			. ' WHERE b.user_id = :boost_user AND p.deleted_at IS NULL AND p.archived_at IS NULL'
-			. " AND p.visibility IN ('public', 'unlisted')"
-			. ' AND NOT EXISTS ('
-			. ' SELECT 1 FROM ' . BlockSchema::TABLE . ' bb'
-			. ' WHERE bb.local_user_id = :boost_block_user AND bb.actor_id = p.author_id'
-			. ')'
-			. ' AND NOT EXISTS ('
-			. ' SELECT 1 FROM ' . MuteSchema::TABLE . ' bm'
-			. ' WHERE bm.user_id = :boost_mute_user AND bm.actor_id = p.author_id'
-			. ' AND (bm.expires_at IS NULL OR bm.expires_at > :boost_mute_now)'
-			. ')' . $boostReplies . $boostCursor
+			. $localBoosts
 			. ' UNION ALL'
 			. ' SELECT r.activity_id AS item_id, r.actor_id AS author_id, r.object_id AS object_id,'
 			. ' r.object_author_id AS object_author_id, r.content AS content,'
@@ -130,7 +133,7 @@ final class PdoHomeTimelineRepository implements HomeTimelineRepository
 			. ' WHERE rm.user_id = :remote_mute_user'
 			. ' AND (rm.actor_id = r.actor_id OR rm.actor_id = r.object_author_id)'
 			. ' AND (rm.expires_at IS NULL OR rm.expires_at > :remote_mute_now)'
-			. ')' . $remoteReplies . $remoteCursor
+			. ')' . $remoteReplies . $remoteBoosts . $remoteCursor
 			. ') timeline'
 			. ' ORDER BY published_at DESC, item_id DESC'
 			. ' LIMIT ' . max(1, $limit);
@@ -148,24 +151,35 @@ final class PdoHomeTimelineRepository implements HomeTimelineRepository
 			'boost_kind' => RemotePostKind::Boost->value,
 			'local_mute_now' => $muteNow,
 			'remote_mute_now' => $muteNow,
-			'boost_user' => $localUserId,
-			'boost_block_user' => $localUserId,
-			'boost_mute_user' => $localUserId,
-			'boost_mute_now' => $muteNow,
 		];
+
+		// PDO rejects parameters that are bound but absent from the statement,
+		// so the boost-only placeholders are added only when the UNION emits them.
+		if (!$hideBoosts) {
+			$parameters['boost_user'] = $localUserId;
+			$parameters['boost_block_user'] = $localUserId;
+			$parameters['boost_mute_user'] = $localUserId;
+			$parameters['boost_mute_now'] = $muteNow;
+		} else {
+			$parameters['boost_kind_hidden'] = RemotePostKind::Boost->value;
+		}
 
 		if ($before !== null) {
 			$time = $before instanceof TimelineCursor ? $before->publishedAt : $before;
 			$parameters['local_before'] = Time::format($time);
-			$parameters['boost_before'] = Time::format($time);
 			$parameters['remote_before'] = Time::format($time);
+			if (!$hideBoosts) {
+				$parameters['boost_before'] = Time::format($time);
+			}
 			if ($before instanceof TimelineCursor) {
 				$parameters['local_before_equal'] = Time::format($time);
-				$parameters['boost_before_equal'] = Time::format($time);
 				$parameters['remote_before_equal'] = Time::format($time);
 				$parameters['local_before_id'] = $before->id;
-				$parameters['boost_before_id'] = $before->id;
 				$parameters['remote_before_id'] = $before->id;
+				if (!$hideBoosts) {
+					$parameters['boost_before_equal'] = Time::format($time);
+					$parameters['boost_before_id'] = $before->id;
+				}
 			}
 		}
 
