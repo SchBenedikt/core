@@ -166,6 +166,46 @@ final class FollowerService
 	}
 
 	/**
+	 * The stored edge of one actor on one local account, or null.
+	 */
+	public function edge(string $localUserId, string $actorId): ?Follower
+	{
+		return $this->followers->findByActor($localUserId, $actorId);
+	}
+
+	/**
+	 * The edge created by one Follow activity id, across every local
+	 * account the actor follows.
+	 *
+	 * The Follow id lives inside the stored activity, so the lookup pages
+	 * the actor's edges; the bound keeps an unknown id from scanning
+	 * forever. An actor follows a handful of accounts in practice, so the
+	 * common case is one page.
+	 */
+	public function edgeByFollowActivityId(string $actorId, string $activityId): ?Follower
+	{
+		$activityId = trim($activityId);
+		if ($activityId === '') {
+			return null;
+		}
+
+		$offset = 0;
+		do {
+			$page = $this->followers->followersForActor($actorId, 100, $offset);
+			foreach ($page as $follower) {
+				$id = $follower->followActivity['id'] ?? null;
+				if (is_string($id) && $id === $activityId) {
+					return $follower;
+				}
+			}
+
+			$offset += count($page);
+		} while (count($page) === 100 && $offset < 1000);
+
+		return null;
+	}
+
+	/**
 	 * @return list<Follower>
 	 *
 	 * @throws InvalidCursorException
