@@ -37,6 +37,7 @@ final class JobWorker
 		private readonly LoggerInterface $logger = new NullLogger(),
 		private readonly ?AccountWriteGuard $accountWriteGuard = null,
 		private readonly ?AccountDeletionSweeper $accountDeletionSweeper = null,
+		private readonly ?JobLifecycleObserver $observer = null,
 	) {
 	}
 
@@ -50,8 +51,10 @@ final class JobWorker
 
 		foreach ($reserved as $job) {
 			$handled++;
+			$this->observe('reserved', $job);
 
 			if ($this->isBlockedByAccountDeletion($job)) {
+				$this->observe('abandoned', $job);
 				try {
 					$this->queue->complete($job);
 				} catch (Throwable $exception) {
@@ -86,6 +89,7 @@ final class JobWorker
 				);
 
 				$this->sweepIfBlocked($job);
+				$this->observe('abandoned', $job);
 				$this->queue->deadLetter($job, $exception, $this->clock->now());
 
 				continue;
@@ -104,12 +108,14 @@ final class JobWorker
 				);
 
 				$this->sweepIfBlocked($job);
+				$this->observe('failed', $job, $exception);
 				$this->queue->fail($job, $exception, $this->clock->now());
 
 				continue;
 			}
 
 			$this->sweepIfBlocked($job);
+			$this->observe('completed', $job);
 
 			try {
 				$this->queue->complete($job);
@@ -132,6 +138,32 @@ final class JobWorker
 		}
 
 		return $handled;
+	}
+
+	/**
+	 * Reports one lifecycle point to the observer. An observer is a
+	 * diagnostic side channel: its failure is logged and swallowed so it can
+	 * never change the job's outcome.
+	 */
+	private function observe(string $point, Job $job, ?Throwable $error = null): void
+	{
+		if ($this->observer === null) {
+			return;
+		}
+
+		try {
+			match ($point) {
+				'reserved' => $this->observer->reserved($job),
+				'completed' => $this->observer->completed($job),
+				'failed' => $this->observer->failed($job, $error ?? new \RuntimeException('unknown')),
+				default => $this->observer->abandoned($job),
+			};
+		} catch (Throwable $exception) {
+			$this->logger->error(
+				'Job lifecycle observer failed for job {id}: {message}',
+				['id' => $job->id, 'message' => $exception->getMessage(), 'exception' => $exception],
+			);
+		}
 	}
 
 	private function isBlockedByAccountDeletion(Job $job): bool

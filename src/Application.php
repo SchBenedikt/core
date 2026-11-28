@@ -157,6 +157,7 @@ use AlohaSocial\Core\Api\ShowLocalAccountHandler;
 use AlohaSocial\Core\Api\ShowMediaHandler;
 use AlohaSocial\Core\Api\ShowPostHandler;
 use AlohaSocial\Core\Api\PostHistoryHandler;
+use AlohaSocial\Core\Api\PostDeliveryHandler;
 use AlohaSocial\Core\Api\PostSourceHandler;
 use AlohaSocial\Core\Api\SubmitReportHandler;
 use AlohaSocial\Core\Api\StartAccountMoveHandler;
@@ -253,11 +254,14 @@ use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
 use AlohaSocial\Core\Domain\Federation\PdoMuteRepository;
 use AlohaSocial\Core\Domain\Federation\PdoRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryPendingRemoteUpdateStore;
+use AlohaSocial\Core\Domain\Federation\InMemoryPostDeliveryRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemoteObjectTombstoneStore;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePollRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePollVoteRepository;
 use AlohaSocial\Core\Domain\Federation\PendingRemoteUpdateStore;
+use AlohaSocial\Core\Domain\Federation\PostDeliveryRepository;
 use AlohaSocial\Core\Domain\Federation\PdoPendingRemoteUpdateStore;
+use AlohaSocial\Core\Domain\Federation\PdoPostDeliveryRepository;
 use AlohaSocial\Core\Domain\Federation\PdoRemoteObjectTombstoneStore;
 use AlohaSocial\Core\Domain\Federation\PdoRemotePollRepository;
 use AlohaSocial\Core\Domain\Federation\PdoRemotePollVoteRepository;
@@ -453,6 +457,7 @@ use AlohaSocial\Core\Service\Federation\RemoteMediaService;
 use AlohaSocial\Core\Service\Federation\RemoteOutboxBackfill;
 use AlohaSocial\Core\Service\Federation\RemotePollCloseHandler;
 use AlohaSocial\Core\Service\Federation\RemotePollService;
+use AlohaSocial\Core\Service\Federation\PostDeliveryTracker;
 use AlohaSocial\Core\Service\Federation\RemotePostAccess;
 use AlohaSocial\Core\Service\Federation\RemotePostFactory;
 use AlohaSocial\Core\Service\Federation\RemoteThreadFetcher;
@@ -658,6 +663,7 @@ final readonly class Application
 		?EventBroker $eventBroker = null,
 		?ConversationMarkerRepository $conversationMarkers = null,
 		?TranslationProvider $translationProvider = null,
+		?PostDeliveryRepository $postDeliveries = null,
 	): self {
 		$clock ??= new SystemClock();
 		$config ??= new ArrayConfig([
@@ -699,6 +705,7 @@ final readonly class Application
 		$postRevisions ??= new InMemoryPostRevisionRepository();
 		$pendingRemoteUpdates ??= new InMemoryPendingRemoteUpdateStore();
 		$remoteObjectTombstones ??= new InMemoryRemoteObjectTombstoneStore();
+		$postDeliveries ??= new InMemoryPostDeliveryRepository();
 		$scheduledPostRepository ??= new InMemoryScheduledPostRepository();
 		$filterRuleRepository ??= new InMemoryFilterRuleRepository();
 		$remotePollRepository ??= new InMemoryRemotePollRepository();
@@ -818,6 +825,7 @@ final readonly class Application
 			atprotoDpop: $atprotoDpop,
 			inboundBlocks: $inboundBlocks,
 			translationProvider: $translationProvider,
+			postDeliveries: $postDeliveries,
 		);
 	}
 
@@ -909,6 +917,7 @@ final readonly class Application
 		?EventBroker $eventBroker = null,
 		?ConversationMarkerRepository $conversationMarkers = null,
 		?TranslationProvider $translationProvider = null,
+		?PostDeliveryRepository $postDeliveries = null,
 	): self {
 		$clock ??= new SystemClock();
 		$pds = PdsConfig::enabled($config)
@@ -932,6 +941,7 @@ final readonly class Application
 		$postRevisions ??= new PdoPostRevisionRepository($database);
 		$pendingRemoteUpdates ??= new PdoPendingRemoteUpdateStore($database);
 		$remoteObjectTombstones ??= new PdoRemoteObjectTombstoneStore($database);
+		$postDeliveries ??= new PdoPostDeliveryRepository($database);
 
 		return self::assemble(
 			clock: $clock,
@@ -1025,6 +1035,7 @@ final readonly class Application
 			accountDataRepository: new PdoAccountDataRepository($database),
 			inboundBlocks: $inboundBlocks,
 			translationProvider: $translationProvider,
+			postDeliveries: $postDeliveries,
 		);
 	}
 
@@ -1131,6 +1142,7 @@ final readonly class Application
 		?AtprotoInteractionTargetPolicy $atprotoRemoteTargetPolicy = null,
 		?EventBroker $eventBroker = null,
 		?TranslationProvider $translationProvider = null,
+		?PostDeliveryRepository $postDeliveries = null,
 	): self {
 		// A delivery target requires something that can sign and something
 		// that can reach the peer. Failing here beats queueing a job that can
@@ -1152,6 +1164,7 @@ final readonly class Application
 		$reportRepository ??= new InMemoryReportRepository();
 		$moderationActions ??= new InMemoryModerationActionRepository();
 		$heldPostRepository ??= new InMemoryHeldPostRepository();
+		$postDeliveries ??= new InMemoryPostDeliveryRepository();
 		$adminAuthorization ??= new NoAdministrators();
 		$postHoldPolicy ??= new NoPostHolds();
 		$notificationPolicies ??= new InMemoryNotificationPolicyRepository();
@@ -1430,6 +1443,7 @@ final readonly class Application
 			remoteActors: $remoteActors,
 			actorInboxes: $actorInboxResolver,
 			remoteImporter: $remotePostImporter,
+			deliveries: $postDeliveries,
 		);
 		$mediaCollectionService ??= new MediaCollectionService(
 			$mediaCollectionRepository,
@@ -1761,6 +1775,7 @@ final readonly class Application
 			->with(UpdatePostHandler::class, static fn (): UpdatePostHandler => new UpdatePostHandler($postService, $mediaService))
 			->with(PostHistoryHandler::class, static fn (): PostHistoryHandler => new PostHistoryHandler($postService, $mediaService))
 			->with(PostSourceHandler::class, static fn (): PostSourceHandler => new PostSourceHandler($postService))
+			->with(PostDeliveryHandler::class, static fn (): PostDeliveryHandler => new PostDeliveryHandler($postService))
 			->with(ScheduledPostsHandler::class, static fn (): ScheduledPostsHandler => new ScheduledPostsHandler($scheduledPostService))
 			->with(CreateScheduledPostHandler::class, static fn (): CreateScheduledPostHandler => new CreateScheduledPostHandler($scheduledPostService))
 			->with(ShowScheduledPostHandler::class, static fn (): ShowScheduledPostHandler => new ShowScheduledPostHandler($scheduledPostService))
@@ -1972,7 +1987,15 @@ final readonly class Application
 			$timelines,
 			$followerService,
 			$inboxService,
-			new JobWorker($queue, $jobHandlers, $clock, $logger, $accountDataRepository, $accountData),
+			new JobWorker(
+				$queue,
+				$jobHandlers,
+				$clock,
+				$logger,
+				$accountDataRepository,
+				$accountData,
+				new PostDeliveryTracker($postDeliveries, $clock),
+			),
 			$queue,
 			$followingService,
 			$blockService,

@@ -7,7 +7,7 @@ and versioned under `/api/v1` except the liveness probe, the protocol
 endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
-defaults to `/api/mastodon/v1`). There are 251 routes in total; 61 use the
+defaults to `/api/mastodon/v1`). There are 252 routes in total; 61 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -39,6 +39,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `posts.update` | `PATCH` | `/api/v1/posts/{id}` | yes | 30 / 900 s |
 | `posts.history` | `GET` | `/api/v1/posts/{id}/history` | no | — |
 | `posts.source` | `GET` | `/api/v1/posts/{id}/source` | no | — |
+| `posts.delivery` | `GET` | `/api/v1/posts/{id}/delivery` | no | — |
 | `quote-authorizations.get` | `GET` | `/api/v1/quote-authorizations/{id}` | no | 120 / 60 s |
 | `quote-authorizations.revoke` | `DELETE` | `/api/v1/quote-authorizations/{id}` | yes | 30 / 900 s |
 | `posts.boost` | `POST` | `/api/v1/posts/{id}/boost` | yes | 30 / 900 s |
@@ -539,6 +540,22 @@ version. Visibility is checked against the live post exactly like
 `GET /api/v1/posts/{id}`: a post the viewer may not read answers `404` before
 any revision is looked at, so an old revision cannot widen an audience that
 has since narrowed. A missing or deleted post is the same `404`.
+
+## Read a post's delivery state
+
+```http
+GET /api/v1/posts/{id}/delivery
+```
+
+`200` with `{"delivery": {…}}` for one of the viewer's own posts: per-state
+counts (`delivered`, `sending`, `waiting`, `failing`, `abandoned`, `total`)
+and one `instances` entry per remote host — most recent state, attempt
+count and last update — ordered worst first. The state comes from
+`social_post_delivery`, which the
+worker's lifecycle observer advances — so a completed delivery still counts
+even though the queue deleted its job. Rows older than seven days are not
+reported. Anybody else's post, an anonymous caller and a deleted post all
+answer `404`.
 
 ## Read a post's source
 
