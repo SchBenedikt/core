@@ -26,6 +26,7 @@ use AlohaSocial\Core\Domain\Interaction\InMemoryReactionRepository;
 use AlohaSocial\Core\Domain\Interaction\ReactionDirection;
 use AlohaSocial\Core\Domain\Interaction\ReactionKind;
 use AlohaSocial\Core\Domain\Notification\InMemoryNotificationRepository;
+use AlohaSocial\Core\Domain\Notification\NotificationRepository;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Http\Request;
@@ -38,6 +39,7 @@ use AlohaSocial\Core\Service\CreatePost;
 use AlohaSocial\Core\Service\InstanceInfo;
 use AlohaSocial\Core\Support\Time;
 use AlohaSocial\Core\Tests\Support\FakeHttpClient;
+use AlohaSocial\Core\Tests\Support\FlakyNotificationRepository;
 use AlohaSocial\Core\Tests\Support\InMemoryActorResolver;
 use DateTimeImmutable;
 use PHPUnit\Framework\TestCase;
@@ -204,6 +206,31 @@ final class ReactionFederationTest extends TestCase
 		self::assertSame(403, $response->status);
 		self::assertSame('actor_mismatch', $response->decodedBody()['error']['code']);
 		self::assertSame(1, $this->likeCount($post));
+	}
+
+	public function testARetransmittedLikeHealsALostNotification(): void
+	{
+		$this->app = $this->app(new FlakyNotificationRepository($this->notifications));
+		$post = $this->post();
+
+		// The reaction lands but the notification write is lost once.
+		self::assertSame(202, $this->deliver(
+			$this->like($post, 'https://remote.example/activities/like-heal-1'),
+		)->status);
+		self::assertSame(1, $this->likeCount($post));
+		self::assertSame([], $this->notifications->listFor('alice', 10));
+
+		// The peer retries with a fresh activity id: the identity is the
+		// same, the reaction is a duplicate, and the notification write —
+		// idempotent on its deterministic id — finally lands.
+		self::assertSame(202, $this->deliver(
+			$this->like($post, 'https://remote.example/activities/like-heal-2'),
+		)->status);
+		self::assertSame(1, $this->likeCount($post));
+
+		$notifications = $this->notifications->listFor('alice', 10);
+		self::assertCount(1, $notifications);
+		self::assertSame('favourite', $notifications[0]->type->value);
 	}
 
 	public function testAStaleUndoOfAnOlderLikeLeavesTheNewerOne(): void
@@ -706,7 +733,7 @@ final class ReactionFederationTest extends TestCase
 		self::assertSame([], $this->app->queue->pending());
 	}
 
-	private function app(): Application
+	private function app(?NotificationRepository $notificationRepository = null): Application
 	{
 		return Application::inMemory(
 			clock: $this->clock,
@@ -731,7 +758,7 @@ final class ReactionFederationTest extends TestCase
 			blockRepository: $this->blocks,
 			muteRepository: $this->mutes,
 			reactionRepository: $this->reactions,
-			notificationRepository: $this->notifications,
+			notificationRepository: $notificationRepository ?? $this->notifications,
 		);
 	}
 

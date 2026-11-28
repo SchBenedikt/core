@@ -635,6 +635,9 @@ final class ReactionService
 		} catch (DatabaseException $exception) {
 			// A retransmission with a new activity id is the same identity.
 			// Only a storage failure without a matching row is a real error.
+			// The notification below is idempotent on its deterministic id,
+			// so letting it run again heals one lost to an earlier partial
+			// failure instead of skipping it forever.
 			if ($this->reactions->find(
 				ReactionDirection::In,
 				$actor->actorId,
@@ -644,8 +647,6 @@ final class ReactionService
 			) === null) {
 				throw $exception;
 			}
-
-			return;
 		}
 
 		if ($post->authorId === $actor->actorId) {
