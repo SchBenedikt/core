@@ -7,7 +7,7 @@ and versioned under `/api/v1` except the liveness probe, the protocol
 endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
-defaults to `/api/mastodon/v1`). There are 249 routes in total; 61 use the
+defaults to `/api/mastodon/v1`). There are 251 routes in total; 61 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -37,6 +37,8 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `collections.items.delete` | `DELETE` | `/api/v1/collections/{id}/items/{postId}` | yes | 120 / 900 s |
 | `posts.get` | `GET` | `/api/v1/posts/{id}` | no | — |
 | `posts.update` | `PATCH` | `/api/v1/posts/{id}` | yes | 30 / 900 s |
+| `posts.history` | `GET` | `/api/v1/posts/{id}/history` | no | — |
+| `posts.source` | `GET` | `/api/v1/posts/{id}/source` | no | — |
 | `quote-authorizations.get` | `GET` | `/api/v1/quote-authorizations/{id}` | no | 120 / 60 s |
 | `quote-authorizations.revoke` | `DELETE` | `/api/v1/quote-authorizations/{id}` | yes | 30 / 900 s |
 | `posts.boost` | `POST` | `/api/v1/posts/{id}/boost` | yes | 30 / 900 s |
@@ -520,6 +522,35 @@ post keeps its recipients. The replaced version is kept in
 `social_post_revision`; every read sees the current one, and a non-direct post
 with remote followers gets an ActivityPub `Update` carrying exactly the note a
 `Create` would. See [posts and timelines](../guides/posts-and-timelines.md).
+
+## Read a post's history
+
+```http
+GET /api/v1/posts/{id}/history
+```
+
+`200` with `{"history": […]}`: every version the post has been through,
+oldest first, ending with the version that is live now (`current: true`).
+Each entry carries the revision number, `content`, `content_warning`,
+`language`, `visibility`, `attachment_ids`, the `edited_at` of that version
+and `media_attachments` — the attachments as they were in that revision, in
+their own order. A post that was never edited answers with its one current
+version. Visibility is checked against the live post exactly like
+`GET /api/v1/posts/{id}`: a post the viewer may not read answers `404` before
+any revision is looked at, so an old revision cannot widen an audience that
+has since narrowed. A missing or deleted post is the same `404`.
+
+## Read a post's source
+
+```http
+GET /api/v1/posts/{id}/source
+```
+
+`200` with `{"source": {"id", "text", "spoiler_text"}}` for one of the
+viewer's own posts — the stored text and content warning, which is what
+editing clients need before they offer their edit button. Anybody else's
+post, an anonymous caller and a deleted post all answer `404`, the same as a
+post that does not exist.
 
 ## Delete a post
 

@@ -371,6 +371,81 @@ final class PostService
 	}
 
 	/**
+	 * Every version a visible post has been through, oldest first.
+	 *
+	 * The stored revisions describe the superseded versions; the live row is
+	 * appended as the last entry so the list always ends with what is showing
+	 * now. A never-edited post answers with that single current version
+	 * rather than an empty history. Visibility is checked once against the
+	 * current post: an old revision must not become a way to read a version
+	 * whose audience has since narrowed.
+	 *
+	 * @return list<array<string, mixed>>
+	 *
+	 * @throws PostNotFoundException when the post is missing, deleted or not visible to the viewer
+	 */
+	public function history(string $postId, ?string $viewerId): array
+	{
+		$post = $this->getVisible($postId, $viewerId);
+
+		$entries = [];
+		foreach ($this->revisions?->forPost($postId) ?? [] as $revision) {
+			$entries[] = [
+				'post_id' => $revision->postId,
+				'revision' => $revision->revision,
+				'content' => $revision->content,
+				'content_warning' => $revision->contentWarning,
+				'language' => $revision->language,
+				'visibility' => $revision->visibility->value,
+				'attachment_ids' => $revision->attachmentIds,
+				'edited_at' => Time::format($revision->editedAt),
+				'current' => false,
+			];
+		}
+
+		$entries[] = [
+			'post_id' => $post->id,
+			'revision' => $post->revision,
+			'content' => $post->content,
+			'content_warning' => $post->contentWarning,
+			'language' => $post->language,
+			'visibility' => $post->visibility->value,
+			'attachment_ids' => $post->attachmentIds,
+			'edited_at' => Time::format($post->editedAt ?? $post->publishedAt),
+			'current' => true,
+		];
+
+		return $entries;
+	}
+
+	/**
+	 * The editable source of one of the viewer's own posts.
+	 *
+	 * Mastodon clients refuse to offer their edit button without this route,
+	 * even though the write route already exists. Like the detail read, a
+	 * post that is not the viewer's answers `not found` rather than
+	 * `forbidden`, so existence does not leak.
+	 *
+	 * @return array<string, mixed>
+	 *
+	 * @throws PostNotFoundException when the post is missing, deleted or not the viewer's
+	 */
+	public function source(string $postId, ?string $viewerId): array
+	{
+		$post = $this->get($postId);
+
+		if ($viewerId === null || $post->authorId !== $viewerId) {
+			throw new PostNotFoundException($postId);
+		}
+
+		return [
+			'id' => $post->id,
+			'text' => $post->content,
+			'spoiler_text' => $post->contentWarning,
+		];
+	}
+
+	/**
 	 * Deletes a post the actor owns.
 	 *
 	 * @throws PostNotFoundException      when the post does not exist

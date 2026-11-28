@@ -106,6 +106,8 @@ use AlohaSocial\Core\Api\ShowLocalAccountHandler;
 use AlohaSocial\Core\Api\UpdatePostHandler;
 use AlohaSocial\Core\Api\ShowMediaHandler;
 use AlohaSocial\Core\Api\ShowPostHandler;
+use AlohaSocial\Core\Api\PostHistoryHandler;
+use AlohaSocial\Core\Api\PostSourceHandler;
 use AlohaSocial\Core\Api\SubmitReportHandler;
 use AlohaSocial\Core\Api\StartAccountMoveHandler;
 use AlohaSocial\Core\Api\ShowRemoteThreadHandler;
@@ -368,6 +370,22 @@ final class Routes
 				requiresAuth: true,
 				rateLimit: '30/900',
 				summary: 'Edit a post you wrote; only the author may, and an edit cannot widen its audience.',
+			),
+			new Route(
+				name: 'posts.history',
+				method: 'GET',
+				path: $base . '/posts/{id}/history',
+				handler: PostHistoryHandler::class,
+				requiresAuth: false,
+				summary: 'Every version a post has been through, oldest first, ending with the live one; visibility is checked like the detail read.',
+			),
+			new Route(
+				name: 'posts.source',
+				method: 'GET',
+				path: $base . '/posts/{id}/source',
+				handler: PostSourceHandler::class,
+				requiresAuth: false,
+				summary: 'The stored text and content warning of one of the viewer\'s own posts; anybody else gets a 404.',
 			),
 			new Route(
 				name: 'atproto.publish',

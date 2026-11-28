@@ -156,6 +156,8 @@ use AlohaSocial\Core\Api\ShowAtprotoPublicationHandler;
 use AlohaSocial\Core\Api\ShowLocalAccountHandler;
 use AlohaSocial\Core\Api\ShowMediaHandler;
 use AlohaSocial\Core\Api\ShowPostHandler;
+use AlohaSocial\Core\Api\PostHistoryHandler;
+use AlohaSocial\Core\Api\PostSourceHandler;
 use AlohaSocial\Core\Api\SubmitReportHandler;
 use AlohaSocial\Core\Api\StartAccountMoveHandler;
 use AlohaSocial\Core\Api\UpdatePostHandler;
@@ -1757,6 +1759,8 @@ final readonly class Application
 			->with(ReactToRemotePostHandler::class, static fn (): ReactToRemotePostHandler => new ReactToRemotePostHandler($reactionService))
 			->with(UnreactFromRemotePostHandler::class, static fn (): UnreactFromRemotePostHandler => new UnreactFromRemotePostHandler($reactionService))
 			->with(UpdatePostHandler::class, static fn (): UpdatePostHandler => new UpdatePostHandler($postService, $mediaService))
+			->with(PostHistoryHandler::class, static fn (): PostHistoryHandler => new PostHistoryHandler($postService, $mediaService))
+			->with(PostSourceHandler::class, static fn (): PostSourceHandler => new PostSourceHandler($postService))
 			->with(ScheduledPostsHandler::class, static fn (): ScheduledPostsHandler => new ScheduledPostsHandler($scheduledPostService))
 			->with(CreateScheduledPostHandler::class, static fn (): CreateScheduledPostHandler => new CreateScheduledPostHandler($scheduledPostService))
 			->with(ShowScheduledPostHandler::class, static fn (): ShowScheduledPostHandler => new ShowScheduledPostHandler($scheduledPostService))
