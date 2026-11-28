@@ -372,6 +372,27 @@ final class MediaService implements AttachmentPresenter
 	}
 
 	/**
+	 * Attachments by id, presented in the requested order.
+	 *
+	 * Used where the ids come from somewhere other than the live post — a
+	 * revision snapshot, for example — so the caller keeps its own ordering
+	 * and an id that no longer resolves is simply absent.
+	 *
+	 * @param list<string> $ids
+	 *
+	 * @return array<string, array<string, mixed>> keyed by attachment id
+	 */
+	public function presentAttachments(array $ids): array
+	{
+		$presented = [];
+		foreach ($this->forIds($ids) as $id => $attachment) {
+			$presented[$id] = $this->present($attachment);
+		}
+
+		return $presented;
+	}
+
+	/**
 	 * The note attachments of a post, in link order.
 	 *
 	 * A public or unlisted post may reference its media from a federated
