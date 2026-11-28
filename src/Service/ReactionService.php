@@ -671,6 +671,8 @@ final class ReactionService
 	private function undo(RemoteActor $actor, array|string $object, ReactionKind $kind): void
 	{
 		$stored = null;
+		$namedLifecycle = false;
+		$target = null;
 
 		if (is_array($object)) {
 			$expected = $kind === ReactionKind::Like ? 'Like' : 'EmojiReact';
@@ -696,10 +698,19 @@ final class ReactionService
 
 			$id = $object['id'] ?? null;
 			if (is_string($id) && trim($id) !== '') {
+				$namedLifecycle = true;
 				$stored = $this->reactions->findByActivityId(trim($id));
+
+				if ($stored === null) {
+					// The named lifecycle is already gone — undone earlier or
+					// never arrived. Falling back to the actor/object/kind
+					// pair here would delete a *newer* reaction the peer did
+					// not name, so a stale Undo is a satisfied no-op.
+					return;
+				}
 			}
 
-			if ($stored === null) {
+			if (!$namedLifecycle) {
 				$content = $object['content'] ?? null;
 				$emoji = $kind === ReactionKind::Emoji
 					? (is_string($content) && trim($content) !== ''
@@ -751,6 +762,15 @@ final class ReactionService
 			throw new InboxRejectedException(
 				'invalid_activity',
 				'The Undo type does not match the stored reaction.',
+			);
+		}
+
+		if ($namedLifecycle && $target !== null && $stored->objectId !== trim($target)) {
+			// The activity id resolved to a reaction on a different object:
+			// the embedded payload is inconsistent, so nothing is removed.
+			throw new InboxRejectedException(
+				'invalid_activity',
+				'The Undo names a reaction on a different object.',
 			);
 		}
 
