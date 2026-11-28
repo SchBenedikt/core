@@ -106,6 +106,7 @@ use AlohaSocial\Core\Api\ShowLocalAccountHandler;
 use AlohaSocial\Core\Api\UpdatePostHandler;
 use AlohaSocial\Core\Api\ShowMediaHandler;
 use AlohaSocial\Core\Api\ShowPostHandler;
+use AlohaSocial\Core\Api\PostDeliveryHandler;
 use AlohaSocial\Core\Api\PostHistoryHandler;
 use AlohaSocial\Core\Api\PostSourceHandler;
 use AlohaSocial\Core\Api\SubmitReportHandler;
@@ -386,6 +387,14 @@ final class Routes
 				handler: PostSourceHandler::class,
 				requiresAuth: false,
 				summary: 'The stored text and content warning of one of the viewer\'s own posts; anybody else gets a 404.',
+			),
+			new Route(
+				name: 'posts.delivery',
+				method: 'GET',
+				path: $base . '/posts/{id}/delivery',
+				handler: PostDeliveryHandler::class,
+				requiresAuth: false,
+				summary: 'Where the deliveries of one of the viewer\'s own posts got to; anybody else gets a 404.',
 			),
 			new Route(
 				name: 'atproto.publish',

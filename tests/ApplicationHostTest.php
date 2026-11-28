@@ -36,6 +36,7 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationSchema;
 use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoAccountResolver;
 use AlohaSocial\Core\Domain\Federation\PdoRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\PendingRemoteUpdateSchema;
+use AlohaSocial\Core\Domain\Federation\PostDeliverySchema;
 use AlohaSocial\Core\Domain\Federation\PdoRemoteThreadRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
@@ -138,7 +139,7 @@ final class ApplicationHostTest extends TestCase
 		$http = new FakeHttpClient();
 		$app = $this->host($database, $http);
 
-		self::assertCount(251, $app->routes->routes());
+		self::assertCount(252, $app->routes->routes());
 
 		$post = $app->handle(new Request(
 			method: 'POST',
@@ -1401,6 +1402,7 @@ final class ApplicationHostTest extends TestCase
 		RemotePostSchema::create($database);
 		PendingRemoteUpdateSchema::create($database);
 		RemoteObjectTombstoneSchema::create($database);
+		PostDeliverySchema::create($database);
 		RemoteThreadSchema::create($database);
 		BlockSchema::create($database);
 	\AlohaSocial\Core\Domain\Federation\InboundBlockSchema::create($database);
