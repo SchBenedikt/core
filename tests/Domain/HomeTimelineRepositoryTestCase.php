@@ -208,6 +208,25 @@ abstract class HomeTimelineRepositoryTestCase extends TestCase
 		);
 	}
 
+	public function testHideBoostsRemovesLocalAndRemoteBoostEntries(): void
+	{
+		$this->seed();
+		$this->addBoost(new Boost(
+			'local-boost',
+			'alice',
+			'other-local',
+			Time::parse('2026-11-11T10:05:30Z'),
+		));
+
+		$ids = $this->ids($this->repository()->forUser('alice', 10, hideBoosts: true));
+
+		self::assertNotContains('remote-boost', $ids);
+		self::assertNotContains('local-boost', $ids);
+		self::assertContains('remote-post', $ids);
+		self::assertContains('own-public', $ids);
+		self::assertContains('own-private', $ids);
+	}
+
 	public function testUnfollowedLocalPostsAndUnfollowedRemotePostsAreAbsent(): void
 	{
 		$this->seed();

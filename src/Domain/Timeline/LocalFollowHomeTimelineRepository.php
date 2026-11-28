@@ -55,8 +55,9 @@ final readonly class LocalFollowHomeTimelineRepository implements HomeTimelineRe
 		int $limit,
 		DateTimeImmutable|TimelineCursor|null $before = null,
 		bool $hideReplies = false,
+		bool $hideBoosts = false,
 	): array {
-		$entries = $this->base->forUser($localUserId, $limit, $before, $hideReplies);
+		$entries = $this->base->forUser($localUserId, $limit, $before, $hideReplies, $hideBoosts);
 		// The base timeline may already include the reader's own boosts (and,
 		// depending on its adapter, posts from local follows). Keep the wrapper
 		// additions idempotent by timeline item ID.
@@ -103,7 +104,7 @@ final readonly class LocalFollowHomeTimelineRepository implements HomeTimelineRe
 		$boostBatchSize = max(20, $limit);
 		$boostCursor = $before;
 		$visibleBoosts = 0;
-		while ($boostAuthors !== [] && $this->boosts !== null && $visibleBoosts < max(1, $limit)) {
+		while (!$hideBoosts && $boostAuthors !== [] && $this->boosts !== null && $visibleBoosts < max(1, $limit)) {
 			$boostPage = $this->boosts->timelineForUsers($boostAuthors, $boostBatchSize, $boostCursor);
 			if ($boostPage === []) {
 				break;

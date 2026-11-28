@@ -49,6 +49,7 @@ final class InMemoryHomeTimelineRepository implements HomeTimelineRepository
 		int $limit,
 		DateTimeImmutable|TimelineCursor|null $before = null,
 		bool $hideReplies = false,
+		bool $hideBoosts = false,
 	): array {
 		$entries = [];
 		$muted = array_fill_keys(
@@ -68,7 +69,8 @@ final class InMemoryHomeTimelineRepository implements HomeTimelineRepository
 		}
 
 		$blocked = array_fill_keys($this->blocks->actorIds($localUserId), true);
-		foreach ($this->boosts?->timelineForUsers([$localUserId], self::UNBOUNDED, $before) ?? [] as $boost) {
+		$boostEntries = $hideBoosts ? [] : ($this->boosts?->timelineForUsers([$localUserId], self::UNBOUNDED, $before) ?? []);
+		foreach ($boostEntries as $boost) {
 			$post = $this->posts->find($boost->postId);
 			if ($post === null
 				|| $post->isDeleted()
@@ -100,7 +102,9 @@ final class InMemoryHomeTimelineRepository implements HomeTimelineRepository
 			self::UNBOUNDED,
 			$before,
 		) as $post) {
-			if ($hideReplies && $post->inReplyToId !== null) {
+			if (($hideReplies && $post->inReplyToId !== null)
+				|| ($hideBoosts && $post->kind === RemotePostKind::Boost)
+			) {
 				continue;
 			}
 			if (isset($blocked[$post->actorId]) || isset($muted[$post->actorId])) {

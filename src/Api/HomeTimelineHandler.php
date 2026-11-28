@@ -54,6 +54,11 @@ final class HomeTimelineHandler implements Handler
 		$fetch = min(TimelineService::MAX_LIMIT, $limit * 2);
 		$before = $request->queryParam('before');
 		$beforeId = $request->queryParam('before_id');
+		$hideBoosts = in_array(
+			strtolower((string) $request->queryParam('hide_boosts', 'false')),
+			['1', 'true'],
+			true,
+		);
 		$kept = [];
 		$matches = [];
 		$scanned = 0;
@@ -72,6 +77,7 @@ final class HomeTimelineHandler implements Handler
 					$before,
 					$beforeId,
 					hideReplies: true,
+					hideBoosts: $hideBoosts,
 				);
 				if ($posts === []) {
 					break;
