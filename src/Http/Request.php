@@ -181,6 +181,14 @@ final readonly class Request
 	}
 
 	/**
+	 * @param array<string, mixed> $query replaces the whole query map
+	 */
+	public function withQuery(array $query): self
+	{
+		return $this->with(query: $query);
+	}
+
+	/**
 	 * Form or JSON object fields, the two encodings Mastodon clients use for
 	 * status writes. A form body is parsed with PHP's own URL decoder; a JSON
 	 * body goes through {@see json()}.
