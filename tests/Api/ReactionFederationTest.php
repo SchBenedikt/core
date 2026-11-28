@@ -233,6 +233,75 @@ final class ReactionFederationTest extends TestCase
 		self::assertSame('favourite', $notifications[0]->type->value);
 	}
 
+	public function testAStaleUndoOfAnOlderLikeLeavesTheNewerOne(): void
+	{
+		$post = $this->post();
+		$likeA = $this->like($post, 'https://remote.example/activities/like-a');
+		self::assertSame(202, $this->deliver($likeA)->status);
+
+		$undoA = [
+			'id' => 'https://remote.example/activities/undo-a',
+			'type' => 'Undo',
+			'actor' => self::ACTOR,
+			'object' => $likeA,
+		];
+		self::assertSame(202, $this->deliver($undoA)->status);
+		self::assertSame(0, $this->likeCount($post));
+
+		// A newer lifecycle starts before the peer's delayed Undo of the old
+		// one arrives. The stale Undo names Like A by id; it must not reach
+		// for the actor/object pair and take Like B down with it.
+		self::assertSame(202, $this->deliver(
+			$this->like($post, 'https://remote.example/activities/like-b'),
+		)->status);
+		self::assertSame(1, $this->likeCount($post));
+
+		// A peer retry can mint a fresh Undo id for the same embedded Like;
+		// the replay guard lets it through and only the lifecycle match
+		// decides what it may remove.
+		$stale = $undoA;
+		$stale['id'] = 'https://remote.example/activities/undo-a-retry';
+		self::assertSame(202, $this->deliver($stale)->status);
+		self::assertSame(1, $this->likeCount($post));
+	}
+
+	public function testAnUndoThatArrivesBeforeItsLikeIsASatisfiedNoOp(): void
+	{
+		$post = $this->post();
+		$like = $this->like($post, 'https://remote.example/activities/like-late');
+
+		$undo = [
+			'id' => 'https://remote.example/activities/undo-late',
+			'type' => 'Undo',
+			'actor' => self::ACTOR,
+			'object' => $like,
+		];
+		self::assertSame(202, $this->deliver($undo)->status);
+		self::assertSame(0, $this->likeCount($post));
+
+		// The Like is the newer activity; it stands.
+		self::assertSame(202, $this->deliver($like)->status);
+		self::assertSame(1, $this->likeCount($post));
+	}
+
+	public function testAnEmbeddedLikeWithoutAnIdStillMatchesByIdentity(): void
+	{
+		$post = $this->post();
+		self::assertSame(202, $this->deliver($this->like($post))->status);
+
+		$embedded = $this->like($post);
+		unset($embedded['id']);
+		$undo = [
+			'id' => 'https://remote.example/activities/undo-no-id',
+			'type' => 'Undo',
+			'actor' => self::ACTOR,
+			'object' => $embedded,
+		];
+
+		self::assertSame(202, $this->deliver($undo)->status);
+		self::assertSame(0, $this->likeCount($post));
+	}
+
 	public function testEmojiReactionsHaveTheirOwnCountAndDoNotTouchLikes(): void
 	{
 		$post = $this->post();
