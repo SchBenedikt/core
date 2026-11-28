@@ -31,5 +31,6 @@ interface HomeTimelineRepository
 		int $limit,
 		DateTimeImmutable|TimelineCursor|null $before = null,
 		bool $hideReplies = false,
+		bool $hideBoosts = false,
 	): array;
 }
