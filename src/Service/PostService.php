@@ -14,6 +14,9 @@ use AlohaSocial\Core\Domain\Federation\InboundBlockRepository;
 use AlohaSocial\Core\Domain\Federation\AccountMoveRepository;
 use AlohaSocial\Core\Domain\Federation\MentionResolver;
 use AlohaSocial\Core\Domain\Federation\MentionTarget;
+use AlohaSocial\Core\Domain\Federation\PostDelivery;
+use AlohaSocial\Core\Domain\Federation\PostDeliveryRepository;
+use AlohaSocial\Core\Domain\Federation\PostDeliveryState;
 use AlohaSocial\Core\Domain\Federation\ActorInboxResolver;
 use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
@@ -106,6 +109,7 @@ final class PostService
 		private readonly ?RemoteActorFetcher $remoteActors = null,
 		private readonly ?ActorInboxResolver $actorInboxes = null,
 		private readonly ?RemotePostImporter $remoteImporter = null,
+		private readonly ?PostDeliveryRepository $deliveries = null,
 	) {
 	}
 
@@ -442,6 +446,90 @@ final class PostService
 			'id' => $post->id,
 			'text' => $post->content,
 			'spoiler_text' => $post->contentWarning,
+		];
+	}
+
+	/**
+	 * Where the deliveries of one of the viewer's own posts got to.
+	 *
+	 * Author-only like the source read: delivery state names remote inboxes
+	 * and failure reasons, which are the author's business and nobody else's.
+	 * Rows older than the retention window are ignored, so an old post
+	 * reports nothing rather than reporting wrongly. The projection carries
+	 * hosts and states only — never the activity payload or a response body.
+	 *
+	 * @return array<string, mixed>
+	 *
+	 * @throws PostNotFoundException when the post is missing, deleted or not the viewer's
+	 */
+	public function delivery(string $postId, ?string $viewerId): array
+	{
+		$post = $this->get($postId);
+
+		if ($viewerId === null || $post->authorId !== $viewerId) {
+			throw new PostNotFoundException($postId);
+		}
+
+		$cutoff = $this->clock->now()->modify('-' . PostDeliveryRepository::RETENTION_SECONDS . ' seconds');
+
+		$counts = [
+			PostDeliveryState::Waiting->value => 0,
+			PostDeliveryState::Sending->value => 0,
+			PostDeliveryState::Failing->value => 0,
+			PostDeliveryState::Delivered->value => 0,
+			PostDeliveryState::Abandoned->value => 0,
+		];
+
+		// One row per (host, job): the same server can appear once per
+		// activity the post sent it, and the per-instance entry reports the
+		// most recently touched of them.
+		$byHost = [];
+		$total = 0;
+		foreach ($this->deliveries?->forPost($postId) ?? [] as $delivery) {
+			if ($delivery->updatedAt < $cutoff) {
+				continue;
+			}
+
+			$total++;
+			$counts[$delivery->state->value]++;
+			$existing = $byHost[$delivery->host] ?? null;
+			if ($existing === null || $delivery->updatedAt >= $existing->updatedAt) {
+				$byHost[$delivery->host] = $delivery;
+			}
+		}
+
+		$severity = [
+			PostDeliveryState::Abandoned->value => 0,
+			PostDeliveryState::Failing->value => 1,
+			PostDeliveryState::Sending->value => 2,
+			PostDeliveryState::Waiting->value => 3,
+			PostDeliveryState::Delivered->value => 4,
+		];
+
+		$instances = [];
+		foreach ($byHost as $host => $delivery) {
+			$instances[] = [
+				'host' => $host,
+				'state' => $delivery->state->value,
+				'tries' => $delivery->attempts,
+				'last' => Time::format($delivery->updatedAt),
+			];
+		}
+
+		usort($instances, static function (array $a, array $b) use ($severity): int {
+			$rank = $severity[$a['state']] <=> $severity[$b['state']];
+
+			return $rank !== 0 ? $rank : strcmp($a['host'], $b['host']);
+		});
+
+		return [
+			'delivered' => $counts[PostDeliveryState::Delivered->value],
+			'sending' => $counts[PostDeliveryState::Sending->value],
+			'waiting' => $counts[PostDeliveryState::Waiting->value],
+			'failing' => $counts[PostDeliveryState::Failing->value],
+			'abandoned' => $counts[PostDeliveryState::Abandoned->value],
+			'total' => $total,
+			'instances' => $instances,
 		];
 	}
 
@@ -1251,12 +1339,45 @@ final class PostService
 		$keyId = $this->activities->keyId($post->authorId);
 
 		foreach ($inboxes as $inbox) {
-			$this->queue->push(JobType::FEDERATION_DELIVER, [
+			$job = $this->queue->push(JobType::FEDERATION_DELIVER, [
 				'inbox' => $inbox,
 				'activity' => $activity,
 				'key_id' => $keyId,
 			], subject: JobSubject::account($post->authorId));
+
+			$this->recordDelivery($post, $job->id, $inbox);
 		}
+	}
+
+	/**
+	 * Remembers where this delivery got to. The queue deletes a completed
+	 * job, so without the record "delivered" and "never queued" look the
+	 * same. Recording is best-effort like the enqueue itself: an inbox whose
+	 * URL has no parseable host still gets its job, just no diagnostic row.
+	 */
+	private function recordDelivery(Post $post, string $jobId, string $inbox): void
+	{
+		if ($this->deliveries === null) {
+			return;
+		}
+
+		$host = parse_url($inbox, PHP_URL_HOST);
+		if (!is_string($host) || trim($host) === '') {
+			return;
+		}
+
+		$now = Time::toSecondPrecision($this->clock->now());
+		$this->deliveries->record(new PostDelivery(
+			jobId: $jobId,
+			postId: $post->id,
+			inbox: $inbox,
+			host: $host,
+			state: PostDeliveryState::Waiting,
+			attempts: 0,
+			lastError: null,
+			createdAt: $now,
+			updatedAt: $now,
+		));
 	}
 
 	/**

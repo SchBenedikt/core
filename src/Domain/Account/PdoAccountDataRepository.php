@@ -24,6 +24,7 @@ use AlohaSocial\Core\Domain\Federation\FollowerSchema;
 use AlohaSocial\Core\Domain\Federation\FollowingSchema;
 use AlohaSocial\Core\Domain\Federation\InboundBlockSchema;
 use AlohaSocial\Core\Domain\Federation\MuteSchema;
+use AlohaSocial\Core\Domain\Federation\PostDeliverySchema;
 use AlohaSocial\Core\Domain\Federation\RemotePollSchema;
 use AlohaSocial\Core\Domain\Filter\FilterSchema;
 use AlohaSocial\Core\Domain\Interaction\ReactionSchema;
@@ -112,6 +113,11 @@ final class PdoAccountDataRepository implements AccountDataRepository
 			'export' => 'post_id IN (SELECT id FROM ' . PostSchema::TABLE . ' WHERE author_id = :user)',
 			'delete' => 'post_id IN (SELECT id FROM ' . PostSchema::TABLE . ' WHERE author_id = :user)',
 			'order' => 'post_id, revision',
+		],
+		PostDeliverySchema::TABLE => [
+			'export' => 'post_id IN (SELECT id FROM ' . PostSchema::TABLE . ' WHERE author_id = :user)',
+			'delete' => 'post_id IN (SELECT id FROM ' . PostSchema::TABLE . ' WHERE author_id = :user)',
+			'order' => 'post_id, job_id',
 		],
 		PollSchema::TABLE => [
 			'export' => 'post_id IN (SELECT id FROM ' . PostSchema::TABLE . ' WHERE author_id = :user)',
@@ -344,6 +350,7 @@ final class PdoAccountDataRepository implements AccountDataRepository
 		PostSchema::RECIPIENT_TABLE,
 		PostSchema::HASHTAG_TABLE,
 		PostSchema::REVISION_TABLE,
+		PostDeliverySchema::TABLE,
 		PollSchema::VOTE_TABLE,
 		PollSchema::OPTION_TABLE,
 		PollSchema::TABLE,
