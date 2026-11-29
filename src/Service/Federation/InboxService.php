@@ -20,6 +20,7 @@ use AlohaSocial\Core\Domain\Post\QuoteState;
 use AlohaSocial\Core\Service\QuoteService;
 use AlohaSocial\Core\Domain\Federation\InboxRejectedException;
 use AlohaSocial\Core\Domain\Federation\LocalActorProfileProvider;
+use AlohaSocial\Core\Domain\Federation\HiddenDomainRepository;
 use AlohaSocial\Core\Domain\Federation\MuteRepository;
 use AlohaSocial\Core\Domain\Federation\PendingRemoteUpdateStore;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
@@ -31,6 +32,7 @@ use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\UnknownActorException;
 use AlohaSocial\Core\Domain\Moderation\ModerationPolicy;
+use AlohaSocial\Core\Domain\Moderation\StoredModerationPolicy;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\PostRepository;
 use AlohaSocial\Core\Domain\Post\Visibility;
@@ -123,6 +125,7 @@ final class InboxService
 		private readonly ?PostRepository $posts = null,
 		private readonly ?BlockRepository $blocks = null,
 		private readonly ?MuteRepository $mutes = null,
+		private readonly ?HiddenDomainRepository $hiddenDomains = null,
 		private readonly ?RemotePostImporter $remoteImporter = null,
 		private readonly ?RemoteObjectTombstoneStore $remoteTombstones = null,
 	) {
@@ -614,11 +617,31 @@ final class InboxService
 			return false;
 		}
 
+		if ($this->domainHiddenFor($recipientId, $actorId)) {
+			return false;
+		}
+
 		return !in_array(
 			$actorId,
 			$this->mutes?->notificationActorIds($recipientId, $this->clock->now()) ?? [],
 			true,
 		);
+	}
+
+	/**
+	 * Whether the recipient personally hid the domain the actor lives on.
+	 * A local account id has no host and can never match.
+	 */
+	private function domainHiddenFor(string $recipientId, string $actorId): bool
+	{
+		$hidden = $this->hiddenDomains?->domainsFor($recipientId) ?? [];
+		if ($hidden === []) {
+			return false;
+		}
+
+		$domain = StoredModerationPolicy::domainOf($actorId);
+
+		return $domain !== null && in_array($domain, $hidden, true);
 	}
 
 	/**
