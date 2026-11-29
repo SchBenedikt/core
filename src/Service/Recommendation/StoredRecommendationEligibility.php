@@ -10,8 +10,10 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Service\Recommendation;
 
 use AlohaSocial\Core\Domain\Federation\BlockRepository;
+use AlohaSocial\Core\Domain\Federation\HiddenDomainRepository;
 use AlohaSocial\Core\Domain\Federation\MuteRepository;
 use AlohaSocial\Core\Domain\Moderation\ModerationPolicy;
+use AlohaSocial\Core\Domain\Moderation\StoredModerationPolicy;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Domain\Recommendation\RecommendationCandidate;
 use AlohaSocial\Core\Domain\Recommendation\RecommendationEligibility;
@@ -38,6 +40,7 @@ final class StoredRecommendationEligibility implements RecommendationEligibility
 		private readonly MuteRepository $mutes,
 		private readonly ModerationPolicy $moderation,
 		private readonly Clock $clock,
+		private readonly ?HiddenDomainRepository $hiddenDomains = null,
 	) {
 	}
 
@@ -48,6 +51,7 @@ final class StoredRecommendationEligibility implements RecommendationEligibility
 	): array {
 		$blocked = array_fill_keys($this->blocks->actorIds($viewerId), true);
 		$muted = array_fill_keys($this->mutes->actorIds($viewerId, $this->clock->now()), true);
+		$hidden = array_fill_keys($this->hiddenDomains?->domainsFor($viewerId) ?? [], true);
 		$allowed = [];
 
 		foreach ($candidates as $candidate) {
@@ -60,6 +64,8 @@ final class StoredRecommendationEligibility implements RecommendationEligibility
 				|| ($candidate->objectAuthorId !== null && isset($muted[$candidate->objectAuthorId]))
 				|| !$this->moderation->allowsActor($candidate->authorId)
 				|| ($candidate->objectAuthorId !== null && !$this->moderation->allowsActor($candidate->objectAuthorId))
+				|| $this->domainHidden($hidden, $candidate->authorId)
+				|| ($candidate->objectAuthorId !== null && $this->domainHidden($hidden, $candidate->objectAuthorId))
 			) {
 				continue;
 			}
@@ -72,5 +78,23 @@ final class StoredRecommendationEligibility implements RecommendationEligibility
 		}
 
 		return $allowed;
+	}
+
+	/**
+	 * Personal domain hides suppress candidates authored on the domain,
+	 * including a boosted object's original author. Author ids without a
+	 * host (local actors) can never match.
+	 *
+	 * @param array<string, true> $hidden
+	 */
+	private function domainHidden(array $hidden, string $actorId): bool
+	{
+		if ($hidden === []) {
+			return false;
+		}
+
+		$domain = StoredModerationPolicy::domainOf($actorId);
+
+		return $domain !== null && isset($hidden[$domain]);
 	}
 }

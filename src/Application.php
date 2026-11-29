@@ -1565,7 +1565,7 @@ final readonly class Application
 			$config,
 			$recommendationCandidates ?? new InMemoryRecommendationCandidateSource(),
 			$recommendationRepository ?? new InMemoryRecommendationRepository(),
-			new StoredRecommendationEligibility($blockRepository, $muteRepository, $moderationPolicy, $clock),
+			new StoredRecommendationEligibility($blockRepository, $muteRepository, $moderationPolicy, $clock, $hiddenDomainRepository),
 			new DefaultRecommendationRanker(),
 			$clock,
 			$ids,
