@@ -57,6 +57,18 @@ interface RemotePostRepository
 	public function findPostByObjectId(string $objectId): ?RemotePost;
 
 	/**
+	 * Live posts for several object ids in one bounded read, keyed by object
+	 * id. Same row choice as {@see findPostByObjectId()}: boosts and deleted
+	 * rows are excluded.
+	 *
+	 * @param list<string> $objectIds
+	 *
+	 * @return array<string, RemotePost> every requested object id that has a
+	 *         live post; unknown ids are simply absent
+	 */
+	public function findPostsByObjectIds(array $objectIds): array;
+
+	/**
 	 * Applies an author's edit to the stored post for an object.
 	 *
 	 * Only a live `Post` row of that actor is changed; a boost snapshot of the
