@@ -80,6 +80,7 @@ use AlohaSocial\Core\Service\NotificationService;
 use AlohaSocial\Core\Service\PostHeldException;
 use AlohaSocial\Core\Service\ValidationException;
 use AlohaSocial\Core\Service\Federation\DeliveryFailedException;
+use AlohaSocial\Core\Service\Federation\DeliveryRejectedException;
 use AlohaSocial\Core\Service\Federation\RemotePollException;
 use AlohaSocial\Core\Service\Federation\RemotePollService;
 use AlohaSocial\Core\Service\MediaService;
@@ -1576,7 +1577,7 @@ final class MastodonService
 				throw new MastodonRequestException(403, 'blocked_actor', $exception->getMessage());
 			} catch (FollowingNotConfiguredException $exception) {
 				throw new MastodonRequestException(503, 'follows_not_configured', $exception->getMessage());
-			} catch (DeliveryFailedException|HttpClientException $exception) {
+			} catch (DeliveryFailedException|DeliveryRejectedException|HttpClientException $exception) {
 				throw new MastodonRequestException(502, 'delivery_failed', 'The remote inbox did not accept the Follow.');
 			} catch (ValidationException $exception) {
 				throw new MastodonRequestException(422, 'validation_failed', $exception->getMessage());
@@ -1613,7 +1614,7 @@ final class MastodonService
 				$following->unfollow($userId, $targetId);
 			} catch (FollowingNotConfiguredException $exception) {
 				throw new MastodonRequestException(503, 'follows_not_configured', $exception->getMessage());
-			} catch (DeliveryFailedException|HttpClientException) {
+			} catch (DeliveryFailedException|DeliveryRejectedException|HttpClientException) {
 				throw new MastodonRequestException(502, 'delivery_failed', 'The remote inbox did not accept the Unfollow.');
 			}
 
@@ -1815,10 +1816,11 @@ final class MastodonService
 		?string $minId,
 		array $types = [],
 		array $excludeTypes = [],
+		?string $accountId = null,
 	): array {
 		return array_map(
 			fn (Notification $notification): array => $this->presentNotification($notification, $userId),
-			$this->fetchNotifications($userId, $limit, $maxId, $sinceId, $minId, $types, $excludeTypes),
+			$this->fetchNotifications($userId, $limit, $maxId, $sinceId, $minId, $types, $excludeTypes, $accountId),
 		);
 	}
 
@@ -1844,6 +1846,7 @@ final class MastodonService
 		string $expandAccounts = 'all',
 		array $groupedTypes = [],
 		?string &$oldestNotificationId = null,
+		?string $accountId = null,
 	): array {
 		$this->requireEnabled();
 		$this->requireLocalAccount($userId);
@@ -1856,6 +1859,7 @@ final class MastodonService
 			$minId,
 			$types,
 			$excludeTypes,
+			$accountId,
 		);
 		$oldestNotificationId = $notifications === [] ? null : $notifications[array_key_last($notifications)]->id;
 		$groupableTypes = $this->notificationTypes($groupedTypes);
@@ -1970,6 +1974,7 @@ final class MastodonService
 		?string $minId,
 		array $types,
 		array $excludeTypes,
+		?string $accountId = null,
 	): array {
 		$service = $this->requireNotifications();
 		try {
@@ -2003,6 +2008,7 @@ final class MastodonService
 				$include,
 				$this->notificationTypes($excludeTypes),
 				$this->mutes?->notificationActorIds($userId) ?? [],
+				$accountId === '' ? null : $accountId,
 			);
 		} catch (DatabaseException) {
 			throw new MastodonRequestException(
@@ -2325,15 +2331,25 @@ final class MastodonService
 	 * bound, matching how the reference paginates groups by id range.
 	 *
 	 * @param list<string> $groupedTypes
+	 * @param list<string> $types
+	 * @param list<string> $excludeTypes
 	 */
 	public function groupedNotificationUnreadCount(
 		string $userId,
 		int $limit,
 		array $groupedTypes = [],
+		array $types = [],
+		array $excludeTypes = [],
+		?string $accountId = null,
 	): int {
 		$this->requireEnabled();
 		$this->requireLocalAccount($userId);
 		$service = $this->requireNotifications();
+
+		$include = $this->notificationTypes($types);
+		if ($types !== [] && $include === []) {
+			return 0;
+		}
 
 		try {
 			$notifications = $service->listFor(
@@ -2343,9 +2359,10 @@ final class MastodonService
 				null,
 				null,
 				null,
-				[],
-				[],
+				$include,
+				$this->notificationTypes($excludeTypes),
 				$this->mutes?->notificationActorIds($userId) ?? [],
+				$accountId === '' ? null : $accountId,
 			);
 		} catch (DatabaseException) {
 			throw new MastodonRequestException(

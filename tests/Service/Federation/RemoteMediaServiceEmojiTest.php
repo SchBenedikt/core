@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Tests\Service\Federation;
 
 use AlohaSocial\Core\Domain\Federation\InMemoryRemoteEmojiRepository;
+use AlohaSocial\Core\Jobs\InMemoryJobQueue;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
@@ -92,6 +93,7 @@ final class RemoteMediaServiceEmojiTest extends TestCase
 			$media,
 			$this->remotePosts,
 			new NullLogger(),
+			new InMemoryJobQueue($clock, new RandomIdGenerator()),
 			$this->emojis,
 		);
 	}

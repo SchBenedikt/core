@@ -395,10 +395,6 @@ final class InboxService
 		$this->persistRemotePostAndStreamEvent($post, $activity, $replacePlaceholder, $actor->followersUrl);
 		$this->notifyForLocalReply($post, $actor);
 
-		// Import after the post is durable. The importer isolates every
-		// attachment, so a slow or broken image never discards the post.
-		$this->remoteMedia?->import($post, $activity['object'] ?? null);
-
 		// An Update that arrived before this Create is applied now, so the
 		// first version the timeline shows is the one the author last wrote.
 		$this->applyPendingUpdate($post, $actor);
@@ -458,11 +454,6 @@ final class InboxService
 		}
 
 		$this->persistRemotePostUpdateAndStreamEvent($updated, $activity, $actor->actorId, $actor->followersUrl);
-
-		// An edit can add attachments the Create never carried; the importer
-		// deduplicates by source URL, so re-running it is safe. Media an
-		// edit removes stays linked until revision-aware cleanup exists.
-		$this->remoteMedia?->import($updated, $activity['object'] ?? null);
 	}
 
 	/** @param array<string, mixed> $activity */
@@ -491,6 +482,14 @@ final class InboxService
 					$updatedAt,
 				);
 			}
+
+			// An edit can add, change or remove attachments: links are
+			// reconciled with the revision inside this transaction, then the
+			// queued import fetches newly advertised media. The stored
+			// advertised set filters stale jobs, so a queued import from an
+			// older revision cannot resurrect a removed attachment.
+			$this->remoteMedia?->reconcile($post, $object);
+			$this->remoteMedia?->schedule($post, $object);
 
 			if ($this->eventBroker === null) {
 				return;
@@ -551,20 +550,30 @@ final class InboxService
 				);
 			}
 
-			$this->remotePosts->updatePostContent(
-				$post->objectId,
-				$actor->actorId,
-				$updated->content,
-				$updated->contentWarning,
-				$updated->updatedAt ?? $pending->updatedAt,
-				$updated->audience,
-				$updated->objectType,
-				$updated->metadata,
-			);
+			$apply = function () use ($post, $actor, $updated, $pending): void {
+				$this->remotePosts->updatePostContent(
+					$post->objectId,
+					$actor->actorId,
+					$updated->content,
+					$updated->contentWarning,
+					$updated->updatedAt ?? $pending->updatedAt,
+					$updated->audience,
+					$updated->objectType,
+					$updated->metadata,
+				);
 
-			// Media the early edit advertised is imported like a live Update's;
-			// the importer deduplicates by source URL.
-			$this->remoteMedia?->import($updated, $pending->revision);
+				// The held revision reconciles its attachments exactly like a
+				// live Update, then queues the fetch for newly advertised
+				// media inside the same transaction.
+				$this->remoteMedia?->reconcile($updated, $pending->revision);
+				$this->remoteMedia?->schedule($updated, $pending->revision);
+			};
+
+			if ($this->transactions === null) {
+				$apply();
+			} else {
+				$this->transactions->transaction($apply);
+			}
 
 			return;
 		}
@@ -629,10 +638,33 @@ final class InboxService
 			return;
 		}
 
-		$this->insertRemotePost($post);
-		$this->notifyForLocalReblog($objectId, $actor);
+		$persist = function () use ($post, $activity): void {
+			$this->insertRemotePost($post);
 
-		$this->remoteMedia?->import($post, $activity['object'] ?? null);
+			// The media import job commits with the boost row, like the
+			// Create and Update paths.
+			$this->remoteMedia?->schedule($post, $activity['object'] ?? null);
+
+			if ($this->eventBroker === null) {
+				return;
+			}
+
+			$draft = (new RemoteStatusEventFactory())->forAnnounce(
+				$post,
+				$this->streamRecipientIds($post),
+			);
+			if ($draft !== null) {
+				$this->eventBroker->publish($draft);
+			}
+		};
+
+		if ($this->transactions === null) {
+			$persist();
+		} else {
+			$this->transactions->transaction($persist);
+		}
+
+		$this->notifyForLocalReblog($objectId, $actor);
 	}
 
 	private function notifyForLocalReply(RemotePost $reply, RemoteActor $actor): void
@@ -763,20 +795,7 @@ final class InboxService
 				);
 			}
 
-			$deletedAt = Time::toSecondPrecision($this->clock->now());
-			$this->remotePosts->softDeleteByActivityId(
-				$targetId,
-				$actor->actorId,
-				$deletedAt,
-			);
-
-			// Deleting the post's Create also retires every boost wrapper
-			// showing its snapshot. A deleted Announce is only its own row.
-			if ($byActivity->kind === RemotePostKind::Post) {
-				$this->remotePosts->softDeleteBoostsByObjectId($byActivity->objectId, $deletedAt);
-			}
-
-			$this->recordTombstones($actor, $activity, [$targetId, $byActivity->objectId, $byActivity->activityId]);
+			$this->deleteStoredRemotePost($actor, $activity, $byActivity, $targetId);
 
 			return;
 		}
@@ -801,15 +820,66 @@ final class InboxService
 			);
 		}
 
-		$deletedAt = Time::toSecondPrecision($this->clock->now());
-		$this->remotePosts->softDeletePostByObjectId(
-			$targetId,
-			$actor->actorId,
-			$deletedAt,
-		);
-		$this->remotePosts->softDeleteBoostsByObjectId($targetId, $deletedAt);
+		$this->deleteStoredRemotePost($actor, $activity, $post, $targetId);
+	}
 
-		$this->recordTombstones($actor, $activity, [$targetId, $post->objectId, $post->activityId]);
+	/**
+	 * Soft-deletes one stored remote row — and, for a post, every live boost
+	 * snapshot of it — then publishes the matching stream deletes in the same
+	 * transaction so a client never sees the row gone without its event.
+	 *
+	 * @param array<string, mixed> $activity
+	 */
+	private function deleteStoredRemotePost(RemoteActor $actor, array $activity, RemotePost $stored, string $targetId): void
+	{
+		$deletedAt = Time::toSecondPrecision($this->clock->now());
+		$work = function () use ($actor, $activity, $stored, $targetId, $deletedAt): void {
+			// Boosts are read before the cascade delete: the repository only
+			// returns live rows, and each one needs its own status.deleted so
+			// streams can retract the create event its Announce published.
+			$boosts = $this->eventBroker !== null && $stored->kind === RemotePostKind::Post
+				? $this->remotePosts->boostsForObject($stored->objectId)
+				: [];
+
+			$this->remotePosts->softDeleteByActivityId(
+				$stored->activityId,
+				$stored->actorId,
+				$deletedAt,
+			);
+
+			// Deleting the post's Create also retires every boost wrapper
+			// showing its snapshot. A deleted Announce is only its own row.
+			if ($stored->kind === RemotePostKind::Post) {
+				$this->remotePosts->softDeleteBoostsByObjectId($stored->objectId, $deletedAt);
+			}
+
+			$broker = $this->eventBroker;
+			if ($broker !== null) {
+				$factory = new RemoteStatusEventFactory();
+				$occurredAt = Time::format($deletedAt);
+				$this->publishDeleteDraft($broker, $factory, $stored, $occurredAt);
+				foreach ($boosts as $boost) {
+					$this->publishDeleteDraft($broker, $factory, $boost, $occurredAt);
+				}
+			}
+
+			$this->recordTombstones($actor, $activity, [$targetId, $stored->objectId, $stored->activityId]);
+		};
+
+		if ($this->transactions === null) {
+			$work();
+			return;
+		}
+
+		$this->transactions->transaction($work);
+	}
+
+	private function publishDeleteDraft(EventBroker $broker, RemoteStatusEventFactory $factory, RemotePost $post, string $occurredAt): void
+	{
+		$draft = $factory->forDelete($post, $this->streamRecipientIds($post), $occurredAt);
+		if ($draft !== null) {
+			$broker->publish($draft);
+		}
 	}
 
 	/**
@@ -1048,6 +1118,12 @@ final class InboxService
 	{
 		$persist = function () use ($post, $activity, $replace, $followersUrl): void {
 			$this->insertRemotePost($post, $replace);
+
+			// Media import is queued inside the same transaction, so an
+			// accepted post can never be visible without its durable job.
+			// The worker re-validates the post before any network access.
+			$this->remoteMedia?->schedule($post, $activity['object'] ?? null);
+
 			if ($this->eventBroker === null) {
 				return;
 			}
@@ -1503,11 +1579,38 @@ final class InboxService
 			);
 		}
 
-		$this->remotePosts->softDeleteByActivityId(
-			$activityId,
-			$actor->actorId,
-			Time::toSecondPrecision($this->clock->now()),
-		);
+		$deletedAt = Time::toSecondPrecision($this->clock->now());
+		$work = function () use ($stored, $activityId, $actor, $deletedAt): void {
+			$removed = $this->remotePosts->softDeleteByActivityId(
+				$activityId,
+				$actor->actorId,
+				$deletedAt,
+			);
+			if (!$removed) {
+				return;
+			}
+
+			// The boost's create event must be retractable: the undo is the
+			// boost's delete, addressed by the same Announce activity id.
+			$broker = $this->eventBroker;
+			if ($broker !== null) {
+				$draft = (new RemoteStatusEventFactory())->forDelete(
+					$stored,
+					$this->streamRecipientIds($stored),
+					Time::format($deletedAt),
+				);
+				if ($draft !== null) {
+					$broker->publish($draft);
+				}
+			}
+		};
+
+		if ($this->transactions === null) {
+			$work();
+			return;
+		}
+
+		$this->transactions->transaction($work);
 	}
 
 	/**

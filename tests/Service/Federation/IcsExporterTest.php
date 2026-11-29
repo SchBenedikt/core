@@ -13,6 +13,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteEventMetadata;
 use AlohaSocial\Core\Domain\Federation\RemoteEventStatus;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectMetadata;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
+use AlohaSocial\Core\Domain\Federation\RemotePlaceMetadata;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Service\Federation\IcsExporter;
@@ -59,6 +60,23 @@ final class IcsExporterTest extends TestCase
 		self::assertStringContainsString("UID:https://gancio.example/events/1\r\n", $ics);
 		self::assertStringNotContainsString('STATUS:', $ics);
 		self::assertStringEndsWith("END:VCALENDAR\r\n", $ics);
+	}
+
+	public function testAPublishedAddressJoinsTheLocationLine(): void
+	{
+		$ics = $this->exporter->export($this->post(
+			new RemoteEventMetadata(
+				name: 'Concert',
+				startsAt: new DateTimeImmutable('2026-12-01T18:00:00Z'),
+				location: 'Town hall',
+				place: new RemotePlaceMetadata(
+					name: 'Town hall',
+					address: '1 Main St, Springfield',
+				),
+			),
+		));
+
+		self::assertStringContainsString("LOCATION:Town hall\, 1 Main St\, Springfield\r\n", $ics);
 	}
 
 	public function testAnAllDayEventExportsCalendarDates(): void

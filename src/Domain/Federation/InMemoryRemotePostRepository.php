@@ -34,6 +34,11 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 	 */
 	private array $attachments = [];
 
+	/**
+	 * @var array<string, list<string>>
+	 */
+	private array $mediaUrls = [];
+
 	public function insert(RemotePost $post): void
 	{
 		if (isset($this->posts[$post->activityId])) {
@@ -345,6 +350,28 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		return $result;
 	}
 
+	public function setMediaUrls(string $activityId, array $mediaUrls): void
+	{
+		$mediaUrls = array_values(array_unique(array_filter(
+			$mediaUrls,
+			static fn (mixed $url): bool => is_string($url) && $url !== '',
+		)));
+
+		$this->mediaUrls[$activityId] = $mediaUrls;
+	}
+
+	public function mediaUrlsFor(array $activityIds): array
+	{
+		$result = [];
+		foreach (array_unique($activityIds) as $activityId) {
+			if (array_key_exists($activityId, $this->mediaUrls)) {
+				$result[$activityId] = $this->mediaUrls[$activityId];
+			}
+		}
+
+		return $result;
+	}
+
 	public function replyCountsForObjects(array $objectIds): array
 	{
 		$counts = array_fill_keys(array_values(array_unique($objectIds)), 0);
@@ -378,6 +405,26 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		);
 
 		return $result;
+	}
+
+	public function boostCountsForObjects(array $objectIds): array
+	{
+		$counts = array_fill_keys(array_values(array_unique($objectIds)), 0);
+		$seen = [];
+		foreach ($this->posts as $post) {
+			if ($post->kind !== RemotePostKind::Boost
+				|| $post->deletedAt !== null
+				|| !array_key_exists($post->objectId, $counts)
+				|| isset($seen[$post->objectId][$post->actorId])
+			) {
+				continue;
+			}
+
+			$seen[$post->objectId][$post->actorId] = true;
+			$counts[$post->objectId]++;
+		}
+
+		return $counts;
 	}
 
 	private function deleted(RemotePost $post, DateTimeImmutable $deletedAt): RemotePost

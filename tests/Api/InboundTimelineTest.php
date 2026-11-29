@@ -31,6 +31,7 @@ use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
 use AlohaSocial\Core\Platform\Events\EventBroker;
+use AlohaSocial\Core\Platform\Events\StreamAudience;
 use AlohaSocial\Core\Platform\Events\StreamEventDraft;
 use AlohaSocial\Core\Protocol\ActivityPub\HttpSignature;
 use AlohaSocial\Core\Protocol\ActivityPub\RsaKeyPair;
@@ -399,6 +400,267 @@ final class InboundTimelineTest extends TestCase
 		self::assertSame(['status_id' => self::NOTE_1], $published[1]->payload);
 		self::assertSame(['alice'], $published[1]->recipientIds);
 		self::assertSame('edited text', $this->feed($app)->decodedBody()['posts'][0]['content']);
+	}
+
+	public function testADeletePublishesAStatusDeletedEventToTheHomeAudience(): void
+	{
+		$published = [];
+		$broker = $this->createMock(EventBroker::class);
+		$broker->method('publish')->willReturnCallback(
+			static function (StreamEventDraft $event) use (&$published): void { $published[] = $event; },
+		);
+		$app = $this->app(events: $broker);
+
+		$create = $this->create(
+			'https://remote.example/activities/create-deleted',
+			self::NOTE_1,
+			'deleted later',
+			'2026-11-11T10:01:00Z',
+		);
+		$create['object']['to'] = ['https://www.w3.org/ns/activitystreams#Public'];
+		self::assertSame(202, $this->deliver($app, $create)->status);
+
+		self::assertSame(202, $this->deliver($app, $this->delete(
+			'https://remote.example/activities/delete-streamed',
+			self::NOTE_1,
+		))->status);
+
+		self::assertSame(['status.created', 'status.deleted'], array_column($published, 'name'));
+		$deleted = $published[1];
+		self::assertSame(StreamAudience::Followers, $deleted->audience);
+		self::assertSame(self::BOB, $deleted->actorId);
+		self::assertSame(['status_id' => self::NOTE_1], $deleted->payload);
+		self::assertSame(['alice'], $deleted->recipientIds);
+		self::assertSame('2026-11-11T10:00:00Z', $deleted->occurredAt);
+	}
+
+	public function testADeleteNamingTheCreateActivityIdPublishesTheSameObjectDelete(): void
+	{
+		$published = [];
+		$broker = $this->createMock(EventBroker::class);
+		$broker->method('publish')->willReturnCallback(
+			static function (StreamEventDraft $event) use (&$published): void { $published[] = $event; },
+		);
+		$app = $this->app(events: $broker);
+
+		$create = $this->create(
+			'https://remote.example/activities/create-by-id',
+			self::NOTE_1,
+			'deleted by activity id',
+			'2026-11-11T10:01:00Z',
+		);
+		$create['object']['to'] = ['https://www.w3.org/ns/activitystreams#Public'];
+		self::assertSame(202, $this->deliver($app, $create)->status);
+
+		self::assertSame(202, $this->deliver($app, [
+			'id' => 'https://remote.example/activities/delete-by-id',
+			'type' => 'Delete',
+			'actor' => self::BOB,
+			'object' => 'https://remote.example/activities/create-by-id',
+		])->status);
+
+		$deleted = array_values(array_filter(
+			$published,
+			static fn (StreamEventDraft $event): bool => $event->name === 'status.deleted',
+		));
+		self::assertCount(1, $deleted);
+		self::assertSame(['status_id' => self::NOTE_1], $deleted[0]->payload);
+	}
+
+	public function testDeletingAPostAlsoPublishesDeletesForItsLiveBoosts(): void
+	{
+		$published = [];
+		$broker = $this->createMock(EventBroker::class);
+		$broker->method('publish')->willReturnCallback(
+			static function (StreamEventDraft $event) use (&$published): void { $published[] = $event; },
+		);
+		$app = $this->app(events: $broker);
+
+		$create = $this->create(
+			'https://remote.example/activities/create-boosted',
+			self::NOTE_1,
+			'boosted then deleted',
+			'2026-11-11T10:01:00Z',
+		);
+		$create['object']['to'] = ['https://www.w3.org/ns/activitystreams#Public'];
+		self::assertSame(202, $this->deliver($app, $create)->status);
+
+		$announce = $this->announce(
+			'https://remote.example/activities/announce-boosted',
+			self::NOTE_1,
+			'boosted then deleted',
+			'2026-11-11T10:02:00Z',
+		);
+		self::assertSame(202, $this->deliver($app, $announce)->status);
+
+		self::assertSame(202, $this->deliver($app, $this->delete(
+			'https://remote.example/activities/delete-boosted',
+			self::NOTE_1,
+		))->status);
+
+		$names = array_column($published, 'name');
+		self::assertSame(
+			['status.created', 'status.created', 'status.deleted', 'status.deleted'],
+			$names,
+		);
+		// The post delete names the canonical object; the boost delete names
+		// the Announce activity, matching what its create published.
+		self::assertSame(['status_id' => self::NOTE_1], $published[2]->payload);
+		self::assertSame(
+			['status_id' => 'https://remote.example/activities/announce-boosted', 'object_id' => self::NOTE_1],
+			$published[3]->payload,
+		);
+		self::assertSame(['alice'], $published[3]->recipientIds);
+	}
+
+	public function testAnAnnouncePublishesBoostLifecycleEvents(): void
+	{
+		$published = [];
+		$broker = $this->createMock(EventBroker::class);
+		$broker->method('publish')->willReturnCallback(
+			static function (StreamEventDraft $event) use (&$published): void { $published[] = $event; },
+		);
+		$app = $this->app(events: $broker);
+
+		$announce = [
+			'id' => 'https://remote.example/activities/announce-lifecycle',
+			'type' => 'Announce',
+			'actor' => self::BOB,
+			'to' => ['https://www.w3.org/ns/activitystreams#Public'],
+			'published' => '2026-11-11T10:03:00Z',
+			'object' => 'https://remote.example/notes/unknown-target',
+		];
+		self::assertSame(202, $this->deliver($app, $announce)->status);
+
+		self::assertCount(1, $published);
+		$created = $published[0];
+		self::assertSame('status.created', $created->name);
+		self::assertSame(StreamAudience::Followers, $created->audience);
+		self::assertSame(self::BOB, $created->actorId);
+		self::assertSame(
+			['status_id' => 'https://remote.example/activities/announce-lifecycle', 'object_id' => 'https://remote.example/notes/unknown-target'],
+			$created->payload,
+		);
+		self::assertSame(['alice'], $created->recipientIds);
+
+		$undo = [
+			'id' => 'https://remote.example/activities/undo-announce-lifecycle',
+			'type' => 'Undo',
+			'actor' => self::BOB,
+			'object' => $announce,
+		];
+		self::assertSame(202, $this->deliver($app, $undo)->status);
+
+		self::assertCount(2, $published);
+		$deleted = $published[1];
+		self::assertSame('status.deleted', $deleted->name);
+		self::assertSame($created->payload, $deleted->payload);
+		self::assertSame($created->recipientIds, $deleted->recipientIds);
+	}
+
+	public function testDeletingAnAnnounceActivityPublishesABoostDelete(): void
+	{
+		$published = [];
+		$broker = $this->createMock(EventBroker::class);
+		$broker->method('publish')->willReturnCallback(
+			static function (StreamEventDraft $event) use (&$published): void { $published[] = $event; },
+		);
+		$app = $this->app(events: $broker);
+
+		$announce = [
+			'id' => 'https://remote.example/activities/announce-deleted',
+			'type' => 'Announce',
+			'actor' => self::BOB,
+			'to' => ['https://www.w3.org/ns/activitystreams#Public'],
+			'object' => 'https://remote.example/notes/boost-target',
+		];
+		self::assertSame(202, $this->deliver($app, $announce)->status);
+
+		self::assertSame(202, $this->deliver($app, $this->delete(
+			'https://remote.example/activities/delete-announce',
+			'https://remote.example/activities/announce-deleted',
+		))->status);
+
+		$deleted = array_values(array_filter(
+			$published,
+			static fn (StreamEventDraft $event): bool => $event->name === 'status.deleted',
+		));
+		self::assertCount(1, $deleted);
+		self::assertSame(
+			['status_id' => 'https://remote.example/activities/announce-deleted', 'object_id' => 'https://remote.example/notes/boost-target'],
+			$deleted[0]->payload,
+		);
+	}
+
+	public function testObjectsOutsideTheVerifiedAudiencePublishNoLifecycleEvents(): void
+	{
+		$published = [];
+		$broker = $this->createMock(EventBroker::class);
+		$broker->method('publish')->willReturnCallback(
+			static function (StreamEventDraft $event) use (&$published): void { $published[] = $event; },
+		);
+		// Nobody follows Carol, so her addressed reply is stored for the
+		// thread but has no home-stream audience at all.
+		$app = $this->app(new InMemoryFollowingRepository(), events: $broker);
+		$localNoteId = $this->localPost($app, 'public');
+
+		$reply = $this->create(
+			'https://remote.example/activities/carol-unseen-reply',
+			'https://remote.example/notes/carol-unseen-reply',
+			'no audience',
+			'2026-11-11T10:01:00Z',
+			self::CAROL,
+		);
+		$reply['object']['inReplyTo'] = $localNoteId;
+		self::assertSame(202, $this->deliverCarol($app, $reply)->status);
+
+		$carolDelete = $this->delete(
+			'https://remote.example/activities/carol-unseen-delete',
+			'https://remote.example/notes/carol-unseen-reply',
+		);
+		$carolDelete['actor'] = self::CAROL;
+		$deleteResponse = $this->deliverCarol($app, $carolDelete);
+		self::assertSame(202, $deleteResponse->status, $deleteResponse->body);
+
+		// Alice's own local post legitimately published a create event; Carol's
+		// remote objects must not appear in the stream at any point.
+		self::assertSame(
+			[],
+			array_values(array_filter(
+				$published,
+				static fn (StreamEventDraft $event): bool => $event->actorId === self::CAROL,
+			)),
+		);
+	}
+
+	public function testAnAnnounceWithoutAVerifiedAudiencePublishesNoEvents(): void
+	{
+		$published = [];
+		$broker = $this->createMock(EventBroker::class);
+		$broker->method('publish')->willReturnCallback(
+			static function (StreamEventDraft $event) use (&$published): void { $published[] = $event; },
+		);
+		$app = $this->app(events: $broker);
+
+		// No to/cc anywhere and an unknown target: the boost's audience stays
+		// unverifiable, so neither its create nor its undo may stream.
+		$announce = [
+			'id' => 'https://remote.example/activities/announce-unverified',
+			'type' => 'Announce',
+			'actor' => self::BOB,
+			'object' => 'https://remote.example/notes/unverifiable-target',
+		];
+		self::assertSame(202, $this->deliver($app, $announce)->status);
+
+		$undo = [
+			'id' => 'https://remote.example/activities/undo-unverified',
+			'type' => 'Undo',
+			'actor' => self::BOB,
+			'object' => $announce,
+		];
+		self::assertSame(202, $this->deliver($app, $undo)->status);
+
+		self::assertSame([], $published);
 	}
 
 	public function testStreamRecipientsSkipFollowersWhoHidTheAuthorsDomain(): void

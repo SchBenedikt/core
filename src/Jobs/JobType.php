@@ -59,6 +59,13 @@ final class JobType
 	public const LINK_PREVIEW = 'link.preview';
 
 	/**
+	 * Imports the remote media one accepted post advertised. The payload
+	 * carries the remote activity id and the bounded candidate list; the
+	 * handler re-validates the stored post before any network access.
+	 */
+	public const REMOTE_MEDIA_IMPORT = 'remote.media.import';
+
+	/**
 	 * Publishes one due scheduled post. The payload carries the schedule id,
 	 * not a copy of the content, so a reschedule is honoured.
 	 */

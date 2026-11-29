@@ -27,6 +27,12 @@ final class JobFailureCode
 
 	public const COMPLETION_FAILED = 'job_completion_failed';
 
+	/**
+	 * The peer permanently refused a federated delivery (3xx or a non-408/429
+	 * 4xx). The job is dead-lettered without further attempts.
+	 */
+	public const DELIVERY_REJECTED = 'delivery_rejected';
+
 	private function __construct()
 	{
 	}

@@ -11,9 +11,11 @@ namespace AlohaSocial\Core\Tests\Jobs;
 
 use AlohaSocial\Core\Jobs\InMemoryJobQueue;
 use AlohaSocial\Core\Jobs\InvalidJobException;
+use AlohaSocial\Core\Jobs\JobBackoff;
 use AlohaSocial\Core\Jobs\JobFailureCode;
 use AlohaSocial\Core\Jobs\JobQueue;
 use AlohaSocial\Core\Jobs\JobSubject;
+use AlohaSocial\Core\Jobs\RetryAfterAware;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
 use AlohaSocial\Core\Support\Time;
 use PHPUnit\Framework\TestCase;
@@ -158,14 +160,73 @@ abstract class JobQueueTestCase extends TestCase
 		self::assertSame(1, $this->queue()->pendingCount());
 		self::assertSame(0, $this->queue()->deadLetterCount());
 
-		$this->clock()->advance(InMemoryJobQueue::BASE_BACKOFF_SECONDS - 1);
+		// The jittered delay lands in the upper half of the backoff window:
+		// never before half of it, always by the full amount.
+		$this->clock()->advance(intdiv(InMemoryJobQueue::BASE_BACKOFF_SECONDS, 2) - 1);
 		self::assertSame([], $this->queue()->reserve(10, $this->clock()->now()));
 
-		$this->clock()->advance(1);
+		$this->clock()->advance(InMemoryJobQueue::BASE_BACKOFF_SECONDS);
 		$retried = $this->queue()->reserve(10, $this->clock()->now());
 
 		self::assertCount(1, $retried);
 		self::assertSame(1, $retried[0]->attempts);
+	}
+
+	public function testFailHonorsAPeersRetryAfter(): void
+	{
+		$this->queue()->push('a', []);
+		$reserved = $this->queue()->reserve(10, $this->clock()->now());
+
+		$this->queue()->fail(
+			$reserved[0],
+			new class(7200) extends RuntimeException implements RetryAfterAware {
+				public function __construct(private readonly int $seconds)
+				{
+					parent::__construct('slow down');
+				}
+
+				public function retryAfterSeconds(): int
+				{
+					return $this->seconds;
+				}
+			},
+			$this->clock()->now(),
+		);
+
+		// Past the ordinary backoff ceiling but short of the peer's request.
+		$this->clock()->advance(InMemoryJobQueue::MAX_BACKOFF_SECONDS);
+		self::assertSame([], $this->queue()->reserve(10, $this->clock()->now()));
+
+		$this->clock()->advance(7200 - InMemoryJobQueue::MAX_BACKOFF_SECONDS);
+		self::assertCount(1, $this->queue()->reserve(10, $this->clock()->now()));
+	}
+
+	public function testFailCapsAnAbsurdRetryAfter(): void
+	{
+		$this->queue()->push('a', []);
+		$reserved = $this->queue()->reserve(10, $this->clock()->now());
+
+		$this->queue()->fail(
+			$reserved[0],
+			new class(999_999_999) extends RuntimeException implements RetryAfterAware {
+				public function __construct(private readonly int $seconds)
+				{
+					parent::__construct('absurd hint');
+				}
+
+				public function retryAfterSeconds(): int
+				{
+					return $this->seconds;
+				}
+			},
+			$this->clock()->now(),
+		);
+
+		$this->clock()->advance(JobBackoff::MAX_RETRY_AFTER_SECONDS - 1);
+		self::assertSame([], $this->queue()->reserve(10, $this->clock()->now()));
+
+		$this->clock()->advance(1);
+		self::assertCount(1, $this->queue()->reserve(10, $this->clock()->now()));
 	}
 
 	public function testFailDeadLettersAtTheCeiling(): void
