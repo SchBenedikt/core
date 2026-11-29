@@ -30,6 +30,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteEventMetadata;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectMetadata;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
+use AlohaSocial\Core\Domain\Federation\RemotePostImporter;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePollRepository;
@@ -78,6 +79,7 @@ use function imagepng;
 use function imagedestroy;
 use function ob_get_clean;
 use function ob_start;
+use function substr;
 
 /**
  * End-to-end coverage for the optional Mastodon compatibility surface.
@@ -3912,6 +3914,197 @@ final class MastodonApiTest extends TestCase
 		self::assertSame([], $unknown->decodedBody()['statuses']);
 	}
 
+	public function testSearchScopesStatusResultsToTheGivenAccount(): void
+	{
+		$app = $this->app(actors: ['alice', 'bob']);
+		$this->createStatus($app, ['status' => 'alice hello']);
+		$this->createStatus($app, ['status' => 'bob hello'], userId: 'bob');
+		$this->createStatus($app, ['status' => 'bob private hello', 'visibility' => 'private'], userId: 'bob');
+
+		$scoped = $this->search($app, [
+			'q' => 'hello',
+			'type' => 'statuses',
+			'account_id' => 'bob',
+		]);
+		self::assertSame(200, $scoped->status, $scoped->body);
+		self::assertCount(1, $scoped->decodedBody()['statuses']);
+		self::assertSame('bob', $scoped->decodedBody()['statuses'][0]['account']['id']);
+
+		$unknown = $this->search($app, [
+			'q' => 'hello',
+			'type' => 'statuses',
+			'account_id' => 'carol',
+		]);
+		self::assertSame([], $unknown->decodedBody()['statuses']);
+
+		// account_id narrows statuses only; the accounts collection is unaffected.
+		$accounts = $this->search($app, [
+			'q' => 'bob',
+			'type' => 'accounts',
+			'account_id' => 'alice',
+		]);
+		self::assertCount(1, $accounts->decodedBody()['accounts']);
+		self::assertSame('bob', $accounts->decodedBody()['accounts'][0]['id']);
+
+		// following=true intersects with account_id.
+		$this->followAccount($app, 'bob');
+		$followed = $this->search($app, [
+			'q' => 'hello',
+			'type' => 'statuses',
+			'following' => 'true',
+			'account_id' => 'bob',
+		]);
+		self::assertCount(1, $followed->decodedBody()['statuses']);
+		$notFollowed = $this->search($app, [
+			'q' => 'hello',
+			'type' => 'statuses',
+			'following' => 'true',
+			'account_id' => 'alice',
+		]);
+		self::assertSame([], $notFollowed->decodedBody()['statuses']);
+	}
+
+	public function testSearchHidesStatusesByBlockedOrMutedAccounts(): void
+	{
+		$blocks = new InMemoryBlockRepository();
+		$blocks->insert(new Block('alice-bob', 'alice', 'https://social.example/@bob', $this->clock->now()));
+		$app = $this->app(actors: ['alice', 'bob', 'carol'], blockRepository: $blocks);
+		$this->createStatus($app, ['status' => 'alice hello']);
+		$this->createStatus($app, ['status' => 'bob hello'], userId: 'bob');
+		$this->createStatus($app, ['status' => 'carol hello'], userId: 'carol');
+
+		$results = $this->search($app, ['q' => 'hello', 'type' => 'statuses']);
+		self::assertCount(2, $results->decodedBody()['statuses']);
+		$authors = array_map(
+			static fn (array $status): string => $status['account']['id'],
+			$results->decodedBody()['statuses'],
+		);
+		sort($authors);
+		self::assertSame(['alice', 'carol'], $authors);
+
+		// A block also scopes account_id search: the blocked author's posts
+		// stay hidden even when the scope names them directly.
+		$scoped = $this->search($app, [
+			'q' => 'hello',
+			'type' => 'statuses',
+			'account_id' => 'bob',
+		]);
+		self::assertSame([], $scoped->decodedBody()['statuses']);
+
+		// The blocked account leaves the accounts collection as well.
+		$accounts = $this->search($app, ['q' => 'bob', 'type' => 'accounts']);
+		self::assertSame([], $accounts->decodedBody()['accounts']);
+
+		// A mute hides the author's statuses but not account discovery.
+		$this->muteAccount($app, 'carol');
+		$muted = $this->search($app, ['q' => 'hello', 'type' => 'statuses']);
+		self::assertSame(
+			['alice'],
+			array_map(
+				static fn (array $status): string => $status['account']['id'],
+				$muted->decodedBody()['statuses'],
+			),
+		);
+		$mutedAccounts = $this->search($app, ['q' => 'carol', 'type' => 'accounts']);
+		self::assertCount(1, $mutedAccounts->decodedBody()['accounts']);
+	}
+
+	public function testSearchResolveImportsAnUnknownPublicRemoteStatus(): void
+	{
+		$remotePosts = new InMemoryRemotePostRepository();
+		$importer = new FakeMastodonRemotePostImporter($remotePosts);
+		$app = $this->app(remotePostRepository: $remotePosts, remotePostImporter: $importer);
+
+		$resolved = $this->search($app, [
+			'q' => 'https://remote.example/users/carol/statuses/1',
+			'type' => 'statuses',
+			'resolve' => 'true',
+		]);
+		self::assertSame(200, $resolved->status, $resolved->body);
+		self::assertSame(1, $importer->calls);
+		self::assertCount(1, $resolved->decodedBody()['statuses']);
+		self::assertSame(
+			'https://remote.example/users/carol/statuses/1',
+			$resolved->decodedBody()['statuses'][0]['id'],
+		);
+		self::assertSame(
+			'https://remote.example/users/carol',
+			$resolved->decodedBody()['statuses'][0]['account']['id'],
+		);
+
+		// The second resolve is a cache hit: the stored row answers without
+		// another importer call.
+		$again = $this->search($app, [
+			'q' => 'https://remote.example/users/carol/statuses/1',
+			'type' => 'statuses',
+			'resolve' => 'true',
+		]);
+		self::assertCount(1, $again->decodedBody()['statuses']);
+		self::assertSame(1, $importer->calls);
+	}
+
+	public function testSearchResolveNeverLeaksBlockedOrFollowersOnlyRemoteStatuses(): void
+	{
+		$blockedPosts = new InMemoryRemotePostRepository();
+		$blocks = new InMemoryBlockRepository();
+		$blocks->insert(new Block(
+			'alice-carol',
+			'alice',
+			'https://remote.example/users/carol',
+			$this->clock->now(),
+		));
+		$blockedApp = $this->app(
+			remotePostRepository: $blockedPosts,
+			remotePostImporter: new FakeMastodonRemotePostImporter($blockedPosts),
+			blockRepository: $blocks,
+		);
+		$blocked = $this->search($blockedApp, [
+			'q' => 'https://remote.example/users/carol/statuses/1',
+			'type' => 'statuses',
+			'resolve' => 'true',
+		]);
+		self::assertSame([], $blocked->decodedBody()['statuses']);
+
+		$followersPosts = new InMemoryRemotePostRepository();
+		$followersApp = $this->app(
+			remotePostRepository: $followersPosts,
+			remotePostImporter: new FakeMastodonRemotePostImporter(
+				$followersPosts,
+				audience: Visibility::Followers,
+			),
+		);
+		$hidden = $this->search($followersApp, [
+			'q' => 'https://remote.example/users/carol/statuses/2',
+			'type' => 'statuses',
+			'resolve' => 'true',
+		]);
+		self::assertSame([], $hidden->decodedBody()['statuses']);
+
+		$following = new InMemoryFollowingRepository();
+		$following->insert(new FollowedActor(
+			id: 'follow-alice-carol',
+			localUserId: 'alice',
+			actorId: 'https://remote.example/users/carol',
+			inboxUrl: 'https://remote.example/users/carol/inbox',
+			followedAt: $this->clock->now(),
+			state: FollowState::Accepted,
+		));
+		$followedApp = $this->app(
+			followingRepository: $following,
+			remotePostRepository: $followersPosts,
+			remotePostImporter: new FakeMastodonRemotePostImporter(
+				$followersPosts,
+				audience: Visibility::Followers,
+			),
+		);
+		$visible = $this->search($followedApp, [
+			'q' => 'https://remote.example/users/carol/statuses/2',
+			'type' => 'statuses',
+			'resolve' => 'true',
+		]);
+		self::assertCount(1, $visible->decodedBody()['statuses']);
+	}
+
 	public function testAccountLookupResolvesLocalAndExactRemoteHandles(): void
 	{
 		$remote = new FakeMastodonRemoteActorSearch(new RemoteActorProfile(
@@ -4853,6 +5046,7 @@ final class MastodonApiTest extends TestCase
 		?RemoteActorSearch $remoteActorSearch = null,
 		?BlockRepository $blockRepository = null,
 		?HiddenDomainRepository $hiddenDomainRepository = null,
+		?RemotePostImporter $remotePostImporter = null,
 	): Application {
 		$config = array_merge([
 			'instance.name' => 'Aloha Social',
@@ -4883,6 +5077,7 @@ final class MastodonApiTest extends TestCase
 			remoteActorSearch: $remoteActorSearch,
 			blockRepository: $blockRepository,
 			hiddenDomainRepository: $hiddenDomainRepository,
+			remotePostImporter: $remotePostImporter,
 		);
 	}
 
@@ -5307,5 +5502,45 @@ final class FakeMastodonRemoteActorSearch implements RemoteActorSearch
 		}
 
 		return $this->profile;
+	}
+}
+
+/**
+ * @internal Bounded-import fake for Mastodon search resolve tests: stores the
+ *         object it is asked for, the way a host fetcher would cache it.
+ */
+final class FakeMastodonRemotePostImporter implements RemotePostImporter
+{
+	public int $calls = 0;
+
+	public function __construct(
+		private readonly InMemoryRemotePostRepository $posts,
+		private readonly string $actorId = 'https://remote.example/users/carol',
+		private readonly Visibility $audience = Visibility::Public,
+	) {
+	}
+
+	public function ensure(string $objectId): ?RemotePost
+	{
+		++$this->calls;
+		$existing = $this->posts->findPostByObjectId($objectId);
+		if ($existing !== null) {
+			return $existing;
+		}
+
+		$post = new RemotePost(
+			activityId: 'https://remote.example/activities/' . substr($objectId, -8),
+			objectId: $objectId,
+			actorId: $this->actorId,
+			kind: RemotePostKind::Post,
+			content: 'imported remote status',
+			contentWarning: null,
+			publishedAt: new \DateTimeImmutable('2026-11-11T09:00:00Z'),
+			objectAuthorId: $this->actorId,
+			audience: $this->audience,
+		);
+		$this->posts->insert($post);
+
+		return $post;
 	}
 }
