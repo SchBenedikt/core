@@ -20,6 +20,7 @@ use AlohaSocial\Core\Domain\Post\BookmarkRepository;
 use AlohaSocial\Core\Domain\Post\Boost;
 use AlohaSocial\Core\Domain\Post\BoostRepository;
 use AlohaSocial\Core\Domain\Post\FavouriteRepository;
+use AlohaSocial\Core\Domain\Post\Hashtags;
 use AlohaSocial\Core\Domain\Post\Poll;
 use AlohaSocial\Core\Domain\Post\PollOption;
 use AlohaSocial\Core\Domain\Post\PollVote;
@@ -197,7 +198,7 @@ final class MastodonPresenter
 			'account' => $this->account($post->authorId),
 			'media_attachments' => $attachments,
 			'mentions' => $this->mentions($post),
-			'tags' => [],
+			'tags' => $this->tags($post->content),
 			'emojis' => [],
 			'card' => null,
 			'poll' => $this->poll($post, $viewerId, $viewerVote, $viewerVoteLoaded),
@@ -405,7 +406,7 @@ final class MastodonPresenter
 			'account' => $this->actorAccount($post->objectAuthorId ?? $post->actorId),
 			'media_attachments' => $attachments,
 			'mentions' => [],
-			'tags' => [],
+			'tags' => $this->tags($post->content),
 			'emojis' => [],
 			'card' => null,
 			'poll' => null,
@@ -754,6 +755,28 @@ final class MastodonPresenter
 				'acct' => $account['acct'],
 			];
 		}, $post->recipientIds);
+	}
+
+	/**
+	 * Hashtags are derived from the stored content — the same source the
+	 * local post pipeline indexes — so the projection reports what the text
+	 * actually carries. The tag `url` points at this instance's public tag
+	 * timeline: the origin tag page is not part of what the core stores.
+	 *
+	 * @return list<array<string, string>>
+	 */
+	private function tags(string $content): array
+	{
+		$base = $this->baseUrl();
+		$tags = [];
+		foreach (Hashtags::extract($content) as $tag) {
+			$tags[] = [
+				'name' => $tag,
+				'url' => $base . '/api/v1/timelines/tag/' . rawurlencode($tag),
+			];
+		}
+
+		return $tags;
 	}
 
 	private function visibility(Visibility $visibility): string

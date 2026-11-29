@@ -230,6 +230,61 @@ final class MastodonApiTest extends TestCase
 		))->status);
 	}
 
+	public function testStatusesProjectHashtagsDerivedFromTheirContent(): void
+	{
+		$app = $this->app(actors: ['alice']);
+		$local = $this->createStatus($app, ['status' => 'shipping #devops notes'])->decodedBody();
+
+		$shown = $app->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/statuses/' . $local['id'],
+		));
+		self::assertSame(200, $shown->status);
+		self::assertSame(
+			[['name' => 'devops', 'url' => 'https://social.example/api/v1/timelines/tag/devops']],
+			$shown->decodedBody()['tags'],
+		);
+
+		$actorId = 'https://remote.example/users/bob';
+		$following = new InMemoryFollowingRepository();
+		$following->insert(new FollowedActor(
+			id: 'follow-alice-bob',
+			localUserId: 'alice',
+			actorId: $actorId,
+			inboxUrl: 'https://remote.example/users/bob/inbox',
+			followedAt: $this->clock->now(),
+			state: FollowState::Accepted,
+		));
+		$remotePosts = new InMemoryRemotePostRepository();
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/tagged-1',
+			objectId: 'https://remote.example/notes/tagged-1',
+			actorId: $actorId,
+			kind: RemotePostKind::Post,
+			content: 'remote #fediverse post',
+			contentWarning: null,
+			publishedAt: $this->clock->now(),
+			objectAuthorId: $actorId,
+		));
+		$remoteApp = $this->app(
+			actors: ['alice'],
+			followingRepository: $following,
+			remotePostRepository: $remotePosts,
+		);
+
+		$timeline = $remoteApp->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/timelines/home',
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+		self::assertSame(200, $timeline->status);
+		self::assertSame(
+			[['name' => 'fediverse', 'url' => 'https://social.example/api/v1/timelines/tag/fediverse']],
+			$timeline->decodedBody()[0]['tags'],
+		);
+	}
+
 	public function testARemoteStatusProjectsItsAudienceAndImportedMedia(): void
 	{
 		$actorId = 'https://remote.example/users/bob';
