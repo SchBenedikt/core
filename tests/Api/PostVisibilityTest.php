@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Tests\Api;
 
 use AlohaSocial\Core\Application;
 use AlohaSocial\Core\Domain\Federation\InMemoryActorDirectory;
+use AlohaSocial\Core\Domain\Post\DirectMessagePolicy;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
@@ -200,6 +201,55 @@ final class PostVisibilityTest extends TestCase
 		self::assertSame(422, $this->post('self', 'direct', recipientIds: ['alice'])->status);
 		self::assertSame(422, $this->post('remote', 'direct', recipientIds: ['https://remote.example/users/bob'])->status);
 		self::assertSame(422, $this->post('public with audience', 'public', recipientIds: ['bob'])->status);
+	}
+
+	public function testADirectMessagePolicyCanRefuseRecipients(): void
+	{
+		$this->app = Application::inMemory(
+			clock: $this->clock,
+			config: new ArrayConfig([
+				InstanceInfo::CONFIG_APP => [
+					'instance.url' => 'https://social.example',
+					'mastodon.api' => 'true',
+				],
+			]),
+			localActors: new InMemoryActorDirectory(['alice', 'bob', 'carol']),
+			directMessagePolicy: new class implements DirectMessagePolicy {
+				public function allows(string $senderId, string $recipientId): bool
+				{
+					return !($senderId === 'alice' && $recipientId === 'bob');
+				}
+			},
+		);
+
+		self::assertSame(422, $this->post('alice to bob', 'direct', recipientIds: ['bob'])->status);
+		self::assertSame(201, $this->post('alice to carol', 'direct', recipientIds: ['carol'])->status);
+		self::assertSame(201, $this->post('bob to alice', 'direct', authorId: 'bob', recipientIds: ['alice'])->status);
+	}
+
+	public function testADirectMessagePolicyAlsoGovernsInheritedReplyRecipients(): void
+	{
+		$this->app = Application::inMemory(
+			clock: $this->clock,
+			config: new ArrayConfig([
+				InstanceInfo::CONFIG_APP => [
+					'instance.url' => 'https://social.example',
+					'mastodon.api' => 'true',
+				],
+			]),
+			localActors: new InMemoryActorDirectory(['alice', 'bob', 'carol']),
+			directMessagePolicy: new class implements DirectMessagePolicy {
+				public function allows(string $senderId, string $recipientId): bool
+				{
+					return !($senderId === 'carol' && $recipientId === 'alice');
+				}
+			},
+		);
+
+		$parent = $this->post('parent', 'direct', authorId: 'alice', recipientIds: ['carol'])->decodedBody()['post'];
+		// Carol's reply inherits alice as a recipient; the policy refuses
+		// carol→alice even though alice was not named explicitly.
+		self::assertSame(422, $this->post('reply', 'direct', authorId: 'carol', inReplyToId: $parent['id'])->status);
 	}
 
 	public function testAReplyCarriesItsTargetAndTheParentAuthorsAudience(): void
