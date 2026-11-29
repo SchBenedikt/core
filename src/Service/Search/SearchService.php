@@ -9,7 +9,9 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Service\Search;
 
+use AlohaSocial\Core\Domain\Federation\HiddenDomainRepository;
 use AlohaSocial\Core\Domain\Moderation\ModerationPolicy;
+use AlohaSocial\Core\Domain\Moderation\StoredModerationPolicy;
 use AlohaSocial\Core\Domain\Search\InvalidSearchCursorException;
 use AlohaSocial\Core\Domain\Search\RemoteActorSearch;
 use AlohaSocial\Core\Domain\Search\RemoteHandle;
@@ -72,6 +74,7 @@ final class SearchService
 		private readonly ?LocalRelationshipService $relationships = null,
 		private readonly ?MuteService $mutes = null,
 		private readonly ?ModerationPolicy $moderation = null,
+		private readonly ?HiddenDomainRepository $hiddenDomains = null,
 	) {
 	}
 
@@ -130,9 +133,14 @@ final class SearchService
 
 		$page = $this->index->search($query, $kinds, $limit, $cursorValue, $excluded);
 
+		// Personal domain hides are a per-reader rule like a mute: the set is
+		// loaded once and applied to each result's author host. Anonymous
+		// searches have no hides and stay unchanged.
+		$hidden = $viewerId === null ? [] : ($this->hiddenDomains?->domainsFor($viewerId) ?? []);
+
 		$records = [];
 		foreach ($page->records as $record) {
-			if ($this->allowedByModeration($record)) {
+			if ($this->allowedByModeration($record) && !$this->domainHidden($record, $hidden)) {
 				$records[] = $record;
 			}
 		}
@@ -275,6 +283,24 @@ final class SearchService
 		}
 
 		return array_values(array_keys($excluded));
+	}
+
+	/**
+	 * Whether the record's author host sits in the viewer's hidden-domain
+	 * set. Records without an author or with a local account id can never
+	 * match.
+	 *
+	 * @param list<string> $hidden
+	 */
+	private function domainHidden(SearchRecord $record, array $hidden): bool
+	{
+		if ($hidden === [] || $record->authorId === null) {
+			return false;
+		}
+
+		$domain = StoredModerationPolicy::domainOf($record->authorId);
+
+		return $domain !== null && in_array($domain, $hidden, true);
 	}
 
 	private function allowedByModeration(SearchRecord $record): bool

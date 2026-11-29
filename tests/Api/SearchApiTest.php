@@ -10,7 +10,13 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Tests\Api;
 
 use AlohaSocial\Core\Application;
+use AlohaSocial\Core\Domain\Federation\HiddenDomain;
+use AlohaSocial\Core\Domain\Federation\InMemoryHiddenDomainRepository;
 use AlohaSocial\Core\Domain\Post\Visibility;
+use AlohaSocial\Core\Domain\Search\InMemorySearchIndex;
+use AlohaSocial\Core\Domain\Search\SearchKind;
+use AlohaSocial\Core\Domain\Search\SearchRecord;
+use AlohaSocial\Core\Domain\Search\SearchSource;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
 use AlohaSocial\Core\Platform\Config\ArrayConfig;
@@ -108,6 +114,51 @@ final class SearchApiTest extends TestCase
 			'url' => 'https://social.example/tags/php',
 			'history' => [],
 		]], $response->decodedBody()['hashtags']);
+	}
+
+	public function testPersonalDomainHidesFilterOnlyTheSignedInReadersResults(): void
+	{
+		$index = new InMemorySearchIndex();
+		$now = Time::parse('2026-11-14T10:00:00Z');
+		foreach ([
+			['remote-1', SearchSource::Remote, 'https://bad.example/users/spam'],
+			['local-1', SearchSource::Local, 'alice'],
+		] as [$id, $source, $authorId]) {
+			$index->upsert(SearchRecord::create(
+				id: $id,
+				kind: SearchKind::Post,
+				source: $source,
+				content: 'domain hide probe',
+				publishedAt: $now,
+				cachedAt: $now,
+				authorId: $authorId,
+			));
+		}
+
+		$hides = new InMemoryHiddenDomainRepository();
+		$hides->save(new HiddenDomain('alice', 'bad.example', $now));
+
+		$app = Application::inMemory(
+			clock: $this->clock,
+			config: new ArrayConfig([
+				InstanceInfo::CONFIG_APP => [
+					'instance.url' => 'https://social.example',
+					'mastodon.api' => 'true',
+				],
+			]),
+			searchIndex: $index,
+			hiddenDomainRepository: $hides,
+		);
+
+		$anonymous = $app->handle(new Request('GET', '/api/v1/search', ['q' => 'domain hide probe']));
+		self::assertCount(2, $anonymous->decodedBody()['statuses']);
+
+		$alice = $app->handle(new Request('GET', '/api/v1/search', ['q' => 'domain hide probe'], userId: 'alice'));
+		self::assertSame(['local-1'], array_column($alice->decodedBody()['statuses'], 'id'));
+
+		// A reader without the hide still sees the remote result.
+		$bob = $app->handle(new Request('GET', '/api/v1/search', ['q' => 'domain hide probe'], userId: 'bob'));
+		self::assertCount(2, $bob->decodedBody()['statuses']);
 	}
 
 	public function testSearchValidatesInputAndDoesNotRequireAViewer(): void
