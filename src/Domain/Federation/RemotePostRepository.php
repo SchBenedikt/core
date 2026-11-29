@@ -143,6 +143,20 @@ interface RemotePostRepository
 	): array;
 
 	/**
+	 * Newest live posts published at or after `$since`, for bounded trend scans.
+	 *
+	 * Only rows that may be enumerated publicly are returned: boosts are
+	 * excluded (a boost is engagement on another object, not new content),
+	 * deleted rows are excluded, and the stored audience must be `public` —
+	 * followers-only, direct and never-verified (`null`) audiences fail
+	 * closed. Ordering is `published_at` descending with the activity id as
+	 * the deterministic tie-break.
+	 *
+	 * @return list<RemotePost>
+	 */
+	public function publicPostsSince(DateTimeImmutable $since, int $limit): array;
+
+	/**
 	 * Replaces the imported-attachment links for one activity.
 	 *
 	 * Linking is deliberately separate from insert so a post stays available
