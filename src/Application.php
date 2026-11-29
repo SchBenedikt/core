@@ -417,6 +417,9 @@ use AlohaSocial\Core\Api\UpdateCollectionHandler;
 use AlohaSocial\Core\Domain\Collection\InMemoryMediaCollectionRepository;
 use AlohaSocial\Core\Domain\Collection\MediaCollectionRepository;
 use AlohaSocial\Core\Domain\Collection\PdoMediaCollectionRepository;
+use AlohaSocial\Core\Domain\LinkCard\InMemoryLinkCardRepository;
+use AlohaSocial\Core\Domain\LinkCard\LinkCardRepository;
+use AlohaSocial\Core\Domain\LinkCard\PdoLinkCardRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryPostPinRepository;
 use AlohaSocial\Core\Domain\Post\PdoPostPinRepository;
 use AlohaSocial\Core\Domain\Post\PostPinRepository;
@@ -497,6 +500,7 @@ use AlohaSocial\Core\Service\Federation\RemoteFetcher;
 use AlohaSocial\Core\Service\Search\SearchIndexer;
 use AlohaSocial\Core\Service\Search\SearchService;
 use AlohaSocial\Core\Service\Search\WebFingerRemoteActorSearch;
+use AlohaSocial\Core\Service\Federation\LinkPreviewFetcher;
 use AlohaSocial\Core\Service\Federation\RemoteMediaFetcher;
 use AlohaSocial\Core\Service\Federation\RemoteMediaService;
 use AlohaSocial\Core\Service\Federation\RemoteOutboxBackfill;
@@ -511,6 +515,7 @@ use AlohaSocial\Core\Service\BlockService;
 use AlohaSocial\Core\Service\BoostService;
 use AlohaSocial\Core\Service\Cleanup\CleanupJobHandler;
 use AlohaSocial\Core\Service\Cleanup\CleanupService;
+use AlohaSocial\Core\Service\ConversationGroupingService;
 use AlohaSocial\Core\Service\ConversationService;
 use AlohaSocial\Core\Service\Federation\WebFingerService;
 use AlohaSocial\Core\Service\FollowedHashtagService;
@@ -529,6 +534,7 @@ use AlohaSocial\Core\Service\Notification\RepositoryNotificationRelationships;
 use AlohaSocial\Core\Service\NotificationService;
 use AlohaSocial\Core\Service\ReactionService;
 use AlohaSocial\Core\Service\Mastodon\MastodonApiConfig;
+use AlohaSocial\Core\Service\FeedAnchorProbe;
 use AlohaSocial\Core\Service\FeedMarkerService;
 use AlohaSocial\Core\Service\FeedPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
@@ -546,6 +552,8 @@ use AlohaSocial\Core\Service\Scheduling\ScheduledPostPublishHandler;
 use AlohaSocial\Core\Service\Mastodon\MastodonPresenter;
 use AlohaSocial\Core\Service\Mastodon\MastodonService;
 use AlohaSocial\Core\Service\MediaAccess;
+use AlohaSocial\Core\Service\LinkCard\LinkCardService;
+use AlohaSocial\Core\Service\LinkCard\LinkPreviewJobHandler;
 use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\MuteService;
 use AlohaSocial\Core\Platform\Moderation\AdminAuthorization;
@@ -718,6 +726,7 @@ final readonly class Application
 		?FeedPreferenceRepository $feedPreferences = null,
 		?TranslationProvider $translationProvider = null,
 		?PostDeliveryRepository $postDeliveries = null,
+		?LinkCardRepository $linkCardRepository = null,
 	): self {
 		$clock ??= new SystemClock();
 		$config ??= new ArrayConfig([
@@ -888,6 +897,7 @@ final readonly class Application
 			inboundBlocks: $inboundBlocks,
 			translationProvider: $translationProvider,
 			postDeliveries: $postDeliveries,
+			linkCardRepository: $linkCardRepository,
 		);
 	}
 
@@ -986,6 +996,7 @@ final readonly class Application
 		?FeedPreferenceRepository $feedPreferences = null,
 		?TranslationProvider $translationProvider = null,
 		?PostDeliveryRepository $postDeliveries = null,
+		?LinkCardRepository $linkCardRepository = null,
 	): self {
 		$clock ??= new SystemClock();
 		$pds = PdsConfig::enabled($config)
@@ -1078,6 +1089,7 @@ final readonly class Application
 			storyRepository: new PdoStoryRepository($database),
 			pinRepository: new PdoPostPinRepository($database),
 			mediaCollectionRepository: new PdoMediaCollectionRepository($database),
+			linkCardRepository: $linkCardRepository ?? new PdoLinkCardRepository($database),
 			scheduledPostRepository: $scheduledPostRepository ?? new PdoScheduledPostRepository($database),
 			filterRuleRepository: $filterRuleRepository ?? new PdoFilterRuleRepository($database),
 			remotePollRepository: new PdoRemotePollRepository($database),
@@ -1224,6 +1236,7 @@ final readonly class Application
 		?EventBroker $eventBroker = null,
 		?TranslationProvider $translationProvider = null,
 		?PostDeliveryRepository $postDeliveries = null,
+		?LinkCardRepository $linkCardRepository = null,
 	): self {
 		// A delivery target requires something that can sign and something
 		// that can reach the peer. Failing here beats queueing a job that can
@@ -1238,6 +1251,8 @@ final readonly class Application
 		$inboundBlocks ??= new InMemoryInboundBlockRepository();
 		$pinRepository ??= new InMemoryPostPinRepository();
 		$mediaCollectionRepository ??= new InMemoryMediaCollectionRepository();
+		$linkCardRepository ??= new InMemoryLinkCardRepository();
+		$linkCardService = new LinkCardService($linkCardRepository, $queue, $config);
 		$pinService ??= new PinService($posts, $pinRepository, $clock);
 		$searchIndex ??= new InMemorySearchIndex();
 		$trends ??= new InMemoryTrendRepository();
@@ -1275,6 +1290,7 @@ final readonly class Application
 				probe: $mediaProbe,
 				transcoder: $mediaTranscoder,
 				blobDeletion: $mediaBlobDeletion,
+				linkCards: $linkCardService,
 			);
 		$activities = new ActivityFactory($config, $mediaService);
 		$accountData = $accountDataRepository === null || $blobStore === null
@@ -1288,6 +1304,7 @@ final readonly class Application
 			$clock,
 			$logger,
 			$mediaBlobDeletion,
+			$linkCardRepository,
 		);
 		$notificationRelationships ??= new RepositoryNotificationRelationships(
 			$followers,
@@ -1536,6 +1553,7 @@ final readonly class Application
 			remoteImporter: $remotePostImporter,
 			deliveries: $postDeliveries,
 			directMessagePolicy: $directMessagePolicy,
+			linkCards: $linkCardService,
 		);
 		$mediaCollectionService ??= new MediaCollectionService(
 			$mediaCollectionRepository,
@@ -1570,6 +1588,7 @@ final readonly class Application
 			$clock,
 			$ids,
 			$config,
+			$transactions,
 		);
 		$scheduledPresenter = new MastodonScheduledStatusPresenter();
 		$filterService = new FilterService(
@@ -1632,8 +1651,27 @@ final readonly class Application
 			);
 		}
 		$timelines = new TimelineService($posts, $homeTimeline, $moderationPolicy, $hiddenDomainRepository);
+		// Grouped conversations resolve parents only from stored rows; the
+		// access service keeps restricted ancestors as placeholders.
+		$conversationGrouping = new ConversationGroupingService(
+			$posts,
+			$remotePosts,
+			$threadRepository,
+			new RemotePostAccess($followingRepository, $blockRepository, $inboundBlocks),
+			$activities,
+			$localRelationships,
+			$remoteObjectTombstones,
+			$moderationPolicy,
+			$hiddenDomainRepository,
+			$clock,
+		);
 		$conversationService = new ConversationService($postService, $posts, $conversationMarkers, $conversationMutes);
-		$feedMarkerService = new FeedMarkerService($feedMarkers, $clock);
+		$feedMarkerService = new FeedMarkerService(
+			$feedMarkers,
+			$clock,
+			new FeedAnchorProbe($posts, $remotePosts),
+			$transactions,
+		);
 		$feedPreferenceService = new FeedPreferenceService($feedPreferences, $clock);
 		$translationService = new TranslationService($postService, $translationProvider);
 		// Remote actor lookup and media fetching require the bounded client and
@@ -1646,7 +1684,7 @@ final readonly class Application
 			$config,
 			$posts,
 			$postService,
-			new MastodonPresenter($instance, $activities, $mediaService, $favouriteRepository, $localRelationships, $localActors, $clock, $pollVoteRepository, $posts, $boostRepository, $bookmarkRepository, $muteService, $reactionService, $localProfiles, $pinRepository, $remotePosts, new RemotePostAccess($followingRepository, $blockRepository, $inboundBlocks)),
+			new MastodonPresenter($instance, $activities, $mediaService, $favouriteRepository, $localRelationships, $localActors, $clock, $pollVoteRepository, $posts, $boostRepository, $bookmarkRepository, $muteService, $reactionService, $localProfiles, $pinRepository, $remotePosts, new RemotePostAccess($followingRepository, $blockRepository, $inboundBlocks), $linkCardService),
 			$localActors,
 			$mediaService,
 			$favouriteRepository,
@@ -1693,17 +1731,23 @@ final readonly class Application
 			$moderationPolicy,
 			$hiddenDomainRepository,
 		);
-		$remoteMedia = ($mediaService !== null && $httpClient instanceof BoundedHttpClient)
-			? new RemoteMediaService(
-				new RemoteMediaFetcher(
-					$httpClient,
-					$resolver,
-					$config,
-				),
+		$remoteMediaFetcher = $mediaService !== null && $httpClient instanceof BoundedHttpClient
+			? new RemoteMediaFetcher($httpClient, $resolver, $config)
+			: null;
+		$remoteMedia = $remoteMediaFetcher === null
+			? null
+			: new RemoteMediaService(
+				$remoteMediaFetcher,
 				$mediaService,
 				$remotePosts,
 				$logger,
-			)
+			);
+
+		// Preview documents use the same guarded transport as remote media;
+		// without a bounded client no fetch can ever be safe, so the handler
+		// is wired with a null fetcher and every job is a no-op.
+		$linkPreviewFetcher = $httpClient instanceof BoundedHttpClient
+			? new LinkPreviewFetcher($httpClient, $resolver, $config)
 			: null;
 
 		// Thread context is an explicit, authenticated read operation. It
@@ -1814,9 +1858,16 @@ final readonly class Application
 
 		// WebFinger maps a handle to the document route. It is gated like the
 		// document itself: if that route would answer 503, resolving to it
-		// would only hand a peer a dead URL.
+		// would only hand a peer a dead URL. The optional follow-intent URL is
+		// the host's remote-follow confirmation page (FEP-3b86); without it the
+		// JRD advertises only the actor document.
+		$followIntentUrl = $config->get('social', 'federation.follow_intent_url');
 		$webFinger = ($signingKey !== null && $localActors !== null)
-			? new WebFingerService($activities, $localActors)
+			? new WebFingerService(
+				$activities,
+				$localActors,
+				is_string($followIntentUrl) && $followIntentUrl !== '' ? $followIntentUrl : null,
+			)
 			: null;
 
 		// Media reads reuse the post visibility rule, so a followers-only image
@@ -1904,9 +1955,9 @@ final readonly class Application
 			->with(RemoveCollectionItemHandler::class, static fn (): RemoveCollectionItemHandler => new RemoveCollectionItemHandler($mediaCollectionService))
 			->with(BoostPostHandler::class, static fn (): BoostPostHandler => new BoostPostHandler($boostService))
 			->with(UnboostPostHandler::class, static fn (): UnboostPostHandler => new UnboostPostHandler($boostService))
-			->with(PublicTimelineHandler::class, static fn (): PublicTimelineHandler => new PublicTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService))
+			->with(PublicTimelineHandler::class, static fn (): PublicTimelineHandler => new PublicTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService, $feedMarkerService))
 			->with(AccountStatusesHandler::class, static fn (): AccountStatusesHandler => new AccountStatusesHandler($posts, $postService, $mediaService))
-			->with(HashtagTimelineHandler::class, static fn (): HashtagTimelineHandler => new HashtagTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService))
+			->with(HashtagTimelineHandler::class, static fn (): HashtagTimelineHandler => new HashtagTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService, $feedMarkerService))
 			->with(RelatedTagsHandler::class, static fn (): RelatedTagsHandler => new RelatedTagsHandler($timelines))
 			->with(FollowedHashtagTimelineHandler::class, static fn (): FollowedHashtagTimelineHandler => new FollowedHashtagTimelineHandler($followedHashtagService, $timelines, $mediaService, $filterService, $feedPreferenceService))
 			->with(FollowedTagsHandler::class, static fn (): FollowedTagsHandler => new FollowedTagsHandler($followedHashtagService))
@@ -1915,7 +1966,7 @@ final readonly class Application
 			->with(DomainHidesHandler::class, static fn (): DomainHidesHandler => new DomainHidesHandler($domainHideService))
 			->with(HideDomainHandler::class, static fn (): HideDomainHandler => new HideDomainHandler($domainHideService))
 			->with(UnhideDomainHandler::class, static fn (): UnhideDomainHandler => new UnhideDomainHandler($domainHideService))
-			->with(HomeTimelineHandler::class, static fn (): HomeTimelineHandler => new HomeTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService))
+			->with(HomeTimelineHandler::class, static fn (): HomeTimelineHandler => new HomeTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService, $feedMarkerService, $conversationGrouping))
 			->with(GetFeedPreferencesHandler::class, static fn (): GetFeedPreferencesHandler => new GetFeedPreferencesHandler($feedPreferenceService))
 			->with(UpdateFeedPreferencesHandler::class, static fn (): UpdateFeedPreferencesHandler => new UpdateFeedPreferencesHandler($feedPreferenceService))
 			->with(DirectTimelineHandler::class, static fn (): DirectTimelineHandler => new DirectTimelineHandler($timelines, $mediaService, $filterService, $conversationService))
@@ -2077,7 +2128,16 @@ final readonly class Application
 			->with(JobType::CLEANUP, new CleanupJobHandler($cleanup, $logger))
 			->with(JobType::STORY_EXPIRE, new StoryExpireHandler($storyService, $logger))
 			->with(JobType::POLL_CLOSE, new RemotePollCloseHandler($remotePollService, $clock))
-			->with(JobType::SCHEDULED_POST_PUBLISH, new ScheduledPostPublishHandler($scheduledPostService));
+			->with(JobType::SCHEDULED_POST_PUBLISH, new ScheduledPostPublishHandler($scheduledPostService))
+			->with(JobType::LINK_PREVIEW, new LinkPreviewJobHandler(
+				$posts,
+				$linkCardRepository,
+				$linkPreviewFetcher,
+				$clock,
+				$logger,
+				$remoteMediaFetcher,
+				$mediaService,
+			));
 
 		$routes = Routes::manifest(MastodonApiConfig::prefix($config));
 

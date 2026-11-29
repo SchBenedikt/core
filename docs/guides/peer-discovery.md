@@ -11,8 +11,11 @@ GET https://social.example/.well-known/webfinger?resource=acct%3Aalice%40social.
 Accept: application/jrd+json
 ```
 
-The JRD contains a single `self` link of type `application/activity+json`;
-its href is the actor document. Details and errors: [WebFinger](webfinger.md).
+The JRD contains a `self` link of type `application/activity+json`;
+its href is the actor document. When the host configures a follow-intent URL,
+a second link carries the FEP-3b86 `Follow` relation pointing at the
+confirmation page — opening it follows nobody until a signed-in person
+confirms. Details and errors: [WebFinger](webfinger.md).
 A peer that already knows the actor URL can skip this step.
 
 The resolved URL is the [actor document](../reference/actor-document.md).

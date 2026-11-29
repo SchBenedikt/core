@@ -79,6 +79,18 @@ Anything else — for example `Like` or `Update` — is refused with 400
 `unsupported_activity`. Accepting an activity we cannot apply would tell a peer
 its delivery succeeded when nothing happened.
 
+## The actor document and its collections
+
+Resolving a `keyid` fetches the actor document, and the document's `followers`
+and `following` properties are only honoured on the actor's own server: same
+host and same effective port as the actor `id`. A collection naming another
+account's server is ignored, and the audience rules then use only the
+conventional `{actor}/followers` URL. Without this check one actor could name
+another account's private collection and have posts addressed to it treated
+as its own followers audience. A nonstandard path on the actor's own server —
+`https://peer.example/collections/friends` — is accepted and used for
+`Create`, `Update` and `Announce` audience matching alike.
+
 ## What Accept and Reject do
 
 An incoming `Accept`/`Reject` answers an outgoing Follow from `POST
@@ -162,11 +174,23 @@ query, so it hides the actor only for the reader who blocked it.
 
 ## What an Update does
 
-An `Update` replaces the text and content warning of a stored remote post. The
-embedded object must carry the id of a post the signing actor wrote: an object
-of another actor, or an object id that belongs to somebody else's row, is `403
-actor_mismatch`. Content is required and bounded to 10000 characters; a missing
-object or empty content is `400 invalid_activity`.
+An `Update` applies the mutable fields of its embedded object to a stored
+remote post: the text, the content warning (`summary`), the object type and
+the typed metadata — a title from `name`, the event fields of an `Event`, and
+the duration, thumbnail and playable sources of an `Audio` or `Video`. A field
+the object does not mention keeps its stored value; a field present but
+emptied clears it. The embedded object must carry the id of a post the signing
+actor wrote: an object of another actor, or an object id that belongs to
+somebody else's row, is `403 actor_mismatch`. Content is bounded to 10000
+characters, and a revision that would leave neither text nor typed metadata is
+`400 invalid_activity`; an update carrying only typed metadata or media is
+accepted.
+
+The identity of the post is immutable: an edit cannot change the object id,
+the author, the publication time or the reply and quote links; those always
+keep their stored values. The audience may narrow (public to followers-only,
+for example) but never widen — an `Update` whose audience claim would expose
+the post more widely is `400 unsupported_audience` and changes nothing.
 
 The version marker is the object's `updated` timestamp (falling back to the
 activity's `published`, then to the receive time). It is stored as
@@ -177,10 +201,11 @@ on the newest version instead of flapping.
 An `Update` that arrives before its `Create` is held in
 `social_remote_pending_update` — one row per object, 24 hours, at most 256 rows
 — and applied when the post is stored, so the first version a follower sees is
-the one the author last wrote. An entry for an actor that does not own the
-object is never written, and a consumed entry cannot be replayed. Attachments
-announced by the `Create` stay attached; an `Update` changes text and warning
-only.
+the one the author last wrote. The held entry carries the whole validated
+revision, so typed metadata and media arrive with it, not just the text. An
+entry for an actor that does not own the object is never written, and a
+consumed entry cannot be replayed. Attachments announced by the `Create` stay
+attached; an `Update` does not add or remove attachment links.
 
 ## What a Delete does
 

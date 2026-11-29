@@ -88,6 +88,52 @@ final class RemotePostFactoryTest extends TestCase
 		);
 	}
 
+	public function testACreateAddressedToAnotherActorsCollectionIsRejected(): void
+	{
+		// The advertised followers URL is only honoured on the actor's own
+		// server: naming a foreign collection must not turn a post addressed
+		// to it into this actor's followers audience.
+		$post = $this->create([
+			'id' => 'https://peer.example/notes/borrowed',
+			'type' => 'Note',
+			'content' => 'borrowed audience',
+			'attributedTo' => self::ACTOR,
+		]);
+		$post['object']['to'] = ['https://other.example/users/victim/followers'];
+
+		try {
+			$this->factory->fromCreate(
+				self::ACTOR,
+				$post,
+				'https://other.example/users/victim/followers',
+			);
+			self::fail('A foreign followers collection must not be honoured.');
+		} catch (InboxRejectedException $exception) {
+			self::assertSame('unsupported_audience', $exception->reason);
+		}
+	}
+
+	public function testAnAnnounceOfItsOwnPostHonoursTheAdvertisedCollection(): void
+	{
+		// A nonstandard but actor-owned followers URL is the verified audience
+		// for the actor's own Announce, exactly as for its Create.
+		$post = $this->factory->fromAnnounce(self::ACTOR, [
+			'id' => 'https://peer.example/announces/followers',
+			'type' => 'Announce',
+			'to' => ['https://peer.example/collections/friends'],
+			'object' => [
+				'id' => 'https://peer.example/notes/followers',
+				'type' => 'Note',
+				'content' => 'followers only',
+				'attributedTo' => self::ACTOR,
+				'to' => ['https://peer.example/collections/friends'],
+			],
+			'published' => '2026-11-11T11:00:00Z',
+		], null, 'https://peer.example/collections/friends');
+
+		self::assertSame(Visibility::Followers, $post->audience);
+	}
+
 	public function testAnArticleKeepsItsTitleWithAnEmptyBody(): void
 	{
 		$post = $this->factory->fromCreate(self::ACTOR, $this->create([
@@ -517,6 +563,217 @@ final class RemotePostFactoryTest extends TestCase
 		} catch (InboxRejectedException $exception) {
 			self::assertSame('unsupported_audience', $exception->reason);
 		}
+	}
+
+	public function testAnUpdateAppliesTheRevisedMetadata(): void
+	{
+		$target = $this->factory->fromCreate(self::ACTOR, $this->create([
+			'id' => 'https://peer.example/articles/1',
+			'type' => 'Article',
+			'name' => 'Original title',
+			'content' => 'Body',
+			'summary' => 'Old warning',
+			'attributedTo' => self::ACTOR,
+		]));
+
+		$updated = $this->factory->fromUpdate($target, [
+			'id' => 'https://peer.example/updates/1',
+			'type' => 'Update',
+			'object' => [
+				'id' => 'https://peer.example/articles/1',
+				'type' => 'Article',
+				'name' => 'Retitled',
+				'content' => 'Body',
+				'summary' => 'New warning',
+				'updated' => '2026-11-11T11:30:00Z',
+				'attributedTo' => self::ACTOR,
+			],
+		]);
+
+		self::assertSame('Retitled', $updated->metadata?->title);
+		self::assertSame('New warning', $updated->contentWarning);
+	}
+
+	public function testAnUpdateKeepsTheFieldsItDoesNotMention(): void
+	{
+		$target = $this->factory->fromCreate(self::ACTOR, $this->create([
+			'id' => 'https://peer.example/articles/1',
+			'type' => 'Article',
+			'name' => 'Original title',
+			'content' => 'Body',
+			'summary' => 'Warning',
+			'attributedTo' => self::ACTOR,
+		]));
+
+		$updated = $this->factory->fromUpdate($target, [
+			'id' => 'https://peer.example/updates/1',
+			'type' => 'Update',
+			'object' => [
+				'id' => 'https://peer.example/articles/1',
+				'type' => 'Article',
+				'content' => 'Edited body',
+				'updated' => '2026-11-11T11:30:00Z',
+				'attributedTo' => self::ACTOR,
+			],
+		]);
+
+		self::assertSame('Edited body', $updated->content);
+		self::assertSame('Original title', $updated->metadata?->title);
+		self::assertSame('Warning', $updated->contentWarning);
+	}
+
+	public function testAnUpdateClearsTheFieldsItEmpties(): void
+	{
+		$target = $this->factory->fromCreate(self::ACTOR, $this->create([
+			'id' => 'https://peer.example/articles/1',
+			'type' => 'Article',
+			'name' => 'Original title',
+			'content' => 'Body',
+			'summary' => 'Warning',
+			'attributedTo' => self::ACTOR,
+		]));
+
+		$updated = $this->factory->fromUpdate($target, [
+			'id' => 'https://peer.example/updates/1',
+			'type' => 'Update',
+			'object' => [
+				'id' => 'https://peer.example/articles/1',
+				'type' => 'Article',
+				'name' => '',
+				'content' => 'Body',
+				'summary' => '',
+				'updated' => '2026-11-11T11:30:00Z',
+				'attributedTo' => self::ACTOR,
+			],
+		]);
+
+		self::assertNull($updated->metadata, 'An emptied title leaves no metadata behind.');
+		self::assertNull($updated->contentWarning);
+	}
+
+	public function testAMediaOnlyUpdateIsAcceptedAndReplacesTheSources(): void
+	{
+		$target = $this->factory->fromCreate(self::ACTOR, $this->create([
+			'id' => 'https://peertube.example/videos/1',
+			'type' => 'Video',
+			'duration' => 'PT1M30S',
+			'url' => 'https://peertube.example/v.mp4',
+			'attributedTo' => self::ACTOR,
+		]));
+		self::assertSame('', $target->content);
+
+		$updated = $this->factory->fromUpdate($target, [
+			'id' => 'https://peer.example/updates/1',
+			'type' => 'Update',
+			'object' => [
+				'id' => 'https://peertube.example/videos/1',
+				'type' => 'Video',
+				'duration' => 'PT2M',
+				'url' => [
+					['type' => 'Link', 'mediaType' => 'video/webm', 'href' => 'https://peertube.example/v.webm'],
+				],
+				'updated' => '2026-11-11T11:30:00Z',
+				'attributedTo' => self::ACTOR,
+			],
+		]);
+
+		self::assertSame(RemoteObjectType::Video, $updated->objectType);
+		self::assertSame('', $updated->content);
+		self::assertSame(120, $updated->metadata?->media?->durationSeconds);
+		self::assertSame(['video/webm' => 'https://peertube.example/v.webm'], $updated->metadata?->media?->sources);
+	}
+
+	public function testAnUpdateThatRemovesTheMediaListClearsTheSources(): void
+	{
+		$target = $this->factory->fromCreate(self::ACTOR, $this->create([
+			'id' => 'https://peertube.example/videos/1',
+			'type' => 'Video',
+			'url' => 'https://peertube.example/v.mp4',
+			'attributedTo' => self::ACTOR,
+		]));
+
+		$updated = $this->factory->fromUpdate($target, [
+			'id' => 'https://peer.example/updates/1',
+			'type' => 'Update',
+			'object' => [
+				'id' => 'https://peertube.example/videos/1',
+				'type' => 'Video',
+				'url' => [],
+				'content' => 'Watch here',
+				'updated' => '2026-11-11T11:30:00Z',
+				'attributedTo' => self::ACTOR,
+			],
+		]);
+
+		self::assertNull($updated->metadata, 'Emptying the source list clears the media metadata.');
+	}
+
+	public function testAnUpdateWithNothingToRenderIsStillRefused(): void
+	{
+		$target = $this->factory->fromCreate(self::ACTOR, $this->create([
+			'id' => 'https://peer.example/notes/1',
+			'type' => 'Note',
+			'content' => 'Body',
+			'attributedTo' => self::ACTOR,
+		]));
+
+		$this->expectException(InboxRejectedException::class);
+
+		// The revision empties the body and claims no metadata: nothing is
+		// left to render, so the edit is refused like an empty Create.
+		$this->factory->fromUpdate($target, [
+			'id' => 'https://peer.example/updates/1',
+			'type' => 'Update',
+			'object' => [
+				'id' => 'https://peer.example/notes/1',
+				'type' => 'Note',
+				'content' => '',
+				'updated' => '2026-11-11T11:30:00Z',
+				'attributedTo' => self::ACTOR,
+			],
+		]);
+	}
+
+	public function testAPendingUpdateKeepsTheFullRevision(): void
+	{
+		$pending = $this->factory->pendingUpdate(self::ACTOR, [
+			'id' => 'https://peer.example/updates/early',
+			'type' => 'Update',
+			'published' => '2026-11-11T10:05:00Z',
+			'object' => [
+				'id' => 'https://peer.example/articles/9',
+				'type' => 'Article',
+				'name' => 'Held title',
+				'content' => 'Held body',
+				'summary' => 'Held warning',
+				'updated' => '2026-11-11T10:05:00Z',
+				'attributedTo' => self::ACTOR,
+			],
+		], Time::parse('2026-11-11T12:00:00Z'));
+
+		self::assertSame('Held body', $pending->content);
+		self::assertSame('Held warning', $pending->contentWarning);
+		self::assertNotNull($pending->revision);
+		self::assertSame('Held title', $pending->revision['name'] ?? null);
+	}
+
+	public function testAPendingMediaOnlyUpdateIsAccepted(): void
+	{
+		$pending = $this->factory->pendingUpdate(self::ACTOR, [
+			'id' => 'https://peer.example/updates/early',
+			'type' => 'Update',
+			'object' => [
+				'id' => 'https://peertube.example/videos/9',
+				'type' => 'Video',
+				'duration' => 'PT30S',
+				'url' => 'https://peertube.example/v.mp4',
+				'updated' => '2026-11-11T10:05:00Z',
+				'attributedTo' => self::ACTOR,
+			],
+		], Time::parse('2026-11-11T12:00:00Z'));
+
+		self::assertSame('', $pending->content);
+		self::assertNotNull($pending->revision);
 	}
 
 	/**
