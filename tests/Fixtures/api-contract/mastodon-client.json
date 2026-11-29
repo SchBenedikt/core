@@ -1,0 +1,1721 @@
+{
+    "scenario": "mastodon-client",
+    "exchanges": [
+        {
+            "name": "mastodon.instance",
+            "request": {
+                "method": "GET",
+                "path": "/api/mastodon/v1/instance"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "uri": "social.example",
+                    "title": "Aloha Social",
+                    "short_description": "",
+                    "description": "",
+                    "email": "",
+                    "version": "4.2.0 (compatible; Aloha Social 0.1.0)",
+                    "urls": {
+                        "streaming_api": ""
+                    },
+                    "stats": {
+                        "user_count": 3,
+                        "status_count": 0,
+                        "domain_count": 0
+                    },
+                    "thumbnail": "",
+                    "languages": [],
+                    "registrations": false,
+                    "approval_required": true,
+                    "invites_enabled": false,
+                    "configuration": {
+                        "statuses": {
+                            "max_characters": 5000,
+                            "max_media_attachments": 10,
+                            "characters_reserved_per_url": 23
+                        },
+                        "media_attachments": {
+                            "supported_mime_types": [
+                                "image/jpeg",
+                                "image/png",
+                                "image/webp",
+                                "image/gif",
+                                "video/mp4",
+                                "video/webm",
+                                "audio/mpeg",
+                                "audio/mp4",
+                                "audio/ogg",
+                                "audio/wav"
+                            ],
+                            "image_size_limit": 5242880,
+                            "image_matrix_limit": 40000000
+                        },
+                        "polls": {
+                            "max_options": 4,
+                            "max_characters_per_option": 50,
+                            "min_expiration": 300,
+                            "max_expiration": 604800
+                        },
+                        "accounts": {
+                            "max_featured_tags": 10
+                        }
+                    },
+                    "contact_account": null,
+                    "rules": []
+                }
+            }
+        },
+        {
+            "name": "mastodon.custom_emojis",
+            "request": {
+                "method": "GET",
+                "path": "/api/mastodon/v1/custom_emojis"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": []
+            }
+        },
+        {
+            "name": "mastodon.verify_credentials.anonymous",
+            "request": {
+                "method": "GET",
+                "path": "/api/mastodon/v1/accounts/verify_credentials"
+            },
+            "response": {
+                "status": 401,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "WWW-Authenticate": "Bearer"
+                },
+                "body": {
+                    "error": {
+                        "code": "authentication_required",
+                        "message": "Authentication is required."
+                    }
+                }
+            }
+        },
+        {
+            "name": "mastodon.verify_credentials",
+            "request": {
+                "method": "GET",
+                "path": "/api/mastodon/v1/accounts/verify_credentials",
+                "user": "alice",
+                "scopes": [
+                    "read:accounts"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "id": "alice",
+                    "username": "alice",
+                    "acct": "alice",
+                    "display_name": "alice",
+                    "locked": false,
+                    "bot": false,
+                    "discoverable": true,
+                    "group": false,
+                    "created_at": "1970-01-01T00:00:00.000Z",
+                    "note": "<p></p>",
+                    "url": "https://social.example/@alice",
+                    "avatar": "",
+                    "avatar_static": "",
+                    "header": "",
+                    "header_static": "",
+                    "followers_count": 0,
+                    "following_count": 0,
+                    "statuses_count": 0,
+                    "last_status_at": null,
+                    "noindex": false,
+                    "emojis": [],
+                    "fields": []
+                }
+            }
+        },
+        {
+            "name": "mastodon.verify_credentials.wrong_scope",
+            "request": {
+                "method": "GET",
+                "path": "/api/mastodon/v1/accounts/verify_credentials",
+                "user": "alice",
+                "scopes": [
+                    "read:statuses"
+                ]
+            },
+            "response": {
+                "status": 403,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "error": {
+                        "code": "insufficient_scope",
+                        "message": "The token does not grant the scopes required by this route."
+                    }
+                }
+            }
+        },
+        {
+            "name": "mastodon.statuses.create.anonymous",
+            "request": {
+                "method": "POST",
+                "path": "/api/mastodon/v1/statuses",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "status": "no auth"
+                }
+            },
+            "response": {
+                "status": 401,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "WWW-Authenticate": "Bearer"
+                },
+                "body": {
+                    "error": {
+                        "code": "authentication_required",
+                        "message": "Authentication is required."
+                    }
+                }
+            }
+        },
+        {
+            "name": "mastodon.statuses.create.empty",
+            "request": {
+                "method": "POST",
+                "path": "/api/mastodon/v1/statuses",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "status": "   ",
+                    "visibility": "public"
+                },
+                "user": "bob",
+                "scopes": [
+                    "write:statuses"
+                ]
+            },
+            "response": {
+                "status": 422,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "error": {
+                        "code": "validation_failed",
+                        "message": "The request is not valid.",
+                        "fields": {
+                            "status": "A post needs text or media."
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "mastodon.statuses.create",
+            "request": {
+                "method": "POST",
+                "path": "/api/mastodon/v1/statuses",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "status": "contract post #hello",
+                    "visibility": "public",
+                    "language": "en"
+                },
+                "user": "bob",
+                "scopes": [
+                    "write:statuses"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "id": "{{status}}",
+                    "created_at": "2026-11-11T10:00:07.000Z",
+                    "in_reply_to_id": null,
+                    "in_reply_to_account_id": null,
+                    "sensitive": false,
+                    "spoiler_text": "",
+                    "visibility": "public",
+                    "language": "en",
+                    "uri": "https://social.example/api/v1/posts/{{status}}",
+                    "url": "https://social.example/api/v1/posts/{{status}}",
+                    "replies_count": 0,
+                    "reblogs_count": 0,
+                    "favourites_count": 0,
+                    "edited_at": null,
+                    "content": "<p>contract post #hello</p>",
+                    "reblog": null,
+                    "application": null,
+                    "account": {
+                        "id": "bob",
+                        "username": "bob",
+                        "acct": "bob",
+                        "display_name": "bob",
+                        "locked": false,
+                        "bot": false,
+                        "discoverable": true,
+                        "group": false,
+                        "created_at": "1970-01-01T00:00:00.000Z",
+                        "note": "<p></p>",
+                        "url": "https://social.example/@bob",
+                        "avatar": "",
+                        "avatar_static": "",
+                        "header": "",
+                        "header_static": "",
+                        "followers_count": 0,
+                        "following_count": 0,
+                        "statuses_count": 0,
+                        "last_status_at": null,
+                        "noindex": false,
+                        "emojis": [],
+                        "fields": []
+                    },
+                    "media_attachments": [],
+                    "mentions": [],
+                    "tags": [
+                        {
+                            "name": "hello",
+                            "url": "https://social.example/api/v1/timelines/tag/hello"
+                        }
+                    ],
+                    "emojis": [],
+                    "card": null,
+                    "poll": null,
+                    "quote": null,
+                    "favourited": false,
+                    "reblogged": false,
+                    "muted": false,
+                    "bookmarked": false,
+                    "pinned": false
+                }
+            }
+        },
+        {
+            "name": "mastodon.statuses.create.retry",
+            "request": {
+                "method": "POST",
+                "path": "/api/mastodon/v1/statuses",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "status": "contract post #hello",
+                    "visibility": "public",
+                    "language": "en"
+                },
+                "user": "bob",
+                "scopes": [
+                    "write:statuses"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "id": "«gen-1»",
+                    "created_at": "2026-11-11T10:00:08.000Z",
+                    "in_reply_to_id": null,
+                    "in_reply_to_account_id": null,
+                    "sensitive": false,
+                    "spoiler_text": "",
+                    "visibility": "public",
+                    "language": "en",
+                    "uri": "https://social.example/api/v1/posts/«gen-1»",
+                    "url": "https://social.example/api/v1/posts/«gen-1»",
+                    "replies_count": 0,
+                    "reblogs_count": 0,
+                    "favourites_count": 0,
+                    "edited_at": null,
+                    "content": "<p>contract post #hello</p>",
+                    "reblog": null,
+                    "application": null,
+                    "account": {
+                        "id": "bob",
+                        "username": "bob",
+                        "acct": "bob",
+                        "display_name": "bob",
+                        "locked": false,
+                        "bot": false,
+                        "discoverable": true,
+                        "group": false,
+                        "created_at": "1970-01-01T00:00:00.000Z",
+                        "note": "<p></p>",
+                        "url": "https://social.example/@bob",
+                        "avatar": "",
+                        "avatar_static": "",
+                        "header": "",
+                        "header_static": "",
+                        "followers_count": 0,
+                        "following_count": 0,
+                        "statuses_count": 0,
+                        "last_status_at": null,
+                        "noindex": false,
+                        "emojis": [],
+                        "fields": []
+                    },
+                    "media_attachments": [],
+                    "mentions": [],
+                    "tags": [
+                        {
+                            "name": "hello",
+                            "url": "https://social.example/api/v1/timelines/tag/hello"
+                        }
+                    ],
+                    "emojis": [],
+                    "card": null,
+                    "poll": null,
+                    "quote": null,
+                    "favourited": false,
+                    "reblogged": false,
+                    "muted": false,
+                    "bookmarked": false,
+                    "pinned": false
+                }
+            }
+        },
+        {
+            "name": "mastodon.statuses.show",
+            "request": {
+                "method": "GET",
+                "path": "/api/mastodon/v1/statuses/{{status}}"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "id": "{{status}}",
+                    "created_at": "2026-11-11T10:00:07.000Z",
+                    "in_reply_to_id": null,
+                    "in_reply_to_account_id": null,
+                    "sensitive": false,
+                    "spoiler_text": "",
+                    "visibility": "public",
+                    "language": "en",
+                    "uri": "https://social.example/api/v1/posts/{{status}}",
+                    "url": "https://social.example/api/v1/posts/{{status}}",
+                    "replies_count": 0,
+                    "reblogs_count": 0,
+                    "favourites_count": 0,
+                    "edited_at": null,
+                    "content": "<p>contract post #hello</p>",
+                    "reblog": null,
+                    "application": null,
+                    "account": {
+                        "id": "bob",
+                        "username": "bob",
+                        "acct": "bob",
+                        "display_name": "bob",
+                        "locked": false,
+                        "bot": false,
+                        "discoverable": true,
+                        "group": false,
+                        "created_at": "1970-01-01T00:00:00.000Z",
+                        "note": "<p></p>",
+                        "url": "https://social.example/@bob",
+                        "avatar": "",
+                        "avatar_static": "",
+                        "header": "",
+                        "header_static": "",
+                        "followers_count": 0,
+                        "following_count": 0,
+                        "statuses_count": 0,
+                        "last_status_at": null,
+                        "noindex": false,
+                        "emojis": [],
+                        "fields": []
+                    },
+                    "media_attachments": [],
+                    "mentions": [],
+                    "tags": [
+                        {
+                            "name": "hello",
+                            "url": "https://social.example/api/v1/timelines/tag/hello"
+                        }
+                    ],
+                    "emojis": [],
+                    "card": null,
+                    "poll": null,
+                    "quote": null,
+                    "favourited": false,
+                    "reblogged": false,
+                    "muted": false,
+                    "bookmarked": false,
+                    "pinned": false
+                }
+            }
+        },
+        {
+            "name": "mastodon.statuses.context",
+            "request": {
+                "method": "GET",
+                "path": "/api/mastodon/v1/statuses/{{status}}/context"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "ancestors": [],
+                    "descendants": []
+                }
+            }
+        },
+        {
+            "name": "mastodon.timelines.public",
+            "request": {
+                "method": "GET",
+                "path": "/api/mastodon/v1/timelines/public"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Link": "<https://social.example/api/mastodon/v1/timelines/public?limit=20&max_id={{status}}>; rel=\"next\""
+                },
+                "body": [
+                    {
+                        "id": "«gen-1»",
+                        "created_at": "2026-11-11T10:00:08.000Z",
+                        "in_reply_to_id": null,
+                        "in_reply_to_account_id": null,
+                        "sensitive": false,
+                        "spoiler_text": "",
+                        "visibility": "public",
+                        "language": "en",
+                        "uri": "https://social.example/api/v1/posts/«gen-1»",
+                        "url": "https://social.example/api/v1/posts/«gen-1»",
+                        "replies_count": 0,
+                        "reblogs_count": 0,
+                        "favourites_count": 0,
+                        "edited_at": null,
+                        "content": "<p>contract post #hello</p>",
+                        "reblog": null,
+                        "application": null,
+                        "account": {
+                            "id": "bob",
+                            "username": "bob",
+                            "acct": "bob",
+                            "display_name": "bob",
+                            "locked": false,
+                            "bot": false,
+                            "discoverable": true,
+                            "group": false,
+                            "created_at": "1970-01-01T00:00:00.000Z",
+                            "note": "<p></p>",
+                            "url": "https://social.example/@bob",
+                            "avatar": "",
+                            "avatar_static": "",
+                            "header": "",
+                            "header_static": "",
+                            "followers_count": 0,
+                            "following_count": 0,
+                            "statuses_count": 0,
+                            "last_status_at": null,
+                            "noindex": false,
+                            "emojis": [],
+                            "fields": []
+                        },
+                        "media_attachments": [],
+                        "mentions": [],
+                        "tags": [
+                            {
+                                "name": "hello",
+                                "url": "https://social.example/api/v1/timelines/tag/hello"
+                            }
+                        ],
+                        "emojis": [],
+                        "card": null,
+                        "poll": null,
+                        "quote": null,
+                        "favourited": false,
+                        "reblogged": false,
+                        "muted": false,
+                        "bookmarked": false,
+                        "pinned": false
+                    },
+                    {
+                        "id": "{{status}}",
+                        "created_at": "2026-11-11T10:00:07.000Z",
+                        "in_reply_to_id": null,
+                        "in_reply_to_account_id": null,
+                        "sensitive": false,
+                        "spoiler_text": "",
+                        "visibility": "public",
+                        "language": "en",
+                        "uri": "https://social.example/api/v1/posts/{{status}}",
+                        "url": "https://social.example/api/v1/posts/{{status}}",
+                        "replies_count": 0,
+                        "reblogs_count": 0,
+                        "favourites_count": 0,
+                        "edited_at": null,
+                        "content": "<p>contract post #hello</p>",
+                        "reblog": null,
+                        "application": null,
+                        "account": {
+                            "id": "bob",
+                            "username": "bob",
+                            "acct": "bob",
+                            "display_name": "bob",
+                            "locked": false,
+                            "bot": false,
+                            "discoverable": true,
+                            "group": false,
+                            "created_at": "1970-01-01T00:00:00.000Z",
+                            "note": "<p></p>",
+                            "url": "https://social.example/@bob",
+                            "avatar": "",
+                            "avatar_static": "",
+                            "header": "",
+                            "header_static": "",
+                            "followers_count": 0,
+                            "following_count": 0,
+                            "statuses_count": 0,
+                            "last_status_at": null,
+                            "noindex": false,
+                            "emojis": [],
+                            "fields": []
+                        },
+                        "media_attachments": [],
+                        "mentions": [],
+                        "tags": [
+                            {
+                                "name": "hello",
+                                "url": "https://social.example/api/v1/timelines/tag/hello"
+                            }
+                        ],
+                        "emojis": [],
+                        "card": null,
+                        "poll": null,
+                        "quote": null,
+                        "favourited": false,
+                        "reblogged": false,
+                        "muted": false,
+                        "bookmarked": false,
+                        "pinned": false
+                    }
+                ]
+            }
+        },
+        {
+            "name": "mastodon.timelines.public.page",
+            "request": {
+                "method": "GET",
+                "path": "/api/mastodon/v1/timelines/public",
+                "query": {
+                    "limit": "1"
+                }
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Link": "<https://social.example/api/mastodon/v1/timelines/public?limit=1&max_id=«gen-1»>; rel=\"next\""
+                },
+                "body": [
+                    {
+                        "id": "«gen-1»",
+                        "created_at": "2026-11-11T10:00:08.000Z",
+                        "in_reply_to_id": null,
+                        "in_reply_to_account_id": null,
+                        "sensitive": false,
+                        "spoiler_text": "",
+                        "visibility": "public",
+                        "language": "en",
+                        "uri": "https://social.example/api/v1/posts/«gen-1»",
+                        "url": "https://social.example/api/v1/posts/«gen-1»",
+                        "replies_count": 0,
+                        "reblogs_count": 0,
+                        "favourites_count": 0,
+                        "edited_at": null,
+                        "content": "<p>contract post #hello</p>",
+                        "reblog": null,
+                        "application": null,
+                        "account": {
+                            "id": "bob",
+                            "username": "bob",
+                            "acct": "bob",
+                            "display_name": "bob",
+                            "locked": false,
+                            "bot": false,
+                            "discoverable": true,
+                            "group": false,
+                            "created_at": "1970-01-01T00:00:00.000Z",
+                            "note": "<p></p>",
+                            "url": "https://social.example/@bob",
+                            "avatar": "",
+                            "avatar_static": "",
+                            "header": "",
+                            "header_static": "",
+                            "followers_count": 0,
+                            "following_count": 0,
+                            "statuses_count": 0,
+                            "last_status_at": null,
+                            "noindex": false,
+                            "emojis": [],
+                            "fields": []
+                        },
+                        "media_attachments": [],
+                        "mentions": [],
+                        "tags": [
+                            {
+                                "name": "hello",
+                                "url": "https://social.example/api/v1/timelines/tag/hello"
+                            }
+                        ],
+                        "emojis": [],
+                        "card": null,
+                        "poll": null,
+                        "quote": null,
+                        "favourited": false,
+                        "reblogged": false,
+                        "muted": false,
+                        "bookmarked": false,
+                        "pinned": false
+                    }
+                ]
+            }
+        },
+        {
+            "name": "mastodon.timelines.tag",
+            "request": {
+                "method": "GET",
+                "path": "/api/mastodon/v1/timelines/tag/hello"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Link": "<https://social.example/api/mastodon/v1/timelines/tag/hello?limit=20&max_id={{status}}>; rel=\"next\""
+                },
+                "body": [
+                    {
+                        "id": "«gen-1»",
+                        "created_at": "2026-11-11T10:00:08.000Z",
+                        "in_reply_to_id": null,
+                        "in_reply_to_account_id": null,
+                        "sensitive": false,
+                        "spoiler_text": "",
+                        "visibility": "public",
+                        "language": "en",
+                        "uri": "https://social.example/api/v1/posts/«gen-1»",
+                        "url": "https://social.example/api/v1/posts/«gen-1»",
+                        "replies_count": 0,
+                        "reblogs_count": 0,
+                        "favourites_count": 0,
+                        "edited_at": null,
+                        "content": "<p>contract post #hello</p>",
+                        "reblog": null,
+                        "application": null,
+                        "account": {
+                            "id": "bob",
+                            "username": "bob",
+                            "acct": "bob",
+                            "display_name": "bob",
+                            "locked": false,
+                            "bot": false,
+                            "discoverable": true,
+                            "group": false,
+                            "created_at": "1970-01-01T00:00:00.000Z",
+                            "note": "<p></p>",
+                            "url": "https://social.example/@bob",
+                            "avatar": "",
+                            "avatar_static": "",
+                            "header": "",
+                            "header_static": "",
+                            "followers_count": 0,
+                            "following_count": 0,
+                            "statuses_count": 0,
+                            "last_status_at": null,
+                            "noindex": false,
+                            "emojis": [],
+                            "fields": []
+                        },
+                        "media_attachments": [],
+                        "mentions": [],
+                        "tags": [
+                            {
+                                "name": "hello",
+                                "url": "https://social.example/api/v1/timelines/tag/hello"
+                            }
+                        ],
+                        "emojis": [],
+                        "card": null,
+                        "poll": null,
+                        "quote": null,
+                        "favourited": false,
+                        "reblogged": false,
+                        "muted": false,
+                        "bookmarked": false,
+                        "pinned": false
+                    },
+                    {
+                        "id": "{{status}}",
+                        "created_at": "2026-11-11T10:00:07.000Z",
+                        "in_reply_to_id": null,
+                        "in_reply_to_account_id": null,
+                        "sensitive": false,
+                        "spoiler_text": "",
+                        "visibility": "public",
+                        "language": "en",
+                        "uri": "https://social.example/api/v1/posts/{{status}}",
+                        "url": "https://social.example/api/v1/posts/{{status}}",
+                        "replies_count": 0,
+                        "reblogs_count": 0,
+                        "favourites_count": 0,
+                        "edited_at": null,
+                        "content": "<p>contract post #hello</p>",
+                        "reblog": null,
+                        "application": null,
+                        "account": {
+                            "id": "bob",
+                            "username": "bob",
+                            "acct": "bob",
+                            "display_name": "bob",
+                            "locked": false,
+                            "bot": false,
+                            "discoverable": true,
+                            "group": false,
+                            "created_at": "1970-01-01T00:00:00.000Z",
+                            "note": "<p></p>",
+                            "url": "https://social.example/@bob",
+                            "avatar": "",
+                            "avatar_static": "",
+                            "header": "",
+                            "header_static": "",
+                            "followers_count": 0,
+                            "following_count": 0,
+                            "statuses_count": 0,
+                            "last_status_at": null,
+                            "noindex": false,
+                            "emojis": [],
+                            "fields": []
+                        },
+                        "media_attachments": [],
+                        "mentions": [],
+                        "tags": [
+                            {
+                                "name": "hello",
+                                "url": "https://social.example/api/v1/timelines/tag/hello"
+                            }
+                        ],
+                        "emojis": [],
+                        "card": null,
+                        "poll": null,
+                        "quote": null,
+                        "favourited": false,
+                        "reblogged": false,
+                        "muted": false,
+                        "bookmarked": false,
+                        "pinned": false
+                    }
+                ]
+            }
+        },
+        {
+            "name": "mastodon.trends.tags",
+            "request": {
+                "method": "GET",
+                "path": "/api/mastodon/v1/trends/tags"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": [
+                    {
+                        "name": "hello",
+                        "url": "https://social.example/tags/hello",
+                        "history": [
+                            {
+                                "day": "2026-11-11",
+                                "uses": 2,
+                                "accounts": 1
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "name": "mastodon.accounts.follow",
+            "request": {
+                "method": "POST",
+                "path": "/api/mastodon/v1/accounts/bob/follow",
+                "user": "alice",
+                "scopes": [
+                    "write:follows"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "id": "bob",
+                    "following": true,
+                    "showing_reblogs": true,
+                    "notifying": false,
+                    "languages": [],
+                    "followed_by": false,
+                    "blocking": false,
+                    "blocked_by": false,
+                    "muting": false,
+                    "muting_notifications": false,
+                    "requested": false,
+                    "domain_blocking": false,
+                    "endorsed": false,
+                    "note": ""
+                }
+            }
+        },
+        {
+            "name": "mastodon.accounts.relationships",
+            "request": {
+                "method": "GET",
+                "path": "/api/mastodon/v1/accounts/relationships",
+                "query": {
+                    "id": [
+                        "bob"
+                    ]
+                },
+                "user": "alice",
+                "scopes": [
+                    "read:follows"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": [
+                    {
+                        "id": "bob",
+                        "following": true,
+                        "showing_reblogs": true,
+                        "notifying": false,
+                        "languages": [],
+                        "followed_by": false,
+                        "blocking": false,
+                        "blocked_by": false,
+                        "muting": false,
+                        "muting_notifications": false,
+                        "requested": false,
+                        "domain_blocking": false,
+                        "endorsed": false,
+                        "note": ""
+                    }
+                ]
+            }
+        },
+        {
+            "name": "mastodon.accounts.lookup",
+            "request": {
+                "method": "GET",
+                "path": "/api/mastodon/v1/accounts/lookup",
+                "query": {
+                    "acct": "bob"
+                },
+                "user": "alice",
+                "scopes": [
+                    "read:accounts"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "id": "bob",
+                    "username": "bob",
+                    "acct": "bob",
+                    "display_name": "bob",
+                    "locked": false,
+                    "bot": false,
+                    "discoverable": true,
+                    "group": false,
+                    "created_at": "1970-01-01T00:00:00.000Z",
+                    "note": "<p></p>",
+                    "url": "https://social.example/@bob",
+                    "avatar": "",
+                    "avatar_static": "",
+                    "header": "",
+                    "header_static": "",
+                    "followers_count": 1,
+                    "following_count": 0,
+                    "statuses_count": 0,
+                    "last_status_at": null,
+                    "noindex": false,
+                    "emojis": [],
+                    "fields": []
+                }
+            }
+        },
+        {
+            "name": "mastodon.search",
+            "request": {
+                "method": "GET",
+                "path": "/api/mastodon/v1/search",
+                "query": {
+                    "q": "hello",
+                    "type": "statuses"
+                },
+                "user": "alice",
+                "scopes": [
+                    "read:search"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "accounts": [],
+                    "statuses": [
+                        {
+                            "id": "«gen-1»",
+                            "created_at": "2026-11-11T10:00:08.000Z",
+                            "in_reply_to_id": null,
+                            "in_reply_to_account_id": null,
+                            "sensitive": false,
+                            "spoiler_text": "",
+                            "visibility": "public",
+                            "language": "en",
+                            "uri": "https://social.example/api/v1/posts/«gen-1»",
+                            "url": "https://social.example/api/v1/posts/«gen-1»",
+                            "replies_count": 0,
+                            "reblogs_count": 0,
+                            "favourites_count": 0,
+                            "edited_at": null,
+                            "content": "<p>contract post #hello</p>",
+                            "reblog": null,
+                            "application": null,
+                            "account": {
+                                "id": "bob",
+                                "username": "bob",
+                                "acct": "bob",
+                                "display_name": "bob",
+                                "locked": false,
+                                "bot": false,
+                                "discoverable": true,
+                                "group": false,
+                                "created_at": "1970-01-01T00:00:00.000Z",
+                                "note": "<p></p>",
+                                "url": "https://social.example/@bob",
+                                "avatar": "",
+                                "avatar_static": "",
+                                "header": "",
+                                "header_static": "",
+                                "followers_count": 1,
+                                "following_count": 0,
+                                "statuses_count": 0,
+                                "last_status_at": null,
+                                "noindex": false,
+                                "emojis": [],
+                                "fields": []
+                            },
+                            "media_attachments": [],
+                            "mentions": [],
+                            "tags": [
+                                {
+                                    "name": "hello",
+                                    "url": "https://social.example/api/v1/timelines/tag/hello"
+                                }
+                            ],
+                            "emojis": [],
+                            "card": null,
+                            "poll": null,
+                            "quote": null,
+                            "favourited": false,
+                            "reblogged": false,
+                            "muted": false,
+                            "bookmarked": false,
+                            "pinned": false
+                        },
+                        {
+                            "id": "{{status}}",
+                            "created_at": "2026-11-11T10:00:07.000Z",
+                            "in_reply_to_id": null,
+                            "in_reply_to_account_id": null,
+                            "sensitive": false,
+                            "spoiler_text": "",
+                            "visibility": "public",
+                            "language": "en",
+                            "uri": "https://social.example/api/v1/posts/{{status}}",
+                            "url": "https://social.example/api/v1/posts/{{status}}",
+                            "replies_count": 0,
+                            "reblogs_count": 0,
+                            "favourites_count": 0,
+                            "edited_at": null,
+                            "content": "<p>contract post #hello</p>",
+                            "reblog": null,
+                            "application": null,
+                            "account": {
+                                "id": "bob",
+                                "username": "bob",
+                                "acct": "bob",
+                                "display_name": "bob",
+                                "locked": false,
+                                "bot": false,
+                                "discoverable": true,
+                                "group": false,
+                                "created_at": "1970-01-01T00:00:00.000Z",
+                                "note": "<p></p>",
+                                "url": "https://social.example/@bob",
+                                "avatar": "",
+                                "avatar_static": "",
+                                "header": "",
+                                "header_static": "",
+                                "followers_count": 1,
+                                "following_count": 0,
+                                "statuses_count": 0,
+                                "last_status_at": null,
+                                "noindex": false,
+                                "emojis": [],
+                                "fields": []
+                            },
+                            "media_attachments": [],
+                            "mentions": [],
+                            "tags": [
+                                {
+                                    "name": "hello",
+                                    "url": "https://social.example/api/v1/timelines/tag/hello"
+                                }
+                            ],
+                            "emojis": [],
+                            "card": null,
+                            "poll": null,
+                            "quote": null,
+                            "favourited": false,
+                            "reblogged": false,
+                            "muted": false,
+                            "bookmarked": false,
+                            "pinned": false
+                        }
+                    ],
+                    "hashtags": []
+                }
+            }
+        },
+        {
+            "name": "mastodon.accounts.statuses",
+            "request": {
+                "method": "GET",
+                "path": "/api/mastodon/v1/accounts/bob/statuses"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Link": "<https://social.example/api/mastodon/v1/accounts/bob/statuses?limit=20&max_id={{status}}>; rel=\"next\""
+                },
+                "body": [
+                    {
+                        "id": "«gen-1»",
+                        "created_at": "2026-11-11T10:00:08.000Z",
+                        "in_reply_to_id": null,
+                        "in_reply_to_account_id": null,
+                        "sensitive": false,
+                        "spoiler_text": "",
+                        "visibility": "public",
+                        "language": "en",
+                        "uri": "https://social.example/api/v1/posts/«gen-1»",
+                        "url": "https://social.example/api/v1/posts/«gen-1»",
+                        "replies_count": 0,
+                        "reblogs_count": 0,
+                        "favourites_count": 0,
+                        "edited_at": null,
+                        "content": "<p>contract post #hello</p>",
+                        "reblog": null,
+                        "application": null,
+                        "account": {
+                            "id": "bob",
+                            "username": "bob",
+                            "acct": "bob",
+                            "display_name": "bob",
+                            "locked": false,
+                            "bot": false,
+                            "discoverable": true,
+                            "group": false,
+                            "created_at": "1970-01-01T00:00:00.000Z",
+                            "note": "<p></p>",
+                            "url": "https://social.example/@bob",
+                            "avatar": "",
+                            "avatar_static": "",
+                            "header": "",
+                            "header_static": "",
+                            "followers_count": 1,
+                            "following_count": 0,
+                            "statuses_count": 0,
+                            "last_status_at": null,
+                            "noindex": false,
+                            "emojis": [],
+                            "fields": []
+                        },
+                        "media_attachments": [],
+                        "mentions": [],
+                        "tags": [
+                            {
+                                "name": "hello",
+                                "url": "https://social.example/api/v1/timelines/tag/hello"
+                            }
+                        ],
+                        "emojis": [],
+                        "card": null,
+                        "poll": null,
+                        "quote": null,
+                        "favourited": false,
+                        "reblogged": false,
+                        "muted": false,
+                        "bookmarked": false,
+                        "pinned": false
+                    },
+                    {
+                        "id": "{{status}}",
+                        "created_at": "2026-11-11T10:00:07.000Z",
+                        "in_reply_to_id": null,
+                        "in_reply_to_account_id": null,
+                        "sensitive": false,
+                        "spoiler_text": "",
+                        "visibility": "public",
+                        "language": "en",
+                        "uri": "https://social.example/api/v1/posts/{{status}}",
+                        "url": "https://social.example/api/v1/posts/{{status}}",
+                        "replies_count": 0,
+                        "reblogs_count": 0,
+                        "favourites_count": 0,
+                        "edited_at": null,
+                        "content": "<p>contract post #hello</p>",
+                        "reblog": null,
+                        "application": null,
+                        "account": {
+                            "id": "bob",
+                            "username": "bob",
+                            "acct": "bob",
+                            "display_name": "bob",
+                            "locked": false,
+                            "bot": false,
+                            "discoverable": true,
+                            "group": false,
+                            "created_at": "1970-01-01T00:00:00.000Z",
+                            "note": "<p></p>",
+                            "url": "https://social.example/@bob",
+                            "avatar": "",
+                            "avatar_static": "",
+                            "header": "",
+                            "header_static": "",
+                            "followers_count": 1,
+                            "following_count": 0,
+                            "statuses_count": 0,
+                            "last_status_at": null,
+                            "noindex": false,
+                            "emojis": [],
+                            "fields": []
+                        },
+                        "media_attachments": [],
+                        "mentions": [],
+                        "tags": [
+                            {
+                                "name": "hello",
+                                "url": "https://social.example/api/v1/timelines/tag/hello"
+                            }
+                        ],
+                        "emojis": [],
+                        "card": null,
+                        "poll": null,
+                        "quote": null,
+                        "favourited": false,
+                        "reblogged": false,
+                        "muted": false,
+                        "bookmarked": false,
+                        "pinned": false
+                    }
+                ]
+            }
+        },
+        {
+            "name": "mastodon.statuses.favourite",
+            "request": {
+                "method": "POST",
+                "path": "/api/mastodon/v1/statuses/{{status}}/favourite",
+                "user": "alice",
+                "scopes": [
+                    "write:favourites"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "id": "{{status}}",
+                    "created_at": "2026-11-11T10:00:07.000Z",
+                    "in_reply_to_id": null,
+                    "in_reply_to_account_id": null,
+                    "sensitive": false,
+                    "spoiler_text": "",
+                    "visibility": "public",
+                    "language": "en",
+                    "uri": "https://social.example/api/v1/posts/{{status}}",
+                    "url": "https://social.example/api/v1/posts/{{status}}",
+                    "replies_count": 0,
+                    "reblogs_count": 0,
+                    "favourites_count": 1,
+                    "edited_at": null,
+                    "content": "<p>contract post #hello</p>",
+                    "reblog": null,
+                    "application": null,
+                    "account": {
+                        "id": "bob",
+                        "username": "bob",
+                        "acct": "bob",
+                        "display_name": "bob",
+                        "locked": false,
+                        "bot": false,
+                        "discoverable": true,
+                        "group": false,
+                        "created_at": "1970-01-01T00:00:00.000Z",
+                        "note": "<p></p>",
+                        "url": "https://social.example/@bob",
+                        "avatar": "",
+                        "avatar_static": "",
+                        "header": "",
+                        "header_static": "",
+                        "followers_count": 1,
+                        "following_count": 0,
+                        "statuses_count": 0,
+                        "last_status_at": null,
+                        "noindex": false,
+                        "emojis": [],
+                        "fields": []
+                    },
+                    "media_attachments": [],
+                    "mentions": [],
+                    "tags": [
+                        {
+                            "name": "hello",
+                            "url": "https://social.example/api/v1/timelines/tag/hello"
+                        }
+                    ],
+                    "emojis": [],
+                    "card": null,
+                    "poll": null,
+                    "quote": null,
+                    "favourited": true,
+                    "reblogged": false,
+                    "muted": false,
+                    "bookmarked": false,
+                    "pinned": false
+                }
+            }
+        },
+        {
+            "name": "mastodon.statuses.favourite.repeat",
+            "request": {
+                "method": "POST",
+                "path": "/api/mastodon/v1/statuses/{{status}}/favourite",
+                "user": "alice",
+                "scopes": [
+                    "write:favourites"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "id": "{{status}}",
+                    "created_at": "2026-11-11T10:00:07.000Z",
+                    "in_reply_to_id": null,
+                    "in_reply_to_account_id": null,
+                    "sensitive": false,
+                    "spoiler_text": "",
+                    "visibility": "public",
+                    "language": "en",
+                    "uri": "https://social.example/api/v1/posts/{{status}}",
+                    "url": "https://social.example/api/v1/posts/{{status}}",
+                    "replies_count": 0,
+                    "reblogs_count": 0,
+                    "favourites_count": 1,
+                    "edited_at": null,
+                    "content": "<p>contract post #hello</p>",
+                    "reblog": null,
+                    "application": null,
+                    "account": {
+                        "id": "bob",
+                        "username": "bob",
+                        "acct": "bob",
+                        "display_name": "bob",
+                        "locked": false,
+                        "bot": false,
+                        "discoverable": true,
+                        "group": false,
+                        "created_at": "1970-01-01T00:00:00.000Z",
+                        "note": "<p></p>",
+                        "url": "https://social.example/@bob",
+                        "avatar": "",
+                        "avatar_static": "",
+                        "header": "",
+                        "header_static": "",
+                        "followers_count": 1,
+                        "following_count": 0,
+                        "statuses_count": 0,
+                        "last_status_at": null,
+                        "noindex": false,
+                        "emojis": [],
+                        "fields": []
+                    },
+                    "media_attachments": [],
+                    "mentions": [],
+                    "tags": [
+                        {
+                            "name": "hello",
+                            "url": "https://social.example/api/v1/timelines/tag/hello"
+                        }
+                    ],
+                    "emojis": [],
+                    "card": null,
+                    "poll": null,
+                    "quote": null,
+                    "favourited": true,
+                    "reblogged": false,
+                    "muted": false,
+                    "bookmarked": false,
+                    "pinned": false
+                }
+            }
+        },
+        {
+            "name": "mastodon.notifications",
+            "request": {
+                "method": "GET",
+                "path": "/api/mastodon/v1/notifications",
+                "user": "bob",
+                "scopes": [
+                    "read:notifications"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Link": "<https://social.example/api/mastodon/v1/notifications?limit=20&max_id=notification-«gen-2»>; rel=\"next\""
+                },
+                "body": [
+                    {
+                        "id": "notification-«gen-3»",
+                        "type": "favourite",
+                        "created_at": "2026-11-11T10:00:20.000Z",
+                        "account": {
+                            "id": "alice",
+                            "username": "alice",
+                            "acct": "alice",
+                            "display_name": "alice",
+                            "locked": false,
+                            "bot": false,
+                            "discoverable": true,
+                            "group": false,
+                            "created_at": "1970-01-01T00:00:00.000Z",
+                            "note": "<p></p>",
+                            "url": "https://social.example/@alice",
+                            "avatar": "",
+                            "avatar_static": "",
+                            "header": "",
+                            "header_static": "",
+                            "followers_count": 0,
+                            "following_count": 1,
+                            "statuses_count": 0,
+                            "last_status_at": null,
+                            "noindex": false,
+                            "emojis": [],
+                            "fields": []
+                        },
+                        "unread": true,
+                        "status": {
+                            "id": "{{status}}",
+                            "created_at": "2026-11-11T10:00:07.000Z",
+                            "in_reply_to_id": null,
+                            "in_reply_to_account_id": null,
+                            "sensitive": false,
+                            "spoiler_text": "",
+                            "visibility": "public",
+                            "language": "en",
+                            "uri": "https://social.example/api/v1/posts/{{status}}",
+                            "url": "https://social.example/api/v1/posts/{{status}}",
+                            "replies_count": 0,
+                            "reblogs_count": 0,
+                            "favourites_count": 1,
+                            "edited_at": null,
+                            "content": "<p>contract post #hello</p>",
+                            "reblog": null,
+                            "application": null,
+                            "account": {
+                                "id": "bob",
+                                "username": "bob",
+                                "acct": "bob",
+                                "display_name": "bob",
+                                "locked": false,
+                                "bot": false,
+                                "discoverable": true,
+                                "group": false,
+                                "created_at": "1970-01-01T00:00:00.000Z",
+                                "note": "<p></p>",
+                                "url": "https://social.example/@bob",
+                                "avatar": "",
+                                "avatar_static": "",
+                                "header": "",
+                                "header_static": "",
+                                "followers_count": 1,
+                                "following_count": 0,
+                                "statuses_count": 0,
+                                "last_status_at": null,
+                                "noindex": false,
+                                "emojis": [],
+                                "fields": []
+                            },
+                            "media_attachments": [],
+                            "mentions": [],
+                            "tags": [
+                                {
+                                    "name": "hello",
+                                    "url": "https://social.example/api/v1/timelines/tag/hello"
+                                }
+                            ],
+                            "emojis": [],
+                            "card": null,
+                            "poll": null,
+                            "quote": null,
+                            "favourited": false,
+                            "reblogged": false,
+                            "muted": false,
+                            "bookmarked": false,
+                            "pinned": false
+                        }
+                    },
+                    {
+                        "id": "notification-«gen-2»",
+                        "type": "follow",
+                        "created_at": "2026-11-11T10:00:15.000Z",
+                        "account": {
+                            "id": "alice",
+                            "username": "alice",
+                            "acct": "alice",
+                            "display_name": "alice",
+                            "locked": false,
+                            "bot": false,
+                            "discoverable": true,
+                            "group": false,
+                            "created_at": "1970-01-01T00:00:00.000Z",
+                            "note": "<p></p>",
+                            "url": "https://social.example/@alice",
+                            "avatar": "",
+                            "avatar_static": "",
+                            "header": "",
+                            "header_static": "",
+                            "followers_count": 0,
+                            "following_count": 1,
+                            "statuses_count": 0,
+                            "last_status_at": null,
+                            "noindex": false,
+                            "emojis": [],
+                            "fields": []
+                        },
+                        "unread": true
+                    }
+                ]
+            }
+        },
+        {
+            "name": "mastodon.notifications.unread_count",
+            "request": {
+                "method": "GET",
+                "path": "/api/mastodon/v1/notifications/unread_count",
+                "user": "bob",
+                "scopes": [
+                    "read:notifications"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "count": 2
+                }
+            }
+        },
+        {
+            "name": "mastodon.timelines.home",
+            "request": {
+                "method": "GET",
+                "path": "/api/mastodon/v1/timelines/home",
+                "user": "alice",
+                "scopes": [
+                    "read:statuses"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Link": "<https://social.example/api/mastodon/v1/timelines/home?limit=20&max_id={{status}}>; rel=\"next\""
+                },
+                "body": [
+                    {
+                        "id": "«gen-1»",
+                        "created_at": "2026-11-11T10:00:08.000Z",
+                        "in_reply_to_id": null,
+                        "in_reply_to_account_id": null,
+                        "sensitive": false,
+                        "spoiler_text": "",
+                        "visibility": "public",
+                        "language": "en",
+                        "uri": "https://social.example/api/v1/posts/«gen-1»",
+                        "url": "https://social.example/api/v1/posts/«gen-1»",
+                        "replies_count": 0,
+                        "reblogs_count": 0,
+                        "favourites_count": 0,
+                        "edited_at": null,
+                        "content": "<p>contract post #hello</p>",
+                        "reblog": null,
+                        "application": null,
+                        "account": {
+                            "id": "bob",
+                            "username": "bob",
+                            "acct": "bob",
+                            "display_name": "bob",
+                            "locked": false,
+                            "bot": false,
+                            "discoverable": true,
+                            "group": false,
+                            "created_at": "1970-01-01T00:00:00.000Z",
+                            "note": "<p></p>",
+                            "url": "https://social.example/@bob",
+                            "avatar": "",
+                            "avatar_static": "",
+                            "header": "",
+                            "header_static": "",
+                            "followers_count": 1,
+                            "following_count": 0,
+                            "statuses_count": 0,
+                            "last_status_at": null,
+                            "noindex": false,
+                            "emojis": [],
+                            "fields": []
+                        },
+                        "media_attachments": [],
+                        "mentions": [],
+                        "tags": [
+                            {
+                                "name": "hello",
+                                "url": "https://social.example/api/v1/timelines/tag/hello"
+                            }
+                        ],
+                        "emojis": [],
+                        "card": null,
+                        "poll": null,
+                        "quote": null,
+                        "favourited": false,
+                        "reblogged": false,
+                        "muted": false,
+                        "bookmarked": false,
+                        "pinned": false
+                    },
+                    {
+                        "id": "{{status}}",
+                        "created_at": "2026-11-11T10:00:07.000Z",
+                        "in_reply_to_id": null,
+                        "in_reply_to_account_id": null,
+                        "sensitive": false,
+                        "spoiler_text": "",
+                        "visibility": "public",
+                        "language": "en",
+                        "uri": "https://social.example/api/v1/posts/{{status}}",
+                        "url": "https://social.example/api/v1/posts/{{status}}",
+                        "replies_count": 0,
+                        "reblogs_count": 0,
+                        "favourites_count": 1,
+                        "edited_at": null,
+                        "content": "<p>contract post #hello</p>",
+                        "reblog": null,
+                        "application": null,
+                        "account": {
+                            "id": "bob",
+                            "username": "bob",
+                            "acct": "bob",
+                            "display_name": "bob",
+                            "locked": false,
+                            "bot": false,
+                            "discoverable": true,
+                            "group": false,
+                            "created_at": "1970-01-01T00:00:00.000Z",
+                            "note": "<p></p>",
+                            "url": "https://social.example/@bob",
+                            "avatar": "",
+                            "avatar_static": "",
+                            "header": "",
+                            "header_static": "",
+                            "followers_count": 1,
+                            "following_count": 0,
+                            "statuses_count": 0,
+                            "last_status_at": null,
+                            "noindex": false,
+                            "emojis": [],
+                            "fields": []
+                        },
+                        "media_attachments": [],
+                        "mentions": [],
+                        "tags": [
+                            {
+                                "name": "hello",
+                                "url": "https://social.example/api/v1/timelines/tag/hello"
+                            }
+                        ],
+                        "emojis": [],
+                        "card": null,
+                        "poll": null,
+                        "quote": null,
+                        "favourited": true,
+                        "reblogged": false,
+                        "muted": false,
+                        "bookmarked": false,
+                        "pinned": false
+                    }
+                ]
+            }
+        }
+    ]
+}

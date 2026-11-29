@@ -221,10 +221,27 @@ listed as Later in the [roadmap](../roadmap.md).
 | Remote profile detail by handle | Supported | `GET /accounts/lookup` resolves exact local or remote handles; blocked actors are hidden. Arbitrary remote profile fetching by URL or ID remains unsupported. |
 | General remote search and public timeline | Unsupported | These routes do not fetch arbitrary remote data; unsupported writes are not reported as successful. |
 
-This matrix describes Core's current handlers and their host ports. It does not
-claim compatibility with every Mastodon client; OAuth/token issuance remains
-host-owned, and representative client integration is still required before
-claiming full client parity.
+This matrix describes Core's current handlers and their host ports. It does
+not claim compatibility with every Mastodon client; OAuth/token issuance
+remains host-owned.
+
+Client-facing coverage is provided by
+`tests/Api/MastodonClientConformanceTest.php`, which drives the surface through
+`tests/Support/MastodonClient.php` — a deterministic harness that replays the
+documented REST call patterns of the official Mastodon web and mobile clients
+(instance metadata → `verify_credentials` → compose with `Idempotency-Key` →
+status reads and `Link`-header timeline paging → favourite/reblog →
+notification polling and dismiss → follow/relationships/lookup/search →
+lists, filters and remote poll votes). The suite asserts the wire-level
+contract a client depends on: entity shapes, pagination cursors, idempotent
+writes, scope enforcement and the stable `error.code` envelope. The
+`mastodon-client` api-contract fixture records the same surface so hosts can
+diff their transports against it.
+
+What remains genuinely external: a smoke test running a real Mastodon client
+binary against a deployed host (token issuance, TLS and transport are
+host-owned), and streaming — intentionally unsupported, so `urls.streaming_api`
+is empty and clients must poll `notifications` and `unread_count`.
 
 ## Keyword filters
 
