@@ -126,9 +126,12 @@ URL of a cached remote post, but only when the signed-in account follows its
 author and neither side has blocked the other. They send ActivityPub
 `Like`/`Undo(Like)` and `Announce`/`Undo(Announce)` through the shared
 reaction service; repeat actions are idempotent. `GET /statuses/{id}` can read
-the same cached remote status for that follower. The remote projection does
-not claim remote favourite/reblog counts or imported media; public remote
-timelines remain outside this API slice.
+the same cached remote status for that follower. The remote projection
+reports observed engagement counts — the local accounts' stored outbound
+likes, boosts and emoji reactions as a lower bound, never the peer's own
+total — alongside imported media; the viewer's personal favourite/reblog
+state stays in the dedicated flags. Public remote timelines remain outside
+this API slice.
 
 Remote poll reads and votes are supported for cached Questions when the local
 account follows the author and the poll has not expired. They use the shared

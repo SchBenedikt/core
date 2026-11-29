@@ -229,6 +229,42 @@ final class RemoteReactionTest extends TestCase
 		);
 	}
 
+	public function testRemoteCountsAggregateEveryLocalAccountWhileViewerStateStaysPersonal(): void
+	{
+		$this->following->insert(new FollowedActor(
+			id: 'follow-bob',
+			localUserId: 'bob',
+			actorId: self::ACTOR,
+			inboxUrl: self::INBOX,
+			followedAt: Time::parse('2026-11-11T09:00:00Z'),
+		));
+		$service = $this->service();
+		$service->likeRemote('alice', self::OBJECT);
+		$service->reactToRemote('alice', self::OBJECT, '❤');
+		$service->likeRemote('bob', self::OBJECT);
+		$service->reactToRemote('bob', self::OBJECT, '❤');
+		$service->reactToRemote('bob', self::OBJECT, '🎉');
+
+		$alice = $service->remoteInteractionsFor('alice', $this->remotePosts->findPostByObjectId(self::OBJECT));
+		$carol = $service->remoteInteractionsFor('carol', $this->remotePosts->findPostByObjectId(self::OBJECT));
+
+		// Two local likes are an observed count of two, not the viewer's 0/1.
+		self::assertSame(2, $alice['favourites_count']);
+		self::assertSame(0, $alice['reblogs_count']);
+		self::assertSame(
+			[['emoji' => '❤', 'count' => 2], ['emoji' => '🎉', 'count' => 1]],
+			$alice['emoji_reactions'],
+		);
+		self::assertTrue($alice['viewer']['favourited']);
+		self::assertSame(['❤'], $alice['viewer']['reactions']);
+
+		// A viewer without reactions sees the same observed counts but no
+		// personal state.
+		self::assertSame(2, $carol['favourites_count']);
+		self::assertFalse($carol['viewer']['favourited']);
+		self::assertSame([], $carol['viewer']['reactions']);
+	}
+
 	public function testAnInvalidOutboundEmojiIsRefused(): void
 	{
 		$service = $this->service();
