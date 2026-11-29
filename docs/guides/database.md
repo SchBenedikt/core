@@ -65,7 +65,8 @@ Each table's definition lives next to its repository or adapter:
 - `src/Domain/Timeline/FeedPreferenceSchema.php` → `social_feed_preference` (one row per reader with the persisted hide-replies/hide-boosts display choices; deleting the row restores defaults)
 - `src/Domain/Search/SearchIndexSchema.php` → `social_search_index` (public local and cached remote accounts/posts with source, aliases, hashtags and cache timestamp)
 - `src/Domain/Search/TrendSchema.php` → `social_search_trend` (one hashtag row per indexed record, unique by entry and hashtag, with a time index for bounded trend windows)
-- `src/Domain/Media/AttachmentSchema.php` → `social_attachment` (including nullable `source_url` and its unique index, `media_kind`, `duration_seconds`, `animated` and the optional focal point `focus_x`/`focus_y`)
+- `src/Domain/Media/AttachmentSchema.php` → `social_attachment` (including nullable `source_url` and its unique index, `media_kind`, `duration_seconds`, `animated`, the optional focal point `focus_x`/`focus_y`, the processing lifecycle columns `processing_state`/`processing_error`/`processing_attempts` and the derived caption columns `captions_key`/`caption_language`; `upgradeStatements()` adds them to an older installation)
+- `src/Domain/Media/MediaRenditionSchema.php` → `social_media_rendition` (one row per adaptive rung of a processed video: bounded media-playlist TEXT with the `{media}` placeholder, mime type, dimensions, bandwidth and byte size, indexed by attachment and ordinal; `upgrade()` creates the table and index on an older installation)
 - `src/Domain/Emoji/EmojiSchema.php` → `social_emoji` (the host-owned instance catalog: shortcode, optional category, picker-visibility flag and the attachment id of the validated icon; `EmojiSchema::upgrade()` adds the table and its attachment index to an older installation)
 - `src/Domain/Gif/GifSchema.php` → `social_gif` (the host-owned curated GIF catalog: slug, title, optional attribution/license credit and the attachment id of the validated picture; `GifSchema::upgrade()` adds the table and its attachment index to an older installation)
 - `src/Domain/Federation/AccountMoveSchema.php` → `social_account_move` (stable Move event id, origin/target actor and inbox, direction/state, and JSON progress lists for idempotent batch resume)
@@ -98,6 +99,8 @@ Each table's definition lives next to its repository or adapter:
 - `src/Domain/Moderation/ReportSchema.php` → `social_report` (pending, reviewing, resolved and rejected reports, with the reporter, canonical target and bounded evidence JSON; the service reuses an open report per reporter and target)
 - `src/Domain/Moderation/ModerationActionSchema.php` → `social_moderation_action` (auditable actor, post and domain actions with an optional reversal note; active rows are never deleted)
 - `src/Domain/Moderation/HeldPostSchema.php` → `social_held_post` (the pending first-post draft, its JSON payload, hold reason and the published post id once approved)
+- `src/Domain/Team/TeamSchema.php` → `social_team_account` (the shared team actor identity), `social_team_membership` (live role rows per team and user), `social_team_audit` (append-only member and delegation history) and `social_post_delegation` (the human author behind a post the team published)
+- `src/Domain/Tagging/PhotoTagSchema.php` → `social_photo_tag` (whole-list photo tags per post and subject, keyed by post and subject, covering local users and remote actors alike)
 
 `social_account_deletion` keeps one row per deletion request: `user_id`, the
 `state` (`frozen`, `erasing` or `erased`), `requested_at`/`updated_at`/

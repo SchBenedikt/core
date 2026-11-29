@@ -40,6 +40,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteThreadSchema;
 
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Media\AttachmentSchema;
+
 use AlohaSocial\Core\Domain\Media\PdoAttachmentRepository;
 use AlohaSocial\Core\Domain\Notification\Notification;
 use AlohaSocial\Core\Domain\Search\SearchIndexSchema;
@@ -114,7 +115,7 @@ final class ApplicationHostTest extends TestCase
 		$http = new FakeHttpClient();
 		$app = $this->host($database, $http);
 
-		self::assertCount(314, $app->routes->routes());
+		self::assertCount(321, $app->routes->routes());
 
 		$post = $app->handle(new Request(
 			method: 'POST',
