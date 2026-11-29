@@ -77,6 +77,52 @@ final class InMemoryAttachmentRepository implements AttachmentRepository
 		$this->attachments[$id] = $attachment->withFocus($focusX, $focusY);
 	}
 
+	public function updateProcessing(
+		string $id,
+		MediaProcessingState $state,
+		?string $error,
+		int $attempts,
+	): void {
+		$attachment = $this->attachments[$id] ?? null;
+		if ($attachment === null) {
+			return;
+		}
+
+		$this->attachments[$id] = $attachment->withProcessing($state, $error, $attempts);
+	}
+
+	public function updateThumbnailKey(string $id, string $thumbnailKey): void
+	{
+		$attachment = $this->attachments[$id] ?? null;
+		if ($attachment === null) {
+			return;
+		}
+
+		$this->attachments[$id] = $attachment->withThumbnailKey($thumbnailKey);
+	}
+
+	public function updateCaptions(string $id, ?string $captionsKey, ?string $captionLanguage): void
+	{
+		$attachment = $this->attachments[$id] ?? null;
+		if ($attachment === null) {
+			return;
+		}
+
+		$this->attachments[$id] = $attachment->withCaptions($captionsKey, $captionLanguage);
+	}
+
+	public function videoBytesForOwner(string $ownerId): int
+	{
+		$total = 0;
+		foreach ($this->attachments as $attachment) {
+			if ($attachment->ownerId === $ownerId && $attachment->kind === MediaKind::Video) {
+				$total += $attachment->byteSize;
+			}
+		}
+
+		return $total;
+	}
+
 	public function findBySourceUrl(string $sourceUrl): ?Attachment
 	{
 		foreach ($this->attachments as $attachment) {

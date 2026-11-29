@@ -123,6 +123,13 @@ use AlohaSocial\Core\Api\ShowAtprotoPublicationHandler;
 use AlohaSocial\Core\Api\ShowLocalAccountHandler;
 use AlohaSocial\Core\Api\UpdatePostHandler;
 use AlohaSocial\Core\Api\ShowMediaHandler;
+use AlohaSocial\Core\Api\ShowMediaStatusHandler;
+use AlohaSocial\Core\Api\ShowMediaPlaylistHandler;
+use AlohaSocial\Core\Api\ShowMediaRenditionHandler;
+use AlohaSocial\Core\Api\ShowMediaRenditionMediaHandler;
+use AlohaSocial\Core\Api\ShowMediaCaptionsHandler;
+use AlohaSocial\Core\Api\RetryMediaProcessingHandler;
+use AlohaSocial\Core\Api\CancelMediaProcessingHandler;
 use AlohaSocial\Core\Api\ShowPostHandler;
 use AlohaSocial\Core\Api\PostDeliveryHandler;
 use AlohaSocial\Core\Api\PostHistoryHandler;
@@ -748,6 +755,69 @@ final class Routes
 				requiresAuth: false,
 				rateLimit: '240/60',
 				summary: 'Fetch an uploaded image, or its thumbnail with ?variant=thumbnail.',
+			),
+			new Route(
+				name: 'media.status',
+				method: 'GET',
+				path: $base . '/media/{id}/status',
+				handler: ShowMediaStatusHandler::class,
+				requiresAuth: false,
+				rateLimit: '240/60',
+				summary: 'Poll the media processing lifecycle: state, error and derived URLs.',
+			),
+			new Route(
+				name: 'media.playlist',
+				method: 'GET',
+				path: $base . '/media/{id}/playlist',
+				handler: ShowMediaPlaylistHandler::class,
+				requiresAuth: false,
+				rateLimit: '240/60',
+				summary: 'Fetch the HLS master playlist of a processed video.',
+			),
+			new Route(
+				name: 'media.rendition',
+				method: 'GET',
+				path: $base . '/media/{id}/renditions/{ordinal}',
+				handler: ShowMediaRenditionHandler::class,
+				requiresAuth: false,
+				rateLimit: '240/60',
+				summary: 'Fetch the media playlist of one adaptive video rendition.',
+			),
+			new Route(
+				name: 'media.rendition.media',
+				method: 'GET',
+				path: $base . '/media/{id}/renditions/{ordinal}/media',
+				handler: ShowMediaRenditionMediaHandler::class,
+				requiresAuth: false,
+				rateLimit: '240/60',
+				summary: 'Fetch rendition bytes, honoring a single bytes= range request.',
+			),
+			new Route(
+				name: 'media.captions',
+				method: 'GET',
+				path: $base . '/media/{id}/captions',
+				handler: ShowMediaCaptionsHandler::class,
+				requiresAuth: false,
+				rateLimit: '240/60',
+				summary: 'Fetch the WebVTT caption track of a processed video.',
+			),
+			new Route(
+				name: 'media.processing.retry',
+				method: 'POST',
+				path: $base . '/media/{id}/processing/retry',
+				handler: RetryMediaProcessingHandler::class,
+				requiresAuth: true,
+				rateLimit: '20/900',
+				summary: 'Re-enqueue processing of a failed or cancelled video.',
+			),
+			new Route(
+				name: 'media.processing.cancel',
+				method: 'DELETE',
+				path: $base . '/media/{id}/processing',
+				handler: CancelMediaProcessingHandler::class,
+				requiresAuth: true,
+				rateLimit: '20/900',
+				summary: 'Cancel processing of an owned video.',
 			),
 			new Route(
 				name: 'timelines.public',

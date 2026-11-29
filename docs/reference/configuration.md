@@ -25,6 +25,7 @@ the database — the core does not care.
 | `social` | `media.max_video_bytes` | no | Video upload ceiling; defaults to 20 MiB and is clamped to `Attachment::MAX_VIDEO_BYTES` |
 | `social` | `media.max_audio_bytes` | no | Audio upload ceiling; defaults to 10 MiB and is clamped to `Attachment::MAX_AUDIO_BYTES` |
 | `social` | `media.max_attachments` | no | Attachments accepted on one local or scheduled post and imported from one remote post; defaults to 10, clamped to 1–`Post::MAX_ATTACHMENTS` |
+| `social` | `media.owner_video_quota_bytes` | no | Total stored video bytes one account may own; `0` (the default) means unlimited. Uploads beyond the quota answer `422 validation_failed` on the `file` field |
 | `social` | `media.thumbnail_max_dimension` | no | Longest thumbnail side in pixels; defaults to 640, clamped to 1–2000 |
 | `social` | `media.remote_fetch` | no | Enables fetching images advertised by incoming federated posts and historical posts processed by the outbox backfill; defaults to `true`. Set `false`/`0`/`off`/`no` to disable all remote media requests |
 | `social` | `media.remote_max_bytes` | no | Hard per-response body limit for a remote image; defaults to 5 MiB, clamped to 1 byte–`Attachment::MAX_BYTES` |

@@ -36,6 +36,11 @@ final class AttachmentSchema
 			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN animated SMALLINT NOT NULL DEFAULT 0',
 			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN focus_x REAL NULL',
 			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN focus_y REAL NULL',
+			"ALTER TABLE " . self::TABLE . " ADD COLUMN processing_state VARCHAR(16) NOT NULL DEFAULT 'ready'",
+			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN processing_error VARCHAR(255) NULL',
+			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN processing_attempts INTEGER NOT NULL DEFAULT 0',
+			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN captions_key VARCHAR(512) NULL',
+			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN caption_language VARCHAR(35) NULL',
 		];
 	}
 
@@ -61,7 +66,12 @@ final class AttachmentSchema
 			. ' duration_seconds INTEGER NOT NULL DEFAULT 0,'
 			. ' animated SMALLINT NOT NULL DEFAULT 0,'
 			. ' focus_x REAL NULL,'
-			. ' focus_y REAL NULL'
+			. ' focus_y REAL NULL,'
+			. " processing_state VARCHAR(16) NOT NULL DEFAULT 'ready',"
+			. ' processing_error VARCHAR(255) NULL,'
+			. ' processing_attempts INTEGER NOT NULL DEFAULT 0,'
+			. ' captions_key VARCHAR(512) NULL,'
+			. ' caption_language VARCHAR(35) NULL'
 			. ')',
 			'CREATE INDEX ' . self::TABLE . '_owner ON ' . self::TABLE . ' (owner_id, created_at)',
 			'CREATE UNIQUE INDEX ' . self::TABLE . '_source ON ' . self::TABLE . ' (source_url)',
