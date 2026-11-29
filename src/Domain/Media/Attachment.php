@@ -23,9 +23,14 @@ use function in_array;
  * SVG and HTML stay outside the allowed image types because both can execute
  * script in a browser.
  *
- * Video and audio carry no generated thumbnail (a host transcoder may supply
- * a poster later), so their thumbnail key is allowed to be empty. A still
- * image always has one.
+ * Video and audio carry no generated thumbnail until a host processor writes
+ * a poster (a host transcoder may supply one later), so their thumbnail key
+ * is allowed to be empty. A still image always has one.
+ *
+ * `processingState` tracks the optional post-upload pipeline (poster,
+ * renditions, captions). Derived objects never gate the original: every
+ * state serves the stored bytes, and only `Ready` guarantees the derived
+ * set is complete.
  */
 final readonly class Attachment
 {
@@ -110,6 +115,11 @@ final readonly class Attachment
 		public bool $animated = false,
 		public ?float $focusX = null,
 		public ?float $focusY = null,
+		public MediaProcessingState $processingState = MediaProcessingState::Ready,
+		public ?string $processingError = null,
+		public int $processingAttempts = 0,
+		public ?string $captionsKey = null,
+		public ?string $captionLanguage = null,
 	) {
 		if ($id === '' || mb_strlen($id) > 64) {
 			throw new InvalidArgumentException('An attachment needs an id of at most 64 characters.');
@@ -170,6 +180,26 @@ final readonly class Attachment
 		if ($sourceUrl !== null && ($sourceUrl === '' || mb_strlen($sourceUrl) > self::MAX_SOURCE_URL_LENGTH)) {
 			throw new InvalidArgumentException('An attachment source URL is invalid.');
 		}
+
+		if ($processingError !== null && mb_strlen($processingError) > 255) {
+			throw new InvalidArgumentException('An attachment processing error is too long.');
+		}
+
+		if ($processingAttempts < 0) {
+			throw new InvalidArgumentException('An attachment cannot have a negative attempt count.');
+		}
+
+		if ($captionsKey !== null && ($captionsKey === '' || mb_strlen($captionsKey) > 512)) {
+			throw new InvalidArgumentException('An attachment captions key is invalid.');
+		}
+
+		if ($captionLanguage !== null && ($captionLanguage === '' || mb_strlen($captionLanguage) > 35)) {
+			throw new InvalidArgumentException('An attachment caption language is invalid.');
+		}
+
+		if (($captionsKey === null) !== ($captionLanguage === null)) {
+			throw new InvalidArgumentException('Attachment captions need both a key and a language.');
+		}
 	}
 
 	public function extension(): string
@@ -200,6 +230,11 @@ final readonly class Attachment
 			animated: $this->animated,
 			focusX: $this->focusX,
 			focusY: $this->focusY,
+			processingState: $this->processingState,
+			processingError: $this->processingError,
+			processingAttempts: $this->processingAttempts,
+			captionsKey: $this->captionsKey,
+			captionLanguage: $this->captionLanguage,
 		);
 	}
 
@@ -226,6 +261,107 @@ final readonly class Attachment
 			animated: $this->animated,
 			focusX: $focusX,
 			focusY: $focusY,
+			processingState: $this->processingState,
+			processingError: $this->processingError,
+			processingAttempts: $this->processingAttempts,
+			captionsKey: $this->captionsKey,
+			captionLanguage: $this->captionLanguage,
+		);
+	}
+
+	/**
+	 * The processing lifecycle transition. The state machine itself lives in
+	 * {@see MediaProcessingState}; this only carries the new values.
+	 */
+	public function withProcessing(
+		MediaProcessingState $state,
+		?string $error = null,
+		int $attempts = 0,
+	): self {
+		return new self(
+			id: $this->id,
+			ownerId: $this->ownerId,
+			storageKey: $this->storageKey,
+			thumbnailKey: $this->thumbnailKey,
+			mimeType: $this->mimeType,
+			width: $this->width,
+			height: $this->height,
+			byteSize: $this->byteSize,
+			altText: $this->altText,
+			createdAt: $this->createdAt,
+			sourceUrl: $this->sourceUrl,
+			kind: $this->kind,
+			durationSeconds: $this->durationSeconds,
+			animated: $this->animated,
+			focusX: $this->focusX,
+			focusY: $this->focusY,
+			processingState: $state,
+			processingError: $error,
+			processingAttempts: $attempts,
+			captionsKey: $this->captionsKey,
+			captionLanguage: $this->captionLanguage,
+		);
+	}
+
+	/**
+	 * The poster a processor extracted becomes the attachment's thumbnail:
+	 * clients already know how to fetch `thumbnail_url`, so no new field is
+	 * needed for the preview contract.
+	 */
+	public function withThumbnailKey(string $thumbnailKey): self
+	{
+		return new self(
+			id: $this->id,
+			ownerId: $this->ownerId,
+			storageKey: $this->storageKey,
+			thumbnailKey: $thumbnailKey,
+			mimeType: $this->mimeType,
+			width: $this->width,
+			height: $this->height,
+			byteSize: $this->byteSize,
+			altText: $this->altText,
+			createdAt: $this->createdAt,
+			sourceUrl: $this->sourceUrl,
+			kind: $this->kind,
+			durationSeconds: $this->durationSeconds,
+			animated: $this->animated,
+			focusX: $this->focusX,
+			focusY: $this->focusY,
+			processingState: $this->processingState,
+			processingError: $this->processingError,
+			processingAttempts: $this->processingAttempts,
+			captionsKey: $this->captionsKey,
+			captionLanguage: $this->captionLanguage,
+		);
+	}
+
+	/**
+	 * The caption track a processor wrote, stored as a bounded WebVTT blob.
+	 */
+	public function withCaptions(?string $captionsKey, ?string $captionLanguage): self
+	{
+		return new self(
+			id: $this->id,
+			ownerId: $this->ownerId,
+			storageKey: $this->storageKey,
+			thumbnailKey: $this->thumbnailKey,
+			mimeType: $this->mimeType,
+			width: $this->width,
+			height: $this->height,
+			byteSize: $this->byteSize,
+			altText: $this->altText,
+			createdAt: $this->createdAt,
+			sourceUrl: $this->sourceUrl,
+			kind: $this->kind,
+			durationSeconds: $this->durationSeconds,
+			animated: $this->animated,
+			focusX: $this->focusX,
+			focusY: $this->focusY,
+			processingState: $this->processingState,
+			processingError: $this->processingError,
+			processingAttempts: $this->processingAttempts,
+			captionsKey: $captionsKey,
+			captionLanguage: $captionLanguage,
 		);
 	}
 
@@ -249,6 +385,9 @@ final readonly class Attachment
 			'animated' => $this->animated,
 			'focus_x' => $this->focusX,
 			'focus_y' => $this->focusY,
+			'processing_state' => $this->processingState->value,
+			'processing_error' => $this->processingError,
+			'processing_attempts' => $this->processingAttempts,
 			'created_at' => Time::format($this->createdAt),
 		];
 	}

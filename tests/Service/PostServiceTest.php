@@ -17,9 +17,11 @@ use AlohaSocial\Core\Domain\Federation\InboxResolver;
 use AlohaSocial\Core\Domain\Federation\InMemoryBlockRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryFollowingRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryInboundBlockRepository;
+use AlohaSocial\Core\Domain\Federation\InMemoryPeerCapabilityStore;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemoteActorFetcher;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\MentionResolver;
+use AlohaSocial\Core\Domain\Federation\PeerCapability;
 use AlohaSocial\Core\Domain\Federation\MentionTarget;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
@@ -27,6 +29,7 @@ use AlohaSocial\Core\Domain\Federation\RemotePostImporter;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Federation\RemoteReplyPolicy;
 use AlohaSocial\Core\Domain\Media\Attachment;
+use AlohaSocial\Core\Domain\Media\AttachmentPresenter;
 use AlohaSocial\Core\Domain\Media\InMemoryAttachmentRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryPostRepository;
 use AlohaSocial\Core\Domain\Post\Post;
@@ -43,6 +46,7 @@ use AlohaSocial\Core\Platform\Events\StreamAudience;
 use AlohaSocial\Core\Platform\Events\StreamEventDraft;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
 use AlohaSocial\Core\Service\CreatePost;
+use AlohaSocial\Core\Service\Federation\PeerRepresentation;
 use AlohaSocial\Core\Service\Federation\RemotePostAccess;
 use AlohaSocial\Core\Service\PostService;
 use AlohaSocial\Core\Service\ReplyPolicyService;
@@ -773,6 +777,91 @@ final class PostServiceTest extends TestCase
 		return new ReplyPolicyService(new ActivityFactory($this->config));
 	}
 
+	public function testEachInboxGetsTheRepresentationItsCachedPeerCapabilitySelects(): void
+	{
+		$capabilities = new InMemoryPeerCapabilityStore();
+		$capabilities->put(new PeerCapability('video.example', 'peertube', $this->clock->now()));
+		$capabilities->put(new PeerCapability('pix.example', 'pixelfed', $this->clock->now()));
+
+		$service = $this->service(
+			new FixedInboxResolver([
+				'https://video.example/inbox',
+				'https://pix.example/inbox',
+			]),
+			attachments: $this->videoPresenter(),
+			peerRepresentation: new PeerRepresentation($capabilities, $this->config, $this->clock),
+		);
+
+		$post = $service->create(new CreatePost('alice', 'watch this'));
+
+		$byInbox = [];
+		foreach ($this->queue->pending() as $job) {
+			$byInbox[$job->payload['inbox']] = $job->payload['activity'];
+		}
+
+		$video = $byInbox['https://video.example/inbox'];
+		$note = $byInbox['https://pix.example/inbox'];
+
+		self::assertSame('Video', $video['object']['type']);
+		self::assertSame('Note', $note['object']['type']);
+
+		// One post, one object: only the serialization differs per inbox.
+		self::assertSame($note['object']['id'], $video['object']['id']);
+		self::assertSame($note['id'], $video['id']);
+		self::assertSame('https://social.example/api/v1/posts/' . $post->id, $video['object']['id']);
+
+		// The same choice holds for the Update of the post.
+		$service->edit('alice', $post->id, new UpdatePost(content: 'edited video'));
+
+		$updates = [];
+		foreach ($this->queue->pending() as $job) {
+			if (($job->payload['activity']['type'] ?? null) === 'Update') {
+				$updates[$job->payload['inbox']] = $job->payload['activity'];
+			}
+		}
+
+		self::assertSame('Video', $updates['https://video.example/inbox']['object']['type']);
+		self::assertSame('Note', $updates['https://pix.example/inbox']['object']['type']);
+		self::assertSame(
+			$updates['https://pix.example/inbox']['object']['id'],
+			$updates['https://video.example/inbox']['object']['id'],
+		);
+	}
+
+	private function videoPresenter(): AttachmentPresenter
+	{
+		return new class implements AttachmentPresenter {
+			public function presentActivityAttachments(Post $post): array
+			{
+				return [[
+					'type' => 'Document',
+					'mediaType' => 'video/mp4',
+					'url' => 'https://social.example/api/v1/media/m1',
+				]];
+			}
+
+			public function presentActivityVideo(Post $post): ?array
+			{
+				return [
+					'media_type' => 'video/mp4',
+					'url' => 'https://social.example/api/v1/media/m1',
+					'width' => 1280,
+					'height' => 720,
+					'size' => 4096,
+					'duration_seconds' => 30,
+					'icon' => [
+						'type' => 'Image',
+						'mediaType' => 'image/jpeg',
+						'url' => 'https://social.example/api/v1/media/m1/thumbnail',
+						'width' => 320,
+						'height' => 180,
+					],
+					'alt' => 'A cat',
+				];
+			}
+		};
+	}
+
 	private function service(
 		?InboxResolver $inboxes = null,
 		?ArrayConfig $config = null,
@@ -785,13 +874,15 @@ final class PostServiceTest extends TestCase
 		?ActorInboxResolver $actorInboxes = null,
 		?RemotePostImporter $remoteImporter = null,
 		?ReplyPolicyService $replyPolicies = null,
+		?AttachmentPresenter $attachments = null,
+		?PeerRepresentation $peerRepresentation = null,
 	): PostService {
 		return new PostService(
 			$this->repository,
 			$this->attachments,
 			$this->queue,
 			$inboxes ?? new EmptyInboxResolver(),
-			new ActivityFactory($config ?? $this->config),
+			new ActivityFactory($config ?? $this->config, $attachments),
 			$this->clock,
 			$this->ids,
 			mentions: $mentions,
@@ -807,6 +898,7 @@ final class PostServiceTest extends TestCase
 			actorInboxes: $actorInboxes,
 			remoteImporter: $remoteImporter,
 			replyPolicies: $replyPolicies,
+			peerRepresentation: $peerRepresentation,
 		);
 	}
 

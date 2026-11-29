@@ -1,0 +1,42 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/activitystreams",
+    "https://w3id.org/security/v1",
+    {
+      "Emoji": "toot:Emoji",
+      "Hashtag": "as:Hashtag",
+      "atomUri": "ostatus:atomUri",
+      "conversation": "ostatus:conversation",
+      "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+      "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+      "movedTo": "as:movedTo",
+      "ostatus": "http://ostatus.org#",
+      "sensitive": "as:sensitive",
+      "toot": "http://joinmastodon.org/ns#",
+      "votersCount": "toot:votersCount"
+    }
+  ],
+  "id": "https://pixelfed.example/users/dan/statuses/120000000000000012/activity",
+  "type": "Create",
+  "actor": "https://pixelfed.example/users/dan",
+  "published": "2026-11-11T10:09:00Z",
+  "to": ["https://www.w3.org/ns/activitystreams#Public"],
+  "cc": ["https://pixelfed.example/users/dan/followers"],
+  "object": {
+    "id": "https://pixelfed.example/users/dan/statuses/120000000000000012",
+    "type": "Note",
+    "attributedTo": "https://pixelfed.example/users/dan",
+    "to": ["https://www.w3.org/ns/activitystreams#Public"],
+    "cc": ["https://pixelfed.example/users/dan/followers"],
+    "published": "2026-11-11T10:09:00Z",
+    "url": "https://pixelfed.example/p/dan/120000000000000012",
+    "sensitive": false,
+    "content": "<p>Nested reply</p>",
+    "contentMap": {
+      "en": "<p>Nested reply</p>"
+    },
+    "attachment": [],
+    "inReplyTo": "https://pixelfed.example/users/dan/statuses/120000000000000011",
+    "tag": []
+  }
+}

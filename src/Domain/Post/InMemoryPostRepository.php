@@ -379,6 +379,25 @@ final class InMemoryPostRepository implements PostRepository, PostSearchReposito
 		return $links;
 	}
 
+	public function publicPostsSince(DateTimeImmutable $since, int $limit): array
+	{
+		$posts = array_values(array_filter(
+			$this->posts,
+			static fn (Post $post): bool => !$post->isDeleted()
+				&& !$post->isArchived()
+				&& $post->visibility->mayListPublicly()
+				&& $post->publishedAt >= $since,
+		));
+
+		usort($posts, static function (Post $a, Post $b): int {
+			$byTime = $b->publishedAt <=> $a->publishedAt;
+
+			return $byTime !== 0 ? $byTime : strcmp($b->id, $a->id);
+		});
+
+		return array_slice($posts, 0, max(1, $limit));
+	}
+
 	public function authorTimeline(
 		string $userId,
 		int $limit,
@@ -471,13 +490,16 @@ final class InMemoryPostRepository implements PostRepository, PostSearchReposito
 		return array_slice($posts, 0, max(1, $limit));
 	}
 
-	public function repliesTo(string $postId, int $limit, ?DateTimeImmutable $before = null): array
+	public function repliesTo(string $postId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
 	{
 		$replies = array_values(array_filter(
 			$this->posts,
 			static fn (Post $post): bool => !$post->isDeleted()
 				&& $post->inReplyToId === $postId
-				&& ($before === null || $post->publishedAt < $before),
+				&& ($before === null || ($before instanceof TimelineCursor
+					? ($post->publishedAt < $before->publishedAt
+						|| ($post->publishedAt == $before->publishedAt && strcmp($post->id, $before->id) < 0))
+					: $post->publishedAt < $before)),
 		));
 
 		usort($replies, static function (Post $a, Post $b): int {
@@ -487,6 +509,28 @@ final class InMemoryPostRepository implements PostRepository, PostSearchReposito
 		});
 
 		return array_slice($replies, 0, max(1, $limit));
+	}
+
+	public function quotesFor(string $objectId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
+	{
+		$quotes = array_values(array_filter(
+			$this->posts,
+			static fn (Post $post): bool => !$post->isDeleted()
+				&& $post->quotedObjectId === $objectId
+				&& $post->quoteState === QuoteState::Accepted
+				&& ($before === null || ($before instanceof TimelineCursor
+					? ($post->publishedAt < $before->publishedAt
+						|| ($post->publishedAt == $before->publishedAt && strcmp($post->id, $before->id) < 0))
+					: $post->publishedAt < $before)),
+		));
+
+		usort($quotes, static function (Post $a, Post $b): int {
+			$byTime = $b->publishedAt <=> $a->publishedAt;
+
+			return $byTime !== 0 ? $byTime : strcmp($b->id, $a->id);
+		});
+
+		return array_slice($quotes, 0, max(1, $limit));
 	}
 
 	public function replyCount(string $postId): int

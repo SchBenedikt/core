@@ -18,6 +18,7 @@ use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\PostCount;
 use AlohaSocial\Core\Domain\Post\PostRepository;
 use AlohaSocial\Core\Domain\Post\PostSearchRepository;
+use AlohaSocial\Core\Domain\Post\QuoteState;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Domain\Post\TimelineCursor;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
@@ -617,6 +618,47 @@ abstract class PostRepositoryTestCase extends TestCase
 		self::assertSame(1, $repository->replyCount('parent'));
 	}
 
+	public function testRepliesContinueWithATimelineCursor(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->post('parent', 'alice', Visibility::Public, '2026-11-11T10:00:00Z'));
+		$repository->insert($this->post('r1', 'bob', Visibility::Public, '2026-11-11T10:01:00Z', inReplyToId: 'parent'));
+		$repository->insert($this->post('r2', 'carol', Visibility::Public, '2026-11-11T10:02:00Z', inReplyToId: 'parent'));
+
+		$page = $repository->repliesTo('parent', 1);
+		self::assertSame(['r2'], array_column($page, 'id'));
+
+		$next = $repository->repliesTo(
+			'parent',
+			1,
+			new TimelineCursor(Time::parse('2026-11-11T10:02:00Z'), 'r2'),
+		);
+		self::assertSame(['r1'], array_column($next, 'id'));
+	}
+
+	public function testQuotesForListsOnlyAcceptedLiveQuotesNewestFirst(): void
+	{
+		$repository = $this->repository();
+		$objectId = 'https://social.example/api/v1/posts/target';
+		$repository->insert($this->post('q1', 'bob', Visibility::Public, '2026-11-11T10:01:00Z', quotedObjectId: $objectId, quoteState: QuoteState::Accepted));
+		$repository->insert($this->post('q2', 'carol', Visibility::Public, '2026-11-11T10:02:00Z', quotedObjectId: $objectId, quoteState: QuoteState::Accepted));
+		$repository->insert($this->post('q3', 'dave', Visibility::Public, '2026-11-11T10:03:00Z', quotedObjectId: $objectId, quoteState: QuoteState::Pending));
+		$repository->insert($this->post('q4', 'erin', Visibility::Public, '2026-11-11T10:04:00Z', quotedObjectId: 'https://social.example/api/v1/posts/other', quoteState: QuoteState::Accepted));
+
+		self::assertSame(['q2', 'q1'], array_column($repository->quotesFor($objectId, 10), 'id'));
+		self::assertSame(
+			['q1'],
+			array_column($repository->quotesFor(
+				$objectId,
+				10,
+				new TimelineCursor(Time::parse('2026-11-11T10:02:00Z'), 'q2'),
+			), 'id'),
+		);
+
+		$repository->softDelete('q1', Time::parse('2026-11-11T11:00:00Z'));
+		self::assertSame(['q2'], array_column($repository->quotesFor($objectId, 10), 'id'));
+	}
+
 	public function testHashtagTimelineIsExactPublicAndCursorAware(): void
 	{
 		$repository = $this->repository();
@@ -723,6 +765,29 @@ abstract class PostRepositoryTestCase extends TestCase
 		self::assertSame([$hot => 2], $repository->trendingLinks($since, 1, 0));
 		self::assertSame([$cold => 1], $repository->trendingLinks($since, 10, 1));
 		self::assertSame([], $repository->trendingLinks(Time::parse('2026-11-12T00:00:00Z'), 10, 0));
+	}
+
+	public function testPublicPostsSinceIsWindowedPublicAndDeterministic(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->post('s1', 'alice', Visibility::Public, '2026-11-11T10:00:00Z'));
+		$repository->insert($this->post('s2', 'bob', Visibility::Public, '2026-11-11T10:00:00Z'));
+		$repository->insert($this->post('s3', 'carol', Visibility::Public, '2026-11-11T10:01:00Z'));
+		$repository->insert($this->post('s4', 'dave', Visibility::Unlisted, '2026-11-11T10:02:00Z'));
+		$repository->insert($this->post('s5', 'erin', Visibility::Followers, '2026-11-11T10:03:00Z'));
+		$repository->insert($this->post('s6', 'fred', Visibility::Public, '2026-11-10T09:00:00Z'));
+		$repository->insert($this->post('s7', 'gina', Visibility::Public, '2026-11-11T10:04:00Z'));
+		$repository->softDelete('s7', Time::parse('2026-11-11T11:00:00Z'));
+		$repository->archive('s3', Time::parse('2026-11-11T11:30:00Z'));
+
+		$since = Time::parse('2026-11-11T00:00:00Z');
+		$posts = $repository->publicPostsSince($since, 10);
+
+		// Same-second posts order by id descending; unlisted, followers-only,
+		// archived, deleted and out-of-window rows never appear.
+		self::assertSame(['s2', 's1'], array_column($posts, 'id'));
+		self::assertSame(['s2'], array_column($repository->publicPostsSince($since, 1), 'id'));
+		self::assertSame([], $repository->publicPostsSince(Time::parse('2026-11-12T00:00:00Z'), 10));
 	}
 
 	public function testFollowedHashtagTimelineMatchesAnyTagOnceAndUsesTheSharedCursor(): void
@@ -892,6 +957,8 @@ abstract class PostRepositoryTestCase extends TestCase
 		string $replyRule = 'everyone',
 		array $replyGrantees = [],
 		array $mentionActorIds = [],
+		?string $quotedObjectId = null,
+		?QuoteState $quoteState = null,
 	): Post {
 		return new Post(
 			$id,
@@ -911,6 +978,8 @@ abstract class PostRepositoryTestCase extends TestCase
 			replyRule: $replyRule,
 			replyGrantees: $replyGrantees,
 			mentionActorIds: $mentionActorIds,
+			quotedObjectId: $quotedObjectId,
+			quoteState: $quoteState,
 		);
 	}
 
