@@ -15,7 +15,10 @@ use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Support\Time;
 
 use function array_key_exists;
+use function implode;
+use function in_array;
 use function is_bool;
+use function is_string;
 
 /**
  * Persisted per-reader feed display preferences.
@@ -48,6 +51,7 @@ final class FeedPreferenceService
 		$errors = [];
 		$hideReplies = $this->boolean($changes, 'hide_replies', $current->hideReplies, $errors);
 		$hideBoosts = $this->boolean($changes, 'hide_boosts', $current->hideBoosts, $errors);
+		$threadSort = $this->threadSort($changes, $current->threadSort, $errors);
 
 		if ($errors !== []) {
 			throw new ValidationException($errors);
@@ -56,6 +60,7 @@ final class FeedPreferenceService
 		$preference = $current->with(
 			$hideReplies,
 			$hideBoosts,
+			$threadSort,
 			Time::toSecondPrecision($this->clock->now()),
 		);
 		$this->preferences->savePreference($preference);
@@ -80,5 +85,25 @@ final class FeedPreferenceService
 		}
 
 		return $changes[$field];
+	}
+
+	/**
+	 * @param array<string, mixed> $changes
+	 * @param array<string, string> $errors
+	 */
+	private function threadSort(array $changes, string $default, array &$errors): string
+	{
+		if (!array_key_exists('thread_sort', $changes)) {
+			return $default;
+		}
+
+		$value = $changes['thread_sort'];
+		if (!is_string($value) || !in_array($value, FeedPreference::THREAD_SORTS, true)) {
+			$errors['thread_sort'] = 'thread_sort must be one of ' . implode(', ', FeedPreference::THREAD_SORTS) . '.';
+
+			return $default;
+		}
+
+		return $value;
 	}
 }
