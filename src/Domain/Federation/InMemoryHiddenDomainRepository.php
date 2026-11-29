@@ -13,6 +13,7 @@ use DateTimeImmutable;
 
 use function array_map;
 use function array_values;
+use function sort;
 use function usort;
 
 /**
@@ -90,6 +91,20 @@ final class InMemoryHiddenDomainRepository implements HiddenDomainRepository
 				static fn (HiddenDomain $hidden): bool => $hidden->userId === $userId,
 			)),
 		));
+	}
+
+	public function userIdsForDomain(string $domain): array
+	{
+		$userIds = array_values(array_map(
+			static fn (HiddenDomain $hidden): string => $hidden->userId,
+			array_values(array_filter(
+				$this->hides,
+				static fn (HiddenDomain $hidden): bool => $hidden->domain === $domain,
+			)),
+		));
+		sort($userIds);
+
+		return $userIds;
 	}
 
 	private function key(string $userId, string $domain): string

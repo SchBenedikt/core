@@ -12,6 +12,9 @@ namespace AlohaSocial\Core\Tests\Api;
 use AlohaSocial\Core\Application;
 use AlohaSocial\Core\Domain\Federation\FollowedActor;
 use AlohaSocial\Core\Domain\Federation\FollowState;
+use AlohaSocial\Core\Domain\Federation\HiddenDomain;
+use AlohaSocial\Core\Domain\Federation\HiddenDomainRepository;
+use AlohaSocial\Core\Domain\Federation\InMemoryHiddenDomainRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemoteActorFetcher;
 use AlohaSocial\Core\Domain\Federation\FollowingRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryActorDirectory;
@@ -620,6 +623,78 @@ final class MastodonApiTest extends TestCase
 		$unsupported = $app->handle(new Request('GET', $path, ['since_id' => $older['id']]));
 		self::assertSame(422, $unsupported->status);
 		self::assertSame(422, $app->handle(new Request('GET', MastodonApiConfig::DEFAULT_PREFIX . '/timelines/tag/!'))->status);
+	}
+
+	public function testPersonalDomainHidesApplyToThePublicAndHashtagTimelines(): void
+	{
+		$actorId = 'https://remote.example/users/carol';
+		$remoteObjectId = 'https://remote.example/notes/hidden-parent';
+		$remotePosts = new InMemoryRemotePostRepository();
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/hidden-parent',
+			objectId: $remoteObjectId,
+			actorId: $actorId,
+			kind: RemotePostKind::Post,
+			content: 'remote parent',
+			contentWarning: null,
+			publishedAt: $this->clock->now(),
+			objectAuthorId: $actorId,
+			audience: Visibility::Public,
+		));
+		$hides = new InMemoryHiddenDomainRepository();
+		$hides->save(new HiddenDomain('alice', 'remote.example', $this->clock->now()));
+
+		$app = $this->app(
+			actors: ['alice', 'bob'],
+			remotePostRepository: $remotePosts,
+			remoteActors: (new InMemoryRemoteActorFetcher())->with(new RemoteActor(
+				actorId: $actorId,
+				keyId: $actorId . '#main-key',
+				inboxUrl: $actorId . '/inbox',
+				publicKeyPem: "-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----\n",
+			)),
+			hiddenDomainRepository: $hides,
+		);
+
+		// Bob's public reply carries the hidden domain as its remote parent
+		// author; his plain post does not.
+		$reply = $this->createStatus($app, [
+			'status' => 'a reply into the hidden domain #core',
+			'in_reply_to_id' => $remoteObjectId,
+		], userId: 'bob')->decodedBody();
+		$plain = $this->createStatus($app, ['status' => 'plain #core'], userId: 'bob')->decodedBody();
+
+		$timeline = static function (?string $userId) use ($app): array {
+			$response = $app->handle(new Request(
+				'GET',
+				MastodonApiConfig::DEFAULT_PREFIX . '/timelines/public',
+				userId: $userId,
+				scopes: $userId === null ? [] : ['read:statuses'],
+			));
+			self::assertSame(200, $response->status, $response->body);
+
+			return array_column($response->decodedBody(), 'id');
+		};
+		$tagged = static function (?string $userId) use ($app): array {
+			$response = $app->handle(new Request(
+				'GET',
+				MastodonApiConfig::DEFAULT_PREFIX . '/timelines/tag/core',
+				userId: $userId,
+				scopes: $userId === null ? [] : ['read:statuses'],
+			));
+			self::assertSame(200, $response->status, $response->body);
+
+			return array_column($response->decodedBody(), 'id');
+		};
+
+		foreach ([$timeline, $tagged] as $read) {
+			// Anonymous reads and readers without the hide keep both posts.
+			self::assertEqualsCanonicalizing([$reply['id'], $plain['id']], $read(null));
+			self::assertEqualsCanonicalizing([$reply['id'], $plain['id']], $read('bob'));
+
+			// Alice hid remote.example, so the reply into it is gone for her.
+			self::assertSame([$plain['id']], $read('alice'));
+		}
 	}
 
 	public function testPollAcceptsJsonAndAnExplicitExpiry(): void
@@ -4500,6 +4575,7 @@ final class MastodonApiTest extends TestCase
 		?RemotePostRepository $remotePostRepository = null,
 		?RemoteActorSearch $remoteActorSearch = null,
 		?BlockRepository $blockRepository = null,
+		?HiddenDomainRepository $hiddenDomainRepository = null,
 	): Application {
 		$config = array_merge([
 			'instance.name' => 'Aloha Social',
@@ -4529,6 +4605,7 @@ final class MastodonApiTest extends TestCase
 			remotePostRepository: $remotePostRepository,
 			remoteActorSearch: $remoteActorSearch,
 			blockRepository: $blockRepository,
+			hiddenDomainRepository: $hiddenDomainRepository,
 		);
 	}
 

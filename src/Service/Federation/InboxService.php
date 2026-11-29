@@ -31,6 +31,7 @@ use AlohaSocial\Core\Domain\Federation\RemotePostImporter;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\UnknownActorException;
+use AlohaSocial\Core\Domain\Moderation\DomainHides;
 use AlohaSocial\Core\Domain\Moderation\ModerationPolicy;
 use AlohaSocial\Core\Domain\Moderation\StoredModerationPolicy;
 use AlohaSocial\Core\Domain\Post\Post;
@@ -57,6 +58,9 @@ use AlohaSocial\Core\Service\ReactionService;
 use AlohaSocial\Core\Support\Time;
 use Throwable;
 
+use function array_fill_keys;
+use function array_filter;
+use function array_values;
 use function hash;
 use function in_array;
 use function is_string;
@@ -492,7 +496,7 @@ final class InboxService
 			$draft = (new RemoteStatusEventFactory())->forUpdate(
 				$post,
 				$activity,
-				$this->following->localUserIdsForActor($post->actorId),
+				$this->streamRecipientIds($post),
 				$followersUrl,
 			);
 			if ($draft !== null) {
@@ -629,19 +633,44 @@ final class InboxService
 	}
 
 	/**
+	 * Local followers eligible for a remote status stream event. Recipients
+	 * who personally hid the author's domain are removed here so the host
+	 * broker never has to know about per-reader hides; when nobody remains
+	 * the event factory simply produces no draft.
+	 *
+	 * @return list<string>
+	 */
+	private function streamRecipientIds(RemotePost $post): array
+	{
+		$recipients = $this->following->localUserIdsForActor($post->actorId);
+		$hiddenDomains = $this->hiddenDomains;
+		if ($hiddenDomains === null || $recipients === []) {
+			return $recipients;
+		}
+
+		$domain = StoredModerationPolicy::domainOf($post->actorId);
+		if ($domain === null) {
+			return $recipients;
+		}
+
+		$hiders = array_fill_keys($hiddenDomains->userIdsForDomain($domain), true);
+
+		return array_values(array_filter(
+			$recipients,
+			static fn (string $userId): bool => !isset($hiders[$userId]),
+		));
+	}
+
+	/**
 	 * Whether the recipient personally hid the domain the actor lives on.
 	 * A local account id has no host and can never match.
 	 */
 	private function domainHiddenFor(string $recipientId, string $actorId): bool
 	{
-		$hidden = $this->hiddenDomains?->domainsFor($recipientId) ?? [];
-		if ($hidden === []) {
-			return false;
-		}
-
-		$domain = StoredModerationPolicy::domainOf($actorId);
-
-		return $domain !== null && in_array($domain, $hidden, true);
+		return DomainHides::actorIsHidden(
+			$this->hiddenDomains?->domainsFor($recipientId) ?? [],
+			$actorId,
+		);
 	}
 
 	/**
@@ -972,7 +1001,7 @@ final class InboxService
 			$draft = (new RemoteStatusEventFactory())->forCreate(
 				$post,
 				$activity,
-				$this->following->localUserIdsForActor($post->actorId),
+				$this->streamRecipientIds($post),
 				$followersUrl,
 			);
 			if ($draft !== null) {

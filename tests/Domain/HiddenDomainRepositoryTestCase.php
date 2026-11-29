@@ -114,6 +114,17 @@ abstract class HiddenDomainRepositoryTestCase extends TestCase
 		self::assertSame([], $repository->domainsFor('mallory'));
 	}
 
+	public function testUserIdsForDomainListsEveryAccountHidingIt(): void
+	{
+		$repository = $this->repository();
+		$repository->save($this->hidden('alice', 'bad.example'));
+		$repository->save($this->hidden('bob', 'bad.example'));
+		$repository->save($this->hidden('carol', 'other.example'));
+
+		self::assertSame(['alice', 'bob'], $repository->userIdsForDomain('bad.example'));
+		self::assertSame([], $repository->userIdsForDomain('missing.example'));
+	}
+
 	private function hidden(string $userId, string $domain, string $createdAt = '2026-11-11T10:00:00Z'): HiddenDomain
 	{
 		return new HiddenDomain($userId, $domain, Time::parse($createdAt));
