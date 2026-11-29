@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Domain\Federation;
 
+use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Platform\Db\Connection;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
@@ -46,8 +47,8 @@ final class PdoPendingRemoteUpdateStore implements PendingRemoteUpdateStore
 
 			$db->execute(
 				'INSERT INTO ' . PendingRemoteUpdateSchema::TABLE
-				. ' (object_id, actor_id, activity_id, content, content_warning, updated_at, received_at)'
-				. ' VALUES (:object_id, :actor_id, :activity_id, :content, :content_warning, :updated_at, :received_at)',
+				. ' (object_id, actor_id, activity_id, content, content_warning, updated_at, received_at, audience)'
+				. ' VALUES (:object_id, :actor_id, :activity_id, :content, :content_warning, :updated_at, :received_at, :audience)',
 				[
 					'object_id' => $update->objectId,
 					'actor_id' => $update->actorId,
@@ -56,6 +57,7 @@ final class PdoPendingRemoteUpdateStore implements PendingRemoteUpdateStore
 					'content_warning' => $update->contentWarning,
 					'updated_at' => Time::format($update->updatedAt),
 					'received_at' => Time::format($update->receivedAt),
+					'audience' => $update->audience?->value,
 				],
 			);
 
@@ -76,7 +78,7 @@ final class PdoPendingRemoteUpdateStore implements PendingRemoteUpdateStore
 	public function take(string $objectId, string $actorId, DateTimeImmutable $now): ?PendingRemoteUpdate
 	{
 		$row = $this->db->fetchOne(
-			'SELECT object_id, actor_id, activity_id, content, content_warning, updated_at, received_at'
+			'SELECT object_id, actor_id, activity_id, content, content_warning, updated_at, received_at, audience'
 			. ' FROM ' . PendingRemoteUpdateSchema::TABLE . ' WHERE object_id = :object_id',
 			['object_id' => $objectId],
 		);
@@ -109,6 +111,7 @@ final class PdoPendingRemoteUpdateStore implements PendingRemoteUpdateStore
 			contentWarning: $row['content_warning'] === null ? null : (string) $row['content_warning'],
 			updatedAt: Time::parse((string) $row['updated_at']),
 			receivedAt: $receivedAt,
+			audience: ($row['audience'] ?? null) === null ? null : Visibility::tryFrom((string) $row['audience']),
 		);
 	}
 }

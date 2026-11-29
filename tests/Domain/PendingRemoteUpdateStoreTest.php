@@ -14,6 +14,7 @@ use AlohaSocial\Core\Domain\Federation\PdoPendingRemoteUpdateStore;
 use AlohaSocial\Core\Domain\Federation\PendingRemoteUpdate;
 use AlohaSocial\Core\Domain\Federation\PendingRemoteUpdateSchema;
 use AlohaSocial\Core\Domain\Federation\PendingRemoteUpdateStore;
+use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Platform\Db\PdoConnection;
 use AlohaSocial\Core\Support\Time;
 use PDO;
@@ -45,6 +46,27 @@ final class PendingRemoteUpdateStoreTest extends TestCase
 			self::assertSame('edited text', $taken->content, $name);
 			self::assertSame(self::ACTOR, $taken->actorId, $name);
 			self::assertNull($store->take(self::OBJECT, self::ACTOR, $this->now()), $name);
+		}
+	}
+
+	public function testTheAudienceClaimSurvivesTheRoundTrip(): void
+	{
+		foreach ($this->stores() as $name => $store) {
+			$store->store(new PendingRemoteUpdate(
+				objectId: self::OBJECT,
+				actorId: self::ACTOR,
+				activityId: self::OBJECT . '#update',
+				content: 'edited text',
+				contentWarning: null,
+				updatedAt: $this->now(),
+				receivedAt: $this->now(),
+				audience: Visibility::Followers,
+			));
+
+			$taken = $store->take(self::OBJECT, self::ACTOR, $this->now());
+
+			self::assertNotNull($taken, $name);
+			self::assertSame(Visibility::Followers, $taken->audience, $name);
 		}
 	}
 

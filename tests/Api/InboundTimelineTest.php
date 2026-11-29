@@ -479,6 +479,64 @@ final class InboundTimelineTest extends TestCase
 		self::assertSame('edited version', $posts[0]['content']);
 	}
 
+	public function testAnUpdateThatNarrowsTheAudienceIsStored(): void
+	{
+		$remotePosts = new InMemoryRemotePostRepository();
+		$app = $this->app(remotePosts: $remotePosts);
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-1',
+			self::NOTE_1,
+			'first version',
+			'2026-11-11T10:01:00Z',
+		))->status);
+
+		$update = $this->update(
+			'https://remote.example/activities/update-1',
+			self::NOTE_1,
+			'edited version',
+			'2026-11-11T10:05:00Z',
+		);
+		$update['object']['to'] = ['https://remote.example/users/bob/followers'];
+		self::assertSame(202, $this->deliver($app, $update)->status);
+
+		$post = $remotePosts->findPostByObjectId(self::NOTE_1);
+		self::assertNotNull($post);
+		self::assertSame(Visibility::Followers, $post->audience);
+		self::assertSame('edited version', $post->content);
+	}
+
+	public function testAnUpdateThatWouldWidenTheAudienceIsRefused(): void
+	{
+		$remotePosts = new InMemoryRemotePostRepository();
+		$app = $this->app(remotePosts: $remotePosts);
+
+		$create = $this->create(
+			'https://remote.example/activities/create-1',
+			self::NOTE_1,
+			'first version',
+			'2026-11-11T10:01:00Z',
+		);
+		$create['to'] = ['https://remote.example/users/bob/followers'];
+		self::assertSame(202, $this->deliver($app, $create)->status);
+
+		$update = $this->update(
+			'https://remote.example/activities/update-1',
+			self::NOTE_1,
+			'edited version',
+			'2026-11-11T10:05:00Z',
+		);
+		$update['object']['to'] = ['https://www.w3.org/ns/activitystreams#Public'];
+		$response = $this->deliver($app, $update);
+
+		self::assertSame(400, $response->status);
+		self::assertSame('unsupported_audience', $response->decodedBody()['error']['code']);
+
+		$post = $remotePosts->findPostByObjectId(self::NOTE_1);
+		self::assertNotNull($post);
+		self::assertSame(Visibility::Followers, $post->audience);
+		self::assertSame('first version', $post->content);
+	}
+
 	public function testAnUpdateThatArrivesBeforeItsCreateIsAppliedWhenThePostArrives(): void
 	{
 		$app = $this->app();
@@ -501,6 +559,62 @@ final class InboundTimelineTest extends TestCase
 		$posts = $this->feed($app)->decodedBody()['posts'];
 		self::assertCount(1, $posts);
 		self::assertSame('already edited', $posts[0]['content']);
+	}
+
+	public function testAnEarlyUpdateThatNarrowsTheAudienceIsAppliedWithThePost(): void
+	{
+		$remotePosts = new InMemoryRemotePostRepository();
+		$app = $this->app(remotePosts: $remotePosts);
+
+		$update = $this->update(
+			'https://remote.example/activities/update-early',
+			self::NOTE_3,
+			'followers only now',
+			'2026-11-11T10:05:00Z',
+		);
+		$update['object']['to'] = ['https://remote.example/users/bob/followers'];
+		self::assertSame(202, $this->deliver($app, $update)->status);
+
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-1',
+			self::NOTE_3,
+			'original text',
+			'2026-11-11T10:01:00Z',
+		))->status);
+
+		$post = $remotePosts->findPostByObjectId(self::NOTE_3);
+		self::assertNotNull($post);
+		self::assertSame('followers only now', $post->content);
+		self::assertSame(Visibility::Followers, $post->audience);
+	}
+
+	public function testAnEarlyUpdateThatWouldWidenTheAudienceKeepsTheCreatedOne(): void
+	{
+		$remotePosts = new InMemoryRemotePostRepository();
+		$app = $this->app(remotePosts: $remotePosts);
+
+		$update = $this->update(
+			'https://remote.example/activities/update-early',
+			self::NOTE_3,
+			'edited text',
+			'2026-11-11T10:05:00Z',
+		);
+		$update['object']['to'] = ['https://www.w3.org/ns/activitystreams#Public'];
+		self::assertSame(202, $this->deliver($app, $update)->status);
+
+		$create = $this->create(
+			'https://remote.example/activities/create-1',
+			self::NOTE_3,
+			'original text',
+			'2026-11-11T10:01:00Z',
+		);
+		$create['to'] = ['https://remote.example/users/bob/followers'];
+		self::assertSame(202, $this->deliver($app, $create)->status);
+
+		$post = $remotePosts->findPostByObjectId(self::NOTE_3);
+		self::assertNotNull($post);
+		self::assertSame('edited text', $post->content);
+		self::assertSame(Visibility::Followers, $post->audience);
 	}
 
 	public function testAnOlderUpdateDoesNotOverwriteANewerOne(): void

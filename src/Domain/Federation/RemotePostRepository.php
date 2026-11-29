@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Domain\Federation;
 
 use DateTimeImmutable;
 use AlohaSocial\Core\Domain\Post\TimelineCursor;
+use AlohaSocial\Core\Domain\Post\Visibility;
 
 /**
  * Storage of posts and boosts received from remote actors.
@@ -70,6 +71,7 @@ interface RemotePostRepository
 		string $content,
 		?string $contentWarning,
 		DateTimeImmutable $updatedAt,
+		?Visibility $audience = null,
 	): bool;
 
 	/**

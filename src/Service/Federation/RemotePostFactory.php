@@ -353,7 +353,7 @@ final class RemotePostFactory
 	 *
 	 * @param array<string, mixed> $activity
 	 */
-	public function fromUpdate(RemotePost $target, array $activity): RemotePost
+	public function fromUpdate(RemotePost $target, array $activity, ?string $followersUrl = null): RemotePost
 	{
 		$updated = $this->updatedObject($target->actorId, $activity);
 
@@ -379,8 +379,70 @@ final class RemotePostFactory
 			metadata: $target->metadata,
 			quotedObjectId: $target->quotedObjectId,
 			inReplyToId: $target->inReplyToId,
-			audience: $target->audience,
+			audience: $this->resolveUpdateAudience(
+				$target->audience,
+				$this->updateAudienceClaim($target->actorId, $activity, $followersUrl),
+			),
 		);
+	}
+
+	/**
+	 * The audience an Update claims, or null when it addresses nobody.
+	 *
+	 * An edit may narrow who may see a post but never widen it: applying a
+	 * widened claim would silently publish restricted content, so a widening
+	 * claim is rejected instead of stored.
+	 *
+	 * @param array<string, mixed> $activity
+	 */
+	public function resolveUpdateAudience(?Visibility $current, ?Visibility $claim): ?Visibility
+	{
+		if ($claim === null || $current === null) {
+			return $claim ?? $current;
+		}
+
+		$rank = static fn (Visibility $v): int => match ($v) {
+			Visibility::Public => 0,
+			Visibility::Unlisted => 1,
+			Visibility::Followers => 2,
+			Visibility::Direct => 3,
+		};
+
+		if ($rank($claim) < $rank($current)) {
+			throw new InboxRejectedException(
+				'unsupported_audience',
+				'The remote update would widen the post audience.',
+			);
+		}
+
+		return $claim;
+	}
+
+	/**
+	 * The most restrictive audience the Update's recipients assert.
+	 *
+	 * @param array<string, mixed> $activity
+	 */
+	private function updateAudienceClaim(string $actorId, array $activity, ?string $followersUrl): ?Visibility
+	{
+		$public = 'https://www.w3.org/ns/activitystreams#Public';
+		$followers = $followersUrl ?? rtrim($actorId, '/') . '/followers';
+		$recipients = [];
+		foreach ([$activity, is_array($activity['object'] ?? null) ? $activity['object'] : []] as $document) {
+			$recipients = [...$recipients, ...$this->recipientIds($document)];
+		}
+
+		if ($recipients === []) {
+			return null;
+		}
+		if (in_array($public, $recipients, true)) {
+			return Visibility::Public;
+		}
+		if (in_array($followers, $recipients, true)) {
+			return Visibility::Followers;
+		}
+
+		return Visibility::Direct;
 	}
 
 	/**
@@ -388,8 +450,12 @@ final class RemotePostFactory
 	 *
 	 * @param array<string, mixed> $activity
 	 */
-	public function pendingUpdate(string $actorId, array $activity, DateTimeImmutable $receivedAt): PendingRemoteUpdate
-	{
+	public function pendingUpdate(
+		string $actorId,
+		array $activity,
+		DateTimeImmutable $receivedAt,
+		?string $followersUrl = null,
+	): PendingRemoteUpdate {
 		$updated = $this->updatedObject($actorId, $activity);
 		$activityId = $activity['id'] ?? null;
 
@@ -401,6 +467,9 @@ final class RemotePostFactory
 			contentWarning: $updated['contentWarning'],
 			updatedAt: $updated['updatedAt'],
 			receivedAt: $receivedAt,
+			// There is no stored post to compare against yet; the widening
+			// check runs when the pending edit is applied to the created post.
+			audience: $this->updateAudienceClaim($actorId, $activity, $followersUrl),
 		);
 	}
 

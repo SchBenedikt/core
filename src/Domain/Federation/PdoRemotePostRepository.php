@@ -188,10 +188,12 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		string $content,
 		?string $contentWarning,
 		DateTimeImmutable $updatedAt,
+		?Visibility $audience = null,
 	): bool {
 		return $this->db->execute(
 			'UPDATE ' . RemotePostSchema::TABLE
-			. ' SET content = :content, content_warning = :content_warning, updated_at = :updated_at'
+			. ' SET content = :content, content_warning = :content_warning, updated_at = :updated_at,'
+			. ' audience = COALESCE(:audience, audience)'
 			. ' WHERE object_id = :object_id AND actor_id = :actor_id'
 			. ' AND kind = :kind AND deleted_at IS NULL',
 			[
@@ -200,6 +202,7 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 				'content' => $content,
 				'content_warning' => $contentWarning,
 				'updated_at' => Time::format($updatedAt),
+				'audience' => $audience?->value,
 				'kind' => RemotePostKind::Post->value,
 			],
 		) > 0;

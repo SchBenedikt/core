@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Domain\Federation;
 
+use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use InvalidArgumentException;
@@ -35,6 +36,8 @@ final readonly class PendingRemoteUpdate
 		public ?string $contentWarning,
 		public DateTimeImmutable $updatedAt,
 		public DateTimeImmutable $receivedAt,
+		/** The audience the edit claims; null when it addresses nobody. */
+		public ?Visibility $audience = null,
 	) {
 		if ($objectId === '' || $actorId === '' || $activityId === '') {
 			throw new InvalidArgumentException('A pending update needs an object, an actor and an activity.');

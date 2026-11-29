@@ -432,6 +432,7 @@ final class InboxService
 				$actor->actorId,
 				$activity,
 				Time::toSecondPrecision($this->clock->now()),
+				$actor->followersUrl,
 			));
 
 			return;
@@ -441,7 +442,7 @@ final class InboxService
 			throw new InboxRejectedException('actor_mismatch', 'An actor may only update its own post.');
 		}
 
-		$updated = $this->remotePostFactory->fromUpdate($target, $activity);
+		$updated = $this->remotePostFactory->fromUpdate($target, $activity, $actor->followersUrl);
 
 		if ($target->updatedAt !== null && $updated->updatedAt !== null && $updated->updatedAt <= $target->updatedAt) {
 			// A replay or an older version delivered late: the applied version
@@ -463,6 +464,7 @@ final class InboxService
 				$post->content,
 				$post->contentWarning,
 				$updatedAt,
+				$post->audience,
 			);
 
 			$object = $activity['object'] ?? null;
@@ -509,12 +511,28 @@ final class InboxService
 			return;
 		}
 
+		// The held edit's audience claim is checked against the audience the
+		// Create established: a widening claim is dropped while the content
+		// edit still applies, matching what a late Update would do.
+		$audience = null;
+		if ($pending->audience !== null) {
+			try {
+				$audience = $this->remotePostFactory->resolveUpdateAudience(
+					$post->audience,
+					$pending->audience,
+				);
+			} catch (InboxRejectedException) {
+				$audience = $post->audience;
+			}
+		}
+
 		$this->remotePosts->updatePostContent(
 			$post->objectId,
 			$actor->actorId,
 			$pending->content,
 			$pending->contentWarning,
 			$pending->updatedAt,
+			$audience,
 		);
 	}
 
