@@ -63,6 +63,7 @@ use AlohaSocial\Core\Api\ShowFilterHandler;
 use AlohaSocial\Core\Api\ShowScheduledPostHandler;
 use AlohaSocial\Core\Api\RemoteEventCalendarHandler;
 use AlohaSocial\Core\Api\RemotePollHandler;
+use AlohaSocial\Core\Api\RetryFederationDeliveryHandler;
 use AlohaSocial\Core\Api\RetryFollowHandler;
 use AlohaSocial\Core\Api\UpdateFilterHandler;
 use AlohaSocial\Core\Api\VoteRemotePollHandler;
@@ -338,6 +339,7 @@ use AlohaSocial\Core\Domain\Federation\PdoHiddenDomainRepository;
 use AlohaSocial\Core\Domain\Federation\PdoRemoteEngagementTotalsStore;
 use AlohaSocial\Core\Domain\Federation\PdoRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryPendingRemoteUpdateStore;
+use AlohaSocial\Core\Domain\Federation\InMemoryInteractionDeliveryRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryPostDeliveryRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemoteBackfillCheckpointStore;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemoteObjectTombstoneStore;
@@ -346,10 +348,12 @@ use AlohaSocial\Core\Domain\Federation\InMemoryPeerCapabilityStore;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePollVoteRepository;
 use AlohaSocial\Core\Domain\Federation\PeerCapabilityStore;
 use AlohaSocial\Core\Domain\Federation\PendingRemoteUpdateStore;
+use AlohaSocial\Core\Domain\Federation\InteractionDeliveryRepository;
 use AlohaSocial\Core\Domain\Federation\PostDeliveryRepository;
 use AlohaSocial\Core\Domain\Federation\PdoPeerCapabilityStore;
 use AlohaSocial\Core\Domain\Federation\PdoPendingRemoteUpdateStore;
 use AlohaSocial\Core\Domain\Federation\PdoPostDeliveryRepository;
+use AlohaSocial\Core\Domain\Federation\PdoInteractionDeliveryRepository;
 use AlohaSocial\Core\Domain\Federation\PdoRemoteBackfillCheckpointStore;
 use AlohaSocial\Core\Domain\Federation\PdoRemoteObjectTombstoneStore;
 use AlohaSocial\Core\Domain\Federation\PdoRemotePollRepository;
@@ -583,8 +587,12 @@ use AlohaSocial\Core\Service\Federation\ActorDocumentService;
 use AlohaSocial\Core\Service\Federation\ActorOutboxService;
 use AlohaSocial\Core\Service\Federation\ActorProfileUpdateService;
 use AlohaSocial\Core\Service\Federation\FederationDeliveryHandler;
+use AlohaSocial\Core\Service\Federation\FederationDeliveryRetryService;
 use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Service\Federation\FollowDeliveryTracker;
+use AlohaSocial\Core\Service\Federation\BlockPolicyGuard;
+use AlohaSocial\Core\Service\Federation\InteractionDeliveryTracker;
+use AlohaSocial\Core\Service\Federation\PostDeliveryGuard;
 use AlohaSocial\Core\Service\Federation\FollowingDeliveryHandler;
 use AlohaSocial\Core\Service\Federation\InboxService;
 use AlohaSocial\Core\Service\Federation\RemoteFetcher;
@@ -856,6 +864,7 @@ final readonly class Application
 		?UserPreferenceRepository $userPreferences = null,
 		?TranslationProvider $translationProvider = null,
 		?PostDeliveryRepository $postDeliveries = null,
+		?InteractionDeliveryRepository $interactionDeliveries = null,
 		?LinkCardRepository $linkCardRepository = null,
 		?EmojiCatalog $emojiCatalog = null,
 		?GifCatalog $gifCatalog = null,
@@ -925,6 +934,7 @@ final readonly class Application
 		$teamRepository ??= new InMemoryTeamRepository();
 		$photoTagRepository ??= new InMemoryPhotoTagRepository();
 		$postDeliveries ??= new InMemoryPostDeliveryRepository();
+		$interactionDeliveries ??= new InMemoryInteractionDeliveryRepository();
 		$discoverableAccounts ??= new InMemoryDiscoverableAccountSource();
 		$dismissedSuggestions ??= new InMemoryDismissedSuggestionRepository();
 		$peerCapabilities ??= new InMemoryPeerCapabilityStore();
@@ -1062,6 +1072,7 @@ final readonly class Application
 			inboundBlocks: $inboundBlocks,
 			translationProvider: $translationProvider,
 			postDeliveries: $postDeliveries,
+			interactionDeliveries: $interactionDeliveries,
 			linkCardRepository: $linkCardRepository,
 			emojiCatalog: $emojiCatalog,
 			gifCatalog: $gifCatalog,
@@ -1175,6 +1186,7 @@ final readonly class Application
 		?UserPreferenceRepository $userPreferences = null,
 		?TranslationProvider $translationProvider = null,
 		?PostDeliveryRepository $postDeliveries = null,
+		?InteractionDeliveryRepository $interactionDeliveries = null,
 		?LinkCardRepository $linkCardRepository = null,
 		?EmojiCatalog $emojiCatalog = null,
 		?GifCatalog $gifCatalog = null,
@@ -1225,6 +1237,7 @@ final readonly class Application
 		$remoteObjectTombstones ??= new PdoRemoteObjectTombstoneStore($database);
 		$remoteBackfillCheckpoints ??= new PdoRemoteBackfillCheckpointStore($database);
 		$postDeliveries ??= new PdoPostDeliveryRepository($database);
+		$interactionDeliveries ??= new PdoInteractionDeliveryRepository($database);
 		$dismissedSuggestions ??= new PdoDismissedSuggestionRepository($database);
 		$teamRepository ??= new PdoTeamRepository($database);
 		$photoTagRepository ??= new PdoPhotoTagRepository($database);
@@ -1340,6 +1353,7 @@ final readonly class Application
 			inboundBlocks: $inboundBlocks,
 			translationProvider: $translationProvider,
 			postDeliveries: $postDeliveries,
+			interactionDeliveries: $interactionDeliveries,
 			remoteBackfillCheckpoints: $remoteBackfillCheckpoints,
 			discoverableAccounts: $discoverableAccounts,
 			dismissedSuggestions: $dismissedSuggestions,
@@ -1465,6 +1479,7 @@ final readonly class Application
 		?EventBroker $eventBroker = null,
 		?TranslationProvider $translationProvider = null,
 		?PostDeliveryRepository $postDeliveries = null,
+		?InteractionDeliveryRepository $interactionDeliveries = null,
 		?LinkCardRepository $linkCardRepository = null,
 		?EmojiCatalog $emojiCatalog = null,
 		?GifCatalog $gifCatalog = null,
@@ -1507,6 +1522,7 @@ final readonly class Application
 		$moderationActions ??= new InMemoryModerationActionRepository();
 		$heldPostRepository ??= new InMemoryHeldPostRepository();
 		$postDeliveries ??= new InMemoryPostDeliveryRepository();
+		$interactionDeliveries ??= new InMemoryInteractionDeliveryRepository();
 		$adminAuthorization ??= new NoAdministrators();
 		$postHoldPolicy ??= new NoPostHolds();
 		$notificationPolicies ??= new InMemoryNotificationPolicyRepository();
@@ -1721,6 +1737,7 @@ final readonly class Application
 			transactions: $transactions,
 			engagementTotals: $engagementTotals,
 			events: $eventBroker,
+			interactionDeliveries: $interactionDeliveries,
 		);
 		$blockService = new BlockService(
 			$blockRepository,
@@ -1764,6 +1781,9 @@ final readonly class Application
 				$clock,
 				$targetGuard,
 				new ReactionInteractionGuard($reactionRepository),
+				new PostDeliveryGuard($posts),
+				new BlockPolicyGuard($blockRepository, $inboundBlocks),
+				$interactionDeliveries,
 			)
 			: null;
 		$followingService = new FollowingService(
@@ -1775,6 +1795,14 @@ final readonly class Application
 			$queue,
 			$transactions,
 			$inboundBlocks,
+		);
+		$federationDeliveryRetry = new FederationDeliveryRetryService(
+			$queue,
+			$clock,
+			$postDeliveries,
+			$interactionDeliveries,
+			$posts,
+			$followingRepository,
 		);
 		$remoteActors ??= $httpClient instanceof BoundedHttpClient
 			? new HttpActorResolver($httpClient, $targetGuard)
@@ -2472,6 +2500,7 @@ final readonly class Application
 			->with(FollowRemoteActorHandler::class, static fn (): FollowRemoteActorHandler => new FollowRemoteActorHandler($followingService, $remoteActors))
 			->with(UnfollowRemoteActorHandler::class, static fn (): UnfollowRemoteActorHandler => new UnfollowRemoteActorHandler($followingService))
 			->with(RetryFollowHandler::class, static fn (): RetryFollowHandler => new RetryFollowHandler($followingService))
+			->with(RetryFederationDeliveryHandler::class, static fn (): RetryFederationDeliveryHandler => new RetryFederationDeliveryHandler($federationDeliveryRetry))
 			->with(ShowLocalAccountHandler::class, static fn (): ShowLocalAccountHandler => new ShowLocalAccountHandler($localAccounts))
 			->with(FollowLocalAccountHandler::class, static fn (): FollowLocalAccountHandler => new FollowLocalAccountHandler($localAccounts))
 			->with(UnfollowLocalAccountHandler::class, static fn (): UnfollowLocalAccountHandler => new UnfollowLocalAccountHandler($localAccounts))
@@ -2703,6 +2732,7 @@ final readonly class Application
 				$accountData,
 				new CompositeJobLifecycleObserver([
 					new PostDeliveryTracker($postDeliveries, $clock),
+					new InteractionDeliveryTracker($interactionDeliveries, $clock),
 					new FollowDeliveryTracker($followingRepository, $clock),
 				]),
 			),

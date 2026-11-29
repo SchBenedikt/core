@@ -49,6 +49,10 @@ final class JobSchema
 
 	private const LAST_ERROR_DEFINITION = 'VARCHAR(200) NULL';
 
+	private const RETRIED_AT_DEFINITION = 'VARCHAR(20) NULL';
+
+	private const RETRIED_BY_DEFINITION = 'VARCHAR(255) NULL';
+
 	private const DUE_INDEX_COLUMNS = 'available_at, id';
 
 	private const DEAD_INDEX_COLUMNS = 'dead_at';
@@ -71,7 +75,9 @@ final class JobSchema
 			. ' dead_at ' . self::DEAD_AT_DEFINITION . ','
 			. ' subject_type ' . self::SUBJECT_TYPE_DEFINITION . ','
 			. ' subject_id ' . self::SUBJECT_ID_DEFINITION . ','
-			. ' last_error ' . self::LAST_ERROR_DEFINITION
+			. ' last_error ' . self::LAST_ERROR_DEFINITION . ','
+			. ' retried_at ' . self::RETRIED_AT_DEFINITION . ','
+			. ' retried_by ' . self::RETRIED_BY_DEFINITION
 			. ')',
 			'CREATE INDEX ' . self::DUE_INDEX . ' ON ' . self::TABLE
 			. ' (' . self::DUE_INDEX_COLUMNS . ')',
@@ -122,6 +128,18 @@ final class JobSchema
 			self::TABLE,
 			'last_error',
 			self::LAST_ERROR_DEFINITION,
+		);
+		SchemaUpgrade::addColumnIfMissing(
+			$connection,
+			self::TABLE,
+			'retried_at',
+			self::RETRIED_AT_DEFINITION,
+		);
+		SchemaUpgrade::addColumnIfMissing(
+			$connection,
+			self::TABLE,
+			'retried_by',
+			self::RETRIED_BY_DEFINITION,
 		);
 		SchemaUpgrade::createIndexIfMissing(
 			$connection,

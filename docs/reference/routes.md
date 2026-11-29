@@ -9,7 +9,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 354 routes in total; 78 use the
+`/api/mastodon/v2`). There are 355 routes in total; 78 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -169,6 +169,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `following.follow` | `POST` | `/api/v1/following` | yes | 30 / 900 s |
 | `following.unfollow` | `DELETE` | `/api/v1/following/{id}` | yes | 60 / 900 s |
 | `following.retry` | `POST` | `/api/v1/following/{id}/retry` | yes | 30 / 900 s |
+| `federation.deliveries.retry` | `POST` | `/api/v1/federation/deliveries/{id}/retry` | yes | 30 / 900 s |
 | `blocks.list` | `GET` | `/api/v1/blocks` | yes | 120 / 60 s |
 | `blocks.block` | `POST` | `/api/v1/blocks` | yes | 30 / 900 s |
 | `blocks.unblock` | `DELETE` | `/api/v1/blocks/{id}` | yes | 60 / 900 s |
