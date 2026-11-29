@@ -472,6 +472,29 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		return $counts;
 	}
 
+	public function boostsForObject(string $objectId): array
+	{
+		try {
+			$rows = $this->db->fetchAll(
+				'SELECT ' . self::COLUMNS . ' FROM ' . RemotePostSchema::TABLE
+				. ' WHERE object_id = :object_id AND kind = :kind AND deleted_at IS NULL'
+				. ' ORDER BY published_at ASC, activity_id ASC',
+				[
+					'object_id' => $objectId,
+					'kind' => RemotePostKind::Boost->value,
+				],
+			);
+		} catch (Throwable $exception) {
+			if ($exception instanceof DatabaseException) {
+				throw $exception;
+			}
+
+			throw new DatabaseException('Remote boosts for an object could not be read.', 0, $exception);
+		}
+
+		return array_map(fn (array $row): RemotePost => $this->hydrate($row), $rows);
+	}
+
 	/**
 	 * @param array<string, mixed> $row
 	 */

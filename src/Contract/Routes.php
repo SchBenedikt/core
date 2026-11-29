@@ -184,6 +184,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonRemoveListAccountsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonSearchHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonStatusContextHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonStatusHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonStatusRebloggersHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonTranslateStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonTranslationLanguagesHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnfollowAccountHandler;
@@ -1414,6 +1415,15 @@ final class Routes
 				requiresAuth: false,
 				rateLimit: '60/60',
 				summary: 'Visible ancestors and direct replies of one local status.',
+			),
+			new Route(
+				name: 'mastodon.statuses.rebloggers',
+				method: 'GET',
+				path: $mastodon . '/statuses/{id}/rebloggers',
+				handler: MastodonStatusRebloggersHandler::class,
+				requiresAuth: false,
+				rateLimit: '60/60',
+				summary: 'Accounts that boosted a visible local status, newest first.',
 			),
 			new Route(
 				name: 'mastodon.statuses.translate',
