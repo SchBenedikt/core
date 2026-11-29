@@ -48,6 +48,99 @@ final class RemoteStatusEventFactory
 	}
 
 	/**
+	 * The create event for a stored boost.
+	 *
+	 * A boost is its own stream status, keyed by the Announce activity id —
+	 * the same id the timeline shows — so its delete can never be mistaken
+	 * for the boosted object's own lifecycle. Only the audience verified at
+	 * ingest may stream: an Announce whose addressing proves nothing stays
+	 * silent rather than guessing from envelope addresses alone.
+	 *
+	 * @param list<string> $recipientIds
+	 */
+	public function forAnnounce(RemotePost $post, array $recipientIds): ?StreamEventDraft
+	{
+		if ($post->kind !== RemotePostKind::Boost
+			|| $recipientIds === []
+			|| !in_array($post->audience, [Visibility::Public, Visibility::Followers], true)
+		) {
+			return null;
+		}
+
+		return new StreamEventDraft(
+			name: 'status.created',
+			audience: StreamAudience::Followers,
+			actorId: $post->actorId,
+			recipientIds: array_values(array_unique($recipientIds)),
+			payload: $this->payload($post),
+			occurredAt: Time::format($post->publishedAt),
+		);
+	}
+
+	/**
+	 * The delete event for a stored post or boost.
+	 *
+	 * The stored row's verified audience is the only signal trusted here: a
+	 * Delete or Undo carries no object addressing of its own, so a row whose
+	 * audience was never verified — or was verified restricted — fails closed
+	 * and publishes nothing. The status id matches what the matching create
+	 * published, so clients can pair the two events.
+	 *
+	 * @param list<string> $recipientIds
+	 */
+	public function forDelete(RemotePost $post, array $recipientIds, string $occurredAt): ?StreamEventDraft
+	{
+		if ($recipientIds === [] || !$this->audienceAllowsDelete($post)) {
+			return null;
+		}
+
+		return new StreamEventDraft(
+			name: 'status.deleted',
+			audience: StreamAudience::Followers,
+			actorId: $post->actorId,
+			recipientIds: array_values(array_unique($recipientIds)),
+			payload: $this->payload($post),
+			occurredAt: $occurredAt,
+		);
+	}
+
+	/**
+	 * Whether the stored audience proves the object may have streamed.
+	 *
+	 * Boosts require a verified public or followers claim because their
+	 * ingest-time audience already merged the envelope and the embedded
+	 * object; a null claim means "unverifiable", never "probably fine".
+	 * Posts keep the create path's rule: anything verified non-direct may
+	 * have produced a create event, so its delete must be able to retract it.
+	 */
+	private function audienceAllowsDelete(RemotePost $post): bool
+	{
+		if ($post->kind === RemotePostKind::Boost) {
+			return in_array($post->audience, [Visibility::Public, Visibility::Followers], true);
+		}
+
+		return $post->audience !== null && $post->audience !== Visibility::Direct;
+	}
+
+	/**
+	 * The canonical stream id of the stored row plus, for a boost, the object
+	 * it amplifies so a client can render the wrapper without a lookup.
+	 *
+	 * @return array<string, string>
+	 */
+	private function payload(RemotePost $post): array
+	{
+		if ($post->kind === RemotePostKind::Boost) {
+			return [
+				'status_id' => $post->activityId,
+				'object_id' => $post->objectId,
+			];
+		}
+
+		return ['status_id' => $post->objectId];
+	}
+
+	/**
 	 * @param array<string, mixed> $activity
 	 * @param list<string> $recipientIds
 	 */

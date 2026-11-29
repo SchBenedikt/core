@@ -632,6 +632,18 @@ final class InboxService
 			// The media import job commits with the boost row, like the
 			// Create and Update paths.
 			$this->remoteMedia?->schedule($post, $activity['object'] ?? null);
+
+			if ($this->eventBroker === null) {
+				return;
+			}
+
+			$draft = (new RemoteStatusEventFactory())->forAnnounce(
+				$post,
+				$this->streamRecipientIds($post),
+			);
+			if ($draft !== null) {
+				$this->eventBroker->publish($draft);
+			}
 		};
 
 		if ($this->transactions === null) {
@@ -771,20 +783,7 @@ final class InboxService
 				);
 			}
 
-			$deletedAt = Time::toSecondPrecision($this->clock->now());
-			$this->remotePosts->softDeleteByActivityId(
-				$targetId,
-				$actor->actorId,
-				$deletedAt,
-			);
-
-			// Deleting the post's Create also retires every boost wrapper
-			// showing its snapshot. A deleted Announce is only its own row.
-			if ($byActivity->kind === RemotePostKind::Post) {
-				$this->remotePosts->softDeleteBoostsByObjectId($byActivity->objectId, $deletedAt);
-			}
-
-			$this->recordTombstones($actor, $activity, [$targetId, $byActivity->objectId, $byActivity->activityId]);
+			$this->deleteStoredRemotePost($actor, $activity, $byActivity, $targetId);
 
 			return;
 		}
@@ -809,15 +808,66 @@ final class InboxService
 			);
 		}
 
-		$deletedAt = Time::toSecondPrecision($this->clock->now());
-		$this->remotePosts->softDeletePostByObjectId(
-			$targetId,
-			$actor->actorId,
-			$deletedAt,
-		);
-		$this->remotePosts->softDeleteBoostsByObjectId($targetId, $deletedAt);
+		$this->deleteStoredRemotePost($actor, $activity, $post, $targetId);
+	}
 
-		$this->recordTombstones($actor, $activity, [$targetId, $post->objectId, $post->activityId]);
+	/**
+	 * Soft-deletes one stored remote row — and, for a post, every live boost
+	 * snapshot of it — then publishes the matching stream deletes in the same
+	 * transaction so a client never sees the row gone without its event.
+	 *
+	 * @param array<string, mixed> $activity
+	 */
+	private function deleteStoredRemotePost(RemoteActor $actor, array $activity, RemotePost $stored, string $targetId): void
+	{
+		$deletedAt = Time::toSecondPrecision($this->clock->now());
+		$work = function () use ($actor, $activity, $stored, $targetId, $deletedAt): void {
+			// Boosts are read before the cascade delete: the repository only
+			// returns live rows, and each one needs its own status.deleted so
+			// streams can retract the create event its Announce published.
+			$boosts = $this->eventBroker !== null && $stored->kind === RemotePostKind::Post
+				? $this->remotePosts->boostsForObject($stored->objectId)
+				: [];
+
+			$this->remotePosts->softDeleteByActivityId(
+				$stored->activityId,
+				$stored->actorId,
+				$deletedAt,
+			);
+
+			// Deleting the post's Create also retires every boost wrapper
+			// showing its snapshot. A deleted Announce is only its own row.
+			if ($stored->kind === RemotePostKind::Post) {
+				$this->remotePosts->softDeleteBoostsByObjectId($stored->objectId, $deletedAt);
+			}
+
+			$broker = $this->eventBroker;
+			if ($broker !== null) {
+				$factory = new RemoteStatusEventFactory();
+				$occurredAt = Time::format($deletedAt);
+				$this->publishDeleteDraft($broker, $factory, $stored, $occurredAt);
+				foreach ($boosts as $boost) {
+					$this->publishDeleteDraft($broker, $factory, $boost, $occurredAt);
+				}
+			}
+
+			$this->recordTombstones($actor, $activity, [$targetId, $stored->objectId, $stored->activityId]);
+		};
+
+		if ($this->transactions === null) {
+			$work();
+			return;
+		}
+
+		$this->transactions->transaction($work);
+	}
+
+	private function publishDeleteDraft(EventBroker $broker, RemoteStatusEventFactory $factory, RemotePost $post, string $occurredAt): void
+	{
+		$draft = $factory->forDelete($post, $this->streamRecipientIds($post), $occurredAt);
+		if ($draft !== null) {
+			$broker->publish($draft);
+		}
 	}
 
 	/**
@@ -1517,11 +1567,38 @@ final class InboxService
 			);
 		}
 
-		$this->remotePosts->softDeleteByActivityId(
-			$activityId,
-			$actor->actorId,
-			Time::toSecondPrecision($this->clock->now()),
-		);
+		$deletedAt = Time::toSecondPrecision($this->clock->now());
+		$work = function () use ($stored, $activityId, $actor, $deletedAt): void {
+			$removed = $this->remotePosts->softDeleteByActivityId(
+				$activityId,
+				$actor->actorId,
+				$deletedAt,
+			);
+			if (!$removed) {
+				return;
+			}
+
+			// The boost's create event must be retractable: the undo is the
+			// boost's delete, addressed by the same Announce activity id.
+			$broker = $this->eventBroker;
+			if ($broker !== null) {
+				$draft = (new RemoteStatusEventFactory())->forDelete(
+					$stored,
+					$this->streamRecipientIds($stored),
+					Time::format($deletedAt),
+				);
+				if ($draft !== null) {
+					$broker->publish($draft);
+				}
+			}
+		};
+
+		if ($this->transactions === null) {
+			$work();
+			return;
+		}
+
+		$this->transactions->transaction($work);
 	}
 
 	/**

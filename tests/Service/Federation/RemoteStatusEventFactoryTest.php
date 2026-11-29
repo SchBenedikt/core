@@ -152,6 +152,87 @@ final class RemoteStatusEventFactoryTest extends TestCase
 		));
 	}
 
+	public function testAnnounceProducesACreateEventKeyedByTheActivityId(): void
+	{
+		$event = $this->factory->forAnnounce($this->post(RemotePostKind::Boost, Visibility::Public), ['alice']);
+
+		self::assertNotNull($event);
+		self::assertSame('status.created', $event->name);
+		self::assertSame(StreamAudience::Followers, $event->audience);
+		self::assertSame(self::ACTOR, $event->actorId);
+		self::assertSame(['alice'], $event->recipientIds);
+		self::assertSame(
+			['status_id' => 'https://peer.example/activities/1', 'object_id' => 'https://peer.example/posts/1'],
+			$event->payload,
+		);
+		self::assertSame('2026-11-25T00:00:00Z', $event->occurredAt);
+	}
+
+	public function testAnnounceWithoutAVerifiedAudienceOrFollowersStaysSilent(): void
+	{
+		self::assertNull($this->factory->forAnnounce($this->post(RemotePostKind::Boost), ['alice']));
+		self::assertNull($this->factory->forAnnounce(
+			$this->post(RemotePostKind::Boost, Visibility::Direct),
+			['alice'],
+		));
+		self::assertNull($this->factory->forAnnounce(
+			$this->post(RemotePostKind::Boost, Visibility::Public),
+			[],
+		));
+		// A plain post is not a boost event.
+		self::assertNull($this->factory->forAnnounce($this->post(RemotePostKind::Post, Visibility::Public), ['alice']));
+	}
+
+	public function testDeleteUsesTheSameCanonicalIdAsTheMatchingCreate(): void
+	{
+		$post = $this->post(audience: Visibility::Public);
+		$event = $this->factory->forDelete($post, ['alice'], '2026-11-26T00:00:00Z');
+
+		self::assertNotNull($event);
+		self::assertSame('status.deleted', $event->name);
+		self::assertSame(['status_id' => 'https://peer.example/posts/1'], $event->payload);
+		self::assertSame('2026-11-26T00:00:00Z', $event->occurredAt);
+		self::assertSame(['alice'], $event->recipientIds);
+	}
+
+	public function testDeleteOfABoostIsKeyedByTheAnnounceActivityId(): void
+	{
+		$event = $this->factory->forDelete(
+			$this->post(RemotePostKind::Boost, Visibility::Followers),
+			['alice'],
+			'2026-11-26T00:00:00Z',
+		);
+
+		self::assertNotNull($event);
+		self::assertSame('status.deleted', $event->name);
+		self::assertSame(
+			['status_id' => 'https://peer.example/activities/1', 'object_id' => 'https://peer.example/posts/1'],
+			$event->payload,
+		);
+	}
+
+	public function testDeleteFailsClosedForUnverifiedRestrictedOrAudienceLessRows(): void
+	{
+		// Legacy rows never verified an audience: nothing may be retracted.
+		self::assertNull($this->factory->forDelete($this->post(), ['alice'], '2026-11-26T00:00:00Z'));
+		self::assertNull($this->factory->forDelete(
+			$this->post(audience: Visibility::Direct),
+			['alice'],
+			'2026-11-26T00:00:00Z',
+		));
+		// A boost whose audience stayed unknown at ingest emitted no create.
+		self::assertNull($this->factory->forDelete(
+			$this->post(RemotePostKind::Boost),
+			['alice'],
+			'2026-11-26T00:00:00Z',
+		));
+		self::assertNull($this->factory->forDelete(
+			$this->post(audience: Visibility::Public),
+			[],
+			'2026-11-26T00:00:00Z',
+		));
+	}
+
 	private function post(RemotePostKind $kind = RemotePostKind::Post, ?Visibility $audience = null): RemotePost
 	{
 		return new RemotePost(
