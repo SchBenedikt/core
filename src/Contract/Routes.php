@@ -2032,7 +2032,7 @@ final class Routes
 				requiresAuth: true,
 				rateLimit: '60/60',
 				requiredScopes: ['read:search'],
-				summary: 'Search local data and explicitly resolve exact remote account handles in the Mastodon v2 shape.',
+				summary: 'Search local data with account scoping and explicitly resolve exact remote handles and status URLs in the Mastodon v2 shape.',
 			),
 			new Route(
 				name: 'mastodon.accounts.verify_credentials',

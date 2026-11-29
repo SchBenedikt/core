@@ -153,9 +153,10 @@ remote relationship/status totals and custom fields are unavailable and are
 reported as empty values.
 
 Local search over local accounts and statuses is implemented below; remote
-status search and hashtag search are external. Followed tags and the wider
-account-management surface are product follow-ups listed as Later in the
-[roadmap](../roadmap.md).
+status *search* (free-text over remote content) and hashtag search stay
+external — `resolve=true` only imports an exact status URL, never a query.
+Followed tags and the wider account-management surface are product follow-ups
+listed as Later in the [roadmap](../roadmap.md).
 
 ### Remote compatibility matrix (Mastodon API v1, core 0.8)
 
@@ -912,13 +913,12 @@ one. Reading the list does not mark anything read; only dismiss and clear set
 the durable `read_at` marker. A missing or unreadable table answers `503
 notifications_unavailable` for all four notification routes.
 
-### Searching local accounts and statuses
+### Searching accounts, statuses and resolved remote objects
 
-`GET {prefix}/search` implements the Mastodon v2 search object over local data
-only:
+`GET {prefix}/search` implements the Mastodon v2 search object:
 
 ```http
-GET {prefix}/search?q=hello&type=statuses&limit=20&following=true
+GET {prefix}/search?q=hello&type=statuses&limit=20&following=true&account_id=bob
 ```
 
 ```json
@@ -939,18 +939,36 @@ and the projected status keeps the normal viewer flags and attachment shape.
 Account matches are case-insensitive over the host's local account directory
 and are projected with `MastodonPresenter::account`.
 
+`account_id` narrows the `statuses` collection to posts authored by that
+account, as upstream Mastodon defines it; it does not affect `accounts` or
+`hashtags`. Combined with `following=true` the named account must also be
+followed, so an unfollowed or unknown `account_id` answers an empty status
+page rather than leaking anything.
+
 `following=true` limits both collections to local accounts the signed-in user
 follows (and, for statuses, to posts by those accounts). It does not follow or
 resolve anyone. `limit` defaults to 20 and is clamped to 1–40; `offset`
 defaults to 0 and is clamped to 0–1000, so search uses offset pagination rather
-than the id cursor of timelines. `resolve` and `exclude_unreviewed` are
-accepted for client compatibility but have no local effect: the endpoint never
-fetches a remote status or profile and has no review queue. `read:search` is
-required; a parent `read` token also grants it. The full result object is
+than the id cursor of timelines. `exclude_unreviewed` is accepted for client
+compatibility but has no effect: the endpoint has no review queue. `read:search`
+is required; a parent `read` token also grants it. The full result object is
 returned even when one collection is empty.
 
-The two capabilities are optional ports over the existing stores:
-`PostSearchRepository` and `LocalActorSearch`. The standard
+Statuses by accounts the viewer blocks or mutes never appear, and blocked
+accounts leave the `accounts` collection; the resolved remote object follows
+the same read rule as `GET /statuses/{id}`.
+
+`resolve=true` on the first page (`offset=0`) resolves in two bounded ways:
+an exact remote account handle through the WebFinger port, and a status URL
+through the stored remote posts plus the optional `RemotePostImporter` port.
+When the store does not know the object yet, the importer may fetch it once
+from its origin; the host owns that fetch, its limits and what it caches. A
+failed or refused import simply contributes no status — the answer never
+reveals whether the object exists. Without a `RemotePostImporter` the resolve
+path is cache-only. `resolve` never fires on later offset pages.
+
+The local collections use the optional ports `PostSearchRepository` and
+`LocalActorSearch`. The standard
 `Application::inMemory()`/`Application::forHost()` assemblies wire these when
 the supplied post store and account directory implement them. A host whose
 post store does not implement search, or whose directory has no search
@@ -958,7 +976,8 @@ capability, gets `503
 search_not_configured` when the affected collection is requested. Status
 search needs no new table or index; a host with a large post table can add its
 own index or search adapter behind the same port without changing the route.
-Search is read-only, so it creates no rows and has no cleanup job.
+Remote resolution creates rows only through the importer port, which the host
+implements; the search read itself stays bounded.
 
 ### Uploading media
 

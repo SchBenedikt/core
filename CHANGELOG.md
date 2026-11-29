@@ -8,6 +8,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Mastodon v2 search semantics:** `GET {mastodon.prefix}/search` now accepts
+  `account_id` to scope the `statuses` collection to one author (intersected
+  with `following=true` when both are given), hides statuses by blocked or
+  muted accounts and blocked accounts from the `accounts` collection, and
+  resolves an unknown remote status URL through the bounded
+  `RemotePostImporter` port before applying the same read rule as
+  `GET /statuses/{id}` — public remote objects resolve for any signed-in
+  reader, followers-only objects still require an accepted follow, and
+  blocked actors never leak. Without a configured importer the resolve path
+  stays cache-only. Refs #178.
 - **Follow delivery diagnostics and retry:** outgoing follow edges now carry
   their transport state (`waiting`/`sending`/`failing`/`delivered`/
   `abandoned`, attempts and the sanitized last error) separately from the
