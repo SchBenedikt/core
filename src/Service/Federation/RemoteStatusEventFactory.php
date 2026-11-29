@@ -14,6 +14,7 @@ use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Platform\Events\StreamAudience;
 use AlohaSocial\Core\Platform\Events\StreamEventDraft;
+use AlohaSocial\Core\Support\HttpUrl;
 use AlohaSocial\Core\Support\Time;
 
 /** Builds home-scoped events for imported remote statuses. */
@@ -72,7 +73,11 @@ final class RemoteStatusEventFactory
 
 			$to = $object['to'] ?? $activity['to'] ?? [];
 			$cc = $object['cc'] ?? $activity['cc'] ?? [];
-			$followerCollection = $followersUrl ?? rtrim($post->actorId, '/') . '/followers';
+			// Same ownership rule as ingest: only a collection on the
+			// actor's own server may stand in for its followers audience.
+			$followerCollection = $followersUrl !== null && HttpUrl::sameServer($post->actorId, $followersUrl)
+				? $followersUrl
+				: rtrim($post->actorId, '/') . '/followers';
 			if (!$this->containsPublic($to)
 				&& !$this->containsPublic($cc)
 				&& !$this->containsAddress($to, $followerCollection)

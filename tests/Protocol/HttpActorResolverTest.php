@@ -79,6 +79,54 @@ final class HttpActorResolverTest extends TestCase
 		);
 	}
 
+	public function testACollectionOnAnotherHostIsIgnored(): void
+	{
+		// One actor must not name another account's collection: a follow of
+		// this actor subscribes to whatever the document advertises, so a
+		// foreign followers URL would hand this actor's followers somebody
+		// else's audience.
+		$this->http->queueResponse($this->document([
+			'followers' => 'https://other.example/users/victim/followers',
+			'following' => 'https://other.example/users/victim/following',
+		]));
+
+		$actor = $this->resolver->resolveByKeyId(self::KEY_ID);
+
+		self::assertNull($actor->followersUrl);
+		self::assertNull($actor->followingUrl);
+	}
+
+	public function testACollectionOnAnotherPortIsIgnored(): void
+	{
+		$this->http->queueResponse($this->document([
+			'followers' => 'https://remote.example:8443/users/bob/followers',
+		]));
+
+		self::assertNull($this->resolver->resolveByKeyId(self::KEY_ID)->followersUrl);
+	}
+
+	public function testACollectionOnTheSamePortIsAccepted(): void
+	{
+		$this->http->queueResponse($this->document([
+			'followers' => 'https://remote.example:443/collections/followers',
+		]));
+
+		self::assertSame(
+			'https://remote.example:443/collections/followers',
+			$this->resolver->resolveByKeyId(self::KEY_ID)->followersUrl,
+		);
+	}
+
+	public function testResolvesACustomFollowingCollection(): void
+	{
+		$this->http->queueResponse($this->document(['following' => 'https://remote.example/collections/following']));
+
+		self::assertSame(
+			'https://remote.example/collections/following',
+			$this->resolver->resolveByKeyId(self::KEY_ID)->followingUrl,
+		);
+	}
+
 	public function testTheDocumentAliasesAndMovedToAreValidated(): void
 	{
 		$this->http->queueResponse($this->document([

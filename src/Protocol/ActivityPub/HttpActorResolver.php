@@ -18,18 +18,15 @@ use AlohaSocial\Core\Platform\Http\HttpClientException;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
 use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Service\Federation\RemoteFetchException;
+use AlohaSocial\Core\Support\HttpUrl;
 use JsonException;
 
 use function array_values;
-use function filter_var;
-use function in_array;
 use function is_array;
 use function is_string;
 use function mb_strlen;
-use function parse_url;
 use function rtrim;
 use function strpos;
-use function strtolower;
 use function substr;
 use function trim;
 
@@ -187,7 +184,7 @@ final class HttpActorResolver implements PinnedActorResolver, RemoteActorFetcher
 			throw new UnknownActorException($label);
 		}
 
-		if (!is_string($inbox) || !self::isHttpUrl($inbox)) {
+		if (!is_string($inbox) || !HttpUrl::isHttpUrl($inbox)) {
 			throw new UnknownActorException($label);
 		}
 
@@ -199,17 +196,34 @@ final class HttpActorResolver implements PinnedActorResolver, RemoteActorFetcher
 			$sharedInbox,
 			$this->alsoKnownAs($document),
 			$this->movedTo($document),
-			$this->followersUrl($document),
+			$this->collectionUrl($document, 'followers', $actorId),
+			$this->collectionUrl($document, 'following', $actorId),
 		);
 	}
 
 	/**
+	 * An actor-advertised collection only counts on the actor's own server.
+	 *
+	 * Following an actor subscribes to its followers collection, so a document
+	 * naming another account's collection would hand this actor's followers
+	 * somebody else's audience. A foreign or malformed value is ignored like a
+	 * missing one: the audience rules then fall back to the conventional
+	 * `{actor}/followers` URL instead of trusting the claim.
+	 *
 	 * @param array<string, mixed> $document
 	 */
-	private function followersUrl(array $document): ?string
+	private function collectionUrl(array $document, string $property, string $actorId): ?string
 	{
-		$url = $document['followers'] ?? null;
-		return is_string($url) && self::isHttpUrl($url) ? $url : null;
+		$url = $document[$property] ?? null;
+		if (!is_string($url)
+			|| !HttpUrl::isHttpUrl($url)
+			|| mb_strlen($url) > RemoteActor::MAX_URL_LENGTH
+			|| !HttpUrl::sameServer($actorId, $url)
+		) {
+			return null;
+		}
+
+		return $url;
 	}
 
 	/**
@@ -231,7 +245,7 @@ final class HttpActorResolver implements PinnedActorResolver, RemoteActorFetcher
 		$aliases = [];
 		foreach ($raw as $alias) {
 			if (is_string($alias)
-				&& self::isHttpUrl($alias)
+				&& HttpUrl::isHttpUrl($alias)
 				&& mb_strlen($alias) <= RemoteActor::MAX_URL_LENGTH
 			) {
 				$aliases[$alias] = true;
@@ -249,7 +263,7 @@ final class HttpActorResolver implements PinnedActorResolver, RemoteActorFetcher
 		$movedTo = $document['movedTo'] ?? null;
 
 		return is_string($movedTo)
-			&& self::isHttpUrl($movedTo)
+			&& HttpUrl::isHttpUrl($movedTo)
 			&& mb_strlen($movedTo) <= RemoteActor::MAX_URL_LENGTH
 			? $movedTo
 			: null;
@@ -306,7 +320,7 @@ final class HttpActorResolver implements PinnedActorResolver, RemoteActorFetcher
 		}
 
 		$sharedInbox = $endpoints['sharedInbox'] ?? null;
-		if (!is_string($sharedInbox) || !self::isHttpUrl($sharedInbox)) {
+		if (!is_string($sharedInbox) || !HttpUrl::isHttpUrl($sharedInbox)) {
 			return null;
 		}
 
@@ -318,29 +332,10 @@ final class HttpActorResolver implements PinnedActorResolver, RemoteActorFetcher
 		$fragment = strpos($keyId, '#');
 		$actorId = $fragment === false ? $keyId : substr($keyId, 0, $fragment);
 
-		if (!self::isHttpUrl($actorId)) {
+		if (!HttpUrl::isHttpUrl($actorId)) {
 			throw new UnknownActorException($keyId);
 		}
 
 		return $actorId;
-	}
-
-	private static function isHttpUrl(string $value): bool
-	{
-		if ($value === '' || trim($value) !== $value) {
-			return false;
-		}
-
-		if (filter_var($value, FILTER_VALIDATE_URL) === false) {
-			return false;
-		}
-
-		$scheme = parse_url($value, PHP_URL_SCHEME);
-		$host = parse_url($value, PHP_URL_HOST);
-
-		return is_string($scheme)
-			&& in_array(strtolower($scheme), ['http', 'https'], true)
-			&& is_string($host)
-			&& $host !== '';
 	}
 }

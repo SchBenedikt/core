@@ -42,7 +42,7 @@ development instance can be addressed without writing the port in the handle.
 
 ## The self link
 
-There is exactly one link: `rel` is `self`, `type` is
+There is exactly one link by default: `rel` is `self`, `type` is
 `application/activity+json`, and `href` is the actor id. The href comes from
 `ActivityFactory::actorId()` — the same function the actor route builds its
 document id with. The test
@@ -53,6 +53,32 @@ written down twice.
 `subject` is the canonical `acct:` URI built from the handle and the configured
 authority. It identifies the same account even when the request omitted the
 port.
+
+## The follow intent link (FEP-3b86)
+
+When the host configures `social/federation.follow_intent_url` — an absolute
+http(s) URL template containing a `{uri}` placeholder — the JRD carries a
+second link:
+
+```json
+{
+  "rel": "https://schema.org/Follow",
+  "type": "text/html",
+  "href": "https://social.example/follow?uri=acct%3Aalice%40social.example"
+}
+```
+
+`{uri}` is replaced by the canonical `subject`. The link only points at the
+host's confirmation page: opening it performs no follow. The person confirms
+while signed in and the ordinary follow API sends the `Follow`. A template
+that is not an absolute http(s) URL or lacks `{uri}` fails construction, so a
+misconfigured value cannot advertise a broken or unsafe intent.
+
+The core also resolves such an intent for the host's page through
+`RemoteFollowIntentService`: it accepts an `acct:` URI, a bare `user@host`
+handle or an actor URL and answers the verified actor (or null for an unknown
+one), plus a `next` redirect that survives only as an absolute http(s) URL or
+a site-relative path. It stores nothing and queues nothing.
 
 ## What a peer does
 
@@ -78,7 +104,8 @@ the handle nor the host appears in the error body.
 
 ## Not implemented
 
-- other WebFinger link relations (profile page, activity stream aliases);
+- WebFinger link relations beyond the FEP-3b86 `Follow` intent (profile page,
+  activity stream aliases);
 - resolving non-`acct:` resources;
 - caching headers (the answer comes from configuration and one directory
   lookup, so a host may cache it).
