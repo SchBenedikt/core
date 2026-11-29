@@ -14,6 +14,7 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoFollowSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoInteractionSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationSchema;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsEvent;
+use AlohaSocial\Core\Domain\Atproto\Pds\PdsMigrationSchema;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsSchema;
 use AlohaSocial\Core\Domain\Collection\MediaCollectionSchema;
 use AlohaSocial\Core\Domain\Conversation\ConversationMarkerSchema;
@@ -394,6 +395,11 @@ final class PdoAccountDataRepository implements AccountDataRepository
 			'export' => 'local_user_id = :user',
 			'delete' => 'local_user_id = :user',
 			'order' => 'local_user_id, account_did, post_id, kind',
+		],
+		PdsMigrationSchema::TABLE => [
+			'export' => 'local_user_id = :user',
+			'delete' => 'local_user_id = :user',
+			'order' => 'id',
 		],
 	];
 

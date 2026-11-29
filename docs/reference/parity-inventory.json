@@ -6,8 +6,8 @@
             "repository": "SchBenedikt/core",
             "package_version": "0.8.0",
             "method": "derived: Routes::manifest() and the CapabilityManifest of Application::inMemory() at generation time",
-            "route_manifest_sha256": "d32547f38f937132a78132e97f15137a1e7807e8be79566b432589f3569ebc9f",
-            "capability_manifest_sha256": "b465c94a61f2158d405787775772d8c46e284f627797b6af4ad787a76c2b5396"
+            "route_manifest_sha256": "7cb47c0c9719920543f557153093d1b33bf3f76b549fb6efbe9e6b56494eea74",
+            "capability_manifest_sha256": "b1f6ca957d6098f9f14ae9d0864ed14f2b18e8ddab00ca02312273ee10db2ce2"
         },
         "nextcloud": {
             "label": "Nextcloud Social app",
@@ -2805,7 +2805,8 @@
                     "atproto_publish",
                     "atproto_feeds",
                     "atproto_sync",
-                    "atproto_pds"
+                    "atproto_pds",
+                    "atproto_migrations"
                 ],
                 "routes": [
                     {
@@ -2887,6 +2888,96 @@
                         "rate_limit": "120/60",
                         "required_scopes": [],
                         "summary": "Resolve one app.bsky.feed.generator record through the AppView."
+                    },
+                    {
+                        "name": "atproto.migrations.list",
+                        "method": "GET",
+                        "path": "/api/v1/atproto/migrations",
+                        "handler": "AlohaSocial\\Core\\Api\\AtprotoMigrationHandler",
+                        "requires_auth": true,
+                        "rate_limit": "60/60",
+                        "required_scopes": [],
+                        "summary": "List the signed-in account's AT Protocol repository migrations."
+                    },
+                    {
+                        "name": "atproto.migrations.moveIn",
+                        "method": "POST",
+                        "path": "/api/v1/atproto/migrations/move-in",
+                        "handler": "AlohaSocial\\Core\\Api\\AtprotoMigrationHandler",
+                        "requires_auth": true,
+                        "rate_limit": "6/3600",
+                        "required_scopes": [],
+                        "summary": "Open a checkpointed move-in of an existing DID from a peer PDS."
+                    },
+                    {
+                        "name": "atproto.migrations.moveOut",
+                        "method": "POST",
+                        "path": "/api/v1/atproto/migrations/move-out",
+                        "handler": "AlohaSocial\\Core\\Api\\AtprotoMigrationHandler",
+                        "requires_auth": true,
+                        "rate_limit": "6/3600",
+                        "required_scopes": [],
+                        "summary": "Open a checkpointed move-out that exports the repository as a CAR package."
+                    },
+                    {
+                        "name": "atproto.migrations.show",
+                        "method": "GET",
+                        "path": "/api/v1/atproto/migrations/{id}",
+                        "handler": "AlohaSocial\\Core\\Api\\AtprotoMigrationHandler",
+                        "requires_auth": true,
+                        "rate_limit": "120/60",
+                        "required_scopes": [],
+                        "summary": "Read one of the signed-in account's migration checkpoints."
+                    },
+                    {
+                        "name": "atproto.migrations.confirm",
+                        "method": "POST",
+                        "path": "/api/v1/atproto/migrations/{id}/confirm",
+                        "handler": "AlohaSocial\\Core\\Api\\AtprotoMigrationHandler",
+                        "requires_auth": true,
+                        "rate_limit": "6/3600",
+                        "required_scopes": [],
+                        "summary": "Explicitly confirm a migration and run its next checkpointed steps."
+                    },
+                    {
+                        "name": "atproto.migrations.plcOperation",
+                        "method": "POST",
+                        "path": "/api/v1/atproto/migrations/{id}/plc-operation",
+                        "handler": "AlohaSocial\\Core\\Api\\AtprotoMigrationHandler",
+                        "requires_auth": true,
+                        "rate_limit": "12/3600",
+                        "required_scopes": [],
+                        "summary": "Stage the rotation-signed PLC operation that completes a move-in."
+                    },
+                    {
+                        "name": "atproto.migrations.resume",
+                        "method": "POST",
+                        "path": "/api/v1/atproto/migrations/{id}/resume",
+                        "handler": "AlohaSocial\\Core\\Api\\AtprotoMigrationHandler",
+                        "requires_auth": true,
+                        "rate_limit": "30/60",
+                        "required_scopes": [],
+                        "summary": "Resume an interrupted migration from its stored checkpoint."
+                    },
+                    {
+                        "name": "atproto.migrations.cancel",
+                        "method": "POST",
+                        "path": "/api/v1/atproto/migrations/{id}/cancel",
+                        "handler": "AlohaSocial\\Core\\Api\\AtprotoMigrationHandler",
+                        "requires_auth": true,
+                        "rate_limit": "12/3600",
+                        "required_scopes": [],
+                        "summary": "Cancel a migration that has not passed its point of no return."
+                    },
+                    {
+                        "name": "atproto.migrations.complete",
+                        "method": "POST",
+                        "path": "/api/v1/atproto/migrations/{id}/complete",
+                        "handler": "AlohaSocial\\Core\\Api\\AtprotoMigrationHandler",
+                        "requires_auth": true,
+                        "rate_limit": "6/3600",
+                        "required_scopes": [],
+                        "summary": "Confirm receipt of a verified move-out export package."
                     },
                     {
                         "name": "xrpc.identity.createDid",
@@ -3149,7 +3240,7 @@
                         "summary": "Page through the blobs of a public repository."
                     }
                 ],
-                "route_count": 34,
+                "route_count": 43,
                 "verbs": [
                     "DELETE",
                     "GET",

@@ -14,6 +14,7 @@ use AlohaSocial\Core\Domain\Account\FeaturedTagSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoFeedSubscriptionSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoFollowSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationSchema;
+use AlohaSocial\Core\Domain\Atproto\Pds\PdsMigrationSchema;
 use AlohaSocial\Core\Domain\Collection\MediaCollectionSchema;
 use AlohaSocial\Core\Domain\Emoji\EmojiSchema;
 use AlohaSocial\Core\Domain\Federation\AccountMoveSchema;
@@ -138,6 +139,7 @@ final class TestDatabase
 		ReportSchema::create($database);
 		ModerationActionSchema::create($database);
 		HeldPostSchema::create($database);
+		PdsMigrationSchema::create($database);
 
 		return $database;
 	}
