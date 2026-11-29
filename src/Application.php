@@ -53,6 +53,7 @@ use AlohaSocial\Core\Api\UpdateFilterHandler;
 use AlohaSocial\Core\Api\VoteRemotePollHandler;
 use AlohaSocial\Core\Api\QuoteAuthorizationHandler;
 use AlohaSocial\Core\Api\RevokeQuoteAuthorizationHandler;
+use AlohaSocial\Core\Api\UpdateFeedMarkerHandler;
 use AlohaSocial\Core\Api\UpdateScheduledPostHandler;
 use AlohaSocial\Core\Api\DeletePostHandler;
 use AlohaSocial\Core\Api\DismissNotificationHandler;
@@ -352,9 +353,12 @@ use AlohaSocial\Core\Domain\Timeline\HomeTimelineRepository;
 use AlohaSocial\Core\Domain\Timeline\InMemoryAccountListRepository;
 use AlohaSocial\Core\Domain\Timeline\InMemoryFollowedHashtagRepository;
 use AlohaSocial\Core\Domain\Timeline\InMemoryHomeTimelineRepository;
+use AlohaSocial\Core\Domain\Timeline\FeedMarkerRepository;
+use AlohaSocial\Core\Domain\Timeline\InMemoryFeedMarkerRepository;
 use AlohaSocial\Core\Domain\Timeline\LocalFollowHomeTimelineRepository;
 use AlohaSocial\Core\Domain\Timeline\PdoAccountListRepository;
 use AlohaSocial\Core\Domain\Timeline\PdoFollowedHashtagRepository;
+use AlohaSocial\Core\Domain\Timeline\PdoFeedMarkerRepository;
 use AlohaSocial\Core\Domain\Timeline\PdoHomeTimelineRepository;
 use AlohaSocial\Core\Api\ActorCollectionsHandler;
 use AlohaSocial\Core\Api\ActorFeaturedHandler;
@@ -368,6 +372,7 @@ use AlohaSocial\Core\Api\PinsHandler;
 use AlohaSocial\Core\Api\PinPostHandler;
 use AlohaSocial\Core\Api\RemoveCollectionItemHandler;
 use AlohaSocial\Core\Api\ShowCollectionHandler;
+use AlohaSocial\Core\Api\ShowFeedMarkerHandler;
 use AlohaSocial\Core\Api\UnarchivePostHandler;
 use AlohaSocial\Core\Api\UnpinPostHandler;
 use AlohaSocial\Core\Api\UpdateCollectionHandler;
@@ -483,6 +488,7 @@ use AlohaSocial\Core\Service\Notification\RepositoryNotificationRelationships;
 use AlohaSocial\Core\Service\NotificationService;
 use AlohaSocial\Core\Service\ReactionService;
 use AlohaSocial\Core\Service\Mastodon\MastodonApiConfig;
+use AlohaSocial\Core\Service\FeedMarkerService;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\Recommendation\DefaultRecommendationRanker;
 use AlohaSocial\Core\Service\Recommendation\LiveRecommendationCandidates;
@@ -662,6 +668,7 @@ final readonly class Application
 		?AtprotoInteractionRepository $atprotoInteractionRepository = null,
 		?EventBroker $eventBroker = null,
 		?ConversationMarkerRepository $conversationMarkers = null,
+		?FeedMarkerRepository $feedMarkers = null,
 		?TranslationProvider $translationProvider = null,
 		?PostDeliveryRepository $postDeliveries = null,
 	): self {
@@ -752,6 +759,7 @@ final readonly class Application
 			notificationSenders: $notificationSenders,
 			conversationMutes: $conversationMutes,
 			conversationMarkers: $conversationMarkers ?? new InMemoryConversationMarkerRepository(),
+			feedMarkers: $feedMarkers ?? new InMemoryFeedMarkerRepository(),
 			notificationRelationships: $notificationRelationships,
 			notificationSenderAge: $notificationSenderAge,
 			notificationEventSink: $notificationEventSink,
@@ -917,6 +925,7 @@ final readonly class Application
 		?AtprotoInteractionTargetPolicy $atprotoRemoteTargetPolicy = null,
 		?EventBroker $eventBroker = null,
 		?ConversationMarkerRepository $conversationMarkers = null,
+		?FeedMarkerRepository $feedMarkers = null,
 		?TranslationProvider $translationProvider = null,
 		?PostDeliveryRepository $postDeliveries = null,
 	): self {
@@ -965,6 +974,7 @@ final readonly class Application
 			notificationSenders: $notificationSenders ?? new PdoNotificationSenderRepository($database),
 			conversationMutes: $conversationMutes ?? new PdoConversationMuteRepository($database),
 			conversationMarkers: $conversationMarkers ?? new PdoConversationMarkerRepository($database),
+			feedMarkers: $feedMarkers ?? new PdoFeedMarkerRepository($database),
 			notificationRelationships: $notificationRelationships,
 			notificationSenderAge: $notificationSenderAge,
 			notificationEventSink: $notificationEventSink,
@@ -1066,6 +1076,7 @@ final readonly class Application
 		?NotificationSenderRepository $notificationSenders,
 		?ConversationMuteRepository $conversationMutes,
 		ConversationMarkerRepository $conversationMarkers,
+		FeedMarkerRepository $feedMarkers,
 		?NotificationRelationshipReader $notificationRelationships,
 		?NotificationSenderAge $notificationSenderAge,
 		?NotificationEventSink $notificationEventSink,
@@ -1541,6 +1552,7 @@ final readonly class Application
 		}
 		$timelines = new TimelineService($posts, $homeTimeline, $moderationPolicy);
 		$conversationService = new ConversationService($postService, $posts, $conversationMarkers);
+		$feedMarkerService = new FeedMarkerService($feedMarkers, $clock);
 		$translationService = new TranslationService($postService, $translationProvider);
 		// Remote actor lookup and media fetching require the bounded client and
 		// the host resolver. An unbounded HTTP client is never used for these.
@@ -1827,6 +1839,8 @@ final readonly class Application
 			->with(UnfollowLocalAccountHandler::class, static fn (): UnfollowLocalAccountHandler => new UnfollowLocalAccountHandler($localAccounts))
 			->with(NotificationsHandler::class, static fn (): NotificationsHandler => new NotificationsHandler($localAccounts, $filterService, $posts))
 			->with(NotificationUnreadCountHandler::class, static fn (): NotificationUnreadCountHandler => new NotificationUnreadCountHandler($localAccounts))
+			->with(ShowFeedMarkerHandler::class, static fn (): ShowFeedMarkerHandler => new ShowFeedMarkerHandler($feedMarkerService))
+			->with(UpdateFeedMarkerHandler::class, static fn (): UpdateFeedMarkerHandler => new UpdateFeedMarkerHandler($feedMarkerService))
 			->with(DismissNotificationHandler::class, static fn (): DismissNotificationHandler => new DismissNotificationHandler($localAccounts))
 			->with(ClearNotificationsHandler::class, static fn (): ClearNotificationsHandler => new ClearNotificationsHandler($localAccounts))
 			->with(SearchHandler::class, static fn (): SearchHandler => new SearchHandler($searchService))

@@ -7,7 +7,7 @@ and versioned under `/api/v1` except the liveness probe, the protocol
 endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
-defaults to `/api/mastodon/v1`). There are 252 routes in total; 61 use the
+defaults to `/api/mastodon/v1`). There are 254 routes in total; 61 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -71,6 +71,8 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `timelines.followed_tags` | `GET` | `/api/v1/timelines/followed_tags` | yes | — |
 | `timelines.home` | `GET` | `/api/v1/timelines/home` | yes | — |
 | `timelines.direct` | `GET` | `/api/v1/timelines/direct` | yes | — |
+| `markers.show` | `GET` | `/api/v1/markers/{feed}` | yes | — |
+| `markers.update` | `PUT` | `/api/v1/markers/{feed}` | yes | — |
 | `conversations.read` | `POST` | `/api/v1/conversations/{id}/read` | yes | — |
 | `conversations.dismiss` | `POST` | `/api/v1/conversations/{id}/dismiss` | yes | — |
 | `followed_tags.list` | `GET` | `/api/v1/followed_tags` | yes | — |
