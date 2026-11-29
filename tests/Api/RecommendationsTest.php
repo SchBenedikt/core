@@ -106,27 +106,48 @@ final class RecommendationsTest extends TestCase
 		self::assertSame('invalid_cursor', $invalid->decodedBody()['error']['code']);
 	}
 
-	private function app(bool $enabled): Application
+	public function testTheHideAiPreferenceRemovesAiTaggedCandidates(): void
+	{
+		$app = $this->app(true, ['A #aiart post', 'A #php post']);
+
+		$feed = $app->handle($this->request('GET', '/api/v1/recommendations'));
+		self::assertSame(200, $feed->status);
+		self::assertCount(2, $feed->decodedBody()['items']);
+
+		$hidden = $app->handle($this->request('PATCH', '/api/v1/social/ai-content', ['hide' => true]));
+		self::assertSame(200, $hidden->status);
+
+		$filtered = $app->handle($this->request('GET', '/api/v1/recommendations'));
+		self::assertSame(200, $filtered->status);
+		$items = $filtered->decodedBody()['items'];
+		self::assertCount(1, $items);
+		self::assertSame('A #php post', $items[0]['candidate']['content']);
+	}
+
+	private function app(bool $enabled, array $contents = ['A #php post']): Application
 	{
 		$clock = new FrozenClock(Time::parse('2026-11-15T12:00:00Z'));
-		$candidate = new RecommendationCandidate(
-			'local:post-1',
-			'post-1',
-			RecommendationCandidateKind::Local,
-			'bob',
-			null,
-			'A #php post',
-			null,
-			$clock->now()->modify('-60 seconds'),
-			Visibility::Public,
-		);
+		$candidates = [];
+		foreach ($contents as $index => $content) {
+			$candidates[] = new RecommendationCandidate(
+				'local:post-' . ($index + 1),
+				'post-' . ($index + 1),
+				RecommendationCandidateKind::Local,
+				'bob',
+				null,
+				$content,
+				null,
+				$clock->now()->modify('-60 seconds'),
+				Visibility::Public,
+			);
+		}
 
 		return Application::inMemory(
 			clock: $clock,
 			config: new ArrayConfig([
 				'social' => ['recommendations.enabled' => $enabled ? 'true' : 'false'],
 			]),
-			recommendationCandidates: new InMemoryRecommendationCandidateSource([$candidate]),
+			recommendationCandidates: new InMemoryRecommendationCandidateSource($candidates),
 		);
 	}
 

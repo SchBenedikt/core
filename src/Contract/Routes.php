@@ -524,7 +524,7 @@ final class Routes
 				path: $base . '/posts/{id}/replies',
 				handler: PostRepliesHandler::class,
 				requiresAuth: false,
-				summary: 'Direct replies to a post the reader may see, newest first; a hidden parent or member answers 404 or is skipped.',
+				summary: 'Direct replies to a post the reader may see in the reader\'s thread order; a hidden parent or member answers 404 or is skipped.',
 			),
 			new Route(
 				name: 'posts.likes',

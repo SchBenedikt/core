@@ -828,6 +828,79 @@ final class PostServiceTest extends TestCase
 		);
 	}
 
+	public function testRepliesSortOldestFirstAndPageByOffset(): void
+	{
+		$service = $this->service();
+		$parent = $service->create(new CreatePost('bob', 'parent'));
+		$this->clock->advance(60);
+		$service->create(new CreatePost('alice', 'first', inReplyToId: $parent->id));
+		$this->clock->advance(60);
+		$service->create(new CreatePost('carol', 'second', inReplyToId: $parent->id));
+		$this->clock->advance(60);
+		$service->create(new CreatePost('bob', 'third', inReplyToId: $parent->id));
+
+		$page = $service->replies($parent->id, 2, 'alice', sort: 'oldest');
+		self::assertSame(['first', 'second'], array_map(static fn (Post $post): string => $post->content, $page['replies']));
+		self::assertTrue($page['has_more']);
+		self::assertNull($page['next_before']);
+		self::assertSame('2', $page['next_before_id']);
+
+		$rest = $service->replies($parent->id, 2, 'alice', beforeId: '2', sort: 'oldest');
+		self::assertSame(['third'], array_map(static fn (Post $post): string => $post->content, $rest['replies']));
+		self::assertFalse($rest['has_more']);
+	}
+
+	public function testRepliesSortByLikesThenRecency(): void
+	{
+		$service = $this->service();
+		$parent = $service->create(new CreatePost('bob', 'parent'));
+		$this->clock->advance(60);
+		$service->create(new CreatePost('alice', 'first unliked', inReplyToId: $parent->id));
+		$this->clock->advance(60);
+		$liked = $service->create(new CreatePost('carol', 'liked', inReplyToId: $parent->id));
+		$this->clock->advance(60);
+		$service->create(new CreatePost('bob', 'second unliked', inReplyToId: $parent->id));
+
+		$counts = [$liked->id => 3];
+		$page = $service->replies(
+			$parent->id,
+			10,
+			'alice',
+			sort: 'most-likes',
+			likeCounts: static fn (array $ids): array => array_intersect_key($counts, array_flip($ids)),
+		);
+
+		// The liked reply leads; the unliked pair keeps newest-first order.
+		self::assertSame(
+			['liked', 'second unliked', 'first unliked'],
+			array_map(static fn (Post $post): string => $post->content, $page['replies']),
+		);
+	}
+
+	public function testRepliesSortRandomIsStableAcrossPages(): void
+	{
+		$service = $this->service();
+		$parent = $service->create(new CreatePost('bob', 'parent'));
+		for ($i = 0; $i < 5; $i++) {
+			$this->clock->advance(60);
+			$service->create(new CreatePost('alice', 'reply ' . $i, inReplyToId: $parent->id));
+		}
+
+		$first = $service->replies($parent->id, 3, 'alice', sort: 'random');
+		$second = $service->replies($parent->id, 3, 'alice', beforeId: (string) count($first['replies']), sort: 'random');
+		$again = $service->replies($parent->id, 5, 'alice', sort: 'random');
+
+		$firstIds = array_map(static fn (Post $post): string => $post->id, $first['replies']);
+		$secondIds = array_map(static fn (Post $post): string => $post->id, $second['replies']);
+		$againIds = array_map(static fn (Post $post): string => $post->id, $again['replies']);
+
+		self::assertSame($againIds, array_merge($firstIds, $secondIds));
+		self::assertNotSame(
+			['reply 4', 'reply 3', 'reply 2', 'reply 1', 'reply 0'],
+			array_map(static fn (Post $post): string => $post->content, $again['replies']),
+		);
+	}
+
 	private function videoPresenter(): AttachmentPresenter
 	{
 		return new class implements AttachmentPresenter {
