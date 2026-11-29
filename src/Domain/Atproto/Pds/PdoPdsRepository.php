@@ -64,7 +64,7 @@ final class PdoPdsRepository implements PdsRepository
 		PdsIdentity $identity,
 		PdsKey $signingKey,
 		PdsKey $rotationKey,
-		PdsPlcOperation $operation,
+		?PdsPlcOperation $operation,
 		PdsCommit $commit,
 		array $blocks,
 	): void {
@@ -81,8 +81,17 @@ final class PdoPdsRepository implements PdsRepository
 			$this->insertKey($database, $rotationKey);
 			$this->insertCommit($database, $commit);
 			$this->insertBlocks($database, $identity->did, $blocks);
-			$this->insertOperation($database, $operation);
+			if ($operation !== null) {
+				$this->insertOperation($database, $operation);
+			}
 		});
+	}
+
+	public function putPlcOperation(PdsPlcOperation $operation): void
+	{
+		$this->database->transaction(
+			fn (Connection $database) => $this->insertOperation($database, $operation),
+		);
 	}
 
 	public function rotateIdentity(

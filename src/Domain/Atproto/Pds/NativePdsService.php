@@ -16,6 +16,7 @@ use AlohaSocial\Core\Platform\Storage\BlobStore;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoPostRecord;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoReplyException;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoReplyValidator;
+use AlohaSocial\Core\Protocol\Atproto\Repository\Bytes;
 use AlohaSocial\Core\Protocol\Atproto\Repository\Car;
 use AlohaSocial\Core\Protocol\Atproto\Repository\Cid;
 use AlohaSocial\Core\Protocol\Atproto\Repository\DagCbor;
@@ -279,6 +280,217 @@ final class NativePdsService
 			'did' => $identity->did,
 			'cid' => $operation->cid->toString(),
 			'seq' => $operation->seq,
+		];
+	}
+
+	/**
+	 * Provision a repository for a DID that already exists in the PLC
+	 * directory — the first half of an account move-in.
+	 *
+	 * Unlike {@see createIdentity} this publishes no PLC operation: the DID
+	 * is live elsewhere, and only the rotation-signed operation the account
+	 * owner produces can re-point it. That operation arrives later through
+	 * {@see stagePlcOperation} and is published by {@see submitPlcOperation}
+	 * once the imported repository and its blobs are verified in place.
+	 *
+	 * The call is idempotent for resume: an existing identity for the same
+	 * user and DID returns its view instead of failing.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function provisionMovedIdentity(string $localUserId, string $did, ?string $handle = null): array
+	{
+		$localUserId = trim($localUserId);
+		if ($localUserId === '') {
+			throw PdsError::invalid('An authenticated local user is required.');
+		}
+
+		$did = trim($did);
+		try {
+			PdsDid::assertValid($did);
+		} catch (InvalidArgumentException $e) {
+			throw PdsError::invalid($e->getMessage());
+		}
+
+		$existing = $this->repository->identityForUser($localUserId);
+		if ($existing !== null) {
+			if ($existing->did === $did) {
+				return $this->identityView($existing);
+			}
+
+			throw PdsError::invalid('The account already hosts a different repository.');
+		}
+
+		if ($this->repository->identityByDid($did) !== null) {
+			throw PdsError::invalid('That DID is already hosted by this PDS.');
+		}
+
+		$handle = strtolower(trim((string) $handle));
+		if ($handle === '') {
+			$handle = PdsHandle::defaultFor($localUserId, PdsConfig::handleDomain($this->config));
+		}
+
+		try {
+			PdsHandle::assertValid($handle);
+		} catch (InvalidArgumentException $e) {
+			throw PdsError::invalid($e->getMessage());
+		}
+
+		if ($this->repository->identityByHandle($handle) !== null) {
+			throw PdsError::invalid('That handle is already in use.');
+		}
+
+		$now = $this->clock->now();
+		$createdAt = Time::format($now);
+
+		$signingMaterial = PdsKeyGenerator::generate();
+		$rotationMaterial = PdsKeyGenerator::generate();
+		$signing = $this->makeKey($localUserId, $did, PdsKey::ROLE_SIGNING, $signingMaterial, $createdAt);
+		$rotation = $this->makeKey($localUserId, $did, PdsKey::ROLE_ROTATION, $rotationMaterial, $createdAt);
+
+		$identity = new PdsIdentity(
+			$localUserId,
+			$did,
+			$handle,
+			$signing->id,
+			$rotation->id,
+			null,
+			null,
+			0,
+			$createdAt,
+			$createdAt,
+		);
+
+		$empty = (new MstBuilder())->build([]);
+		$rev = $this->nextRev(null, $now);
+		$commit = RepoCommit::sign($did, $rev, null, $empty['root'], $signingMaterial['private']);
+		$blocks = $empty['blocks'];
+		$blocks[$commit->cid()->toString()] = $commit->bytes();
+
+		$storedCommit = new PdsCommit(
+			$did,
+			$commit->cid(),
+			1,
+			$rev,
+			$empty['root'],
+			null,
+			$signing->id,
+			$commit->bytes(),
+			$createdAt,
+		);
+		$identity = $identity->withHead($commit->cid(), $rev, 1, $createdAt);
+
+		$this->repository->createIdentity($identity, $signing, $rotation, null, $storedCommit, $blocks);
+
+		return $this->identityView($identity);
+	}
+
+	/**
+	 * Stage the rotation-signed PLC operation that completes a move-in.
+	 *
+	 * The operation is checked against this identity before it is stored:
+	 * it must be a `plc_operation`, name this PDS as the `atproto_pds`
+	 * endpoint, carry this identity's signing key as `verificationMethods.
+	 * atproto`, keep this identity's rotation key in `rotationKeys`, and keep
+	 * the `at://` handle in `alsoKnownAs`. The signature itself and the `prev`
+	 * link are enforced by the PLC directory on submission — a forged or
+	 * stale operation is refused there, never here.
+	 *
+	 * @return array{cid: string, seq: int, duplicate: bool}
+	 */
+	public function stagePlcOperation(string $localUserId, string $operationBytes): array
+	{
+		$identity = $this->requireIdentityForUser($localUserId);
+		if (trim($operationBytes) === '') {
+			throw PdsError::invalid('A signed PLC operation is required.');
+		}
+
+		try {
+			$value = DagCbor::decode($operationBytes);
+		} catch (InvalidArgumentException $e) {
+			throw PdsError::invalid('The PLC operation is not valid DAG-CBOR: ' . $e->getMessage());
+		}
+
+		if (!is_array($value) || array_is_list($value)) {
+			throw PdsError::invalid('The PLC operation must be a DAG-CBOR map.');
+		}
+		if (($value['type'] ?? null) !== PdsPlc::TYPE) {
+			throw PdsError::invalid('The PLC operation has an unexpected type.');
+		}
+		if (!(($value['sig'] ?? null) instanceof Bytes)) {
+			throw PdsError::invalid('The PLC operation is missing its signature.');
+		}
+
+		$services = $value['services'] ?? null;
+		$endpoint = is_array($services) ? ($services['atproto_pds']['endpoint'] ?? null) : null;
+		if ($endpoint !== $this->pdsUrl()) {
+			throw PdsError::forbidden('The PLC operation does not name this PDS as its endpoint.');
+		}
+
+		$signing = $this->key($identity, $identity->signingKeyId);
+		$rotation = $this->key($identity, $identity->rotationKeyId);
+		$verification = $value['verificationMethods'] ?? null;
+		$atproto = is_array($verification) ? ($verification['atproto'] ?? null) : null;
+		if ($atproto !== 'did:key:' . $signing->publicKeyMultibase) {
+			throw PdsError::forbidden('The PLC operation does not carry this repository\'s signing key.');
+		}
+
+		$rotationKeys = $value['rotationKeys'] ?? null;
+		if (!is_array($rotationKeys)
+			|| !in_array('did:key:' . $rotation->publicKeyMultibase, $rotationKeys, true)
+		) {
+			throw PdsError::forbidden('The PLC operation does not keep this repository\'s rotation key.');
+		}
+
+		$alsoKnownAs = $value['alsoKnownAs'] ?? null;
+		if (!is_array($alsoKnownAs) || !in_array('at://' . $identity->handle, $alsoKnownAs, true)) {
+			throw PdsError::forbidden('The PLC operation does not keep this repository\'s handle.');
+		}
+
+		$cid = Cid::forData($operationBytes);
+		foreach ($this->repository->plcOperations($identity->did) as $operation) {
+			if ($operation->cid->equals($cid)) {
+				return ['cid' => $cid->toString(), 'seq' => $operation->seq, 'duplicate' => true];
+			}
+		}
+
+		$operation = new PdsPlcOperation(
+			$identity->did,
+			$cid,
+			count($this->repository->plcOperations($identity->did)) + 1,
+			$operationBytes,
+			Time::format($this->clock->now()),
+		);
+		$this->repository->putPlcOperation($operation);
+
+		return ['cid' => $cid->toString(), 'seq' => $operation->seq, 'duplicate' => false];
+	}
+
+	/**
+	 * The export snapshot a move-out package is built from.
+	 *
+	 * Counts come from the repository itself so the manifest a migrating user
+	 * sees matches what `getRepo`, `listRecords` and `listBlobs` will serve.
+	 *
+	 * @return array{did: string, handle: string, head: ?string, rev: ?string,
+	 *     recordCount: int, blobCount: int, blobBytes: int}
+	 */
+	public function moveOutSnapshot(string $localUserId): array
+	{
+		$identity = $this->requireIdentityForUser($localUserId);
+		$blobBytes = 0;
+		foreach ($this->repository->blobs($identity->did) as $blob) {
+			$blobBytes += $blob->size;
+		}
+
+		return [
+			'did' => $identity->did,
+			'handle' => $identity->handle,
+			'head' => $identity->head?->toString(),
+			'rev' => $identity->headRev,
+			'recordCount' => count($this->repository->records($identity->did)),
+			'blobCount' => count($this->repository->blobs($identity->did)),
+			'blobBytes' => $blobBytes,
 		];
 	}
 

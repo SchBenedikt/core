@@ -9,7 +9,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 345 routes in total; 78 use the
+`/api/mastodon/v2`). There are 354 routes in total; 78 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -74,6 +74,15 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `atproto.feeds.suggested` | `GET` | `/api/v1/atproto/feeds/suggested` | yes | 120 / 60 s |
 | `atproto.feeds.timeline` | `GET` | `/api/v1/atproto/feeds/timeline` | yes | 120 / 60 s |
 | `atproto.feedGenerators.get` | `GET` | `/api/v1/atproto/feed-generators` | yes | 120 / 60 s |
+| `atproto.migrations.list` | `GET` | `/api/v1/atproto/migrations` | yes | 60 / 60 s |
+| `atproto.migrations.moveIn` | `POST` | `/api/v1/atproto/migrations/move-in` | yes | 6 / 3600 s |
+| `atproto.migrations.moveOut` | `POST` | `/api/v1/atproto/migrations/move-out` | yes | 6 / 3600 s |
+| `atproto.migrations.show` | `GET` | `/api/v1/atproto/migrations/{id}` | yes | 120 / 60 s |
+| `atproto.migrations.confirm` | `POST` | `/api/v1/atproto/migrations/{id}/confirm` | yes | 6 / 3600 s |
+| `atproto.migrations.plcOperation` | `POST` | `/api/v1/atproto/migrations/{id}/plc-operation` | yes | 12 / 3600 s |
+| `atproto.migrations.resume` | `POST` | `/api/v1/atproto/migrations/{id}/resume` | yes | 30 / 60 s |
+| `atproto.migrations.cancel` | `POST` | `/api/v1/atproto/migrations/{id}/cancel` | yes | 12 / 3600 s |
+| `atproto.migrations.complete` | `POST` | `/api/v1/atproto/migrations/{id}/complete` | yes | 6 / 3600 s |
 | `threads.get` | `GET` | `/api/v1/remote-posts/{id}/thread` | yes | 60 / 60 s |
 | `remote-posts.get` | `GET` | `/api/v1/remote-posts/{id}` | yes | 120 / 60 s |
 | `remote-posts.likes` | `GET` | `/api/v1/remote-posts/{id}/likes` | yes | 120 / 60 s |
