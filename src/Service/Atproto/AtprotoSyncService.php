@@ -12,6 +12,7 @@ namespace AlohaSocial\Core\Service\Atproto;
 use AlohaSocial\Core\Domain\Atproto\AtprotoAccountStatus;
 use AlohaSocial\Core\Domain\Atproto\AtprotoActorProfile;
 use AlohaSocial\Core\Domain\Atproto\AtprotoBlobUrlBuilder;
+use AlohaSocial\Core\Domain\Atproto\AtprotoDestructiveVerifier;
 use AlohaSocial\Core\Domain\Atproto\AtprotoEvent;
 use AlohaSocial\Core\Domain\Atproto\AtprotoEventKind;
 use AlohaSocial\Core\Domain\Atproto\AtprotoEventPage;
@@ -21,13 +22,18 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoIdentifiers;
 use AlohaSocial\Core\Domain\Atproto\AtprotoInboundRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoLabel;
 use AlohaSocial\Core\Domain\Atproto\AtprotoModerationPolicy;
+use AlohaSocial\Core\Domain\Atproto\AtprotoPendingEvent;
+use AlohaSocial\Core\Domain\Atproto\AtprotoPendingEventRepository;
+use AlohaSocial\Core\Domain\Atproto\AtprotoPendingKind;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPostProjection;
+use AlohaSocial\Core\Domain\Atproto\AtprotoProvenanceAware;
 use AlohaSocial\Core\Domain\Atproto\AtprotoRecordOperation;
 use AlohaSocial\Core\Domain\Atproto\AtprotoRemoteAccount;
 use AlohaSocial\Core\Domain\Atproto\AtprotoRemoteRecord;
 use AlohaSocial\Core\Domain\Atproto\AtprotoSourceStatus;
 use AlohaSocial\Core\Domain\Atproto\AtprotoSyncCheckpoint;
 use AlohaSocial\Core\Domain\Atproto\AtprotoSyncResult;
+use AlohaSocial\Core\Domain\Atproto\AtprotoVerificationResult;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Db\TransactionRunner;
 use AlohaSocial\Core\Support\Time;
@@ -81,6 +87,8 @@ final class AtprotoSyncService
 		private readonly Clock $clock,
 		private readonly ?TransactionRunner $transactions = null,
 		private readonly ?AtprotoBlobUrlBuilder $blobs = null,
+		private readonly ?AtprotoPendingEventRepository $pendingEvents = null,
+		private readonly ?AtprotoDestructiveVerifier $verifier = null,
 	) {
 	}
 
@@ -176,6 +184,49 @@ final class AtprotoSyncService
 		}
 
 		return $live->isFresh() ? $stored : $live;
+	}
+
+	/**
+	 * Re-checks queued destructive hints against the authoritative verifier.
+	 *
+	 * Only a confirmed claim is applied — a record tombstone or an account
+	 * purge — and only then is the queue row removed. Unconfirmed claims stay
+	 * pending with their attempt count bumped, so a bounded pass can be run
+	 * repeatedly without ever acting on the unverified hint itself. Without a
+	 * wired verifier or queue every claim is retained: the importer fails
+	 * closed rather than guessing.
+	 */
+	public function reconcilePending(int $limit = self::DEFAULT_LIMIT): AtprotoVerificationResult
+	{
+		$limit = max(1, min(self::MAX_LIMIT, $limit));
+		$queue = $this->pendingEvents;
+		$name = $this->source->name();
+
+		if ($queue === null) {
+			return new AtprotoVerificationResult($name, 0, 0);
+		}
+
+		$applied = 0;
+		$retained = 0;
+		$now = Time::toSecondPrecision($this->clock->now());
+
+		$this->transactional(function () use ($queue, $limit, $now, &$applied, &$retained): void {
+			foreach ($queue->pending($limit) as $event) {
+				$confirmed = $this->verifier !== null && $this->confirm($event);
+				$queue->recordAttempt($event->source, $event->kind, $event->subject(), $now);
+
+				if (!$confirmed) {
+					++$retained;
+					continue;
+				}
+
+				$this->applyConfirmed($event);
+				$queue->remove($event->source, $event->kind, $event->subject());
+				++$applied;
+			}
+		});
+
+		return new AtprotoVerificationResult($name, $applied, $retained);
 	}
 
 	/**
@@ -397,6 +448,18 @@ final class AtprotoSyncService
 		$status = $event->accountStatus
 			?? ($event->active === true ? AtprotoAccountStatus::Active : AtprotoAccountStatus::Deleted);
 
+		if (!$status->isAvailable() && !$this->authoritative()) {
+			// An unverified takedown hint must not deactivate the account or
+			// purge its records; the claim waits for an authoritative re-check.
+			$this->defer(AtprotoPendingEvent::forAccount(
+				$event->source,
+				$event->did,
+				Time::toSecondPrecision($event->receivedAt),
+			));
+
+			return ['applied' => 0, 'skipped' => 1, 'conflicted' => 0, 'deleted' => 0];
+		}
+
 		$existingAccount = $this->store->account($event->source, $event->did);
 		$handle = $event->handle ?? $existingAccount?->handle;
 
@@ -453,9 +516,22 @@ final class AtprotoSyncService
 			return ['applied' => 0, 'skipped' => 1, 'conflicted' => 0, 'deleted' => 0];
 		}
 
-		foreach ($event->labels as $label) {
+		foreach ($this->gatingLabels($event) as $label) {
 			if (!$this->allowsLabel($label)) {
 				if ($existing !== null && !$existing->deleted) {
+					if (!$this->authoritative()) {
+						$this->defer(AtprotoPendingEvent::forRecord(
+							$event->source,
+							$event->did,
+							(string) $event->collection,
+							(string) $event->rkey,
+							$event->cid ?? $existing->cid,
+							Time::toSecondPrecision($event->receivedAt),
+						));
+
+						return ['applied' => 0, 'skipped' => 1, 'conflicted' => 0, 'deleted' => 0];
+					}
+
 					$this->store->saveRecord(new AtprotoRemoteRecord(
 						$event->source,
 						$event->did,
@@ -481,6 +557,21 @@ final class AtprotoSyncService
 
 		if ($event->operation === AtprotoRecordOperation::Delete) {
 			if ($existing?->deleted === true) {
+				return ['applied' => 0, 'skipped' => 1, 'conflicted' => 0, 'deleted' => 0];
+			}
+
+			if (!$this->authoritative()) {
+				// A relay hint cannot tombstone a record by itself; the claim
+				// is queued until an authoritative source confirms the delete.
+				$this->defer(AtprotoPendingEvent::forRecord(
+					$event->source,
+					$event->did,
+					(string) $event->collection,
+					(string) $event->rkey,
+					$event->cid ?? $existing?->cid,
+					Time::toSecondPrecision($event->receivedAt),
+				));
+
 				return ['applied' => 0, 'skipped' => 1, 'conflicted' => 0, 'deleted' => 0];
 			}
 
@@ -560,6 +651,123 @@ final class AtprotoSyncService
 	private function allowsLabel(AtprotoLabel $label): bool
 	{
 		return $this->moderation->allowsLabel($label);
+	}
+
+	/**
+	 * Whether the source's claims may drive destructive changes. A source
+	 * that does not declare its provenance is treated as an unverified
+	 * relay hint: fail closed.
+	 */
+	private function authoritative(): bool
+	{
+		return $this->source instanceof AtprotoProvenanceAware
+			&& $this->source->provenance()->authoritative();
+	}
+
+	/**
+	 * Queues a destructive hint for authoritative re-check. Without a wired
+	 * queue the claim is dropped — still fail closed, never applied.
+	 */
+	private function defer(AtprotoPendingEvent $event): void
+	{
+		$this->pendingEvents?->enqueue($event);
+	}
+
+	private function confirm(AtprotoPendingEvent $event): bool
+	{
+		$verifier = $this->verifier;
+		if ($verifier === null) {
+			return false;
+		}
+
+		if ($event->kind === AtprotoPendingKind::RecordDelete) {
+			return $verifier->confirmsRecordDelete(
+				$event->source,
+				$event->did,
+				(string) $event->collection,
+				(string) $event->rkey,
+				$event->cid,
+			);
+		}
+
+		return $verifier->confirmsAccountUnavailable($event->source, $event->did);
+	}
+
+	/**
+	 * Applies one confirmed claim. Record deletes become tombstones ordered
+	 * against the stored row; account takedowns deactivate the account and
+	 * purge its records, matching the verified-event path.
+	 */
+	private function applyConfirmed(AtprotoPendingEvent $event): void
+	{
+		if ($event->kind === AtprotoPendingKind::AccountUnavailable) {
+			$existing = $this->store->account($event->source, $event->did);
+			$this->store->saveAccount(new AtprotoRemoteAccount(
+				$event->source,
+				$event->did,
+				$existing?->handle,
+				AtprotoAccountStatus::Deleted,
+				false,
+				Time::toSecondPrecision($event->receivedAt),
+			));
+			$this->store->deleteRecords($event->source, $event->did);
+
+			return;
+		}
+
+		$uri = $event->uri;
+		if ($uri === null) {
+			return;
+		}
+
+		$existing = $this->store->record($event->source, $uri);
+		if ($existing === null || $existing->deleted) {
+			return;
+		}
+
+		$this->store->saveRecord(new AtprotoRemoteRecord(
+			$event->source,
+			$event->did,
+			(string) $event->collection,
+			(string) $event->rkey,
+			$uri,
+			$event->cid ?? $existing->cid,
+			$existing->rev,
+			$existing->sequence,
+			[],
+			true,
+			null,
+			Time::toSecondPrecision($event->receivedAt),
+			Time::toSecondPrecision($this->clock->now()),
+		));
+	}
+
+	/**
+	 * The labels that may gate this event at ingest: in-scope for the record
+	 * or its author and unexpired. Negations are included on purpose — a
+	 * blocked labeler must not bypass the host policy by sending only a
+	 * negation. Negation resolution happens later, in the viewer policy,
+	 * where it decides which labels actually apply to a projection.
+	 *
+	 * @return list<AtprotoLabel>
+	 */
+	private function gatingLabels(AtprotoEvent $event): array
+	{
+		$uri = $event->uri();
+		$now = Time::toSecondPrecision($this->clock->now());
+
+		$effective = [];
+		foreach ($event->labels as $label) {
+			if ($label->isExpired($now)
+				|| ($uri !== null && !$label->appliesTo($uri, $event->did))
+			) {
+				continue;
+			}
+
+			$effective[] = $label;
+		}
+
+		return $effective;
 	}
 
 	/**
