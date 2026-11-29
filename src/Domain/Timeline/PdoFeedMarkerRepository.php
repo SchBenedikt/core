@@ -43,6 +43,20 @@ final class PdoFeedMarkerRepository implements FeedMarkerRepository
 		);
 	}
 
+	public function countForUser(string $userId): int
+	{
+		try {
+			$value = $this->db->fetchValue(
+				'SELECT COUNT(DISTINCT feed) FROM ' . FeedMarkerSchema::TABLE . ' WHERE user_id = :user',
+				['user' => $userId],
+			);
+		} catch (PDOException $exception) {
+			throw new DatabaseException('Feed markers could not be counted.', 0, $exception);
+		}
+
+		return (int) $value;
+	}
+
 	public function save(FeedMarker $marker): void
 	{
 		if ($this->find($marker->userId, $marker->feed) === null) {

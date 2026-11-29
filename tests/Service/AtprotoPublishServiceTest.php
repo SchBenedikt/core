@@ -26,6 +26,7 @@ use AlohaSocial\Core\Platform\Config\ArrayConfig;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoBlobException;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoEmbed;
+use AlohaSocial\Core\Protocol\Atproto\AtprotoEmbedException;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoFacets;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoIdentityResolver;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoRecord;
@@ -528,6 +529,103 @@ final class AtprotoPublishServiceTest extends TestCase
 		self::assertSame(['$link' => 'bafy-img'], $record['embed']['images'][0]['image']['ref']);
 		self::assertSame('a cat', $record['embed']['images'][0]['alt']);
 		self::assertSame(['width' => 800, 'height' => 600], $record['embed']['images'][0]['aspectRatio']);
+	}
+
+	public function testSixImagesPublishAsAGalleryEmbed(): void
+	{
+		$post = $this->post(content: 'a gallery');
+		$this->posts->insert($post);
+		$media = [];
+		for ($index = 1; $index <= 6; $index++) {
+			$bytes = 'png-' . $index;
+			$this->http->queueResponse($this->blobResponse('bafy-img-' . $index, 'image/png', strlen($bytes)));
+			$media[] = new AtprotoMedia('image/png', $bytes, 'image ' . $index, 800, 600);
+		}
+		$this->http->queueResponseFactory($this->published());
+
+		$this->serviceWith()->publish('alice', $post->id, $media);
+
+		$embed = $this->publishedRecord()['embed'];
+		self::assertSame('app.bsky.embed.gallery', $embed['$type']);
+		self::assertCount(6, $embed['items']);
+		self::assertSame('image 1', $embed['items'][0]['alt']);
+		self::assertSame(['width' => 800, 'height' => 600], $embed['items'][0]['aspectRatio']);
+		self::assertSame(
+			['$link' => 'bafy-img-6'],
+			$embed['items'][5]['image']['ref'],
+		);
+		self::assertCount(7, $this->http->requests, 'Six uploads and one record write.');
+	}
+
+	public function testGallerySizedImagesWithoutDimensionsAreRefusedBeforeAnyUpload(): void
+	{
+		$post = $this->post(content: 'a gallery');
+		$this->posts->insert($post);
+		$media = [];
+		for ($index = 1; $index <= 5; $index++) {
+			$media[] = new AtprotoMedia('image/png', 'png-' . $index, 'alt');
+		}
+
+		try {
+			$this->serviceWith()->publish('alice', $post->id, $media);
+			self::fail('A gallery image without dimensions should have been refused.');
+		} catch (AtprotoPostRejectedException $exception) {
+			self::assertSame(AtprotoEmbedException::ASPECT_RATIO_INVALID, $exception->reason);
+		}
+
+		self::assertCount(0, $this->http->requests);
+		self::assertNull($this->publications->findForPost('alice', $post->id));
+	}
+
+	public function testAQuoteWithAGalleryPublishesRecordWithMedia(): void
+	{
+		$target = $this->post(id: 'quoted-post');
+		$this->posts->insert($target);
+		$quotedUri = 'at://did:plc:alice/app.bsky.feed.post/quoted';
+		$this->publications->insert(new AtprotoPublication(
+			'alice',
+			$target->id,
+			'quoted',
+			$quotedUri,
+			Time::parse('2026-11-11T09:00:00Z'),
+		));
+		$config = new ArrayConfig([InstanceInfo::CONFIG_APP => [
+			'atproto.publish' => 'true',
+			'instance.url' => 'https://social.example',
+		]]);
+		$quotePost = $this->post(
+			id: 'quote-post',
+			quotedObjectId: (new ActivityFactory($config))->noteId($target),
+			quoteState: QuoteState::Accepted,
+		);
+		$this->posts->insert($quotePost);
+		$records = new class ($quotedUri) implements AtprotoRecordResolver {
+			public function __construct(private readonly string $uri)
+			{
+			}
+
+			public function getRecord(string $pdsUrl, string $uri): ?AtprotoRecord
+			{
+				return $uri === $this->uri
+					? new AtprotoRecord($uri, 'bafkquotedcid', ['$type' => 'app.bsky.feed.post'])
+					: null;
+			}
+		};
+		$media = [];
+		for ($index = 1; $index <= 5; $index++) {
+			$bytes = 'png-' . $index;
+			$this->http->queueResponse($this->blobResponse('bafy-img-' . $index, 'image/png', strlen($bytes)));
+			$media[] = new AtprotoMedia('image/png', $bytes, 'image ' . $index, 100, 100);
+		}
+		$this->http->queueResponseFactory($this->published());
+
+		$this->serviceWith(quoteRecords: $records)->publish('alice', $quotePost->id, $media);
+
+		$embed = $this->publishedRecord()['embed'];
+		self::assertSame('app.bsky.embed.recordWithMedia', $embed['$type']);
+		self::assertSame('app.bsky.embed.record', $embed['record']['$type']);
+		self::assertSame('app.bsky.embed.gallery', $embed['media']['$type']);
+		self::assertCount(5, $embed['media']['items']);
 	}
 
 	public function testAVideoIsEmbedded(): void

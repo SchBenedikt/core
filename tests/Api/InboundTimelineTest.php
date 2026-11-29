@@ -25,6 +25,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteActor;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostImporter;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
+use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
@@ -859,6 +860,75 @@ final class InboundTimelineTest extends TestCase
 		self::assertSame('first version', $this->feed($app)->decodedBody()['posts'][0]['content']);
 	}
 
+	public function testAnUpdateWithOnlyTypedMetadataIsAccepted(): void
+	{
+		$remotePosts = new InMemoryRemotePostRepository();
+		$app = $this->app(remotePosts: $remotePosts);
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-1',
+			self::NOTE_1,
+			'first version',
+			'2026-11-11T10:01:00Z',
+		))->status);
+
+		$update = $this->update(
+			'https://remote.example/activities/update-1',
+			self::NOTE_1,
+			'placeholder',
+			'2026-11-11T10:05:00Z',
+		);
+		$update['object']['type'] = 'Article';
+		$update['object']['name'] = 'Retitled article';
+		unset($update['object']['content']);
+
+		self::assertSame(202, $this->deliver($app, $update)->status);
+
+		$post = $remotePosts->findPostByObjectId(self::NOTE_1);
+		self::assertNotNull($post);
+		self::assertSame(RemoteObjectType::Article, $post->objectType);
+		self::assertSame('Retitled article', $post->metadata?->title);
+		self::assertSame('first version', $post->content);
+	}
+
+	public function testAnEarlyUpdateWithTypedMetadataIsAppliedWhenThePostArrives(): void
+	{
+		$remotePosts = new InMemoryRemotePostRepository();
+		$app = $this->app(remotePosts: $remotePosts);
+
+		$update = $this->update(
+			'https://remote.example/activities/update-early',
+			self::NOTE_2,
+			'placeholder',
+			'2026-11-11T10:05:00Z',
+		);
+		$update['object']['type'] = 'Video';
+		$update['object']['name'] = 'Clip title';
+		$update['object']['url'] = [
+			['type' => 'Link', 'mediaType' => 'video/mp4', 'href' => 'https://remote.example/media/clip.mp4'],
+		];
+		unset($update['object']['content']);
+
+		self::assertSame(202, $this->deliver($app, $update)->status);
+		self::assertSame([], $this->feed($app)->decodedBody()['posts']);
+
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-1',
+			self::NOTE_2,
+			'original text',
+			'2026-11-11T10:01:00Z',
+		))->status);
+
+		$post = $remotePosts->findPostByObjectId(self::NOTE_2);
+		self::assertNotNull($post);
+		self::assertSame(RemoteObjectType::Video, $post->objectType);
+		self::assertSame('original text', $post->content);
+		self::assertSame('Clip title', $post->metadata?->title);
+		self::assertSame(
+			'https://remote.example/media/clip.mp4',
+			$post->metadata?->media?->sources['video/mp4'] ?? null,
+		);
+	}
+
 	public function testAnUnfollowedReplyToAPublicLocalPostIsAcceptedAndNotified(): void
 	{
 		$remotePosts = new InMemoryRemotePostRepository();
@@ -1138,6 +1208,70 @@ final class InboundTimelineTest extends TestCase
 		self::assertNotNull($stored);
 		self::assertSame('the real delivery', $stored->content);
 		self::assertNull($stored->deletedAt);
+	}
+
+	public function testAFollowedBoostOfAnUncachedObjectIsReconciledThroughTheImporter(): void
+	{
+		$remotePosts = new InMemoryRemotePostRepository();
+		$app = $this->app(
+			remotePosts: $remotePosts,
+			remotePostImporter: $this->importer($remotePosts, Visibility::Public),
+		);
+
+		// Bob is followed, so no addressed-boost gate runs; the Announce still
+		// names an object the store does not know. The importer fetches the
+		// canonical object and the boost snapshot carries its verified
+		// content and author rather than the embedded claims.
+		$response = $this->deliver($app, [
+			'id' => 'https://remote.example/activities/boost-uncached',
+			'type' => 'Announce',
+			'actor' => self::BOB,
+			'object' => [
+				'id' => 'https://elsewhere.example/notes/uncached',
+				'type' => 'Note',
+				'content' => 'unverified embedded copy',
+				'attributedTo' => self::BOB,
+			],
+		]);
+
+		self::assertSame(202, $response->status, $response->body);
+		$boost = $remotePosts->findByActivityId('https://remote.example/activities/boost-uncached');
+		self::assertNotNull($boost);
+		self::assertSame('imported remote post', $boost->content);
+		self::assertSame(self::CAROL, $boost->objectAuthorId);
+	}
+
+	public function testAFollowedBoostOfALocalPostNeverTouchesTheImporter(): void
+	{
+		$remotePosts = new InMemoryRemotePostRepository();
+		$calls = 0;
+		$importer = new class ($calls) implements RemotePostImporter {
+			public function __construct(public int $calls)
+			{
+			}
+
+			public function ensure(string $objectId): ?RemotePost
+			{
+				$this->calls++;
+
+				return null;
+			}
+		};
+		$app = $this->app(remotePosts: $remotePosts, remotePostImporter: $importer);
+		$localNoteId = $this->localPost($app, 'public');
+
+		$response = $this->deliver($app, [
+			'id' => 'https://remote.example/activities/boost-local',
+			'type' => 'Announce',
+			'actor' => self::BOB,
+			'object' => $localNoteId,
+		]);
+
+		self::assertSame(202, $response->status, $response->body);
+		self::assertNotNull($remotePosts->findByActivityId('https://remote.example/activities/boost-local'));
+		// A local object id is resolved locally; fetching it over HTTP would
+		// be both wrong and a self-request.
+		self::assertSame(0, $importer->calls);
 	}
 
 	public function testASecondCreateForTheSameObjectIsAnIdempotentNoOp(): void

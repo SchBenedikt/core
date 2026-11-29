@@ -61,4 +61,39 @@ final class PdoFeedMarkerRepositoryTest extends TestCase
 		$repository->clear('alice', 'home');
 		self::assertNull($repository->find('alice', 'home'));
 	}
+
+	public function testCountForUserCountsDistinctFeedsPerAccount(): void
+	{
+		$connection = new PdoConnection(new PDO('sqlite::memory:'));
+		FeedMarkerSchema::create($connection);
+		$repository = new PdoFeedMarkerRepository($connection);
+		$at = Time::parse('2026-11-25T10:00:00Z');
+
+		self::assertSame(0, $repository->countForUser('alice'));
+
+		foreach (['home', 'public', 'home'] as $feed) {
+			$repository->save(new FeedMarker(
+				id: FeedMarker::idFor('alice', $feed),
+				userId: 'alice',
+				feed: $feed,
+				anchorPostId: 'post-1',
+				anchorAt: $at,
+				updatedAt: $at,
+			));
+		}
+		$repository->save(new FeedMarker(
+			id: FeedMarker::idFor('bob', 'home'),
+			userId: 'bob',
+			feed: 'home',
+			anchorPostId: 'post-1',
+			anchorAt: $at,
+			updatedAt: $at,
+		));
+
+		self::assertSame(2, $repository->countForUser('alice'));
+		self::assertSame(1, $repository->countForUser('bob'));
+
+		$repository->clear('alice', 'public');
+		self::assertSame(1, $repository->countForUser('alice'));
+	}
 }

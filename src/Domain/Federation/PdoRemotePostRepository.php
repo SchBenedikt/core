@@ -182,6 +182,47 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		return $row === null ? null : $this->hydrate($row);
 	}
 
+	public function findPostsByObjectIds(array $objectIds): array
+	{
+		$unique = [];
+		foreach ($objectIds as $objectId) {
+			if (is_string($objectId) && $objectId !== '') {
+				$unique[$objectId] = $objectId;
+			}
+		}
+		$objectIds = array_values($unique);
+
+		if ($objectIds === []) {
+			return [];
+		}
+
+		$placeholders = [];
+		$parameters = ['kind' => RemotePostKind::Post->value];
+		foreach ($objectIds as $index => $objectId) {
+			$name = 'object_' . $index;
+			$placeholders[] = ':' . $name;
+			$parameters[$name] = $objectId;
+		}
+
+		// Same ordering as findPostByObjectId: the newest row of an object id
+		// wins, so the first hydrated row per object id is the answer.
+		$rows = $this->db->fetchAll(
+			'SELECT ' . self::COLUMNS . ' FROM ' . RemotePostSchema::TABLE
+			. ' WHERE object_id IN (' . implode(', ', $placeholders) . ')'
+			. ' AND kind = :kind AND deleted_at IS NULL'
+			. ' ORDER BY published_at DESC, activity_id DESC',
+			$parameters,
+		);
+
+		$posts = [];
+		foreach ($rows as $row) {
+			$post = $this->hydrate($row);
+			$posts[$post->objectId] ??= $post;
+		}
+
+		return $posts;
+	}
+
 	public function updatePostContent(
 		string $objectId,
 		string $actorId,
@@ -189,11 +230,15 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		?string $contentWarning,
 		DateTimeImmutable $updatedAt,
 		?Visibility $audience = null,
+		?RemoteObjectType $objectType = null,
+		?RemoteObjectMetadata $metadata = null,
 	): bool {
 		$updated = $this->db->execute(
 			'UPDATE ' . RemotePostSchema::TABLE
 			. ' SET content = :content, content_warning = :content_warning, updated_at = :updated_at,'
-			. ' audience = COALESCE(:audience, audience)'
+			. ' audience = COALESCE(:audience, audience),'
+			. ' object_type = COALESCE(:object_type, object_type),'
+			. ' object_metadata = :object_metadata'
 			. ' WHERE object_id = :object_id AND actor_id = :actor_id'
 			. ' AND kind = :kind AND deleted_at IS NULL',
 			[
@@ -203,22 +248,28 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 				'content_warning' => $contentWarning,
 				'updated_at' => Time::format($updatedAt),
 				'audience' => $audience?->value,
+				'object_type' => $objectType?->value,
+				'object_metadata' => $metadata?->toJson(),
 				'kind' => RemotePostKind::Post->value,
 			],
 		) > 0;
 
 		if ($updated) {
 			// Boost rows snapshot the announced content; keep the snapshot
-			// truthful by mirroring the original's new text. Their own
+			// truthful by mirroring the original's new revision. Their own
 			// audience and timestamps belong to the Announce, not the edit.
 			$this->db->execute(
 				'UPDATE ' . RemotePostSchema::TABLE
-				. ' SET content = :content, content_warning = :content_warning'
+				. ' SET content = :content, content_warning = :content_warning,'
+				. ' object_type = COALESCE(:object_type, object_type),'
+				. ' object_metadata = :object_metadata'
 				. ' WHERE object_id = :object_id AND kind = :kind AND deleted_at IS NULL',
 				[
 					'object_id' => $objectId,
 					'content' => $content,
 					'content_warning' => $contentWarning,
+					'object_type' => $objectType?->value,
+					'object_metadata' => $metadata?->toJson(),
 					'kind' => RemotePostKind::Boost->value,
 				],
 			);
