@@ -15,6 +15,8 @@ use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use Throwable;
 
+use function max;
+
 /**
  * The interaction-delivery store in SQL.
  *
@@ -80,6 +82,28 @@ final class PdoInteractionDeliveryRepository implements InteractionDeliveryRepos
 		);
 
 		return $row === null ? null : $this->hydrate($row);
+	}
+
+	public function forSubject(string $subjectId, ?InteractionDeliveryState $state, int $limit): array
+	{
+		$sql = 'SELECT ' . self::COLUMNS
+			. ' FROM ' . InteractionDeliverySchema::TABLE
+			. ' WHERE subject_id = :subject_id';
+		$params = ['subject_id' => $subjectId];
+
+		if ($state !== null) {
+			$sql .= ' AND state = :state';
+			$params['state'] = $state->value;
+		}
+
+		$sql .= ' ORDER BY updated_at DESC, created_at DESC, job_id ASC LIMIT ' . max(1, $limit);
+
+		$deliveries = [];
+		foreach ($this->db->fetchAll($sql, $params) as $row) {
+			$deliveries[] = $this->hydrate($row);
+		}
+
+		return $deliveries;
 	}
 
 	public function markSending(string $jobId, int $attempts, DateTimeImmutable $at): void

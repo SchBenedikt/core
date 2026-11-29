@@ -43,6 +43,18 @@ interface InteractionDeliveryRepository
 	public function findByJobId(string $jobId): ?InteractionDelivery;
 
 	/**
+	 * The recorded deliveries of one account, most recently touched first.
+	 *
+	 * This is the diagnostics read: an owner reviews where their outbound
+	 * interactions got to without seeing another account's rows. `state`
+	 * narrows the page to one outcome; `limit` bounds it because the store
+	 * is retention-pruned rather than paged.
+	 *
+	 * @return list<InteractionDelivery>
+	 */
+	public function forSubject(string $subjectId, ?InteractionDeliveryState $state, int $limit): array;
+
+	/**
 	 * The worker reserved the job: the attempt is in flight. `attempts` is
 	 * the number of the attempt now running, so a first try reports 1.
 	 */

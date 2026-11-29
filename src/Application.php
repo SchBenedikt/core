@@ -109,6 +109,7 @@ use AlohaSocial\Core\Api\MarkConversationReadHandler;
 use AlohaSocial\Core\Api\ReadAllConversationsHandler;
 use AlohaSocial\Core\Api\InboxHandler;
 use AlohaSocial\Core\Api\InstanceHandler;
+use AlohaSocial\Core\Api\InteractionDeliveriesHandler;
 use AlohaSocial\Core\Api\LikeRemotePostHandler;
 use AlohaSocial\Core\Api\NotificationUnreadCountHandler;
 use AlohaSocial\Core\Api\MuteConversationHandler;
@@ -622,6 +623,7 @@ use AlohaSocial\Core\Service\Federation\FederationDeliveryRetryService;
 use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Service\Federation\FollowDeliveryTracker;
 use AlohaSocial\Core\Service\Federation\BlockPolicyGuard;
+use AlohaSocial\Core\Service\Federation\InteractionDeliveryService;
 use AlohaSocial\Core\Service\Federation\InteractionDeliveryTracker;
 use AlohaSocial\Core\Service\Federation\PostDeliveryGuard;
 use AlohaSocial\Core\Service\Federation\FollowingDeliveryHandler;
@@ -1920,6 +1922,7 @@ final readonly class Application
 			$posts,
 			$followingRepository,
 		);
+		$interactionDeliveryService = new InteractionDeliveryService($interactionDeliveries);
 		$remoteActors ??= $httpClient instanceof BoundedHttpClient
 			? new HttpActorResolver($httpClient, $targetGuard)
 			: null;
@@ -2644,6 +2647,7 @@ final readonly class Application
 			->with(FollowRemoteActorHandler::class, static fn (): FollowRemoteActorHandler => new FollowRemoteActorHandler($followingService, $remoteActors))
 			->with(UnfollowRemoteActorHandler::class, static fn (): UnfollowRemoteActorHandler => new UnfollowRemoteActorHandler($followingService))
 			->with(RetryFollowHandler::class, static fn (): RetryFollowHandler => new RetryFollowHandler($followingService))
+			->with(InteractionDeliveriesHandler::class, static fn (): InteractionDeliveriesHandler => new InteractionDeliveriesHandler($interactionDeliveryService))
 			->with(RetryFederationDeliveryHandler::class, static fn (): RetryFederationDeliveryHandler => new RetryFederationDeliveryHandler($federationDeliveryRetry))
 			->with(ShowLocalAccountHandler::class, static fn (): ShowLocalAccountHandler => new ShowLocalAccountHandler($localAccounts))
 			->with(FollowLocalAccountHandler::class, static fn (): FollowLocalAccountHandler => new FollowLocalAccountHandler($localAccounts))
