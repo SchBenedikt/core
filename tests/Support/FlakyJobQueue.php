@@ -97,6 +97,16 @@ final class FlakyJobQueue implements JobQueue
 		$this->inner->deadLetter($job, $error, $now);
 	}
 
+	public function findDeadLettered(string $jobId): ?Job
+	{
+		return $this->inner->findDeadLettered($jobId);
+	}
+
+	public function retryDeadLetter(string $jobId, string $retriedBy, DateTimeImmutable $now): ?Job
+	{
+		return $this->inner->retryDeadLetter($jobId, $retriedBy, $now);
+	}
+
 	public function pendingCount(): int
 	{
 		return $this->inner->pendingCount();

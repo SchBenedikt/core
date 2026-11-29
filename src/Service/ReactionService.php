@@ -17,6 +17,9 @@ use AlohaSocial\Core\Domain\Federation\FollowingRepository;
 use AlohaSocial\Core\Domain\Federation\FollowState;
 use AlohaSocial\Core\Domain\Federation\HiddenDomainRepository;
 use AlohaSocial\Core\Domain\Federation\InboxRejectedException;
+use AlohaSocial\Core\Domain\Federation\InteractionDelivery;
+use AlohaSocial\Core\Domain\Federation\InteractionDeliveryRepository;
+use AlohaSocial\Core\Domain\Federation\InteractionDeliveryState;
 use AlohaSocial\Core\Domain\Federation\MuteRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
 use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
@@ -103,6 +106,7 @@ final class ReactionService
 		private readonly ?TransactionRunner $transactions = null,
 		private readonly ?RemoteEngagementTotalsStore $engagementTotals = null,
 		private readonly ?EventBroker $events = null,
+		private readonly ?InteractionDeliveryRepository $interactionDeliveries = null,
 	) {
 	}
 
@@ -378,6 +382,8 @@ final class ReactionService
 				if ($inbox !== null) {
 					$this->pushDelivery(
 						$userId,
+						$post->actorId,
+						$post->objectId,
 						$inbox,
 						$this->activities->like($userId, $post->objectId, $reaction->activityId),
 						$this->interactionGuard($userId, $post->objectId, 'like', null, $reaction->activityId, 'add'),
@@ -437,6 +443,8 @@ final class ReactionService
 			if ($removed && $inbox !== null) {
 				$this->pushDelivery(
 					$userId,
+					$post->actorId,
+					$post->objectId,
 					$inbox,
 					$this->activities->undoLike($userId, $post->objectId, $stored->activityId),
 					$this->interactionGuard($userId, $post->objectId, 'like', null, $stored->activityId, 'undo'),
@@ -480,6 +488,8 @@ final class ReactionService
 				if ($inbox !== null) {
 					$this->pushDelivery(
 						$userId,
+						$post->actorId,
+						$post->objectId,
 						$inbox,
 						$this->activities->announceRemote($userId, $post->objectId, $reaction->activityId),
 						$this->interactionGuard($userId, $post->objectId, 'boost', null, $reaction->activityId, 'add'),
@@ -519,6 +529,8 @@ final class ReactionService
 			if ($removed && $inbox !== null) {
 				$this->pushDelivery(
 					$userId,
+					$post->actorId,
+					$post->objectId,
 					$inbox,
 					$this->activities->undoRemoteAnnounce($userId, $post->objectId, $stored->activityId),
 					$this->interactionGuard($userId, $post->objectId, 'boost', null, $stored->activityId, 'undo'),
@@ -566,6 +578,8 @@ final class ReactionService
 				if ($inbox !== null) {
 					$this->pushDelivery(
 						$userId,
+						$post->actorId,
+						$post->objectId,
 						$inbox,
 						$this->activities->emojiReact($userId, $post->objectId, $emoji, $reaction->activityId),
 						$this->interactionGuard($userId, $post->objectId, 'emoji', $emoji, $reaction->activityId, 'add'),
@@ -622,6 +636,8 @@ final class ReactionService
 			if ($removed && $inbox !== null) {
 				$this->pushDelivery(
 					$userId,
+					$post->actorId,
+					$post->objectId,
 					$inbox,
 					$this->activities->undoEmojiReact($userId, $post->objectId, $emoji, $stored->activityId),
 					$this->interactionGuard($userId, $post->objectId, 'emoji', $emoji, $stored->activityId, 'undo'),
@@ -1233,18 +1249,86 @@ final class ReactionService
 	 * @param array<string, mixed> $activity
 	 * @param array<string, mixed>|null $guard freshness descriptor re-checked at dispatch
 	 */
-	private function pushDelivery(string $userId, string $inbox, array $activity, ?array $guard = null): void
-	{
+	private function pushDelivery(
+		string $userId,
+		string $actorId,
+		string $objectId,
+		string $inbox,
+		array $activity,
+		?array $guard = null,
+	): void {
 		$payload = [
 			'inbox' => $inbox,
 			'activity' => $activity,
 			'key_id' => $this->activities->keyId($userId),
+			// The dispatch-time policy re-check: a block created after this
+			// enqueue must still stop the send.
+			'policy' => [
+				'subject_id' => $userId,
+				'actor_id' => $actorId,
+			],
 		];
 		if ($guard !== null) {
 			$payload['guard'] = $guard;
 		}
 
-		$this->queue->push(JobType::FEDERATION_DELIVER, $payload, subject: JobSubject::account($userId));
+		$job = $this->queue->push(
+			JobType::FEDERATION_DELIVER,
+			$payload,
+			subject: JobSubject::account($userId),
+		);
+
+		$this->recordDelivery($userId, $actorId, $objectId, $inbox, $activity, $job->id);
+	}
+
+	/**
+	 * Remembers where this interaction delivery got to. The queue deletes a
+	 * completed job, so without the record "delivered" and "never queued"
+	 * look the same — and a dead-lettered delivery would be invisible to
+	 * its owner. Recording is best-effort like the enqueue itself: an
+	 * activity without a string id or an inbox without a parseable host
+	 * still gets its job, just no diagnostic row.
+	 *
+	 * @param array<string, mixed> $activity
+	 */
+	private function recordDelivery(
+		string $userId,
+		string $actorId,
+		string $objectId,
+		string $inbox,
+		array $activity,
+		string $jobId,
+	): void {
+		if ($this->interactionDeliveries === null) {
+			return;
+		}
+
+		$activityId = $activity['id'] ?? null;
+		$activityType = $activity['type'] ?? null;
+		$host = parse_url($inbox, PHP_URL_HOST);
+		if (!is_string($activityId) || $activityId === ''
+			|| !is_string($activityType) || $activityType === ''
+			|| !is_string($host) || trim($host) === ''
+		) {
+			return;
+		}
+
+		$now = $this->now();
+		$this->interactionDeliveries->record(new InteractionDelivery(
+			jobId: $jobId,
+			subjectId: $userId,
+			actorId: $actorId,
+			objectId: $objectId,
+			activityId: $activityId,
+			activityType: $activityType,
+			inbox: $inbox,
+			host: $host,
+			state: InteractionDeliveryState::Waiting,
+			attempts: 0,
+			lastError: null,
+			createdAt: $now,
+			updatedAt: $now,
+		));
 	}
 
 	/**
@@ -1262,6 +1346,7 @@ final class ReactionService
 		string $operation,
 	): array {
 		return [
+			'type' => 'reaction',
 			'subject_id' => $userId,
 			'object_id' => $objectId,
 			'kind' => $kind,

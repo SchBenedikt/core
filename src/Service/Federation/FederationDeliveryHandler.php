@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Service\Federation;
 
+use AlohaSocial\Core\Domain\Federation\InteractionDeliveryRepository;
 use AlohaSocial\Core\Jobs\Job;
 use AlohaSocial\Core\Jobs\JobHandler;
 use AlohaSocial\Core\Platform\Clock\Clock;
@@ -43,7 +44,13 @@ use function trim;
  *   the job dead-letters at once with the status as its reason;
  * - a `guard` payload is re-checked against live state before anything is
  *   sent, so a job whose logical work was superseded completes silently
- *   instead of resurrecting it.
+ *   instead of resurrecting it. The `type` key picks the guard: `reaction`
+ *   (the default for payloads written before the key existed) checks the
+ *   interaction lifecycle, `post` checks the post's revision and deletion;
+ * - a `policy` payload re-checks the account's block edges at dispatch
+ *   time. A job whose recipient policy changed since enqueue completes
+ *   without a request, and a recorded interaction delivery is marked
+ *   `dropped` with the stable reason instead of `delivered`.
  */
 final class FederationDeliveryHandler implements JobHandler
 {
@@ -53,6 +60,9 @@ final class FederationDeliveryHandler implements JobHandler
 		private readonly Clock $clock,
 		private readonly ?FederationTargetGuard $targetGuard = null,
 		private readonly ?OutboundInteractionGuard $interactionGuard = null,
+		private readonly ?OutboundInteractionGuard $postGuard = null,
+		private readonly ?OutboundPolicyGuard $policyGuard = null,
+		private readonly ?InteractionDeliveryRepository $interactionDeliveries = null,
 	) {
 	}
 
@@ -80,15 +90,30 @@ final class FederationDeliveryHandler implements JobHandler
 				throw new InvalidJobPayloadException('A delivery "guard" must be an object.');
 			}
 
-			if ($this->interactionGuard === null) {
-				// A guarded job without its guard cannot prove it is still
-				// current; sending anyway could resurrect superseded work.
+			if (!$this->guardIsCurrent($guard)) {
+				return;
+			}
+		}
+
+		$policy = $job->payload['policy'] ?? null;
+		if ($policy !== null) {
+			if (!is_array($policy)) {
+				throw new InvalidJobPayloadException('A delivery "policy" must be an object.');
+			}
+
+			if ($this->policyGuard === null) {
+				// A policy-guarded job without its guard cannot prove the
+				// recipient edges still allow the send; delivering anyway
+				// could cross a block created after the enqueue.
 				throw new InvalidJobPayloadException(
-					'A guarded delivery needs an interaction guard.',
+					'A policy-guarded delivery needs a policy guard.',
 				);
 			}
 
-			if (!$this->interactionGuard->isCurrent($guard)) {
+			$reason = $this->policyGuard->dropReason($policy);
+			if ($reason !== null) {
+				$this->interactionDeliveries?->markDropped($job->id, $reason, $this->clock->now());
+
 				return;
 			}
 		}
@@ -160,6 +185,36 @@ final class FederationDeliveryHandler implements JobHandler
 		}
 
 		throw new DeliveryRejectedException($inbox, $status);
+	}
+
+	/**
+	 * Routes a `guard` descriptor to the guard its `type` names. Payloads
+	 * written before the key existed carry no type and are reaction guards.
+	 *
+	 * @param array<string, mixed> $guard
+	 */
+	private function guardIsCurrent(array $guard): bool
+	{
+		$type = $guard['type'] ?? 'reaction';
+
+		return match ($type) {
+			'reaction' => $this->checkedGuard($this->interactionGuard, 'interaction')->isCurrent($guard),
+			'post' => $this->checkedGuard($this->postGuard, 'post')->isCurrent($guard),
+			default => throw new InvalidJobPayloadException('Unknown delivery guard type "' . $type . '".'),
+		};
+	}
+
+	private function checkedGuard(?OutboundInteractionGuard $guard, string $kind): OutboundInteractionGuard
+	{
+		if ($guard === null) {
+			// A guarded job without its guard cannot prove it is still
+			// current; sending anyway could resurrect superseded work.
+			throw new InvalidJobPayloadException(
+				'A ' . $kind . '-guarded delivery needs its guard.',
+			);
+		}
+
+		return $guard;
 	}
 
 	/**

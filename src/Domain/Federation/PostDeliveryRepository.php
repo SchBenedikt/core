@@ -72,4 +72,11 @@ interface PostDeliveryRepository
 	 * The job will not run again: terminal error or account cancellation.
 	 */
 	public function markAbandoned(string $jobId, ?string $error, DateTimeImmutable $at): void;
+
+	/**
+	 * An operator retried the dead-lettered job: the delivery waits for its
+	 * next attempt again and the attempt counter restarts, matching the
+	 * queue's own reset.
+	 */
+	public function markWaiting(string $jobId, DateTimeImmutable $at): void;
 }

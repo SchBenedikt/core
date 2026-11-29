@@ -104,6 +104,26 @@ final class InMemoryPostDeliveryRepository implements PostDeliveryRepository
 		);
 	}
 
+	public function markWaiting(string $jobId, DateTimeImmutable $at): void
+	{
+		$delivery = $this->deliveries[$jobId] ?? null;
+		if ($delivery === null) {
+			return;
+		}
+
+		$this->deliveries[$jobId] = new PostDelivery(
+			jobId: $delivery->jobId,
+			postId: $delivery->postId,
+			inbox: $delivery->inbox,
+			host: $delivery->host,
+			state: PostDeliveryState::Waiting,
+			attempts: 0,
+			lastError: null,
+			createdAt: $delivery->createdAt,
+			updatedAt: $at,
+		);
+	}
+
 	private function transition(string $jobId, PostDeliveryState $state, int $attempts, DateTimeImmutable $at): void
 	{
 		$delivery = $this->deliveries[$jobId] ?? null;

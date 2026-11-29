@@ -77,6 +77,16 @@ final class CompletionFailingJobQueue implements JobQueue
 		$this->reserved = false;
 	}
 
+	public function findDeadLettered(string $jobId): ?Job
+	{
+		return null;
+	}
+
+	public function retryDeadLetter(string $jobId, string $retriedBy, DateTimeImmutable $now): ?Job
+	{
+		return null;
+	}
+
 	public function pendingCount(): int
 	{
 		return 0;

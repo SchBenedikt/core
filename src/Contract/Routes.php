@@ -133,6 +133,7 @@ use AlohaSocial\Core\Api\ReactToRemotePostHandler;
 use AlohaSocial\Core\Api\RelatedTagsHandler;
 use AlohaSocial\Core\Api\RemoteEventCalendarHandler;
 use AlohaSocial\Core\Api\RemotePollHandler;
+use AlohaSocial\Core\Api\RetryFederationDeliveryHandler;
 use AlohaSocial\Core\Api\RetryFollowHandler;
 use AlohaSocial\Core\Api\ShowRemotePostHandler;
 use AlohaSocial\Core\Api\ShowAtprotoPublicationHandler;
@@ -1651,6 +1652,15 @@ final class Routes
 				requiresAuth: true,
 				rateLimit: '30/900',
 				summary: 'Queue the same logical Follow again after its delivery was abandoned.',
+			),
+			new Route(
+				name: 'federation.deliveries.retry',
+				method: 'POST',
+				path: $base . '/federation/deliveries/{id}/retry',
+				handler: RetryFederationDeliveryHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				summary: 'Revive one dead-lettered federation delivery of this account.',
 			),
 			new Route(
 				name: 'accounts.show',

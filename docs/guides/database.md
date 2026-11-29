@@ -83,6 +83,7 @@ Each table's definition lives next to its repository or adapter:
 - `src/Domain/Federation/PendingRemoteUpdateSchema.php` → `social_pending_remote_update` (bounded, expiring queue of `Update` activities whose post has not arrived yet)
 - `src/Domain/Federation/RemoteObjectTombstoneSchema.php` → `social_remote_object_tombstone` (owner-scoped, bounded, expiring record of remote objects an actor deleted, so a late Create, Update, backfill or thread fetch cannot resurrect them)
 - `src/Domain/Federation/PostDeliverySchema.php` → `social_post_delivery` (one row per queued post delivery, keyed by job id and advanced by the worker lifecycle observer, so the author's delivery view survives the queue deleting completed jobs; bounded by a seven-day retention window)
+- `src/Domain/Federation/InteractionDeliverySchema.php` → `social_interaction_delivery` (one row per queued interaction delivery — Like/Announce/Undo and replies — keyed by job id with the subject, actor, object and activity ids plus inbox and host captured once at enqueue; the same lifecycle observer advances it through `waiting`/`sending`/`failing`/`delivered`/`abandoned`/`dropped`, so a policy-blocked send keeps its recorded reason; bounded by the same seven-day retention window)
 - `src/Domain/Federation/PeerCapabilitySchema.php` → `social_peer_capability` (one NodeInfo `software.name` answer per remote host with its check time; bounded by a seven-day freshness window and a 256-row cap, oldest evicted first)
 - `src/Domain/Federation/RemoteEngagementTotalsSchema.php` → `social_remote_engagement_totals` (one peer-reported like/share total row per remote object with its fetch time; bounded by a one-hour freshness window and a 2,048-row cap, oldest evicted first)
 - `src/Domain/Federation/RemoteThreadSchema.php` → `social_remote_thread_post`
@@ -90,7 +91,7 @@ Each table's definition lives next to its repository or adapter:
 - `src/Domain/Federation/BlockSchema.php` → `social_block`
 - `src/Domain/Federation/InboundBlockSchema.php` → `social_inbound_block` (remote actor blocks per local account, with the owning Block activity URI)
 - `src/Domain/Federation/RemoteBackfillCheckpointSchema.php` → `social_remote_backfill_checkpoint` (one durable row per remote actor for the queued outbox backfill: outbox URL, state, page cursor, batch limits, cumulative counters and the last failure reason)
-- `src/Jobs/JobSchema.php` → `social_job` (including the optional `subject_type`/`subject_id` envelope used to cancel one account's queued work)
+- `src/Jobs/JobSchema.php` → `social_job` (including the optional `subject_type`/`subject_id` envelope used to cancel one account's queued work, the `last_error` text of the last failure, and the nullable `retried_at`/`retried_by` audit pair stamped when an operator revives a dead-lettered row)
 - `src/Domain/Account/AccountDeletionSchema.php` → `social_account_deletion` (the durable `frozen`/`erasing`/`erased` tombstone, requested/completed timestamps, deletion report and lease)
 - `src/Domain/Federation/ActivityLogSchema.php` → `social_activity_log`
 - `src/Domain/Atproto/AtprotoPublicationSchema.php` → `social_atproto_publication`
@@ -112,9 +113,12 @@ Each table's definition lives next to its repository or adapter:
 `blob_failures`, `attempts` and a short `lease_until`. The row deliberately
 survives the account rows and blobs: it is both the write gate and the
 inspectable result. An existing `social_job` table adds nullable
-`subject_type`/`subject_id` columns and the `social_job_subject` index; old
-rows stay null and are treated as unattributable, which is why they are listed
-in the export's `not_attributable` map.
+`subject_type`/`subject_id` columns, the `last_error` text column, the
+nullable `retried_at`/`retried_by` audit pair and the `social_job_subject`
+index; old rows stay null and are treated as unattributable, which is why
+they are listed in the export's `not_attributable` map. A fresh installation
+also calls `InteractionDeliverySchema::create()` for
+`social_interaction_delivery`; it is a new additive table with no backfill.
 
 Both hosts create the same columns. The standalone runs the statements from its
 migration step; the Nextcloud host maps them onto its schema API. A dump can

@@ -24,6 +24,7 @@ use AlohaSocial\Core\Domain\Federation\FollowerSchema;
 use AlohaSocial\Core\Domain\Federation\FollowingSchema;
 use AlohaSocial\Core\Domain\Federation\HiddenDomainSchema;
 use AlohaSocial\Core\Domain\Federation\InboundBlockSchema;
+use AlohaSocial\Core\Domain\Federation\InteractionDeliverySchema;
 use AlohaSocial\Core\Domain\Federation\MuteSchema;
 use AlohaSocial\Core\Domain\Federation\PendingRemoteUpdateSchema;
 use AlohaSocial\Core\Domain\Federation\PeerCapabilitySchema;
@@ -118,6 +119,7 @@ final class TestDatabase
 		RemoteEngagementTotalsSchema::create($database);
 		RemoteObjectTombstoneSchema::create($database);
 		PostDeliverySchema::create($database);
+		InteractionDeliverySchema::create($database);
 		RemoteThreadSchema::create($database);
 		LinkCardSchema::create($database);
 		EmojiSchema::create($database);
