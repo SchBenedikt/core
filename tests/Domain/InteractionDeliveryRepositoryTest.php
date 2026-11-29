@@ -134,6 +134,63 @@ final class InteractionDeliveryRepositoryTest extends TestCase
 		}
 	}
 
+	public function testForSubjectListsOnlyTheAccountsDeliveriesNewestFirst(): void
+	{
+		foreach ($this->stores() as $name => $store) {
+			$store->record($this->delivery('job-1', InteractionDeliveryState::Waiting, $this->now()));
+			$store->record($this->delivery('job-2', InteractionDeliveryState::Waiting, $this->now()->modify('+1 minute')));
+			$store->record($this->delivery('job-3', InteractionDeliveryState::Waiting, $this->now()->modify('+2 minutes')));
+			$store->record(new InteractionDelivery(
+				jobId: 'job-other',
+				subjectId: 'bob',
+				actorId: 'https://remote.example/actors/bob',
+				objectId: 'https://remote.example/posts/1',
+				activityId: 'https://localhost:8080/users/bob/likes/1',
+				activityType: 'Like',
+				inbox: 'https://remote.example/inbox',
+				host: 'remote.example',
+				state: InteractionDeliveryState::Abandoned,
+				attempts: 5,
+				lastError: 'gave up',
+				createdAt: $this->now()->modify('+3 minutes'),
+				updatedAt: $this->now()->modify('+3 minutes'),
+			));
+
+			// A later transition makes job-1 the most recently touched.
+			$store->markFailing('job-1', 2, 'peer said 500', $this->now()->modify('+4 minutes'));
+
+			$listed = $store->forSubject('alice', null, 10);
+
+			self::assertSame(['job-1', 'job-3', 'job-2'], array_map(
+				static fn (InteractionDelivery $delivery): string => $delivery->jobId,
+				$listed,
+			), $name);
+		}
+	}
+
+	public function testForSubjectNarrowsToOneStateAndHonoursTheLimit(): void
+	{
+		foreach ($this->stores() as $name => $store) {
+			$store->record($this->delivery('job-1', InteractionDeliveryState::Waiting));
+			$store->record($this->delivery('job-2', InteractionDeliveryState::Waiting, $this->now()->modify('+1 minute')));
+			$store->record($this->delivery('job-3', InteractionDeliveryState::Waiting, $this->now()->modify('+2 minutes')));
+			$store->markAbandoned('job-2', 'gave up', $this->now()->modify('+3 minutes'));
+
+			$abandoned = $store->forSubject('alice', InteractionDeliveryState::Abandoned, 10);
+			self::assertSame(['job-2'], array_map(
+				static fn (InteractionDelivery $delivery): string => $delivery->jobId,
+				$abandoned,
+			), $name);
+
+			$limited = $store->forSubject('alice', null, 2);
+			self::assertCount(2, $limited, $name);
+			self::assertSame('job-2', $limited[0]->jobId, $name);
+			self::assertSame('job-3', $limited[1]->jobId, $name);
+
+			self::assertSame([], $store->forSubject('carol', null, 10), $name);
+		}
+	}
+
 	public function testTransitionsForUnknownJobsAreIgnored(): void
 	{
 		foreach ($this->stores() as $name => $store) {
