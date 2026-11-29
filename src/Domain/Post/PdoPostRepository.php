@@ -110,6 +110,18 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 					);
 				}
 
+				foreach (Links::extract($post->content) as $position => $url) {
+					$this->db->execute(
+						'INSERT INTO ' . PostSchema::LINK_TABLE
+						. ' (post_id, url, position) VALUES (:post_id, :url, :position)',
+						[
+							'post_id' => $post->id,
+							'url' => $url,
+							'position' => $position,
+						],
+					);
+				}
+
 				if ($post->poll !== null) {
 					$this->db->execute(
 						'INSERT INTO ' . PollSchema::TABLE
@@ -203,6 +215,22 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 						[
 							'post_id' => $post->id,
 							'hashtag' => $hashtag,
+							'position' => $position,
+						],
+					);
+				}
+
+				$this->db->execute(
+					'DELETE FROM ' . PostSchema::LINK_TABLE . ' WHERE post_id = :post_id',
+					['post_id' => $post->id],
+				);
+				foreach (Links::extract($post->content) as $position => $url) {
+					$this->db->execute(
+						'INSERT INTO ' . PostSchema::LINK_TABLE
+						. ' (post_id, url, position) VALUES (:post_id, :url, :position)',
+						[
+							'post_id' => $post->id,
+							'url' => $url,
 							'position' => $position,
 						],
 					);
@@ -495,6 +523,64 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 		}
 
 		return $related;
+	}
+
+	public function linkTimeline(
+		string $url,
+		int $limit,
+		?DateTimeImmutable $before = null,
+		?string $beforeId = null,
+		bool $hideReplies = false,
+	): array {
+		$sql = 'SELECT ' . self::COLUMNS . ' FROM ' . PostSchema::TABLE . ' p'
+			. ' INNER JOIN ' . PostSchema::LINK_TABLE . ' l ON l.post_id = p.id'
+			. ' WHERE p.deleted_at IS NULL AND p.archived_at IS NULL AND p.visibility = :public'
+			. ' AND l.url = :url';
+		$parameters = [
+			'public' => Visibility::Public->value,
+			'url' => $url,
+		];
+		if ($hideReplies) {
+			$sql .= ' AND p.in_reply_to_id IS NULL AND p.in_reply_to_remote_object_id IS NULL';
+		}
+
+		if ($before !== null) {
+			if ($beforeId === null) {
+				$sql .= ' AND p.published_at < :before';
+			} else {
+				$sql .= ' AND (p.published_at < :before OR (p.published_at = :before AND p.id < :before_id))';
+				$parameters['before_id'] = $beforeId;
+			}
+			$parameters['before'] = Time::format($before);
+		}
+
+		$sql .= ' ORDER BY p.published_at DESC, p.id DESC LIMIT ' . $this->limit($limit);
+
+		return $this->hydrateAll($this->db->fetchAll($sql, $parameters));
+	}
+
+	public function trendingLinks(DateTimeImmutable $since, int $limit, int $offset): array
+	{
+		$rows = $this->db->fetchAll(
+			'SELECT l.url AS url, COUNT(DISTINCT l.post_id) AS shares'
+			. ' FROM ' . PostSchema::LINK_TABLE . ' l'
+			. ' INNER JOIN ' . PostSchema::TABLE . ' p ON p.id = l.post_id'
+			. ' WHERE p.deleted_at IS NULL AND p.archived_at IS NULL AND p.visibility = :public'
+			. ' AND p.published_at >= :since'
+			. ' GROUP BY l.url ORDER BY shares DESC, l.url ASC'
+			. ' LIMIT ' . $this->limit($limit) . ' OFFSET ' . $this->offset($offset),
+			[
+				'public' => Visibility::Public->value,
+				'since' => Time::format($since),
+			],
+		);
+
+		$links = [];
+		foreach ($rows as $row) {
+			$links[(string) $row['url']] = (int) $row['shares'];
+		}
+
+		return $links;
 	}
 
 	public function authorTimeline(

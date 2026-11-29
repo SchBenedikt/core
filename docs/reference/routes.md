@@ -8,7 +8,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 286 routes in total; 70 use the
+`/api/mastodon/v2`). There are 288 routes in total; 70 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -71,6 +71,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `filters.delete` | `DELETE` | `/api/v1/filters/{id}` | yes | 30 / 900 s |
 | `timelines.public` | `GET` | `/api/v1/timelines/public` | no | — |
 | `timelines.tag` | `GET` | `/api/v1/timelines/tag/{tag}` | no | — |
+| `timelines.link` | `GET` | `/api/v1/timelines/link` | no | 60 / 60 s |
 | `tags.related` | `GET` | `/api/v1/tags/{tag}/related` | no | 60 / 60 s |
 | `timelines.followed_tags` | `GET` | `/api/v1/timelines/followed_tags` | yes | — |
 | `timelines.home` | `GET` | `/api/v1/timelines/home` | yes | — |
@@ -143,6 +144,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `notifications.requests.revoke` | `DELETE` | `/api/v1/notifications/requests/{id}` | yes | 30 / 900 s |
 | `search` | `GET` | `/api/v1/search` | no; an optional token applies the viewer's blocks and mutes | 60 / 60 s |
 | `trends` | `GET` | `/api/v1/trends` | no | 60 / 60 s |
+| `trends.links` | `GET` | `/api/v1/trends/links` | no | 60 / 60 s |
 | `conversations.mute` | `POST` | `/api/v1/conversations/{id}/mute` | yes | 30 / 900 s |
 | `conversations.unmute` | `DELETE` | `/api/v1/conversations/{id}/mute` | yes | 60 / 900 s |
 | `conversations.mute.status` | `GET` | `/api/v1/conversations/{id}/mute` | yes | 120 / 60 s |
@@ -737,7 +739,13 @@ A cursor that is not a canonical timestamp, or an ID without a timestamp, is
 `400 invalid_cursor`. `GET
 /api/v1/timelines/tag/{tag}` uses the same limit and cursor rules, normalizes
 the tag by stripping one leading `#` and lowercasing it, and returns
-the normalized tag alongside the same page metadata. Tags are extracted from post content when
+the normalized tag alongside the same page metadata. `GET
+/api/v1/timelines/link?url=…` uses the same limit and cursor rules over the
+normalized links stored with each post: the `url` parameter is normalized the
+same way (scheme and host lowercased, default ports dropped) and matched
+exactly, so two spellings of one page are two links. A missing, malformed or
+unknown URL is an empty page, never an error; the response echoes the
+normalized URL as `url`. Tags are extracted from post content when
 the post is stored; matching is exact, so `#devops` does not match `#devops_extra`.
 Only `public` posts appear; unlisted posts are readable by link but never
 listed. A tag that is empty or contains anything
@@ -1160,6 +1168,7 @@ thread. These are local dismiss semantics, distinct from deleting a post.
 ```http
 GET /api/v1/search?q=hello&type=statuses&limit=20&cursor=…
 GET /api/v1/trends?limit=20&window=604800
+GET /api/v1/trends/links?limit=20&offset=0&window=604800
 ```
 
 Search reads the bounded discovery index, never the post or actor tables.
@@ -1174,6 +1183,10 @@ query.
 
 `trends` aggregates `social_search_trend` rows over `window` seconds, capped at
 30 days, and returns `{hashtag, count}` entries. It never scans post content.
+`trends/links` reads the `social_post_link` index instead: links most attached
+to live public posts in the same bounded window, each counted once per post,
+returned as `{window_seconds, links: [{url, shares}]}`. Hosts the moderation
+policy disallows are dropped from the list. `offset` pages the ranking.
 The Mastodon `GET /api/v1/search?type=hashtags` projection uses the same
 records; its `history` array stays empty because the core does not claim
 per-day account counts it does not store.

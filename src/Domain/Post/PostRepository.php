@@ -160,6 +160,35 @@ interface PostRepository
 	public function relatedHashtags(string $hashtag, int $limit): array;
 
 	/**
+	 * Public posts carrying one normalized link, newest first.
+	 *
+	 * The URL is already normalized by the caller ({@see Links::normalize()}),
+	 * so the match is exact: two spellings of the same page are two links.
+	 * The corpus rule matches {@see hashtagTimeline()}: unlisted,
+	 * followers-only and direct posts are never returned.
+	 *
+	 * @return list<Post>
+	 */
+	public function linkTimeline(
+		string $url,
+		int $limit,
+		?DateTimeImmutable $before = null,
+		?string $beforeId = null,
+		bool $hideReplies = false,
+	): array;
+
+	/**
+	 * Links most attached to live public posts published at or after `$since`,
+	 * most shared first with the URL ascending on a tie.
+	 *
+	 * Each post contributes at most one share per link, so the count is "how
+	 * many posts link here", not how many times the URL was typed.
+	 *
+	 * @return array<string, int> url => number of distinct posts, ordered
+	 */
+	public function trendingLinks(DateTimeImmutable $since, int $limit, int $offset): array;
+
+	/**
 	 * Live posts of one author, with the same id-aware cursor as
 	 * {@see publicTimeline()}.
 	 *
