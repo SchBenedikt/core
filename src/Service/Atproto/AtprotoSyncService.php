@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Service\Atproto;
 
 use AlohaSocial\Core\Domain\Atproto\AtprotoAccountStatus;
+use AlohaSocial\Core\Domain\Atproto\AtprotoActorProfile;
 use AlohaSocial\Core\Domain\Atproto\AtprotoBlobUrlBuilder;
 use AlohaSocial\Core\Domain\Atproto\AtprotoEvent;
 use AlohaSocial\Core\Domain\Atproto\AtprotoEventKind;
@@ -33,11 +34,14 @@ use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use Throwable;
 
+use function array_is_list;
 use function array_slice;
 use function base64_decode;
 use function base64_encode;
 use function count;
 use function explode;
+use function is_array;
+use function is_string;
 use function max;
 use function min;
 use function rtrim;
@@ -218,6 +222,51 @@ final class AtprotoSyncService
 			$status,
 			$checkpoint?->lastEventAt,
 		);
+	}
+
+	/**
+	 * Reads the cached profile of one author without touching the network.
+	 *
+	 * The profile record and every link record its ordered `links` field
+	 * references are resolved from the inbound store; a link that was never
+	 * synced, was deleted or no longer matches its pinned CID is dropped by
+	 * the projection. Like `feed()` this serves cached state only and applies
+	 * the host's author moderation policy.
+	 */
+	public function profile(string $did): ?AtprotoActorProfile
+	{
+		if (!AtprotoIdentifiers::isDid($did) || !$this->moderation->allowsAuthor($did)) {
+			return null;
+		}
+
+		$source = $this->source->name();
+		$record = $this->store->record(
+			$source,
+			AtprotoIdentifiers::uri($did, AtprotoActorProfile::COLLECTION, 'self'),
+		);
+		if ($record === null) {
+			return null;
+		}
+
+		$linkRecords = [];
+		$refs = $record->record['links'] ?? null;
+		if (is_array($refs)) {
+			foreach ($refs as $ref) {
+				$uri = is_array($ref) && !array_is_list($ref) ? ($ref['uri'] ?? null) : null;
+				if (!is_string($uri) || !AtprotoIdentifiers::isAtUri($uri) || isset($linkRecords[$uri])) {
+					continue;
+				}
+
+				$link = $this->store->record($source, $uri);
+				if ($link !== null) {
+					$linkRecords[$uri] = $link;
+				}
+			}
+		}
+
+		$account = $this->store->account($source, $did);
+
+		return AtprotoActorProfile::fromRecords($record, $linkRecords, $account?->handle);
 	}
 
 	/**

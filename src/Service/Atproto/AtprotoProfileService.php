@@ -13,13 +13,17 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoAccount;
 use AlohaSocial\Core\Domain\Atproto\AtprotoAccountResolver;
 use AlohaSocial\Core\Domain\Atproto\AtprotoDeleter;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublisher;
+use AlohaSocial\Core\Domain\Atproto\AtprotoRecordPublisher;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Config\Config;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoBlob;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoBlobUploader;
+use AlohaSocial\Core\Protocol\Atproto\AtprotoLinkRecord;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoMedia;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoProfile;
+use AlohaSocial\Core\Protocol\Atproto\AtprotoProfileLink;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoProfileRecord;
+use DateTimeImmutable;
 
 use function in_array;
 
@@ -40,6 +44,8 @@ final class AtprotoProfileService
 	public const MAX_IMAGE_BYTES = 1_000_000;
 
 	private const IMAGE_TYPES = ['image/jpeg', 'image/png'];
+
+	private const LINK_ICON_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
 	public function __construct(
 		private readonly Config $config,
@@ -75,15 +81,20 @@ final class AtprotoProfileService
 		$account = $this->account($localUserId);
 		$this->validate($profile);
 
+		$now = $this->clock->now();
+		$avatar = $this->upload($account, $profile->avatar);
+		$banner = $this->upload($account, $profile->banner);
+
+		// The profile's `links` field pins `app.bsky.actor.link` records by
+		// strong reference, which needs each record's CID. A publisher that
+		// only returns the URI cannot write links, so the whole profile write
+		// is refused instead of emitting refs without CIDs.
+		$links = $this->publishLinks($account, $profile, $now);
+
 		return $this->publisher->publish(
 			$account,
 			AtprotoProfileRecord::RKEY,
-			AtprotoProfileRecord::fromProfile(
-				$profile,
-				$this->upload($account, $profile->avatar),
-				$this->upload($account, $profile->banner),
-				$this->clock->now(),
-			),
+			AtprotoProfileRecord::fromProfile($profile, $avatar, $banner, $now, $links),
 			AtprotoProfileRecord::COLLECTION,
 		);
 	}
@@ -130,7 +141,8 @@ final class AtprotoProfileService
 
 	/**
 	 * Both images are checked before the first upload, so a refused banner can
-	 * not leave an orphaned avatar upload and a changed record behind.
+	 * not leave an orphaned avatar upload and a changed record behind. Every
+	 * link icon is checked in the same pass.
 	 */
 	private function validate(AtprotoProfile $profile): void
 	{
@@ -151,6 +163,65 @@ final class AtprotoProfileService
 				);
 			}
 		}
+
+		foreach ($profile->links as $link) {
+			$icon = $link->icon;
+			if ($icon === null) {
+				continue;
+			}
+
+			if (!in_array($icon->mimeType, self::LINK_ICON_TYPES, true)) {
+				throw new AtprotoProfileRejectedException(
+					AtprotoProfileRejectedException::LINK_ICON_UNSUPPORTED,
+				);
+			}
+
+			if ($icon->size() > AtprotoProfileLink::MAX_ICON_BYTES) {
+				throw new AtprotoProfileRejectedException(
+					AtprotoProfileRejectedException::LINK_ICON_TOO_LARGE,
+				);
+			}
+		}
+	}
+
+	/**
+	 * Writes every link record and returns the strong references the profile
+	 * record pins, in the caller's order. A stable record key per link makes
+	 * a repeated publish an in-place update, so a bio edit that keeps a link
+	 * does not accumulate records.
+	 *
+	 * @return list<array{uri: string, cid: string}>
+	 *
+	 * @throws AtprotoProfileRejectedException
+	 * @throws \AlohaSocial\Core\Protocol\Atproto\AtprotoBlobException
+	 * @throws \AlohaSocial\Core\Domain\Atproto\AtprotoPublishFailedException
+	 */
+	private function publishLinks(AtprotoAccount $account, AtprotoProfile $profile, DateTimeImmutable $now): array
+	{
+		if ($profile->links === []) {
+			return [];
+		}
+
+		$publisher = $this->publisher;
+		if (!$publisher instanceof AtprotoRecordPublisher) {
+			throw new AtprotoProfileRejectedException(
+				AtprotoProfileRejectedException::LINKS_UNSUPPORTED,
+			);
+		}
+
+		$refs = [];
+		foreach ($profile->links as $link) {
+			$published = $publisher->publishRecord(
+				$account,
+				AtprotoLinkRecord::rkey($account->did, $link),
+				AtprotoLinkRecord::fromLink($link, $this->upload($account, $link->icon), $now),
+				AtprotoLinkRecord::COLLECTION,
+			);
+
+			$refs[] = ['uri' => $published->uri, 'cid' => $published->cid];
+		}
+
+		return $refs;
 	}
 
 	/**

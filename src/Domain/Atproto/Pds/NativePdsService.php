@@ -9,9 +9,13 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Domain\Atproto\Pds;
 
+use AlohaSocial\Core\Domain\Atproto\AtprotoIdentifiers;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Config\Config;
 use AlohaSocial\Core\Platform\Storage\BlobStore;
+use AlohaSocial\Core\Protocol\Atproto\AtprotoPostRecord;
+use AlohaSocial\Core\Protocol\Atproto\AtprotoReplyException;
+use AlohaSocial\Core\Protocol\Atproto\AtprotoReplyValidator;
 use AlohaSocial\Core\Protocol\Atproto\Repository\Car;
 use AlohaSocial\Core\Protocol\Atproto\Repository\Cid;
 use AlohaSocial\Core\Protocol\Atproto\Repository\DagCbor;
@@ -377,6 +381,7 @@ final class NativePdsService
 		$ops = [];
 		$results = [];
 		$seen = [];
+		$replyWrites = [];
 
 		foreach ($writes as $write) {
 			if (!is_array($write) || array_is_list($write)) {
@@ -423,6 +428,9 @@ final class NativePdsService
 			}
 
 			$record = $this->validatedRecord($write['value'] ?? null, $collection);
+			if ($collection === AtprotoPostRecord::COLLECTION) {
+				$replyWrites[$key] = $record;
+			}
 			$cbor = DagCbor::encode($record);
 			$cid = Cid::forData($cbor);
 			$stored = new PdsRecord(
@@ -446,6 +454,20 @@ final class NativePdsService
 				'cid' => $cid->toString(),
 				'validationStatus' => 'valid',
 			];
+		}
+
+		// Reply invariants are checked against the batch's final state, so a
+		// reply may target a record created or retargeted earlier in the same
+		// atomic write — and a cycle inside the batch is still refused.
+		foreach ($replyWrites as $key => $value) {
+			$separator = strpos($key, '/');
+			$this->assertReplyInvariants(
+				$identity->did,
+				$records,
+				substr($key, 0, $separator),
+				substr($key, $separator + 1),
+				$value,
+			);
 		}
 
 		if (count($records) > self::MAX_RECORDS) {
@@ -1119,6 +1141,19 @@ final class NativePdsService
 			$ops[] = ['action' => 'create', 'path' => $collection . '/' . $rkey, 'cid' => $cid->toString()];
 		}
 
+		// An imported repository must satisfy the same reply invariants a
+		// live write does; the whole record set is already in memory.
+		foreach ($records as $stored) {
+			if ($stored->collection !== AtprotoPostRecord::COLLECTION) {
+				continue;
+			}
+
+			$value = DagCbor::decode($stored->cbor);
+			if (is_array($value)) {
+				$this->assertReplyInvariants($identity->did, $records, $stored->collection, $stored->rkey, $value);
+			}
+		}
+
 		$commit = $this->commit($identity, $records, $puts, [], $now, $ops);
 
 		return [
@@ -1155,8 +1190,16 @@ final class NativePdsService
 			throw PdsError::invalidSwap();
 		}
 
-		if ($existing === null && count($this->repository->records($identity->did)) >= self::MAX_RECORDS) {
+		$records = $this->repository->records($identity->did);
+		if ($existing === null && count($records) >= self::MAX_RECORDS) {
 			throw PdsError::invalid('The repository has reached the local record limit.');
+		}
+
+		// A reply reference is validated against the repository state before
+		// the commit: retargeting or removing it must not create a cycle, a
+		// dangling parent or a root that is not the chain's top.
+		if ($collection === AtprotoPostRecord::COLLECTION) {
+			$this->assertReplyInvariants($identity->did, $records, $collection, $rkey, $recordInput);
 		}
 
 		$cbor = DagCbor::encode($recordInput);
@@ -1171,7 +1214,6 @@ final class NativePdsService
 			$timestamp,
 		);
 
-		$records = $this->repository->records($identity->did);
 		$records[$collection . '/' . $rkey] = $record;
 		$commit = $this->commit(
 			$identity,
@@ -1277,6 +1319,107 @@ final class NativePdsService
 		}
 
 		return $collection;
+	}
+
+	/**
+	 * Verifies the root/parent invariants of one feed post record against the
+	 * repository state it is about to join.
+	 *
+	 * The record's own URI may not appear in its references, every reference
+	 * must point at a feed post, a local parent must exist and be a post, the
+	 * ancestor walk is bounded and cycle-free, and a fully local chain must
+	 * end at the declared root. A remote ancestor cannot be verified against
+	 * this repository, so the walk stops there and the declared root stands —
+	 * the same boundary the XRPC publish path draws.
+	 *
+	 * @param array<string, PdsRecord> $records repository state, including every
+	 *        write of the current batch
+	 * @param array<string, mixed>     $value   the candidate record body
+	 */
+	private function assertReplyInvariants(
+		string $did,
+		array $records,
+		string $collection,
+		string $rkey,
+		array $value,
+	): void {
+		if ($collection !== AtprotoPostRecord::COLLECTION) {
+			return;
+		}
+
+		try {
+			$refs = AtprotoReplyValidator::references($value);
+		} catch (AtprotoReplyException $exception) {
+			throw PdsError::invalid($exception->getMessage());
+		}
+
+		if ($refs === null) {
+			return;
+		}
+
+		$ownUri = AtprotoIdentifiers::uri($did, $collection, $rkey);
+		if ($refs['rootUri'] === $ownUri || $refs['parentUri'] === $ownUri) {
+			throw PdsError::invalid('A record may not reply to itself.');
+		}
+
+		$seen = [$ownUri => true];
+		$currentUri = $refs['parentUri'];
+		$topUri = null;
+		$remoteBoundary = false;
+
+		for ($depth = 0; $depth <= AtprotoReplyValidator::MAX_ANCESTOR_DEPTH; ++$depth) {
+			if (isset($seen[$currentUri])) {
+				throw PdsError::invalid('The reply ancestors contain a cycle.');
+			}
+			$seen[$currentUri] = true;
+
+			$parts = AtprotoReplyValidator::parseUri($currentUri);
+			if ($parts === null) {
+				throw PdsError::invalid('A reply reference is not a valid AT URI.');
+			}
+
+			if ($parts['did'] !== $did) {
+				$remoteBoundary = true;
+				break;
+			}
+
+			if ($parts['collection'] !== AtprotoPostRecord::COLLECTION) {
+				throw PdsError::invalid('A reply ancestor must be a feed post record.');
+			}
+
+			$stored = $records[$parts['collection'] . '/' . $parts['rkey']] ?? null;
+			if ($stored === null) {
+				throw PdsError::invalid('The reply parent does not exist in this repository.');
+			}
+
+			$ancestor = DagCbor::decode($stored->cbor);
+			if (!is_array($ancestor)) {
+				throw PdsError::internal('A repository record is not a DAG-CBOR map.');
+			}
+
+			try {
+				$ancestorRefs = AtprotoReplyValidator::references($ancestor);
+			} catch (AtprotoReplyException $exception) {
+				throw PdsError::invalid($exception->getMessage());
+			}
+
+			if ($ancestorRefs === null) {
+				$topUri = $currentUri;
+				break;
+			}
+
+			if ($depth >= AtprotoReplyValidator::MAX_ANCESTOR_DEPTH) {
+				throw PdsError::invalid(
+					'The reply chain is deeper than ' . AtprotoReplyValidator::MAX_ANCESTOR_DEPTH . ' posts.',
+				);
+			}
+
+			$currentUri = $ancestorRefs['parentUri'];
+		}
+
+		if (!$remoteBoundary && $topUri !== null && $topUri !== $refs['rootUri']) {
+			throw PdsError::invalid('The reply chain does not end at the declared root.');
+		}
 	}
 
 	/**

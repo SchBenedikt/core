@@ -37,6 +37,18 @@ final class AtprotoPostRejectedException extends RuntimeException
 
 	public const REPLY_ROOT_UNRESOLVABLE = AtprotoReplyException::ROOT_UNRESOLVABLE;
 
+	public const REPLY_MALFORMED = AtprotoReplyException::MALFORMED;
+
+	public const REPLY_CYCLE = AtprotoReplyException::CYCLE;
+
+	public const REPLY_TOO_DEEP = AtprotoReplyException::TOO_DEEP;
+
+	public const REPLY_TARGET_UNRESOLVABLE = AtprotoReplyException::TARGET_UNRESOLVABLE;
+
+	public const REPLY_TARGET_INVALID = AtprotoReplyException::TARGET_INVALID;
+
+	public const REPLY_ROOT_MISMATCH = AtprotoReplyException::ROOT_MISMATCH;
+
 	public const MENTION_UNRESOLVED = AtprotoFacetException::MENTION_UNRESOLVED;
 
 	public const MEDIA_UNSUPPORTED = 'media_unsupported';
@@ -60,6 +72,12 @@ final class AtprotoPostRejectedException extends RuntimeException
 			self::REPLY_PARENT_NOT_PUBLISHED => 'The reply parent has no published AT Protocol record.',
 			self::REPLY_PARENT_UNRESOLVABLE => 'The reply parent could not be read from the PDS.',
 			self::REPLY_ROOT_UNRESOLVABLE => 'The reply root could not be read from the PDS.',
+			self::REPLY_MALFORMED => 'The reply parent carries a malformed reply reference.',
+			self::REPLY_CYCLE => 'The reply ancestors contain a cycle.',
+			self::REPLY_TOO_DEEP => 'The reply chain is too deep for AT Protocol.',
+			self::REPLY_TARGET_UNRESOLVABLE => 'A reply ancestor could not be read from the PDS.',
+			self::REPLY_TARGET_INVALID => 'A reply reference does not point at a feed post record.',
+			self::REPLY_ROOT_MISMATCH => 'The reply chain does not end at the root the parent declared.',
 			self::MENTION_UNRESOLVED => 'A mentioned handle does not resolve to an AT Protocol DID.',
 			self::MEDIA_UNSUPPORTED => 'Attachments are not configured on this instance.',
 			self::PUBLICATION_MISSING => 'The existing AT Protocol publication no longer exists.',

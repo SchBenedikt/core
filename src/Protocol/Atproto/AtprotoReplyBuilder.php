@@ -9,18 +9,18 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Protocol\Atproto;
 
-use function is_array;
-use function is_string;
-
 /**
  * Builds a reply reference from a parent AT URI.
  *
  * The parent is read with `getRecord` because its CID cannot be derived from
- * the URI. A parent that is itself a reply carries its own `root`; that root is
- * inherited, so a deep thread keeps one root instead of re-rooting at the
- * direct parent. Only a root reference without a usable CID is fetched
- * separately. A parent or root that the PDS cannot return is a refusal, never a
- * reference without a CID.
+ * the URI. A bounded ancestor walk then verifies the thread the parent claims
+ * to belong to: every ancestor must be a readable feed post, the walk must
+ * not revisit a record, it stops after `AtprotoReplyValidator::MAX_ANCESTOR_DEPTH`
+ * hops, and the chain's top must be the root the parent declared. Only then
+ * is the root reference — with the CID the walk verified — inherited, so a
+ * deep thread keeps one root instead of re-rooting at the direct parent. A
+ * parent, ancestor or root that the PDS cannot return, or a chain that loops,
+ * is a refusal, never a guessed reference.
  */
 final class AtprotoReplyBuilder
 {
@@ -42,39 +42,80 @@ final class AtprotoReplyBuilder
 			);
 		}
 
-		$rootUri = $parent->uri;
-		$rootCid = $parent->cid;
+		$this->assertPost($parent);
 
-		$parentReply = $parent->record['reply'] ?? null;
-		if (is_array($parentReply)) {
-			$root = $parentReply['root'] ?? null;
-			$inheritedUri = is_array($root) ? ($root['uri'] ?? null) : null;
-			if (is_string($inheritedUri) && $inheritedUri !== '') {
-				if (!str_starts_with($inheritedUri, 'at://') || strlen($inheritedUri) > 512) {
+		$parentReply = AtprotoReplyValidator::references($parent->record);
+		if ($parentReply === null) {
+			return new AtprotoReplyRef($parent->uri, $parent->cid, $parent->uri, $parent->cid);
+		}
+
+		$rootUri = $parentReply['rootUri'];
+		$top = $this->walkToRoot($pdsUrl, $parent, $rootUri);
+
+		return new AtprotoReplyRef($top->uri, $top->cid, $parent->uri, $parent->cid);
+	}
+
+	/**
+	 * Follows `reply.parent` links upward until a record without a reply —
+	 * the thread root — proving the declared root is the real chain top.
+	 *
+	 * @throws AtprotoReplyException
+	 */
+	private function walkToRoot(string $pdsUrl, AtprotoRecord $parent, string $declaredRootUri): AtprotoRecord
+	{
+		$seen = [$parent->uri => true];
+		$current = $parent;
+
+		for ($depth = 0; $depth <= AtprotoReplyValidator::MAX_ANCESTOR_DEPTH; ++$depth) {
+			$refs = AtprotoReplyValidator::references($current->record);
+			if ($refs === null) {
+				if ($current->uri !== $declaredRootUri) {
 					throw new AtprotoReplyException(
-						AtprotoReplyException::ROOT_UNRESOLVABLE,
-						'The reply root of the parent record is not a valid AT URI.',
+						AtprotoReplyException::ROOT_MISMATCH,
+						'The reply chain does not end at the root the parent declared.',
 					);
 				}
 
-				$inheritedCid = $root['cid'] ?? null;
-				$rootUri = $inheritedUri;
-				$rootCid = is_string($inheritedCid) && $inheritedCid !== '' ? $inheritedCid : null;
+				return $current;
 			}
-		}
 
-		if ($rootCid === null) {
-			$rootRecord = $this->records->getRecord($pdsUrl, $rootUri);
-			if ($rootRecord === null) {
+			$nextUri = $refs['parentUri'];
+			if (isset($seen[$nextUri])) {
 				throw new AtprotoReplyException(
-					AtprotoReplyException::ROOT_UNRESOLVABLE,
-					'The reply root could not be read from the PDS.',
+					AtprotoReplyException::CYCLE,
+					'The reply ancestors contain a cycle.',
+				);
+			}
+			$seen[$nextUri] = true;
+
+			$next = $this->records->getRecord($pdsUrl, $nextUri);
+			if ($next === null) {
+				throw new AtprotoReplyException(
+					AtprotoReplyException::TARGET_UNRESOLVABLE,
+					'A reply ancestor could not be read from the PDS.',
 				);
 			}
 
-			$rootCid = $rootRecord->cid;
+			$this->assertPost($next);
+			$current = $next;
 		}
 
-		return new AtprotoReplyRef($rootUri, $rootCid, $parent->uri, $parent->cid);
+		throw new AtprotoReplyException(
+			AtprotoReplyException::TOO_DEEP,
+			'The reply chain is deeper than ' . AtprotoReplyValidator::MAX_ANCESTOR_DEPTH . ' posts.',
+		);
+	}
+
+	/**
+	 * @throws AtprotoReplyException
+	 */
+	private function assertPost(AtprotoRecord $record): void
+	{
+		if (!AtprotoReplyValidator::isPostUri($record->uri)) {
+			throw new AtprotoReplyException(
+				AtprotoReplyException::TARGET_INVALID,
+				'A reply target must be an app.bsky.feed.post record.',
+			);
+		}
 	}
 }

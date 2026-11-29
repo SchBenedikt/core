@@ -461,6 +461,164 @@ final class AtprotoSyncServiceTest extends TestCase
 		$this->service()->sync();
 	}
 
+	public function testTheProfileProjectionResolvesLinksInThePinnedOrder(): void
+	{
+		$service = $this->service();
+		$firstLink = $this->recordEvent('app.bsky.actor.link', 'link-b', 2, [
+			'$type' => 'app.bsky.actor.link',
+			'url' => 'https://b.example',
+			'title' => 'Second',
+			'createdAt' => '2026-11-15T09:00:00Z',
+		], 'cid-link-b');
+		$secondLink = $this->recordEvent('app.bsky.actor.link', 'link-a', 3, [
+			'$type' => 'app.bsky.actor.link',
+			'url' => 'https://a.example',
+			'createdAt' => '2026-11-15T09:00:00Z',
+		], 'cid-link-a');
+		$profile = $this->recordEvent('app.bsky.actor.profile', 'self', 4, [
+			'$type' => 'app.bsky.actor.profile',
+			'displayName' => 'Alice',
+			'createdAt' => '2026-11-15T09:00:00Z',
+			// Display order is link-b first, then link-a.
+			'links' => [
+				['uri' => $firstLink->uri(), 'cid' => 'cid-link-b'],
+				['uri' => $secondLink->uri(), 'cid' => 'cid-link-a'],
+			],
+		], 'cid-profile');
+
+		$this->source->append([new AtprotoEventPage([
+			$this->accountEvent(1, 'alice.test'),
+			$firstLink,
+			$secondLink,
+			$profile,
+		], null)]);
+		$service->sync();
+
+		$read = $service->profile(self::DID);
+
+		self::assertNotNull($read);
+		self::assertSame('Alice', $read->displayName);
+		self::assertSame('alice.test', $read->handle);
+		self::assertCount(2, $read->links);
+		self::assertSame('https://b.example', $read->links[0]->url);
+		self::assertSame('Second', $read->links[0]->title);
+		self::assertSame('https://a.example', $read->links[1]->url);
+		self::assertNull($read->links[1]->title);
+	}
+
+	public function testAProfileLinkWithAStaleCidIsDropped(): void
+	{
+		$service = $this->service();
+		$link = $this->recordEvent('app.bsky.actor.link', 'link-a', 2, [
+			'$type' => 'app.bsky.actor.link',
+			'url' => 'https://a.example',
+			'createdAt' => '2026-11-15T09:00:00Z',
+		], 'cid-link-a');
+		$profile = $this->recordEvent('app.bsky.actor.profile', 'self', 3, [
+			'$type' => 'app.bsky.actor.profile',
+			'createdAt' => '2026-11-15T09:00:00Z',
+			'links' => [
+				// The profile pins an older CID than the record now has.
+				['uri' => $link->uri(), 'cid' => 'cid-stale'],
+			],
+		], 'cid-profile');
+
+		$this->source->append([new AtprotoEventPage([
+			$this->accountEvent(1, 'alice.test'),
+			$link,
+			$profile,
+		], null)]);
+		$service->sync();
+
+		$read = $service->profile(self::DID);
+
+		self::assertNotNull($read);
+		self::assertSame([], $read->links);
+	}
+
+	public function testADeletedOrMissingProfileLinkIsDropped(): void
+	{
+		$service = $this->service();
+		$link = $this->recordEvent('app.bsky.actor.link', 'link-a', 2, [
+			'$type' => 'app.bsky.actor.link',
+			'url' => 'https://a.example',
+			'createdAt' => '2026-11-15T09:00:00Z',
+		], 'cid-link-a');
+		$profile = $this->recordEvent('app.bsky.actor.profile', 'self', 3, [
+			'$type' => 'app.bsky.actor.profile',
+			'createdAt' => '2026-11-15T09:00:00Z',
+			'links' => [
+				['uri' => $link->uri(), 'cid' => 'cid-link-a'],
+				['uri' => 'at://' . self::DID . '/app.bsky.actor.link/never-seen', 'cid' => 'cid-missing'],
+			],
+		], 'cid-profile');
+
+		$this->source->append([new AtprotoEventPage([
+			$this->accountEvent(1, 'alice.test'),
+			$link,
+			$profile,
+			new AtprotoEvent(
+				'relay',
+				AtprotoEventKind::Record,
+				self::DID,
+				$this->at('2026-11-15T10:05:00Z'),
+				operation: AtprotoRecordOperation::Delete,
+				collection: 'app.bsky.actor.link',
+				rkey: 'link-a',
+				rev: '3kdel',
+				sequence: 4,
+			),
+		], null)]);
+		$service->sync();
+
+		$read = $service->profile(self::DID);
+
+		self::assertNotNull($read);
+		self::assertSame([], $read->links);
+	}
+
+	public function testTheProfileReadIsNullForAnUnknownOrBlockedAuthor(): void
+	{
+		$service = $this->service();
+		$this->source->append([new AtprotoEventPage([
+			$this->accountEvent(1, 'alice.test'),
+			$this->recordEvent('app.bsky.actor.profile', 'self', 2, [
+				'$type' => 'app.bsky.actor.profile',
+				'displayName' => 'Alice',
+				'createdAt' => '2026-11-15T09:00:00Z',
+			], 'cid-profile'),
+		], null)]);
+		$service->sync();
+
+		self::assertNotNull($service->profile(self::DID));
+		self::assertNull($service->profile('did:plc:nobody'));
+		self::assertNull(
+			$this->service(new DenyingAtprotoModerationPolicy([self::DID]))->profile(self::DID),
+		);
+	}
+
+	private function recordEvent(
+		string $collection,
+		string $rkey,
+		int $sequence,
+		array $record,
+		?string $cid = null,
+	): AtprotoEvent {
+		return new AtprotoEvent(
+			'relay',
+			AtprotoEventKind::Record,
+			self::DID,
+			$this->at('2026-11-15T10:00:00Z'),
+			operation: AtprotoRecordOperation::Create,
+			collection: $collection,
+			rkey: $rkey,
+			cid: $cid ?? 'cid-' . $rkey,
+			rev: '3k' . $rkey,
+			sequence: $sequence,
+			record: $record,
+		);
+	}
+
 	private function service(
 		?\AlohaSocial\Core\Domain\Atproto\AtprotoModerationPolicy $policy = null,
 		?\AlohaSocial\Core\Domain\Atproto\AtprotoBlobUrlBuilder $blobs = null,
