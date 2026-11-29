@@ -50,6 +50,7 @@ use AlohaSocial\Core\Domain\Search\RemoteSearchException;
 use AlohaSocial\Core\Domain\Search\TrendRepository;
 use AlohaSocial\Core\Domain\Timeline\AccountList;
 use AlohaSocial\Core\Domain\Timeline\AccountListNotFoundException;
+use AlohaSocial\Core\Domain\Timeline\FeedMarker;
 use AlohaSocial\Core\Domain\Timeline\ListRepliesPolicy;
 use AlohaSocial\Core\Domain\Timeline\TimelineEntry;
 use AlohaSocial\Core\Platform\Clock\Clock;
@@ -61,6 +62,7 @@ use AlohaSocial\Core\Platform\Storage\StorageException;
 use AlohaSocial\Core\Service\AccountListService;
 use AlohaSocial\Core\Service\BoostService;
 use AlohaSocial\Core\Service\CreatePost;
+use AlohaSocial\Core\Service\FeedMarkerService;
 use AlohaSocial\Core\Service\FollowingBlockedException;
 use AlohaSocial\Core\Service\FollowingNotConfiguredException;
 use AlohaSocial\Core\Service\FollowRequestNotFoundException;
@@ -155,6 +157,7 @@ final class MastodonService
 		private readonly ?RemoteActorSearch $remoteAccountSearch = null,
 		private readonly ?FollowRequestService $followRequests = null,
 		private readonly ?TranslationService $translation = null,
+		private readonly ?FeedMarkerService $feedMarkers = null,
 	) {
 	}
 
@@ -1967,6 +1970,83 @@ final class MastodonService
 	}
 
 	/**
+	 * The Mastodon marker feeds this instance understands. The names double
+	 * as the native feed-marker names: `home` anchors on the last seen
+	 * status, `notifications` on the last read notification id, and
+	 * `favourites` is accepted for client compatibility even though no
+	 * favourites timeline exists here.
+	 */
+	private const MARKER_FEEDS = ['home', 'notifications', 'favourites'];
+
+	/**
+	 * `GET /markers`: every supported feed's read anchor. Unset feeds
+	 * report a null `last_read_id`, matching the reference shape.
+	 *
+	 * @return array<string, array{last_read_id: ?string}>
+	 */
+	public function markers(string $userId): array
+	{
+		$this->requireEnabled();
+		$this->requireLocalAccount($userId);
+		$service = $this->requireFeedMarkers();
+
+		$result = [];
+		foreach (self::MARKER_FEEDS as $feed) {
+			$marker = $service->marker($userId, $feed);
+			$result[$feed] = ['last_read_id' => $marker?->anchorPostId];
+		}
+
+		return $result;
+	}
+
+	/**
+	 * `PUT /markers`: advance or clear the read anchors named in the body.
+	 *
+	 * The body is the Mastodon shape — a map of feed name to
+	 * `{last_read_id}`. A null id clears the marker; unknown feed keys are
+	 * ignored so newer clients stay compatible. Anchors only move forward,
+	 * so a client rewinding a feed sees the stored position, not its own.
+	 *
+	 * @param array<string, mixed> $body
+	 *
+	 * @return array<string, array{last_read_id: ?string}>
+	 */
+	public function updateMarkers(string $userId, array $body): array
+	{
+		$this->requireEnabled();
+		$this->requireLocalAccount($userId);
+		$service = $this->requireFeedMarkers();
+		$now = Time::toSecondPrecision(($this->clock ?? new SystemClock())->now());
+
+		foreach (self::MARKER_FEEDS as $feed) {
+			if (!array_key_exists($feed, $body)) {
+				continue;
+			}
+
+			$value = $body[$feed];
+			if (!is_array($value)) {
+				throw new MastodonRequestException(422, 'validation_failed', 'Each marker feed needs an object with last_read_id.');
+			}
+
+			$lastReadId = $value['last_read_id'] ?? null;
+			if ($lastReadId === null) {
+				$service->reset($userId, $feed);
+				continue;
+			}
+
+			if (!is_string($lastReadId) || $lastReadId === ''
+				|| strlen($lastReadId) > FeedMarker::MAX_POST_ID_LENGTH
+			) {
+				throw new MastodonRequestException(422, 'validation_failed', 'last_read_id must be a non-empty string.');
+			}
+
+			$service->advance($userId, $feed, $lastReadId, $now);
+		}
+
+		return $this->markers($userId);
+	}
+
+	/**
 	 * Projects one recipient-owned notification without paging through the
 	 * newest notification list. Streaming hosts use this for durable event
 	 * replay, where the notification may be older than a normal page.
@@ -2901,6 +2981,15 @@ final class MastodonService
 		}
 
 		return $this->reactions;
+	}
+
+	private function requireFeedMarkers(): FeedMarkerService
+	{
+		if ($this->feedMarkers === null) {
+			throw new MastodonRequestException(503, 'markers_not_configured', 'Feed markers are not configured.');
+		}
+
+		return $this->feedMarkers;
 	}
 
 	private function remotePost(string $userId, string $objectId): RemotePost

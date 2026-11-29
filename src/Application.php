@@ -122,6 +122,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonListAccountsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonListHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonListsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonListTimelineHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonMarkersHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonMediaUploadHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonMuteAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonMutesHandler;
@@ -152,6 +153,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonUnbookmarkStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnfavouriteStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateListHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateMediaHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonUpdateMarkersHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonVerifyCredentialsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonVotePollHandler;
@@ -1652,6 +1654,7 @@ final readonly class Application
 			$remoteActorSearch,
 			$followRequestService,
 			$translationService,
+			$feedMarkerService,
 		);
 		$blockedActors ??= new NoBlockedActors();
 		$followPolicy ??= new AcceptAllFollows();
@@ -1943,6 +1946,8 @@ final readonly class Application
 			->with(MastodonUnreblogStatusHandler::class, static fn (): MastodonUnreblogStatusHandler => new MastodonUnreblogStatusHandler($mastodonService))
 			->with(MastodonNotificationsHandler::class, static fn (): MastodonNotificationsHandler => new MastodonNotificationsHandler($mastodonService))
 			->with(MastodonGroupedNotificationsHandler::class, static fn (): MastodonGroupedNotificationsHandler => new MastodonGroupedNotificationsHandler($mastodonService))
+			->with(MastodonMarkersHandler::class, static fn (): MastodonMarkersHandler => new MastodonMarkersHandler($mastodonService))
+			->with(MastodonUpdateMarkersHandler::class, static fn (): MastodonUpdateMarkersHandler => new MastodonUpdateMarkersHandler($mastodonService))
 			->with(MastodonPollHandler::class, static fn (): MastodonPollHandler => new MastodonPollHandler($mastodonService))
 			->with(MastodonVotePollHandler::class, static fn (): MastodonVotePollHandler => new MastodonVotePollHandler($mastodonService))
 			->with(MastodonNotificationUnreadCountHandler::class, static fn (): MastodonNotificationUnreadCountHandler => new MastodonNotificationUnreadCountHandler($mastodonService))
