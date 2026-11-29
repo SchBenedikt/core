@@ -20,6 +20,7 @@ use AlohaSocial\Core\Service\FeedPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\InvalidCursorException;
 use AlohaSocial\Core\Service\MediaService;
+use AlohaSocial\Core\Service\TimelinePageBudget;
 use AlohaSocial\Core\Service\TimelineService;
 
 /**
@@ -39,6 +40,7 @@ final class PublicTimelineHandler implements Handler
 		?FilterService $filters = null,
 		private readonly ?FeedPreferenceService $feedPreferences = null,
 		private readonly ?FeedMarkerService $feedMarkers = null,
+		private readonly ?TimelinePageBudget $pageBudget = null,
 	) {
 		$this->presenter = $filters === null ? null : new PostFilterPresenter($filters, $media);
 	}
@@ -70,8 +72,8 @@ final class PublicTimelineHandler implements Handler
 			$page = PostTimelinePage::collect(
 				$limit,
 				$batchSize,
-				fn (?string $before, ?string $beforeId): array => $this->timelines->public(
-					$batchSize,
+				fn (?string $before, ?string $beforeId, int $count): array => $this->timelines->public(
+					$count,
 					$before,
 					$beforeId,
 					hideReplies: $hideReplies,
@@ -90,6 +92,7 @@ final class PublicTimelineHandler implements Handler
 					),
 				$request->queryParam('before'),
 				$request->queryParam('before_id'),
+				$this->pageBudget?->pageScanLimit ?? PostTimelinePage::SCAN_LIMIT,
 			);
 		} catch (InvalidCursorException $exception) {
 			throw HttpException::badRequest('invalid_cursor', $exception->getMessage());
