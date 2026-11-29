@@ -53,19 +53,59 @@ final class PdoTrendRepositoryTest extends TestCase
 		self::assertSame(1, $trends->top(Time::parse('2026-11-14T00:00:00Z'), 10, 'php')[0]->count);
 	}
 
+	public function testPdoDailyGroupsUsesAndDistinctAuthorsPerDay(): void
+	{
+		$db = new PdoConnection(new PDO('sqlite::memory:'));
+		SearchIndexSchema::create($db);
+		TrendSchema::create($db);
+		$index = new PdoSearchIndex($db);
+		$trends = new PdoTrendRepository($db);
+
+		$records = [
+			$this->record('post:1', ['php'], '2026-11-14T10:00:00Z'),
+			$this->record('post:2', ['php', 'social'], '2026-11-14T11:00:00Z', 'bob'),
+			$this->record('post:3', ['php'], '2026-11-15T09:00:00Z'),
+			$this->record('post:old', ['php'], '2026-11-01T10:00:00Z')
+		];
+		foreach ($records as $record) {
+			$index->upsert($record);
+			$trends->record($record);
+		}
+
+		self::assertSame([
+			[
+				'hashtag' => 'php',
+				'days' => [
+					['day' => '2026-11-14', 'uses' => 2, 'accounts' => 2],
+					['day' => '2026-11-15', 'uses' => 1, 'accounts' => 1],
+				],
+			],
+			[
+				'hashtag' => 'social',
+				'days' => [
+					['day' => '2026-11-14', 'uses' => 1, 'accounts' => 1],
+				],
+			],
+		], $trends->daily(Time::parse('2026-11-14T00:00:00Z'), 10));
+	}
+
 	/**
 	 * @param list<string> $hashtags
 	 */
-	private function record(string $id, array $hashtags): SearchRecord
-	{
+	private function record(
+		string $id,
+		array $hashtags,
+		string $publishedAt = '2026-11-14T10:00:00Z',
+		string $authorId = 'alice',
+	): SearchRecord {
 		return SearchRecord::create(
 			id: $id,
 			kind: SearchKind::Post,
 			source: SearchSource::Local,
 			content: 'post '.$id,
-			publishedAt: Time::parse('2026-11-14T10:00:00Z'),
-			cachedAt: Time::parse('2026-11-14T10:00:00Z'),
-			authorId: 'alice',
+			publishedAt: Time::parse($publishedAt),
+			cachedAt: Time::parse($publishedAt),
+			authorId: $authorId,
 			hashtags: $hashtags,
 		);
 	}
