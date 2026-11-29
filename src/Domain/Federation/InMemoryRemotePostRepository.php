@@ -266,6 +266,25 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		return array_slice($posts, 0, max(1, $limit));
 	}
 
+	public function publicPostsSince(DateTimeImmutable $since, int $limit): array
+	{
+		$posts = array_values(array_filter(
+			$this->posts,
+			static fn (RemotePost $post): bool => $post->deletedAt === null
+				&& $post->kind === RemotePostKind::Post
+				&& $post->audience === Visibility::Public
+				&& $post->publishedAt >= $since,
+		));
+
+		usort($posts, static function (RemotePost $a, RemotePost $b): int {
+			$byTime = $b->publishedAt <=> $a->publishedAt;
+
+			return $byTime !== 0 ? $byTime : strcmp($b->activityId, $a->activityId);
+		});
+
+		return array_slice($posts, 0, max(1, $limit));
+	}
+
 	public function linkAttachments(string $activityId, array $attachmentIds): void
 	{
 		$attachmentIds = array_values(array_unique($attachmentIds));
