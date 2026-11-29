@@ -1,0 +1,86 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/activitystreams",
+    "https://w3id.org/security/v1",
+    {
+      "pt": "https://joinpeertube.org/ns#",
+      "sc": "http://schema.org/",
+      "Hashtag": "as:Hashtag",
+      "sensitive": "as:sensitive"
+    }
+  ],
+  "id": "https://peertube.example/videos/watch/9c9de5e8-0a1e-484a-b099-e80766180a6d/activity",
+  "type": "Create",
+  "actor": "https://peertube.example/accounts/frank",
+  "published": "2026-11-11T10:11:00Z",
+  "to": ["https://www.w3.org/ns/activitystreams#Public"],
+  "cc": [
+    "https://peertube.example/accounts/frank/followers",
+    "https://peertube.example/video-channels/frank-videos/followers"
+  ],
+  "object": {
+    "id": "https://peertube.example/videos/watch/9c9de5e8-0a1e-484a-b099-e80766180a6d",
+    "type": "Video",
+    "attributedTo": {
+      "id": "https://peertube.example/accounts/frank",
+      "type": "Person"
+    },
+    "name": "A PeerTube video about federation",
+    "content": "What interoperability actually requires.",
+    "mediaType": "text/markdown",
+    "duration": "PT5M30S",
+    "uuid": "9c9de5e8-0a1e-484a-b099-e80766180a6d",
+    "category": {
+      "identifier": "15",
+      "name": "Music"
+    },
+    "licence": {
+      "identifier": "7",
+      "name": "Public domain"
+    },
+    "language": {
+      "identifier": "en",
+      "name": "English"
+    },
+    "views": 0,
+    "sensitive": false,
+    "waitTranscoding": 0,
+    "state": {
+      "id": 1,
+      "label": "Published"
+    },
+    "commentsEnabled": true,
+    "downloadEnabled": true,
+    "support": null,
+    "originallyPublishedAt": "2026-11-11T10:10:00Z",
+    "published": "2026-11-11T10:11:00Z",
+    "updated": "2026-11-11T10:11:00Z",
+    "icon": {
+      "type": "Image",
+      "mediaType": "image/jpeg",
+      "url": "https://peertube.example/static/previews/9c9de5e8.jpg"
+    },
+    "url": [
+      {
+        "type": "Link",
+        "mediaType": "video/mp4",
+        "href": "https://peertube.example/static/webseed/9c9de5e8-720.mp4",
+        "height": 720,
+        "size": 48213312,
+        "fps": 30
+      },
+      {
+        "type": "Link",
+        "mediaType": "application/x-bittorrent",
+        "href": "https://peertube.example/static/torrents/9c9de5e8-720.torrent",
+        "height": 720
+      }
+    ],
+    "tag": [
+      {
+        "type": "Hashtag",
+        "name": "peertube"
+      }
+    ]
+  }
+}
