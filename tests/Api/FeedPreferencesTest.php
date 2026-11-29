@@ -123,6 +123,40 @@ final class FeedPreferencesTest extends TestCase
 		self::assertSame(['root post'], array_column($overridden->decodedBody()['posts'], 'content'));
 	}
 
+	public function testTheStoredPreferenceDrivesPublicAndHashtagTimelines(): void
+	{
+		$root = $this->createPost('bob', 'root #topic');
+		$rootId = $this->createPostId($root);
+		$this->createPost('bob', 'a reply #topic', $rootId);
+
+		// Defaults keep replies out of both feeds for a signed-in reader.
+		self::assertSame(['root #topic'], $this->timelineContents('alice', '/api/v1/timelines/public'));
+		self::assertSame(['root #topic'], $this->timelineContents('alice', '/api/v1/timelines/tag/topic'));
+
+		$this->patch('alice', ['hide_replies' => false]);
+
+		self::assertContains('a reply #topic', $this->timelineContents('alice', '/api/v1/timelines/public'));
+		self::assertContains('a reply #topic', $this->timelineContents('alice', '/api/v1/timelines/tag/topic'));
+
+		// An explicit query parameter still wins over the stored preference.
+		$overridden = $this->app->handle(new Request(
+			'GET',
+			'/api/v1/timelines/public',
+			query: ['hide_replies' => 'true'],
+			userId: 'alice',
+		));
+		self::assertSame(['root #topic'], array_column($overridden->decodedBody()['posts'], 'content'));
+	}
+
+	/** @return list<string> */
+	private function timelineContents(string $userId, string $path): array
+	{
+		$response = $this->app->handle(new Request('GET', $path, userId: $userId));
+		self::assertSame(200, $response->status);
+
+		return array_column($response->decodedBody()['posts'], 'content');
+	}
+
 	/** @return list<string> */
 	private function homeContents(string $userId): array
 	{
