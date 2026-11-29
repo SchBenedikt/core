@@ -1,0 +1,118 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Aloha Social contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+use AlohaSocial\Core\Application;
+use AlohaSocial\Core\Contract\ParityInventory;
+use AlohaSocial\Core\Contract\Routes;
+
+require dirname(__DIR__) . '/vendor/autoload.php';
+
+$args = array_slice($argv, 1);
+
+$check = false;
+$summary = false;
+
+foreach ($args as $arg) {
+	if ($arg === '--help' || $arg === '-h') {
+		fwrite(
+			STDOUT,
+			"Usage: bin/parity-inventory [--check|--summary]\n"
+			. "\n"
+			. "Prints the feature/API parity baseline as JSON: one row per\n"
+			. "capability with the derived core surface (routes, verbs, auth,\n"
+			. "scopes, visibility) merged with the curated Nextcloud Social and\n"
+			. "standalone server classifications. The core side is generated from\n"
+			. "the real route manifest and capability manifest; the host columns\n"
+			. "are dated snapshots with repository/SHA provenance.\n"
+			. "\n"
+			. "--check    exit 1 when " . ParityInventory::BASELINE_PATH . " differs\n"
+			. "           from the generated inventory (the CI regression gate)\n"
+			. "--summary  print per-status counts instead of the JSON\n",
+		);
+		exit(0);
+	}
+
+	if ($arg === '--check') {
+		$check = true;
+		continue;
+	}
+
+	if ($arg === '--summary') {
+		$summary = true;
+		continue;
+	}
+
+	fwrite(STDERR, "Unknown option: {$arg}\n");
+	exit(2);
+}
+
+try {
+	// A real assembly supplies the capability flags, so the inventory covers
+	// exactly what a host can be offered — never a hand-copied list.
+	$features = Application::inMemory()->capabilities->toArray()['features'];
+	$inventory = ParityInventory::toArray(Routes::manifest(), $features);
+} catch (Throwable $exception) {
+	fwrite(STDERR, 'Could not build the parity inventory: ' . $exception->getMessage() . "\n");
+	exit(2);
+}
+
+$baseline = dirname(__DIR__) . '/' . ParityInventory::BASELINE_PATH;
+
+if ($check) {
+	$generated = ParityInventory::toJson(Routes::manifest(), $features) . "\n";
+
+	if (!is_file($baseline)) {
+		fwrite(STDERR, ParityInventory::BASELINE_PATH . " is missing; regenerate it.\n");
+		exit(1);
+	}
+
+	if (file_get_contents($baseline) !== $generated) {
+		fwrite(
+			STDERR,
+			ParityInventory::BASELINE_PATH . ' is stale: the route manifest, the '
+			. 'capability manifest or the curated classification changed. '
+			. 'Review the diff and regenerate the baseline.\n',
+		);
+		exit(1);
+	}
+
+	echo 'parity baseline is up to date (' . count($inventory['capabilities']) . " capabilities)\n";
+	exit(0);
+}
+
+if ($summary) {
+	$rows = ['core', 'nextcloud', 'standalone'];
+	echo 'Parity inventory: ' . count($inventory['capabilities']) . " capability/capabilities, "
+		. count($inventory['exclusions']) . " exclusion(s)\n\n";
+
+	foreach ($rows as $column) {
+		$counts = [];
+		foreach ($inventory['capabilities'] as $capability) {
+			$status = $column === 'core'
+				? $capability['core']['status']
+				: $capability['hosts'][$column]['status'];
+			$counts[$status] = ($counts[$status] ?? 0) + 1;
+		}
+		ksort($counts);
+		echo $column . ":\n";
+		foreach ($counts as $status => $count) {
+			echo '  ' . $status . ': ' . $count . "\n";
+		}
+	}
+
+	exit(0);
+}
+
+try {
+	echo ParityInventory::toJson(Routes::manifest(), $features) . PHP_EOL;
+} catch (JsonException $exception) {
+	fwrite(STDERR, 'Could not encode the inventory: ' . $exception->getMessage() . "\n");
+	exit(2);
+}
