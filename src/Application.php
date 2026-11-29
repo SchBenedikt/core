@@ -1408,6 +1408,7 @@ final readonly class Application
 			$remoteActors,
 			$actorInboxResolver,
 			hiddenDomains: $hiddenDomainRepository,
+			transactions: $transactions,
 		);
 		$blockService = new BlockService(
 			$blockRepository,
