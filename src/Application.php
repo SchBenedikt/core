@@ -149,6 +149,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonStatusRebloggersHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonTranslateStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonTranslationLanguagesHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonTrendsTagsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnfollowAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnmuteAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnreblogStatusHandler;
@@ -1943,6 +1944,7 @@ final readonly class Application
 			->with(MastodonStatusHandler::class, static fn (): MastodonStatusHandler => new MastodonStatusHandler($mastodonService))
 			->with(MastodonTranslateStatusHandler::class, static fn (): MastodonTranslateStatusHandler => new MastodonTranslateStatusHandler($mastodonService))
 			->with(MastodonTranslationLanguagesHandler::class, static fn (): MastodonTranslationLanguagesHandler => new MastodonTranslationLanguagesHandler($mastodonService))
+			->with(MastodonTrendsTagsHandler::class, static fn (): MastodonTrendsTagsHandler => new MastodonTrendsTagsHandler($mastodonService))
 			->with(MastodonStatusContextHandler::class, static fn (): MastodonStatusContextHandler => new MastodonStatusContextHandler($mastodonService))
 			->with(MastodonStatusRebloggersHandler::class, static fn (): MastodonStatusRebloggersHandler => new MastodonStatusRebloggersHandler($mastodonService))
 			->with(MastodonReblogStatusHandler::class, static fn (): MastodonReblogStatusHandler => new MastodonReblogStatusHandler($mastodonService))
