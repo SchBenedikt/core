@@ -20,13 +20,15 @@ final class PostTimelinePage
 	 * Total source posts one request may scan while filling a page. Reader
 	 * filters can hide most of a batch, so a single fetch is not enough — but
 	 * the scan stays bounded so a hostile filter set cannot turn one page
-	 * request into an unbounded read.
+	 * request into an unbounded read. Handlers pass the configured
+	 * `timeline.page_scan_limit` budget; this constant is the default.
 	 */
 	public const SCAN_LIMIT = 200;
 
 	/**
 	 * Fetches batches until the presented page reaches the limit, the source
-	 * is exhausted, or {@see SCAN_LIMIT} posts were inspected.
+	 * is exhausted, or `scanLimit` posts were inspected. Each fetch asks for
+	 * at most the rows the budget still allows, so the scan never exceeds it.
 	 *
 	 * @param callable(?string, ?string, int): list<Post>              $fetch
 	 * @param callable(list<Post>): list<array<string, mixed>>         $present
@@ -40,6 +42,7 @@ final class PostTimelinePage
 		callable $present,
 		?string $before,
 		?string $beforeId,
+		int $scanLimit = self::SCAN_LIMIT,
 	): array {
 		$source = [];
 		$presented = [];
@@ -47,8 +50,9 @@ final class PostTimelinePage
 		$cursorId = $beforeId;
 		$more = false;
 
-		while (count($presented) < $limit && count($source) < self::SCAN_LIMIT) {
-			$batch = $fetch($cursorBefore, $cursorId, $batchSize);
+		while (count($presented) < $limit && count($source) < $scanLimit) {
+			$requested = min($batchSize, $scanLimit - count($source));
+			$batch = $fetch($cursorBefore, $cursorId, $requested);
 			if ($batch === []) {
 				$more = false;
 				break;
@@ -64,7 +68,7 @@ final class PostTimelinePage
 			$last = $batch[array_key_last($batch)];
 			$cursorBefore = Time::format($last->publishedAt);
 			$cursorId = $last->id;
-			$more = count($batch) === $batchSize;
+			$more = count($batch) === $requested;
 			if (!$more) {
 				break;
 			}
