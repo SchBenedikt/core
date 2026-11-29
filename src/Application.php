@@ -202,6 +202,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonVerifyCredentialsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonVotePollHandler;
 use AlohaSocial\Core\Api\PublicTimelineHandler;
 use AlohaSocial\Core\Api\AtprotoFeedHandler;
+use AlohaSocial\Core\Api\AtprotoMigrationHandler;
 use AlohaSocial\Core\Api\PublishAtprotoHandler;
 use AlohaSocial\Core\Api\ReactToRemotePostHandler;
 use AlohaSocial\Core\Api\RelatedTagsHandler;
@@ -270,11 +271,15 @@ use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoPublicationRepository;
 use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoInteractionRepository;
 use AlohaSocial\Core\Domain\Atproto\PdoAtprotoPublicationRepository;
 use AlohaSocial\Core\Domain\Atproto\PdoAtprotoInteractionRepository;
+use AlohaSocial\Core\Domain\Atproto\Pds\InMemoryPdsMigrationRepository;
 use AlohaSocial\Core\Domain\Atproto\Pds\InMemoryPdsRepository;
 use AlohaSocial\Core\Domain\Atproto\Pds\NativePdsService;
+use AlohaSocial\Core\Domain\Atproto\Pds\PdoPdsMigrationRepository;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdoPdsRepository;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsConfig;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsDirectory;
+use AlohaSocial\Core\Domain\Atproto\Pds\PdsMigrationRepository;
+use AlohaSocial\Core\Domain\Atproto\Pds\PdsPlcReader;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRepository;
 use AlohaSocial\Core\Domain\Federation\AcceptAllFollows;
 use AlohaSocial\Core\Domain\Federation\ActivityLog;
@@ -573,6 +578,7 @@ use AlohaSocial\Core\Service\Atproto\AtprotoFeedService;
 use AlohaSocial\Core\Service\Atproto\AtprotoFollowService;
 use AlohaSocial\Core\Service\Atproto\AtprotoSyncHandler;
 use AlohaSocial\Core\Service\Atproto\AtprotoSyncService;
+use AlohaSocial\Core\Service\Atproto\PdsMigrationService;
 use AlohaSocial\Core\Service\Federation\ActorDocumentService;
 use AlohaSocial\Core\Service\Federation\ActorOutboxService;
 use AlohaSocial\Core\Service\Federation\ActorProfileUpdateService;
@@ -727,6 +733,7 @@ final readonly class Application
 		public ?PinService $pins = null,
 		public ?MediaCollectionService $collections = null,
 		public ?NativePdsService $pds = null,
+		public ?PdsMigrationService $pdsMigrations = null,
 		public ?AccountDataService $accountData = null,
 		public ?AtprotoFollowService $atprotoFollows = null,
 		public ?ReactionService $reactions = null,
@@ -837,6 +844,8 @@ final readonly class Application
 		?PdsRepository $pdsRepository = null,
 		?SecretBox $pdsSecrets = null,
 		?PdsDirectory $pdsDirectory = null,
+		?PdsMigrationRepository $pdsMigrationRepository = null,
+		?PdsPlcReader $pdsPlcReader = null,
 		?InboundBlockRepository $inboundBlocks = null,
 		?AtprotoFollowRepository $atprotoFollowRepository = null,
 		?AtprotoInteractionRepository $atprotoInteractionRepository = null,
@@ -871,6 +880,15 @@ final readonly class Application
 		$pds = PdsConfig::enabled($config)
 			? self::assemblePds($config, $clock, $pdsRepository ?? new InMemoryPdsRepository(), $pdsSecrets, $blobStore, $pdsDirectory)
 			: null;
+		$pdsMigrations = self::assemblePdsMigrations(
+			$config,
+			$clock,
+			$pds,
+			$pdsMigrationRepository ?? new InMemoryPdsMigrationRepository(),
+			$pdsPlcReader ?? ($pdsDirectory instanceof PdsPlcReader ? $pdsDirectory : null),
+			$httpClient,
+			$blobStore,
+		);
 		$logger ??= new NullLogger();
 		$activityLog ??= new InMemoryActivityLog();
 		$accountMoveRepository ??= new InMemoryAccountMoveRepository();
@@ -1019,6 +1037,7 @@ final readonly class Application
 			pinService: $pinService,
 			mediaCollectionService: $mediaCollectionService,
 			pds: $pds,
+			pdsMigrations: $pdsMigrations,
 			blobStore: $blobStore,
 			imageProcessor: $imageProcessor,
 			hostResolver: $hostResolver,
@@ -1143,6 +1162,8 @@ final readonly class Application
 		?PdsRepository $pdsRepository = null,
 		?SecretBox $pdsSecrets = null,
 		?PdsDirectory $pdsDirectory = null,
+		?PdsMigrationRepository $pdsMigrationRepository = null,
+		?PdsPlcReader $pdsPlcReader = null,
 		?InboundBlockRepository $inboundBlocks = null,
 		?AtprotoFollowRepository $atprotoFollowRepository = null,
 		?AtprotoInteractionRepository $atprotoInteractionRepository = null,
@@ -1173,6 +1194,15 @@ final readonly class Application
 		$pds = PdsConfig::enabled($config)
 			? self::assemblePds($config, $clock, $pdsRepository ?? new PdoPdsRepository($database), $pdsSecrets, $blobStore, $pdsDirectory)
 			: null;
+		$pdsMigrations = self::assemblePdsMigrations(
+			$config,
+			$clock,
+			$pds,
+			$pdsMigrationRepository ?? new PdoPdsMigrationRepository($database),
+			$pdsPlcReader ?? ($pdsDirectory instanceof PdsPlcReader ? $pdsDirectory : null),
+			$httpClient,
+			$blobStore,
+		);
 		$logger ??= new NullLogger();
 		$ids = new RandomIdGenerator();
 		// A production host must not let a peer point delivery or actor
@@ -1305,6 +1335,7 @@ final readonly class Application
 			transactions: $transactions ?? ($database instanceof TransactionRunner ? $database : null),
 			atprotoDpop: $atprotoDpop,
 			pds: $pds,
+			pdsMigrations: $pdsMigrations,
 			accountDataRepository: new PdoAccountDataRepository($database),
 			inboundBlocks: $inboundBlocks,
 			translationProvider: $translationProvider,
@@ -1426,6 +1457,7 @@ final readonly class Application
 		?PinService $pinService = null,
 		?MediaCollectionService $mediaCollectionService = null,
 		?NativePdsService $pds = null,
+		?PdsMigrationService $pdsMigrations = null,
 		?AccountDataRepository $accountDataRepository = null,
 		?InboundBlockRepository $inboundBlocks = null,
 		?AtprotoFollowRepository $atprotoFollowRepository = null,
@@ -2290,6 +2322,7 @@ final readonly class Application
 			'atproto_feeds' => Capability::fromAvailability($atprotoFeeds !== null),
 			'atproto_sync' => Capability::fromAvailability($atprotoSync !== null),
 			'atproto_pds' => Capability::fromFlag(PdsConfig::enabled($config)),
+			'atproto_migrations' => Capability::fromAvailability($pdsMigrations !== null),
 			'mastodon_api' => Capability::fromFlag(MastodonApiConfig::enabled($config)),
 			'account_data' => Capability::fromAvailability($accountData !== null),
 			'account_moves' => Capability::fromAvailability($accountMoveService !== null),
@@ -2298,6 +2331,7 @@ final readonly class Application
 		$handlers = (new HandlerMap())
 			->with(HealthHandler::class, static fn (): HealthHandler => new HealthHandler())
 			->with(PdsXrpcHandler::class, static fn (): PdsXrpcHandler => new PdsXrpcHandler($pds))
+			->with(AtprotoMigrationHandler::class, static fn (): AtprotoMigrationHandler => new AtprotoMigrationHandler($pdsMigrations))
 			->with(InstanceHandler::class, static fn (): InstanceHandler => new InstanceHandler($instance))
 			->with(CapabilitiesHandler::class, static fn (): CapabilitiesHandler => new CapabilitiesHandler($capabilities))
 			->with(CreatePostHandler::class, static fn (): CreatePostHandler => new CreatePostHandler($postService, $mediaService, $userPreferenceService))
@@ -2697,6 +2731,7 @@ final readonly class Application
 			$pinService,
 			$mediaCollectionService,
 			$pds,
+			$pdsMigrations,
 			$accountData,
 			$atprotoFollowService,
 			$reactionService,
@@ -2728,6 +2763,20 @@ final readonly class Application
 		}
 
 		return Capability::fromAvailability($accounts !== null && $publisher !== null);
+	}
+
+	private static function assemblePdsMigrations(
+		Config $config,
+		Clock $clock,
+		?NativePdsService $pds,
+		PdsMigrationRepository $migrations,
+		?PdsPlcReader $plc,
+		?HttpClient $http,
+		?BlobStore $blobs,
+	): ?PdsMigrationService {
+		return $pds === null
+			? null
+			: new PdsMigrationService($config, $clock, $pds, $migrations, $http, $plc, $blobs);
 	}
 
 	private static function assemblePds(

@@ -19,6 +19,7 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoFeedSubscriptionSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoFollowSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoInteractionSchema;
+use AlohaSocial\Core\Domain\Atproto\Pds\PdsMigrationSchema;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsSchema;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsFirehose;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdoPdsRepository;
@@ -596,6 +597,7 @@ final class AccountDataServiceTest extends TestCase
 		ReportSchema::create($this->database);
 		HeldPostSchema::create($this->database);
 		PdsSchema::create($this->database);
+		PdsMigrationSchema::create($this->database);
 		AccountDeletionSchema::create($this->database);
 	}
 

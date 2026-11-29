@@ -591,7 +591,7 @@ final class ParityInventory
 					. 'and the optional native PDS XRPC surface.',
 				'core',
 				['atproto', 'xrpc'],
-				['atproto_publish', 'atproto_feeds', 'atproto_sync', 'atproto_pds'],
+				['atproto_publish', 'atproto_feeds', 'atproto_sync', 'atproto_pds', 'atproto_migrations'],
 				self::STATUS_EQUIVALENT,
 				'mixed',
 				'mixed',

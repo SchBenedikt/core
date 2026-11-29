@@ -125,6 +125,7 @@ use AlohaSocial\Core\Api\NotificationUnreadCountHandler;
 use AlohaSocial\Core\Api\NotificationsHandler;
 use AlohaSocial\Core\Api\UnmuteConversationHandler;
 use AlohaSocial\Core\Api\AtprotoFeedHandler;
+use AlohaSocial\Core\Api\AtprotoMigrationHandler;
 use AlohaSocial\Core\Api\OutboxHandler;
 use AlohaSocial\Core\Api\PublicTimelineHandler;
 use AlohaSocial\Core\Api\PublishAtprotoHandler;
@@ -609,6 +610,87 @@ final class Routes
 				requiresAuth: true,
 				rateLimit: '120/60',
 				summary: 'Resolve one app.bsky.feed.generator record through the AppView.',
+			),
+			new Route(
+				name: 'atproto.migrations.list',
+				method: 'GET',
+				path: $base . '/atproto/migrations',
+				handler: AtprotoMigrationHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/60',
+				summary: 'List the signed-in account\'s AT Protocol repository migrations.',
+			),
+			new Route(
+				name: 'atproto.migrations.moveIn',
+				method: 'POST',
+				path: $base . '/atproto/migrations/move-in',
+				handler: AtprotoMigrationHandler::class,
+				requiresAuth: true,
+				rateLimit: '6/3600',
+				summary: 'Open a checkpointed move-in of an existing DID from a peer PDS.',
+			),
+			new Route(
+				name: 'atproto.migrations.moveOut',
+				method: 'POST',
+				path: $base . '/atproto/migrations/move-out',
+				handler: AtprotoMigrationHandler::class,
+				requiresAuth: true,
+				rateLimit: '6/3600',
+				summary: 'Open a checkpointed move-out that exports the repository as a CAR package.',
+			),
+			new Route(
+				name: 'atproto.migrations.show',
+				method: 'GET',
+				path: $base . '/atproto/migrations/{id}',
+				handler: AtprotoMigrationHandler::class,
+				requiresAuth: true,
+				rateLimit: '120/60',
+				summary: 'Read one of the signed-in account\'s migration checkpoints.',
+			),
+			new Route(
+				name: 'atproto.migrations.confirm',
+				method: 'POST',
+				path: $base . '/atproto/migrations/{id}/confirm',
+				handler: AtprotoMigrationHandler::class,
+				requiresAuth: true,
+				rateLimit: '6/3600',
+				summary: 'Explicitly confirm a migration and run its next checkpointed steps.',
+			),
+			new Route(
+				name: 'atproto.migrations.plcOperation',
+				method: 'POST',
+				path: $base . '/atproto/migrations/{id}/plc-operation',
+				handler: AtprotoMigrationHandler::class,
+				requiresAuth: true,
+				rateLimit: '12/3600',
+				summary: 'Stage the rotation-signed PLC operation that completes a move-in.',
+			),
+			new Route(
+				name: 'atproto.migrations.resume',
+				method: 'POST',
+				path: $base . '/atproto/migrations/{id}/resume',
+				handler: AtprotoMigrationHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/60',
+				summary: 'Resume an interrupted migration from its stored checkpoint.',
+			),
+			new Route(
+				name: 'atproto.migrations.cancel',
+				method: 'POST',
+				path: $base . '/atproto/migrations/{id}/cancel',
+				handler: AtprotoMigrationHandler::class,
+				requiresAuth: true,
+				rateLimit: '12/3600',
+				summary: 'Cancel a migration that has not passed its point of no return.',
+			),
+			new Route(
+				name: 'atproto.migrations.complete',
+				method: 'POST',
+				path: $base . '/atproto/migrations/{id}/complete',
+				handler: AtprotoMigrationHandler::class,
+				requiresAuth: true,
+				rateLimit: '6/3600',
+				summary: 'Confirm receipt of a verified move-out export package.',
 			),
 			new Route(
 				name: 'threads.get',
