@@ -67,8 +67,11 @@ use AlohaSocial\Core\Api\DeletePostHandler;
 use AlohaSocial\Core\Api\DismissNotificationHandler;
 use AlohaSocial\Core\Api\FollowedHashtagTimelineHandler;
 use AlohaSocial\Core\Api\FollowedTagsHandler;
+use AlohaSocial\Core\Api\DirectoryHandler;
+use AlohaSocial\Core\Api\DismissSuggestionHandler;
 use AlohaSocial\Core\Api\DomainHidesHandler;
 use AlohaSocial\Core\Api\HideDomainHandler;
+use AlohaSocial\Core\Api\SuggestionsHandler;
 use AlohaSocial\Core\Api\AcceptFollowRequestHandler;
 use AlohaSocial\Core\Api\FollowHandler;
 use AlohaSocial\Core\Api\FollowRequestsHandler;
@@ -423,6 +426,11 @@ use AlohaSocial\Core\Domain\Collection\PdoMediaCollectionRepository;
 use AlohaSocial\Core\Domain\LinkCard\InMemoryLinkCardRepository;
 use AlohaSocial\Core\Domain\LinkCard\LinkCardRepository;
 use AlohaSocial\Core\Domain\LinkCard\PdoLinkCardRepository;
+use AlohaSocial\Core\Domain\Discovery\DiscoverableAccountSource;
+use AlohaSocial\Core\Domain\Discovery\DismissedSuggestionRepository;
+use AlohaSocial\Core\Domain\Discovery\InMemoryDiscoverableAccountSource;
+use AlohaSocial\Core\Domain\Discovery\InMemoryDismissedSuggestionRepository;
+use AlohaSocial\Core\Domain\Discovery\PdoDismissedSuggestionRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryPostPinRepository;
 use AlohaSocial\Core\Domain\Post\PdoPostPinRepository;
 use AlohaSocial\Core\Domain\Post\PostPinRepository;
@@ -525,6 +533,7 @@ use AlohaSocial\Core\Service\ConversationGroupingService;
 use AlohaSocial\Core\Service\ConversationService;
 use AlohaSocial\Core\Service\Federation\WebFingerService;
 use AlohaSocial\Core\Service\FollowedHashtagService;
+use AlohaSocial\Core\Service\DiscoveryService;
 use AlohaSocial\Core\Service\DomainHideService;
 use AlohaSocial\Core\Service\FollowerService;
 use AlohaSocial\Core\Service\AccountMoveHandler;
@@ -630,6 +639,7 @@ final readonly class Application
 		public ?ReactionService $reactions = null,
 		public ?BoostService $boosts = null,
 		public ?EventBroker $eventBroker = null,
+		public ?DiscoveryService $discovery = null,
 	) {
 	}
 
@@ -733,6 +743,8 @@ final readonly class Application
 		?TranslationProvider $translationProvider = null,
 		?PostDeliveryRepository $postDeliveries = null,
 		?LinkCardRepository $linkCardRepository = null,
+		?DiscoverableAccountSource $discoverableAccounts = null,
+		?DismissedSuggestionRepository $dismissedSuggestions = null,
 	): self {
 		$clock ??= new SystemClock();
 		$config ??= new ArrayConfig([
@@ -777,6 +789,8 @@ final readonly class Application
 		$pendingRemoteUpdates ??= new InMemoryPendingRemoteUpdateStore();
 		$remoteObjectTombstones ??= new InMemoryRemoteObjectTombstoneStore();
 		$postDeliveries ??= new InMemoryPostDeliveryRepository();
+		$discoverableAccounts ??= new InMemoryDiscoverableAccountSource();
+		$dismissedSuggestions ??= new InMemoryDismissedSuggestionRepository();
 		$scheduledPostRepository ??= new InMemoryScheduledPostRepository();
 		$filterRuleRepository ??= new InMemoryFilterRuleRepository();
 		$remotePollRepository ??= new InMemoryRemotePollRepository();
@@ -904,6 +918,8 @@ final readonly class Application
 			translationProvider: $translationProvider,
 			postDeliveries: $postDeliveries,
 			linkCardRepository: $linkCardRepository,
+			discoverableAccounts: $discoverableAccounts,
+			dismissedSuggestions: $dismissedSuggestions,
 		);
 	}
 
@@ -1003,6 +1019,8 @@ final readonly class Application
 		?TranslationProvider $translationProvider = null,
 		?PostDeliveryRepository $postDeliveries = null,
 		?LinkCardRepository $linkCardRepository = null,
+		?DiscoverableAccountSource $discoverableAccounts = null,
+		?DismissedSuggestionRepository $dismissedSuggestions = null,
 	): self {
 		$clock ??= new SystemClock();
 		$pds = PdsConfig::enabled($config)
@@ -1028,6 +1046,7 @@ final readonly class Application
 		$pendingRemoteUpdates ??= new PdoPendingRemoteUpdateStore($database);
 		$remoteObjectTombstones ??= new PdoRemoteObjectTombstoneStore($database);
 		$postDeliveries ??= new PdoPostDeliveryRepository($database);
+		$dismissedSuggestions ??= new PdoDismissedSuggestionRepository($database);
 
 		return self::assemble(
 			clock: $clock,
@@ -1129,6 +1148,8 @@ final readonly class Application
 			inboundBlocks: $inboundBlocks,
 			translationProvider: $translationProvider,
 			postDeliveries: $postDeliveries,
+			discoverableAccounts: $discoverableAccounts,
+			dismissedSuggestions: $dismissedSuggestions,
 		);
 	}
 
@@ -1243,6 +1264,8 @@ final readonly class Application
 		?TranslationProvider $translationProvider = null,
 		?PostDeliveryRepository $postDeliveries = null,
 		?LinkCardRepository $linkCardRepository = null,
+		?DiscoverableAccountSource $discoverableAccounts = null,
+		?DismissedSuggestionRepository $dismissedSuggestions = null,
 	): self {
 		// A delivery target requires something that can sign and something
 		// that can reach the peer. Failing here beats queueing a job that can
@@ -1273,6 +1296,8 @@ final readonly class Application
 		$notificationSenders ??= new InMemoryNotificationSenderRepository();
 		$conversationMutes ??= new InMemoryConversationMuteRepository();
 		$hiddenDomainRepository ??= new InMemoryHiddenDomainRepository();
+		$discoverableAccounts ??= new InMemoryDiscoverableAccountSource();
+		$dismissedSuggestions ??= new InMemoryDismissedSuggestionRepository();
 		$notificationSenderAge ??= new UnknownNotificationSenderAge();
 		$notificationEventSink ??= new NullNotificationEventSink();
 		// Existing installations keep every stored interaction visible. A host
@@ -1532,6 +1557,13 @@ final readonly class Application
 			$localRelationships,
 			$notificationService,
 			$activities,
+			$clock,
+		);
+		$discoveryService = new DiscoveryService(
+			$discoverableAccounts,
+			$dismissedSuggestions,
+			$localRelationships,
+			$localAccounts,
 			$clock,
 		);
 		$directMessagePolicy ??= new AcceptAllDirectMessages();
@@ -1984,6 +2016,9 @@ final readonly class Application
 			->with(FollowedTagsHandler::class, static fn (): FollowedTagsHandler => new FollowedTagsHandler($followedHashtagService))
 			->with(FollowHashtagHandler::class, static fn (): FollowHashtagHandler => new FollowHashtagHandler($followedHashtagService))
 			->with(UnfollowHashtagHandler::class, static fn (): UnfollowHashtagHandler => new UnfollowHashtagHandler($followedHashtagService))
+			->with(DirectoryHandler::class, static fn (): DirectoryHandler => new DirectoryHandler($discoveryService))
+			->with(SuggestionsHandler::class, static fn (): SuggestionsHandler => new SuggestionsHandler($discoveryService))
+			->with(DismissSuggestionHandler::class, static fn (): DismissSuggestionHandler => new DismissSuggestionHandler($discoveryService))
 			->with(DomainHidesHandler::class, static fn (): DomainHidesHandler => new DomainHidesHandler($domainHideService))
 			->with(HideDomainHandler::class, static fn (): HideDomainHandler => new HideDomainHandler($domainHideService))
 			->with(UnhideDomainHandler::class, static fn (): UnhideDomainHandler => new UnhideDomainHandler($domainHideService))
@@ -2244,6 +2279,7 @@ final readonly class Application
 			$reactionService,
 			$boostService,
 			$eventBroker,
+			$discoveryService,
 		);
 	}
 
