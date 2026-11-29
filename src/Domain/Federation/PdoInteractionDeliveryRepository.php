@@ -46,28 +46,58 @@ final class PdoInteractionDeliveryRepository implements InteractionDeliveryRepos
 			);
 
 			try {
+				// Record-once: a replayed enqueue keeps the winner's row.
+				// ON CONFLICT also keeps a refused duplicate from poisoning the
+				// transaction on PostgreSQL.
 				$db->execute(
 					'INSERT INTO ' . InteractionDeliverySchema::TABLE
 					. ' (' . self::COLUMNS . ')'
 					. ' VALUES (:job_id, :subject_id, :actor_id, :object_id, :activity_id,'
 					. ' :activity_type, :inbox, :host, :state, :attempts, :last_error,'
-					. ' :created_at, :updated_at)',
+					. ' :created_at, :updated_at)'
+					. ' ON CONFLICT (job_id) DO NOTHING',
 					$this->params($delivery),
 				);
 			} catch (Throwable $exception) {
-				// A replayed enqueue lost the insert race; the winner's row
-				// already carries the state this one would have reset.
-				$existing = $db->fetchValue(
-					'SELECT 1 FROM ' . InteractionDeliverySchema::TABLE . ' WHERE job_id = :job_id',
-					['job_id' => $delivery->jobId],
-				);
+				// SQLite and PostgreSQL accept ON CONFLICT; MySQL needs the
+				// portable insert-if-absent form. On PostgreSQL a failed
+				// statement poisons the transaction, so the probe only runs
+				// where the driver tolerated the error — exactly where ON
+				// CONFLICT failed to parse.
+				try {
+					$existing = $db->fetchValue(
+						'SELECT 1 FROM ' . InteractionDeliverySchema::TABLE . ' WHERE job_id = :job_id',
+						['job_id' => $delivery->jobId],
+					);
 
-				if ($existing === null) {
-					if ($exception instanceof DatabaseException) {
-						throw $exception;
+					if ($existing === null) {
+						try {
+							$db->execute(
+								'INSERT INTO ' . InteractionDeliverySchema::TABLE
+								. ' (' . self::COLUMNS . ')'
+								. ' VALUES (:job_id, :subject_id, :actor_id, :object_id, :activity_id,'
+								. ' :activity_type, :inbox, :host, :state, :attempts, :last_error,'
+								. ' :created_at, :updated_at)',
+								$this->params($delivery),
+							);
+						} catch (Throwable $insertFailure) {
+							// A concurrent writer won the race; its row stands.
+							$existing = $db->fetchValue(
+								'SELECT 1 FROM ' . InteractionDeliverySchema::TABLE . ' WHERE job_id = :job_id',
+								['job_id' => $delivery->jobId],
+							);
+
+							if ($existing === null) {
+								throw $insertFailure;
+							}
+						}
 					}
-
-					throw new DatabaseException('The interaction delivery could not be stored.', 0, $exception);
+				} catch (Throwable $fallbackFailure) {
+					throw new DatabaseException(
+						'The interaction delivery could not be stored.',
+						0,
+						$fallbackFailure,
+					);
 				}
 			}
 		});
