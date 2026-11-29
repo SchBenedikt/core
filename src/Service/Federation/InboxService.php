@@ -195,7 +195,9 @@ final class InboxService
 			);
 		}
 
-		if ($this->moderationPolicy?->allowsActor($actor->actorId) === false) {
+		// Suspension refuses ingest; a silence only hides the actor from local
+		// audiences, so its activities are still accepted and stored.
+		if ($this->moderationPolicy?->allowsFederation($actor->actorId) === false) {
 			throw new InboxRejectedException(
 				'moderation_blocked',
 				'This actor is not allowed by the instance moderation policy.',

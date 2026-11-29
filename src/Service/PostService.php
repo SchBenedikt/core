@@ -26,6 +26,7 @@ use AlohaSocial\Core\Domain\Media\AttachmentRepository;
 use AlohaSocial\Core\Domain\Moderation\HeldPost;
 use AlohaSocial\Core\Domain\Moderation\HeldPostRepository;
 use AlohaSocial\Core\Domain\Moderation\HeldPostStatus;
+use AlohaSocial\Core\Domain\Moderation\ModerationPolicy;
 use AlohaSocial\Core\Domain\Moderation\PostHoldPolicy;
 use AlohaSocial\Core\Domain\Post\DirectMessagePolicy;
 use AlohaSocial\Core\Domain\Post\Post;
@@ -128,6 +129,7 @@ final class PostService
 		private readonly ?ReplyPolicyService $replyPolicies = null,
 		private readonly ?PeerRepresentation $peerRepresentation = null,
 		private readonly ?TeamService $teams = null,
+		private readonly ?ModerationPolicy $moderation = null,
 	) {
 	}
 
@@ -1771,6 +1773,15 @@ final class PostService
 			));
 		}
 
+		// A suspended or domain-blocked mention target is refused delivery;
+		// a silenced one still receives the activity.
+		if ($this->moderation !== null) {
+			$mentionTargets = array_values(array_filter(
+				$mentionTargets,
+				fn (MentionTarget $target): bool => $this->moderation->allowsFederation($target->actorId),
+			));
+		}
+
 		$mentionInboxes = [];
 		foreach ($mentionTargets as $target) {
 			if ($target->inboxUrl !== null && trim($target->inboxUrl) !== '') {
@@ -1877,6 +1888,10 @@ final class PostService
 		}
 
 		if ($this->inboundBlocks?->isBlocked($post->authorId, $authorId) === true) {
+			return [];
+		}
+
+		if ($this->moderation?->allowsFederation($authorId) === false) {
 			return [];
 		}
 

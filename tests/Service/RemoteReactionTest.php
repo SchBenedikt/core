@@ -32,6 +32,11 @@ use AlohaSocial\Core\Domain\Interaction\InMemoryReactionRepository;
 use AlohaSocial\Core\Domain\Interaction\ReactionDirection;
 use AlohaSocial\Core\Domain\Interaction\ReactionKind;
 use AlohaSocial\Core\Domain\Interaction\Reaction;
+use AlohaSocial\Core\Domain\Moderation\InMemoryModerationActionRepository;
+use AlohaSocial\Core\Domain\Moderation\ModerationAction;
+use AlohaSocial\Core\Domain\Moderation\ModerationActionKind;
+use AlohaSocial\Core\Domain\Moderation\ModerationPolicy;
+use AlohaSocial\Core\Domain\Moderation\StoredModerationPolicy;
 use AlohaSocial\Core\Domain\Post\InMemoryFavouriteRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryPostRepository;
 use AlohaSocial\Core\Domain\Post\Visibility;
@@ -129,6 +134,48 @@ final class RemoteReactionTest extends TestCase
 		$this->service()->likeRemote('alice', self::OBJECT);
 
 		self::assertCount(1, $this->queue->reserve(10, $this->clock->now()));
+	}
+
+	public function testALikeForASuspendedAuthorIsRecordedButNotDelivered(): void
+	{
+		$actions = new InMemoryModerationActionRepository();
+		$actions->insert(new ModerationAction(
+			'm1',
+			ModerationActionKind::SuspendActor,
+			self::ACTOR,
+			null,
+			'admin',
+			null,
+			$this->clock->now(),
+		));
+
+		$interaction = $this->service(moderation: new StoredModerationPolicy($actions))
+			->likeRemote('alice', self::OBJECT);
+
+		self::assertTrue($interaction['viewer']['favourited']);
+		self::assertNotNull($this->reactions->find(ReactionDirection::Out, 'alice', self::OBJECT, ReactionKind::Like, null));
+		self::assertCount(0, $this->queue->reserve(10, $this->clock->now()));
+	}
+
+	public function testALikeForASilencedAuthorIsStillDelivered(): void
+	{
+		$actions = new InMemoryModerationActionRepository();
+		$actions->insert(new ModerationAction(
+			'm1',
+			ModerationActionKind::SilenceActor,
+			self::ACTOR,
+			null,
+			'admin',
+			null,
+			$this->clock->now(),
+		));
+
+		$this->service(moderation: new StoredModerationPolicy($actions))
+			->likeRemote('alice', self::OBJECT);
+
+		$jobs = $this->queue->reserve(10, $this->clock->now());
+		self::assertCount(1, $jobs);
+		self::assertSame(JobType::FEDERATION_DELIVER, $jobs[0]->type);
 	}
 
 	public function testUnlikingQueuesAnUndoThatEmbedsTheLike(): void
@@ -800,6 +847,7 @@ final class RemoteReactionTest extends TestCase
 		?RemoteActorFetcher $remoteActors = null,
 		?ActorInboxResolver $actorInboxes = null,
 		?RemoteEngagementTotalsStore $engagementTotals = null,
+		?ModerationPolicy $moderation = null,
 	): ReactionService
 	{
 		return new ReactionService(
@@ -818,6 +866,7 @@ final class RemoteReactionTest extends TestCase
 			remoteActors: $remoteActors,
 			actorInboxes: $actorInboxes,
 			engagementTotals: $engagementTotals,
+			moderation: $moderation,
 		);
 	}
 

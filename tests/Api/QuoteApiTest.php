@@ -17,6 +17,10 @@ use AlohaSocial\Core\Domain\Federation\InMemoryRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
+use AlohaSocial\Core\Domain\Moderation\InMemoryModerationActionRepository;
+use AlohaSocial\Core\Domain\Moderation\ModerationAction;
+use AlohaSocial\Core\Domain\Moderation\ModerationActionKind;
+use AlohaSocial\Core\Domain\Moderation\ModerationActionRepository;
 use AlohaSocial\Core\Domain\Post\QuotePolicy;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
@@ -77,7 +81,7 @@ final class QuoteApiTest extends TestCase
 		$this->app = $this->makeApp();
 	}
 
-	private function makeApp(?QuotePolicy $quotePolicy = null): Application
+	private function makeApp(?QuotePolicy $quotePolicy = null, ?ModerationActionRepository $moderationActions = null): Application
 	{
 		return Application::inMemory(
 			clock: $this->clock,
@@ -100,6 +104,7 @@ final class QuoteApiTest extends TestCase
 			remotePostRepository: $this->remotePosts,
 			inboundBlocks: $this->inboundBlocks,
 			quotePolicy: $quotePolicy,
+			moderationActions: $moderationActions,
 		);
 	}
 
@@ -231,6 +236,74 @@ final class QuoteApiTest extends TestCase
 		self::assertSame(self::OBJECT, $jobs[0]->payload['activity']['object']);
 		self::assertSame(self::BASE . '/api/v1/posts/' . $body['id'], $jobs[0]->payload['activity']['instrument']);
 		self::assertSame(self::INBOX, $jobs[0]->payload['inbox']);
+	}
+
+	public function testAQuoteRequestToASuspendedAuthorStaysPendingUndelivered(): void
+	{
+		$actions = new InMemoryModerationActionRepository();
+		$actions->insert(new ModerationAction(
+			'm1',
+			ModerationActionKind::SuspendActor,
+			self::ACTOR,
+			null,
+			'admin',
+			null,
+			$this->clock->now(),
+		));
+		$this->app = $this->makeApp(moderationActions: $actions);
+		$this->remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/1',
+			objectId: self::OBJECT,
+			actorId: self::ACTOR,
+			kind: RemotePostKind::Post,
+			content: 'remote words',
+			contentWarning: null,
+			publishedAt: Time::parse('2026-11-11T09:00:00Z'),
+			objectAuthorId: self::ACTOR,
+		));
+
+		$quote = $this->post('alice', 'remote quote', quotedPostId: self::OBJECT);
+
+		self::assertSame(201, $quote->status);
+		self::assertSame('pending', $quote->decodedBody()['post']['quote_state']);
+		self::assertSame([], $this->app->queue->pending(), 'A suspended author is refused outbound delivery.');
+	}
+
+	public function testAQuoteRequestToASilencedAuthorIsStillDelivered(): void
+	{
+		$actions = new InMemoryModerationActionRepository();
+		$actions->insert(new ModerationAction(
+			'm1',
+			ModerationActionKind::SilenceActor,
+			self::ACTOR,
+			null,
+			'admin',
+			null,
+			$this->clock->now(),
+		));
+		$this->app = $this->makeApp(moderationActions: $actions);
+		$this->remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/1',
+			objectId: self::OBJECT,
+			actorId: self::ACTOR,
+			kind: RemotePostKind::Post,
+			content: 'remote words',
+			contentWarning: null,
+			publishedAt: Time::parse('2026-11-11T09:00:00Z'),
+			objectAuthorId: self::ACTOR,
+		));
+
+		$this->http->queueResponse(new HttpResponse(200, ['content-type' => 'application/activity+json'], json_encode([
+			'id' => self::ACTOR,
+			'inbox' => self::INBOX,
+		], JSON_THROW_ON_ERROR)));
+
+		$quote = $this->post('alice', 'remote quote', quotedPostId: self::OBJECT);
+
+		self::assertSame(201, $quote->status);
+		$jobs = $this->app->queue->pending();
+		self::assertCount(1, $jobs);
+		self::assertSame('QuoteRequest', $jobs[0]->payload['activity']['type']);
 	}
 
 	public function testAnAcceptFromTheQuotedAuthorApprovesAPendingQuote(): void

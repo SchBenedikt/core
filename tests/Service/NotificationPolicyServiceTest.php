@@ -216,6 +216,11 @@ final class NotificationPolicyServiceTest extends TestCase
 			{
 				return true;
 			}
+
+			public function allowsFederation(string $actorId): bool
+			{
+				return $actorId !== 'blocked';
+			}
 		});
 
 		$service->recordMention('alice', 'blocked', 'reply-1');
