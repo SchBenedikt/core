@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Tests\Domain;
 
 use AlohaSocial\Core\Domain\Atproto\AtprotoAccountStatus;
 use AlohaSocial\Core\Domain\Atproto\AtprotoInboundRepository;
+use AlohaSocial\Core\Domain\Atproto\AtprotoLabel;
 use AlohaSocial\Core\Domain\Atproto\AtprotoRemoteAccount;
 use AlohaSocial\Core\Domain\Atproto\AtprotoRemoteRecord;
 use AlohaSocial\Core\Domain\Atproto\AtprotoSyncCheckpoint;
@@ -72,6 +73,64 @@ abstract class AtprotoInboundRepositoryTestCase extends TestCase
 
 		self::assertTrue($repository->record('relay', $record->uri)?->deleted);
 		self::assertSame([], $repository->listRecords('relay', $record->did, $record->collection, 10));
+	}
+
+	public function testRecordLabelsRoundTripWithNegationExpiryAndSubject(): void
+	{
+		$repository = $this->repository();
+		$record = $this->record('a', 'cid-a', '2026-11-15T10:00:00Z');
+		$labels = [
+			new AtprotoLabel('spam', 'did:plc:labeler'),
+			new AtprotoLabel('gore', 'did:plc:labeler', true, 'at://did:plc:alice/app.bsky.feed.post/a',
+				$this->at('2027-01-01T00:00:00Z')),
+		];
+		$record = new AtprotoRemoteRecord(
+			$record->source,
+			$record->did,
+			$record->collection,
+			$record->rkey,
+			$record->uri,
+			$record->cid,
+			$record->rev,
+			$record->sequence,
+			$record->record,
+			$record->deleted,
+			$record->publishedAt,
+			$record->receivedAt,
+			$record->updatedAt,
+			$labels,
+		);
+		$repository->saveRecord($record);
+
+		$stored = $repository->record('relay', $record->uri);
+		self::assertCount(2, $stored?->labels);
+		self::assertSame('spam', $stored->labels[0]->value);
+		self::assertSame('did:plc:labeler', $stored->labels[0]->labelerDid);
+		self::assertFalse($stored->labels[0]->negated);
+		self::assertTrue($stored->labels[1]->negated);
+		self::assertSame(
+			'at://did:plc:alice/app.bsky.feed.post/a',
+			$stored->labels[1]->subject,
+		);
+		self::assertSame('2027-01-01T00:00:00+00:00', $stored->labels[1]->expiresAt?->format(DATE_ATOM));
+
+		// A later write without labels clears the retained set.
+		$repository->saveRecord(new AtprotoRemoteRecord(
+			$record->source,
+			$record->did,
+			$record->collection,
+			$record->rkey,
+			$record->uri,
+			$record->cid,
+			$record->rev,
+			$record->sequence,
+			$record->record,
+			$record->deleted,
+			$record->publishedAt,
+			$record->receivedAt,
+			$record->updatedAt,
+		));
+		self::assertSame([], $repository->record('relay', $record->uri)?->labels);
 	}
 
 	public function testTheTimelineIsNewestFirstAndUsesAnOpaqueTupleCursor(): void

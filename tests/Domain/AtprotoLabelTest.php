@@ -56,4 +56,39 @@ final class AtprotoLabelTest extends TestCase
 
 		new AtprotoLabel('spam', self::DID, subject: 'not-a-uri');
 	}
+
+	public function testArrayRoundTripKeepsEveryField(): void
+	{
+		$label = new AtprotoLabel(
+			'spam',
+			self::DID,
+			true,
+			self::URI,
+			new DateTimeImmutable('2027-01-01T00:00:00Z'),
+		);
+
+		$wire = $label->toArray();
+		self::assertSame('spam', $wire['val']);
+		self::assertSame(self::DID, $wire['src']);
+		self::assertTrue($wire['neg']);
+		self::assertSame(self::URI, $wire['uri']);
+		self::assertSame('2027-01-01T00:00:00+00:00', $wire['exp']);
+
+		$parsed = AtprotoLabel::fromArray($wire);
+		self::assertNotNull($parsed);
+		self::assertEquals($label, $parsed);
+	}
+
+	public function testFromArrayRejectsWhatItCannotJudge(): void
+	{
+		self::assertNull(AtprotoLabel::fromArray('spam'));
+		self::assertNull(AtprotoLabel::fromArray(['val' => 'spam']));
+		self::assertNull(AtprotoLabel::fromArray(['val' => 'spam', 'src' => self::DID, 'neg' => 'yes']));
+		self::assertNull(AtprotoLabel::fromArray([
+			'val' => 'spam',
+			'src' => self::DID,
+			'exp' => 'next tuesday',
+		]));
+		self::assertNull(AtprotoLabel::fromArray(['val' => 'spam', 'src' => 'not-a-did']));
+	}
 }

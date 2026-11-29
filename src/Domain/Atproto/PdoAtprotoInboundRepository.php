@@ -16,6 +16,7 @@ use DateTimeImmutable;
 use JsonException;
 use Throwable;
 
+use function array_map;
 use function is_array;
 use function is_string;
 use function json_decode;
@@ -36,7 +37,7 @@ final class PdoAtprotoInboundRepository implements AtprotoInboundRepository
 		. ' last_attempt_at, last_error, stale, reconcile_required';
 
 	private const RECORD_COLUMNS = 'source, uri, did, collection, rkey, cid, rev, sequence,'
-		. ' record_json, deleted, published_at, received_at, updated_at';
+		. ' record_json, labels_json, deleted, published_at, received_at, updated_at';
 
 	private const ACCOUNT_COLUMNS = 'source, did, handle, status, active, updated_at';
 
@@ -119,6 +120,7 @@ final class PdoAtprotoInboundRepository implements AtprotoInboundRepository
 				'rev' => $record->rev,
 				'sequence' => $record->sequence,
 				'record_json' => json_encode($record->record, JSON_THROW_ON_ERROR),
+				'labels_json' => $this->encodeLabels($record->labels),
 				'deleted' => $record->deleted ? 1 : 0,
 				'published_at' => $record->publishedAt === null ? null : Time::format($record->publishedAt),
 				'received_at' => Time::format($record->receivedAt),
@@ -132,7 +134,8 @@ final class PdoAtprotoInboundRepository implements AtprotoInboundRepository
 			$this->db->execute(
 				'UPDATE ' . AtprotoInboundSchema::RECORD_TABLE . ' SET'
 				. ' did = :did, collection = :collection, rkey = :rkey, cid = :cid, rev = :rev,'
-				. ' sequence = :sequence, record_json = :record_json, deleted = :deleted,'
+				. ' sequence = :sequence, record_json = :record_json, labels_json = :labels_json,'
+				. ' deleted = :deleted,'
 				. ' published_at = :published_at, received_at = :received_at, updated_at = :updated_at'
 				. ' WHERE source = :source AND uri = :uri',
 				$parameters,
@@ -146,7 +149,7 @@ final class PdoAtprotoInboundRepository implements AtprotoInboundRepository
 				'INSERT INTO ' . AtprotoInboundSchema::RECORD_TABLE
 				. ' (' . self::RECORD_COLUMNS . ') VALUES ('
 				. ' :source, :uri, :did, :collection, :rkey, :cid, :rev, :sequence,'
-				. ' :record_json, :deleted, :published_at, :received_at, :updated_at)',
+				. ' :record_json, :labels_json, :deleted, :published_at, :received_at, :updated_at)',
 				$parameters,
 			);
 		} catch (Throwable $exception) {
@@ -299,7 +302,49 @@ final class PdoAtprotoInboundRepository implements AtprotoInboundRepository
 			publishedAt: $row['published_at'] === null ? null : Time::parse((string) $row['published_at']),
 			receivedAt: Time::parse((string) $row['received_at']),
 			updatedAt: Time::parse((string) $row['updated_at']),
+			labels: $this->decodeLabels($row['labels_json'] ?? null),
 		);
+	}
+
+	/**
+	 * @param list<AtprotoLabel> $labels
+	 */
+	private function encodeLabels(array $labels): string
+	{
+		return json_encode(array_map(
+			static fn (AtprotoLabel $label): array => $label->toArray(),
+			$labels,
+		), JSON_THROW_ON_ERROR);
+	}
+
+	/**
+	 * @return list<AtprotoLabel>
+	 */
+	private function decodeLabels(mixed $json): array
+	{
+		if ($json === null) {
+			return [];
+		}
+
+		try {
+			$decoded = json_decode((string) $json, true, 64, JSON_THROW_ON_ERROR);
+		} catch (JsonException $exception) {
+			throw new DatabaseException('A stored AT Protocol label set is unreadable.', 0, $exception);
+		}
+
+		if (!is_array($decoded)) {
+			throw new DatabaseException('A stored AT Protocol label set is not a list.');
+		}
+
+		$labels = [];
+		foreach ($decoded as $entry) {
+			$label = AtprotoLabel::fromArray($entry);
+			if ($label !== null) {
+				$labels[] = $label;
+			}
+		}
+
+		return $labels;
 	}
 
 	/**

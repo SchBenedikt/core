@@ -201,6 +201,9 @@ final class AtprotoFeedHandler implements Handler
 				static fn ($label): array => ['value' => $label->value, 'src' => $label->labelerDid],
 				$item->labels,
 			),
+			// The viewer's resolved label decision so clients can tell a
+			// warned item from an unjudged one; `null` when no label applied.
+			'label_verdict' => $item->labelVerdict?->toArray(),
 		];
 	}
 
