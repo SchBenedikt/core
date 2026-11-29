@@ -179,6 +179,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonUpdateStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonVerifyCredentialsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonVotePollHandler;
 use AlohaSocial\Core\Api\PublicTimelineHandler;
+use AlohaSocial\Core\Api\AtprotoFeedHandler;
 use AlohaSocial\Core\Api\PublishAtprotoHandler;
 use AlohaSocial\Core\Api\ReactToRemotePostHandler;
 use AlohaSocial\Core\Api\RelatedTagsHandler;
@@ -221,8 +222,11 @@ use AlohaSocial\Core\Domain\Atproto\PdoAtprotoInboundRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoInteractionRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoInteractionTargetPolicy;
+use AlohaSocial\Core\Domain\Atproto\AtprotoFeedSubscriptionRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoFollowRepository;
+use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoFeedSubscriptionRepository;
 use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoFollowRepository;
+use AlohaSocial\Core\Domain\Atproto\PdoAtprotoFeedSubscriptionRepository;
 use AlohaSocial\Core\Domain\Atproto\PdoAtprotoFollowRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublisher;
 use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoPublicationRepository;
@@ -485,6 +489,7 @@ use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoIdentityResolver;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoPublisher;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoTimelineReader;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoRecordResolver;
+use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoFeedReader;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoTimelineReader;
 use AlohaSocial\Core\Service\Account\AccountDataService;
 use AlohaSocial\Core\Service\Account\AccountErasureBlobRetryHandler;
@@ -496,6 +501,7 @@ use AlohaSocial\Core\Service\Atproto\AtprotoInteractionService;
 use AlohaSocial\Core\Service\Atproto\AtprotoProfileService;
 use AlohaSocial\Core\Service\Atproto\AtprotoPublishHandler;
 use AlohaSocial\Core\Service\Atproto\AtprotoPublishService;
+use AlohaSocial\Core\Service\Atproto\AtprotoFeedService;
 use AlohaSocial\Core\Service\Atproto\AtprotoFollowService;
 use AlohaSocial\Core\Service\Atproto\AtprotoSyncHandler;
 use AlohaSocial\Core\Service\Atproto\AtprotoSyncService;
@@ -639,6 +645,7 @@ final readonly class Application
 		public ?ReactionService $reactions = null,
 		public ?BoostService $boosts = null,
 		public ?EventBroker $eventBroker = null,
+		public ?AtprotoFeedService $atprotoFeeds = null,
 		public ?DiscoveryService $discovery = null,
 	) {
 	}
@@ -720,6 +727,7 @@ final readonly class Application
 		?AtprotoInboundRepository $atprotoInbound = null,
 		?AtprotoModerationPolicy $atprotoModeration = null,
 		?AtprotoBlobUrlBuilder $atprotoBlobs = null,
+		?AtprotoFeedSubscriptionRepository $atprotoFeedSubscriptions = null,
 		?RecommendationRepository $recommendationRepository = null,
 		?RecommendationCandidateSource $recommendationCandidates = null,
 		?RecommendationSnapshotCache $recommendationSnapshots = null,
@@ -882,6 +890,7 @@ final readonly class Application
 			atprotoInbound: $atprotoInbound,
 			atprotoModeration: $atprotoModeration,
 			atprotoBlobs: $atprotoBlobs,
+			atprotoFeedSubscriptions: $atprotoFeedSubscriptions ?? new InMemoryAtprotoFeedSubscriptionRepository(),
 			recommendationRepository: $recommendationRepository,
 			recommendationCandidates: $recommendationCandidates,
 			recommendationSnapshots: $recommendationSnapshots,
@@ -1005,6 +1014,7 @@ final readonly class Application
 		?AtprotoInboundRepository $atprotoInbound = null,
 		?AtprotoModerationPolicy $atprotoModeration = null,
 		?AtprotoBlobUrlBuilder $atprotoBlobs = null,
+		?AtprotoFeedSubscriptionRepository $atprotoFeedSubscriptions = null,
 		?PdsRepository $pdsRepository = null,
 		?SecretBox $pdsSecrets = null,
 		?PdsDirectory $pdsDirectory = null,
@@ -1108,6 +1118,7 @@ final readonly class Application
 			atprotoInbound: $atprotoInbound ?? new PdoAtprotoInboundRepository($database),
 			atprotoModeration: $atprotoModeration,
 			atprotoBlobs: $atprotoBlobs,
+			atprotoFeedSubscriptions: $atprotoFeedSubscriptions ?? new PdoAtprotoFeedSubscriptionRepository($database),
 			recommendationRepository: new PdoRecommendationRepository($database),
 			recommendationCandidates: new PdoRecommendationCandidateSource($database),
 			recommendationSnapshots: new InMemoryRecommendationSnapshotCache(),
@@ -1245,6 +1256,7 @@ final readonly class Application
 		?AtprotoInboundRepository $atprotoInbound = null,
 		?AtprotoModerationPolicy $atprotoModeration = null,
 		?AtprotoBlobUrlBuilder $atprotoBlobs = null,
+		?AtprotoFeedSubscriptionRepository $atprotoFeedSubscriptions = null,
 		?RecommendationRepository $recommendationRepository = null,
 		?RecommendationCandidateSource $recommendationCandidates = null,
 		?RecommendationSnapshotCache $recommendationSnapshots = null,
@@ -1439,6 +1451,15 @@ final readonly class Application
 		$atprotoTimeline = $httpClient === null
 			? null
 			: new XrpcAtprotoTimelineReader($httpClient, $atprotoDpop);
+		$atprotoFeeds = $httpClient === null
+			? null
+			: new AtprotoFeedService(
+				$atprotoAccounts,
+				new XrpcAtprotoFeedReader($httpClient, $atprotoDpop),
+				$atprotoFeedSubscriptions ?? new InMemoryAtprotoFeedSubscriptionRepository(),
+				$atprotoModeration,
+				$clock,
+			);
 		$atprotoSync = $atprotoEventSource === null
 			? null
 			: new AtprotoSyncService(
@@ -1988,6 +2009,7 @@ final readonly class Application
 			->with(DeleteScheduledPostHandler::class, static fn (): DeleteScheduledPostHandler => new DeleteScheduledPostHandler($scheduledPostService))
 			->with(PublishAtprotoHandler::class, static fn (): PublishAtprotoHandler => new PublishAtprotoHandler($atprotoService))
 			->with(ShowAtprotoPublicationHandler::class, static fn (): ShowAtprotoPublicationHandler => new ShowAtprotoPublicationHandler($atprotoService))
+			->with(AtprotoFeedHandler::class, static fn (): AtprotoFeedHandler => new AtprotoFeedHandler($atprotoFeeds))
 			->with(ShowRemoteThreadHandler::class, static fn (): ShowRemoteThreadHandler => new ShowRemoteThreadHandler($remoteThreadService))
 			->with(UploadMediaHandler::class, static fn (): UploadMediaHandler => new UploadMediaHandler($mediaService))
 			->with(ShowMediaHandler::class, static fn (): ShowMediaHandler => new ShowMediaHandler($mediaService, $mediaAccess))
@@ -2279,6 +2301,7 @@ final readonly class Application
 			$reactionService,
 			$boostService,
 			$eventBroker,
+			$atprotoFeeds,
 			$discoveryService,
 		);
 	}
