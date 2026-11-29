@@ -8,7 +8,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 338 routes in total; 78 use the
+`/api/mastodon/v2`). There are 342 routes in total; 78 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -36,6 +36,9 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `gif.image` | `GET` | `/api/v1/gif/{slug}` | no | 240 / 60 s |
 | `media.from-gif` | `POST` | `/api/v1/media/from-gif` | yes | 30 / 900 s |
 | `posts.create` | `POST` | `/api/v1/posts` | yes | 30 / 900 s |
+| `teams.list` | `GET` | `/api/v1/teams` | yes | 60 / 60 s |
+| `compose.tag` | `POST` | `/api/v1/compose/tag` | yes | 30 / 900 s |
+| `compose.untagme` | `POST` | `/api/v1/compose/tag/untagme` | yes | 60 / 900 s |
 | `posts.archived` | `GET` | `/api/v1/posts/archived` | yes | 120 / 60 s |
 | `posts.archive` | `POST` | `/api/v1/posts/{id}/archive` | yes | 60 / 900 s |
 | `posts.unarchive` | `DELETE` | `/api/v1/posts/{id}/archive` | yes | 60 / 900 s |
@@ -161,6 +164,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `blocks.unblock` | `DELETE` | `/api/v1/blocks/{id}` | yes | 60 / 900 s |
 | `accounts.show` | `GET` | `/api/v1/accounts/{id}` | no; an optional token adds the viewer relationship | 120 / 60 s |
 | `accounts.statuses` | `GET` | `/api/v1/accounts/{id}/statuses` | no; followers-only and direct posts need the matching viewer | 120 / 60 s |
+| `accounts.tagged` | `GET` | `/api/v1/accounts/{id}/tagged` | yes; each post is read with the viewer's own visibility | 120 / 60 s |
 | `accounts.follow` | `POST` | `/api/v1/accounts/{id}/follow` | yes | 30 / 900 s |
 | `accounts.unfollow` | `DELETE` | `/api/v1/accounts/{id}/follow` | yes | 60 / 900 s |
 | `notifications.list` | `GET` | `/api/v1/notifications` | yes | 60 / 60 s |

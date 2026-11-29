@@ -35,6 +35,8 @@ use AlohaSocial\Core\Api\ArchivePostHandler;
 use AlohaSocial\Core\Api\ArchivedPostsHandler;
 use AlohaSocial\Core\Api\CollectionsHandler;
 use AlohaSocial\Core\Api\CreateCollectionHandler;
+use AlohaSocial\Core\Api\ComposeTagHandler;
+use AlohaSocial\Core\Api\ComposeUntagMeHandler;
 use AlohaSocial\Core\Api\CreatePostHandler;
 use AlohaSocial\Core\Api\CreateFilterHandler;
 use AlohaSocial\Core\Api\CreateRecommendationFeedbackHandler;
@@ -58,6 +60,8 @@ use AlohaSocial\Core\Api\UnpinPostHandler;
 use AlohaSocial\Core\Api\UpdateCollectionHandler;
 use AlohaSocial\Core\Api\AccountDeletionStatusHandler;
 use AlohaSocial\Core\Api\AccountStatusesHandler;
+use AlohaSocial\Core\Api\TaggedPostsHandler;
+use AlohaSocial\Core\Api\TeamsHandler;
 use AlohaSocial\Core\Api\AccountMoveStatusHandler;
 use AlohaSocial\Core\Api\DeleteAccountDataHandler;
 use AlohaSocial\Core\Api\DeleteRecommendationDataHandler;
@@ -309,7 +313,34 @@ final class Routes
 				handler: CreatePostHandler::class,
 				requiresAuth: true,
 				rateLimit: '30/900',
-				summary: 'Write a post.',
+				summary: 'Write a post; `post_as` publishes it as a team account the writer belongs to.',
+			),
+			new Route(
+				name: 'teams.list',
+				method: 'GET',
+				path: $base . '/teams',
+				handler: TeamsHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/60',
+				summary: 'Team accounts the signed-in user may publish as right now.',
+			),
+			new Route(
+				name: 'compose.tag',
+				method: 'POST',
+				path: $base . '/compose/tag',
+				handler: ComposeTagHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				summary: 'Replace the named-people list of the viewer\'s own photo post.',
+			),
+			new Route(
+				name: 'compose.untagme',
+				method: 'POST',
+				path: $base . '/compose/tag/untagme',
+				handler: ComposeUntagMeHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/900',
+				summary: 'Take the viewer\'s own name off a photo post.',
 			),
 			new Route(
 				name: 'reports.create',
@@ -1555,6 +1586,15 @@ final class Routes
 				requiresAuth: false,
 				rateLimit: '120/60',
 				summary: 'Profile timeline of one local account, scoped to the viewer.',
+			),
+			new Route(
+				name: 'accounts.tagged',
+				method: 'GET',
+				path: $base . '/accounts/{id}/tagged',
+				handler: TaggedPostsHandler::class,
+				requiresAuth: true,
+				rateLimit: '120/60',
+				summary: 'Photo posts naming the account, each read with the viewer\'s own visibility.',
 			),
 			new Route(
 				name: 'accounts.move.status',
