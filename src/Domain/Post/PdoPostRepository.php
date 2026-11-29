@@ -473,6 +473,30 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 		return $this->hydrateAll($this->db->fetchAll($sql, $parameters));
 	}
 
+	public function relatedHashtags(string $hashtag, int $limit): array
+	{
+		$rows = $this->db->fetchAll(
+			'SELECT h2.hashtag AS hashtag, COUNT(DISTINCT h2.post_id) AS total'
+			. ' FROM ' . PostSchema::HASHTAG_TABLE . ' h1'
+			. ' INNER JOIN ' . PostSchema::HASHTAG_TABLE . ' h2 ON h2.post_id = h1.post_id'
+			. ' INNER JOIN ' . PostSchema::TABLE . ' p ON p.id = h2.post_id'
+			. ' WHERE h1.hashtag = :hashtag AND h2.hashtag <> :hashtag'
+			. ' AND p.deleted_at IS NULL AND p.archived_at IS NULL AND p.visibility = :public'
+			. ' GROUP BY h2.hashtag ORDER BY total DESC, h2.hashtag ASC LIMIT ' . $this->limit($limit),
+			[
+				'hashtag' => $hashtag,
+				'public' => Visibility::Public->value,
+			],
+		);
+
+		$related = [];
+		foreach ($rows as $row) {
+			$related[(string) $row['hashtag']] = (int) $row['total'];
+		}
+
+		return $related;
+	}
+
 	public function authorTimeline(
 		string $userId,
 		int $limit,

@@ -185,6 +185,23 @@ final class TimelineService
 	}
 
 	/**
+	 * Hashtags co-occurring with one tag on public posts.
+	 *
+	 * @return array<string, int> hashtag => distinct public post count
+	 *
+	 * @throws InvalidHashtagException when the tag is empty or malformed
+	 */
+	public function relatedTags(string $tag, int $limit = 10): array
+	{
+		$normalized = Hashtags::normalize($tag);
+		if ($normalized === null) {
+			throw new InvalidHashtagException($tag);
+		}
+
+		return $this->posts->relatedHashtags($normalized, max(1, min(50, $limit)));
+	}
+
+	/**
 	 * Public posts carrying any of the caller's followed tags.
 	 *
 	 * The tag list is already normalized and owned by the caller. An empty
