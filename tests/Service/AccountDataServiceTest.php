@@ -25,6 +25,7 @@ use AlohaSocial\Core\Domain\Federation\AccountMoveSchema;
 use AlohaSocial\Core\Domain\Federation\BlockSchema;
 use AlohaSocial\Core\Domain\Federation\FollowerSchema;
 use AlohaSocial\Core\Domain\Federation\FollowingSchema;
+use AlohaSocial\Core\Domain\Discovery\DismissedSuggestionSchema;
 use AlohaSocial\Core\Domain\Federation\HiddenDomainSchema;
 use AlohaSocial\Core\Domain\Federation\MuteSchema;
 use AlohaSocial\Core\Domain\Federation\RemotePollSchema;
@@ -132,6 +133,10 @@ final class AccountDataServiceTest extends TestCase
 		self::assertSame(['story-a'], array_column($archive['data']['social_story_view'], 'story_id'));
 		self::assertSame(['list-alice'], array_column($archive['data']['social_account_list'], 'id'));
 		self::assertSame(['feed-marker-alice'], array_column($archive['data'][FeedMarkerSchema::TABLE], 'id'));
+		self::assertSame(
+			['suggestion-bob'],
+			array_column($archive['data'][DismissedSuggestionSchema::TABLE], 'target_id'),
+		);
 		self::assertSame(['q-a'], array_column($archive['data']['social_quote_grant'], 'id'));
 		self::assertSame(['move-a'], array_column($archive['data']['social_account_move'], 'event_id'));
 		self::assertSame(['coll-alice'], array_column($archive['data']['social_media_collection'], 'id'));
@@ -220,6 +225,10 @@ final class AccountDataServiceTest extends TestCase
 		);
 		self::assertSame(['search-bob'], array_column($this->rows(SearchIndexSchema::TABLE), 'id'));
 		self::assertSame(['sched-bob'], array_column($this->rows(ScheduledPostSchema::TABLE), 'id'));
+		self::assertSame(
+			['suggestion-alice'],
+			array_column($this->rows(DismissedSuggestionSchema::TABLE), 'target_id'),
+		);
 
 		self::assertSame(['att-b'], array_column($this->rows(AttachmentSchema::TABLE), 'id'));
 		self::assertTrue($this->blobs->exists('media/att-b/original.jpg'));
@@ -568,6 +577,7 @@ final class AccountDataServiceTest extends TestCase
 		AccountListSchema::create($this->database);
 		FeedMarkerSchema::create($this->database);
 		FollowedHashtagSchema::create($this->database);
+		DismissedSuggestionSchema::create($this->database);
 		AtprotoPublicationSchema::create($this->database);
 		AtprotoInteractionSchema::create($this->database);
 		AtprotoFollowSchema::create($this->database);
@@ -1006,6 +1016,11 @@ final class AccountDataServiceTest extends TestCase
 				'rkey' => 'like-' . $user,
 				'uri' => 'at://did:plc:' . $user . '/app.bsky.feed.like/like-' . $user,
 				'created_at' => '2026-11-16T10:52:00Z',
+			]);
+			$this->insert(DismissedSuggestionSchema::TABLE, [
+				'user_id' => $user,
+				'target_id' => 'suggestion-' . $other,
+				'created_at' => '2026-11-16T10:53:00Z',
 			]);
 		}
 

@@ -210,6 +210,7 @@ production bootstrap.
 | `LocalActorDirectory` | Answer whether a user id is an account on this instance | host-specific |
 | `LocalActorProfileProvider` | Optional: return the host-owned display name, bio, avatar/header URLs, up to four profile fields, `locked` and `hide_collections` for a local user; without it the actor document keeps the minimal shape | host-specific; `InMemoryLocalActorProfileProvider` for tests/tools |
 | `LocalActorSearch` | Optional: search local account ids for `GET {mastodon.prefix}/search`; a directory that also implements this gets account search, otherwise the route answers `503 search_not_configured` for `type=accounts` | host-specific; `InMemoryActorDirectory` for tests/tools |
+| `DiscoverableAccountSource` | Optional: return the local accounts that opted in to discovery, already filtered by each account's opt-out and in the host's ranking order, for `GET /api/v1/directory` and `GET /api/v1/suggestions`; local account ids only, never remote actors, and no remote fetch while serving a page. Without it both endpoints answer empty | host-specific; `InMemoryDiscoverableAccountSource` for tests/tools |
 | `LocalActorCount` | Optional: report the number of local accounts for instance stats; without it the count is `0` | host-specific; `InMemoryActorDirectory` |
 | `PostCount` | Optional: report live local posts for instance stats; without it the count is `0` | `InMemoryPostRepository`, `PdoPostRepository`; host adapter otherwise |
 | `RemoteDomainCount` | Optional: report distinct live remote-post hosts for instance stats; without it the count is `0` | `InMemoryRemotePostRepository`, `PdoRemotePostRepository`; host adapter otherwise |
@@ -308,6 +309,7 @@ The core owns the schema classes, not the migration mechanism:
 - `MuteSchema` → `social_mute` (private per-user mutes of local accounts or remote actor URLs; `(user_id, actor_id)` primary key, nullable `expires_at`, newest-first cursor index)
 - `AccountListSchema` → `social_account_list` and `social_account_list_member` (private per-user lists and their known-local-account membership; `(list_id, account_id)` primary key)
 - `FollowedHashtagSchema` → `social_followed_hashtag` (private per-user followed tags; `(user_id, hashtag)` primary key and newest-first cursor index)
+- `DismissedSuggestionSchema` → `social_suggestion_dismissal` (private per-reader dismissed account suggestions; `(user_id, target_id)` primary key)
 - `RecommendationSchema` → `social_recommendation_preference`, `social_recommendation_feedback` and `social_recommendation_signal` (opt-in per-reader interests/consent, explicit feedback and bounded owner-scoped signals; snapshots are a cache and need no table)
 - `StorySchema` → `social_story`, `social_story_view`, `social_story_reaction`, `social_story_reply` and `social_story_tombstone` (ephemeral followers-only stories, private receipts and a Delete-before-Add tombstone)
 - `PostPinSchema` → `social_post_pin` (at most five explicit positions per owner, unique by owner and post)
