@@ -69,6 +69,8 @@ export interface CreatePostInput {
 	visibility?: PostVisibility;
 	contentWarning?: string | null;
 	inReplyToId?: string | null;
+	/** Who may reply: a core reply rule such as 'followers' or 'nobody'. */
+	replyPolicy?: string | null;
 }
 
 export interface Attachment {
@@ -110,6 +112,8 @@ export interface Post {
 	content: string;
 	content_warning: string | null;
 	visibility: string | null;
+	/** The author's reply rule; absent on cores that predate reply policies. */
+	reply_policy?: string | null;
 	published_at: string;
 	deleted_at: string | null;
 	attachments?: Attachment[];

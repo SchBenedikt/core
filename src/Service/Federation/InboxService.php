@@ -140,6 +140,7 @@ final class InboxService
 		private readonly ?ReplyPolicyService $replyPolicies = null,
 		private readonly ?LocalRelationshipService $localRelationships = null,
 		private readonly ?BoostChainResolver $boostChains = null,
+		private readonly ?\AlohaSocial\Core\Service\ReplyRequestService $replyRequests = null,
 	) {
 	}
 
@@ -248,6 +249,7 @@ final class InboxService
 				'Accept' => $this->handleFollowOrQuoteResponse($actor, $activity, FollowState::Accepted),
 				'Reject' => $this->handleFollowOrQuoteResponse($actor, $activity, FollowState::Rejected),
 				'QuoteRequest' => $this->handleQuoteRequest($actor, $activity),
+				'ReplyRequest' => $this->handleReplyRequest($actor, $activity),
 				'Move' => $this->handleMove($actor, $activity),
 				'Undo' => $this->handleUndo($actor, $activity),
 				'Add' => $this->handleAdd($actor, $activity),
@@ -1438,6 +1440,22 @@ final class InboxService
 		}
 
 		$this->quotes->handleQuoteRequest($actor->actorId, $actor->inboxUrl, $activity);
+	}
+
+	/**
+	 * @param array<string, mixed> $activity
+	 */
+	private function handleReplyRequest(RemoteActor $actor, array $activity): void
+	{
+		if ($this->replyRequests === null) {
+			throw new InboxRejectedException('unsupported_activity', 'Reply requests are not configured.');
+		}
+
+		$this->replyRequests->handleReplyRequest(
+			$actor->actorId,
+			$actor->sharedInboxUrl ?? $actor->inboxUrl,
+			$activity,
+		);
 	}
 
 	/**

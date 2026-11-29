@@ -167,12 +167,21 @@ final class AtprotoPublishServiceTest extends TestCase
 			new XrpcAtprotoPublisher($this->http),
 		);
 		$this->http->queueResponse(new HttpResponse(200, [], '{}'));
+		$this->http->queueResponse(new HttpResponse(200, [], '{}'));
 
 		$service->deleteRemote('alice', 'post-1');
 
 		self::assertNull($this->publications->findForPost('alice', 'post-1'));
-		self::assertCount(1, $this->http->requests);
+		self::assertCount(2, $this->http->requests);
 		self::assertStringContainsString('com.atproto.repo.deleteRecord', $this->http->requests[0]['url']);
+		self::assertStringContainsString('com.atproto.repo.deleteRecord', $this->http->requests[1]['url']);
+		// The post record and its threadgate share the record key but live in
+		// different collections.
+		$first = json_decode($this->http->requests[0]['body'], true, 64, JSON_THROW_ON_ERROR);
+		$second = json_decode($this->http->requests[1]['body'], true, 64, JSON_THROW_ON_ERROR);
+		self::assertSame('app.bsky.feed.post', $first['collection']);
+		self::assertSame('app.bsky.feed.threadgate', $second['collection']);
+		self::assertSame($first['rkey'], $second['rkey']);
 	}
 
 	public function testDeleteIsQueuedAfterPublishingIsDisabled(): void
@@ -683,6 +692,76 @@ final class AtprotoPublishServiceTest extends TestCase
 		self::assertNull($this->publications->findForPost('alice', $post->id));
 	}
 
+	public function testARestrictedReplyRulePublishesAThreadgate(): void
+	{
+		$post = $this->post(replyRule: 'followers,mentioned');
+		$this->posts->insert($post);
+		$this->http->queueResponseFactory($this->published());
+		$this->http->queueResponseFactory($this->published());
+
+		$this->serviceWith()->publish('alice', $post->id);
+
+		$gate = $this->publishedRecordOfCollection('app.bsky.feed.threadgate');
+		self::assertSame([
+			'$type' => 'app.bsky.feed.threadgate',
+			'post' => 'at://did:plc:alice/app.bsky.feed.post/' . $this->publications->findForPost('alice', $post->id)->rkey,
+			'allow' => [
+				['$type' => 'app.bsky.feed.threadgate#followerRule'],
+				['$type' => 'app.bsky.feed.threadgate#mentionRule'],
+			],
+			'createdAt' => '2026-11-11T10:00:00Z',
+		], $gate);
+	}
+
+	public function testANobodyReplyRulePublishesAClosedThreadgate(): void
+	{
+		$post = $this->post(replyRule: 'nobody');
+		$this->posts->insert($post);
+		$this->http->queueResponseFactory($this->published());
+		$this->http->queueResponseFactory($this->published());
+
+		$this->serviceWith()->publish('alice', $post->id);
+
+		self::assertSame([], $this->publishedRecordOfCollection('app.bsky.feed.threadgate')['allow']);
+	}
+
+	public function testAListOnlyReplyRuleClosesTheThreadgate(): void
+	{
+		// Core publishes no app.bsky.graph.list records a remote gate could
+		// name, so a list part cannot be expressed and the gate fails closed.
+		$post = $this->post(replyRule: 'list:42');
+		$this->posts->insert($post);
+		$this->http->queueResponseFactory($this->published());
+		$this->http->queueResponseFactory($this->published());
+
+		$this->serviceWith()->publish('alice', $post->id);
+
+		self::assertSame([], $this->publishedRecordOfCollection('app.bsky.feed.threadgate')['allow']);
+	}
+
+	public function testUpdatingToAnEveryoneRuleDeletesTheThreadgate(): void
+	{
+		$post = $this->post(replyRule: 'nobody');
+		$this->posts->insert($post);
+		$this->http->queueResponseFactory($this->published());
+		$this->http->queueResponseFactory($this->published());
+		$this->service->publish('alice', $post->id);
+
+		// The author widens the rule; the stored post now reads `everyone`.
+		$this->posts->update($this->post(replyRule: 'everyone'));
+		$this->http->queueResponse(new HttpResponse(200, [], '{}'));
+		$this->http->queueResponseFactory($this->published());
+		$this->service->publish('alice', $post->id, update: true);
+
+		$deletes = array_values(array_filter(
+			$this->http->requests,
+			static fn (array $request): bool => str_contains($request['url'], 'com.atproto.repo.deleteRecord'),
+		));
+		self::assertCount(1, $deletes);
+		$body = json_decode($deletes[0]['body'], true, 64, JSON_THROW_ON_ERROR);
+		self::assertSame('app.bsky.feed.threadgate', $body['collection']);
+	}
+
 	public function testAPlainTextPostStillHasNoEmbed(): void
 	{
 		$post = $this->post(content: 'hello');
@@ -882,11 +961,28 @@ final class AtprotoPublishServiceTest extends TestCase
 	 */
 	private function publishedRecord(): array
 	{
+		return $this->publishedRecordOfCollection(\AlohaSocial\Core\Protocol\Atproto\AtprotoPostRecord::COLLECTION);
+	}
+
+	/**
+	 * The one record a publish wrote to a collection, decoded.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function publishedRecordOfCollection(string $collection): array
+	{
 		$requests = array_values(array_filter(
 			$this->http->requests,
-			static fn (array $request): bool => str_contains($request['url'], '/xrpc/com.atproto.repo.putRecord'),
+			static function (array $request) use ($collection): bool {
+				if (!str_contains($request['url'], '/xrpc/com.atproto.repo.putRecord')) {
+					return false;
+				}
+				$body = json_decode($request['body'], true, 64);
+
+				return is_array($body) && ($body['collection'] ?? null) === $collection;
+			},
 		));
-		self::assertCount(1, $requests, 'Expected exactly one putRecord request.');
+		self::assertCount(1, $requests, 'Expected exactly one putRecord request for ' . $collection . '.');
 
 		return json_decode($requests[0]['body'], true, 64, JSON_THROW_ON_ERROR)['record'];
 	}
@@ -901,6 +997,7 @@ final class AtprotoPublishServiceTest extends TestCase
 		?string $quotedObjectId = null,
 		?QuoteState $quoteState = null,
 		?string $language = null,
+		string $replyRule = \AlohaSocial\Core\Domain\Post\ReplyRule::EVERYONE,
 	): Post {
 		return new Post(
 			$id,
@@ -913,6 +1010,7 @@ final class AtprotoPublishServiceTest extends TestCase
 			quotedObjectId: $quotedObjectId,
 			quoteState: $quoteState,
 			language: $language,
+			replyRule: $replyRule,
 		);
 	}
 }

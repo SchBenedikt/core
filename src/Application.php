@@ -68,6 +68,7 @@ use AlohaSocial\Core\Api\RetryFollowHandler;
 use AlohaSocial\Core\Api\UpdateFilterHandler;
 use AlohaSocial\Core\Api\VoteRemotePollHandler;
 use AlohaSocial\Core\Api\QuoteAuthorizationHandler;
+use AlohaSocial\Core\Api\ReplyAuthorizationHandler;
 use AlohaSocial\Core\Api\RevokeQuoteAuthorizationHandler;
 use AlohaSocial\Core\Api\GetAiContentHandler;
 use AlohaSocial\Core\Api\GetCountsHandler;
@@ -419,9 +420,12 @@ use AlohaSocial\Core\Domain\Post\PdoPollVoteRepository;
 use AlohaSocial\Core\Domain\Post\PdoPostRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryPostRevisionRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryQuoteGrantRepository;
+use AlohaSocial\Core\Domain\Post\InMemoryReplyGrantRepository;
 use AlohaSocial\Core\Domain\Post\PdoQuoteGrantRepository;
+use AlohaSocial\Core\Domain\Post\PdoReplyGrantRepository;
 use AlohaSocial\Core\Domain\Post\QuoteGrantRepository;
 use AlohaSocial\Core\Domain\Post\QuotePolicy;
+use AlohaSocial\Core\Domain\Post\ReplyGrantRepository;
 use AlohaSocial\Core\Domain\Post\PdoPostRevisionRepository;
 use AlohaSocial\Core\Domain\Post\PostRevisionRepository;
 use AlohaSocial\Core\Domain\Post\PollVoteCounter;
@@ -648,6 +652,7 @@ use AlohaSocial\Core\Service\Notification\RepositoryNotificationRelationships;
 use AlohaSocial\Core\Service\NotificationService;
 use AlohaSocial\Core\Service\ReactionService;
 use AlohaSocial\Core\Service\ReplyPolicyService;
+use AlohaSocial\Core\Service\ReplyRequestService;
 use AlohaSocial\Core\Service\Mastodon\MastodonApiConfig;
 use AlohaSocial\Core\Service\FeedAnchorProbe;
 use AlohaSocial\Core\Service\FeedMarkerService;
@@ -815,6 +820,7 @@ final readonly class Application
 		?RemotePollRepository $remotePollRepository = null,
 		?RemotePollVoteRepository $remotePollVoteRepository = null,
 		?QuoteGrantRepository $quoteGrantRepository = null,
+		?ReplyGrantRepository $replyGrantRepository = null,
 		?MediaProbe $mediaProbe = null,
 		?MediaTranscoder $mediaTranscoder = null,
 		?MediaProcessor $mediaProcessor = null,
@@ -945,6 +951,7 @@ final readonly class Application
 		$remotePollRepository ??= new InMemoryRemotePollRepository();
 		$remotePollVoteRepository ??= new InMemoryRemotePollVoteRepository();
 		$quoteGrantRepository ??= new InMemoryQuoteGrantRepository();
+		$replyGrantRepository ??= new InMemoryReplyGrantRepository();
 		$imageProcessor ??= new GdImageProcessor();
 		$homeTimeline = new InMemoryHomeTimelineRepository(
 			$posts,
@@ -1012,6 +1019,7 @@ final readonly class Application
 			remotePollRepository: $remotePollRepository,
 			remotePollVoteRepository: $remotePollVoteRepository,
 			quoteGrantRepository: $quoteGrantRepository,
+				replyGrantRepository: $replyGrantRepository,
 			mediaProbe: $mediaProbe,
 			mediaTranscoder: $mediaTranscoder,
 			mediaProcessor: $mediaProcessor,
@@ -1323,6 +1331,7 @@ final readonly class Application
 			remotePollRepository: new PdoRemotePollRepository($database),
 			remotePollVoteRepository: new PdoRemotePollVoteRepository($database),
 			quoteGrantRepository: new PdoQuoteGrantRepository($database),
+				replyGrantRepository: new PdoReplyGrantRepository($database),
 			mediaProcessor: $mediaProcessor,
 			mediaRenditions: $mediaRenditions ?? new PdoMediaRenditionRepository($database),
 			blobStore: $blobStore,
@@ -1436,6 +1445,7 @@ final readonly class Application
 		?RemotePollRepository $remotePollRepository = null,
 		?RemotePollVoteRepository $remotePollVoteRepository = null,
 		?QuoteGrantRepository $quoteGrantRepository = null,
+		?ReplyGrantRepository $replyGrantRepository = null,
 		?MediaProbe $mediaProbe = null,
 		?MediaTranscoder $mediaTranscoder = null,
 		?MediaProcessor $mediaProcessor = null,
@@ -1853,6 +1863,16 @@ final readonly class Application
 			$followingService,
 			$accountListService,
 		);
+		$replyRequestService = new ReplyRequestService(
+			$posts,
+			$replyGrantRepository ?? new InMemoryReplyGrantRepository(),
+			$queue,
+			$activities,
+			$clock,
+			$replyPolicyService,
+			$blockService,
+			$inboundBlocks,
+		);
 		$directMessagePolicy ??= new AcceptAllDirectMessages();
 		// Peers that understand PeerTube Video objects get one per inbox; the
 		// choice is a cache read, never a fetch, so publishing stays fast.
@@ -2268,6 +2288,7 @@ final readonly class Application
 				replyPolicies: $replyPolicyService,
 				localRelationships: $localRelationships,
 				boostChains: new BoostChainResolver($remotePosts),
+				replyRequests: $replyRequestService,
 			)
 			: null;
 
@@ -2404,6 +2425,7 @@ final readonly class Application
 			->with(RemotePollHandler::class, static fn (): RemotePollHandler => new RemotePollHandler($remotePollService))
 			->with(VoteRemotePollHandler::class, static fn (): VoteRemotePollHandler => new VoteRemotePollHandler($remotePollService, $clock))
 			->with(QuoteAuthorizationHandler::class, static fn (): QuoteAuthorizationHandler => new QuoteAuthorizationHandler($quoteService))
+			->with(ReplyAuthorizationHandler::class, static fn (): ReplyAuthorizationHandler => new ReplyAuthorizationHandler($replyRequestService))
 			->with(RevokeQuoteAuthorizationHandler::class, static fn (): RevokeQuoteAuthorizationHandler => new RevokeQuoteAuthorizationHandler($quoteService))
 			->with(ShowRemotePostHandler::class, static fn (): ShowRemotePostHandler => new ShowRemotePostHandler($reactionService))
 			->with(RemoteEventCalendarHandler::class, static fn (): RemoteEventCalendarHandler => new RemoteEventCalendarHandler(

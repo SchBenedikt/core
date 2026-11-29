@@ -40,6 +40,7 @@ signed `Digest` is refused. For the shared inbox, use
 | `Update` | `id`, `actor`, embedded `object` with `id`, `content` and optional `updated` | Replaces the stored post with the author's newer version, or holds it until the `Create` arrives |
 | `Delete` | `id`, `actor`, `object` = URI or embedded object with an `id` | Soft-deletes the matching remote post/activity |
 | `Announce` | `id`, `actor`, `object` = URI or embedded object with an `id` | Stores a remote boost |
+| `ReplyRequest` | `id`, `actor`, `object` = local post URL, `instrument` = reply URI or embedded object | Answers a GoToSocial reply-approval request with `Accept` (authorization URL in `result`) or `Reject`; see [reply policies](../guides/federation.md#reply-policies) |
 
 For `Undo(Follow)`, the embedded Follow must satisfy the same rules as a Follow
 and its `actor` must equal the signing actor. For `Undo(Announce)`, the target
@@ -134,7 +135,7 @@ The only signature scheme accepted and produced is
 | --- | --- | --- |
 | 400 | `invalid_json` | Body is not valid JSON or not an object |
 | 400 | `invalid_activity` | `id`, `type` or `actor` missing; the object, content, timestamp or content warning has the wrong shape |
-| 400 | `unsupported_activity` | A type other than Follow/Move/Accept/Reject/Undo/Create/Update/Delete/Announce |
+| 400 | `unsupported_activity` | A type the inbox does not handle (the table above lists the supported set) |
 | 400 | `unsupported_audience` | A `Create`/`Announce` addresses recipients that are neither Public nor a followed author's followers collection |
 | 400 | `invalid_target` | A Move object is not an absolute `https` actor URL |
 | 400 | `move_target_moved` | The Move target document itself points at another actor |

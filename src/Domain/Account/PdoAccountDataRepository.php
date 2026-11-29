@@ -48,6 +48,7 @@ use AlohaSocial\Core\Domain\Post\PollSchema;
 use AlohaSocial\Core\Domain\Post\PostPinSchema;
 use AlohaSocial\Core\Domain\Post\PostSchema;
 use AlohaSocial\Core\Domain\Post\QuoteGrantSchema;
+use AlohaSocial\Core\Domain\Post\ReplyGrantSchema;
 use AlohaSocial\Core\Domain\Recommendation\RecommendationSchema;
 use AlohaSocial\Core\Domain\Scheduling\ScheduledPostSchema;
 use AlohaSocial\Core\Domain\Search\SearchIndexSchema;
@@ -161,6 +162,11 @@ final class PdoAccountDataRepository implements AccountDataRepository
 		QuoteGrantSchema::TABLE => [
 			'export' => 'actor_id = :actor',
 			'delete' => 'actor_id = :actor',
+			'order' => 'id',
+		],
+		ReplyGrantSchema::TABLE => [
+			'export' => 'author_id = :user',
+			'delete' => 'author_id = :user',
 			'order' => 'id',
 		],
 		FavouriteSchema::TABLE => [
@@ -452,6 +458,7 @@ final class PdoAccountDataRepository implements AccountDataRepository
 		BoostSchema::TABLE,
 		RemotePollSchema::VOTE_TABLE,
 		QuoteGrantSchema::TABLE,
+		ReplyGrantSchema::TABLE,
 		FollowingSchema::TABLE,
 		FollowerSchema::TABLE,
 		BlockSchema::TABLE,

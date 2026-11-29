@@ -142,6 +142,42 @@ describe('PostComposer', () => {
 		expect(wrapper.text()).toContain('5001 / 5000');
 	});
 
+	it('sends the chosen reply policy and omits the default', async () => {
+		const bridge = new FakeHostBridge({
+			user: { id: 'alice', handle: 'alice' },
+			responses: {
+				'POST /api/v1/posts': createdResponse(),
+			},
+		});
+		const wrapper = mountComposer(bridge);
+		await flushPromises();
+
+		const selects = wrapper.findAll('select');
+		await selects[1]!.setValue('nobody');
+		await wrapper.get('textarea').setValue('Author only');
+		await wrapper.get('form').trigger('submit');
+		await flushPromises();
+
+		expect(postCalls(bridge)[0]?.body).toMatchObject({ reply_policy: 'nobody' });
+	});
+
+	it('leaves reply_policy out when everyone may reply', async () => {
+		const bridge = new FakeHostBridge({
+			user: { id: 'alice', handle: 'alice' },
+			responses: {
+				'POST /api/v1/posts': createdResponse(),
+			},
+		});
+		const wrapper = mountComposer(bridge);
+		await flushPromises();
+
+		await wrapper.get('textarea').setValue('Open to all');
+		await wrapper.get('form').trigger('submit');
+		await flushPromises();
+
+		expect(postCalls(bridge)[0]?.body).not.toHaveProperty('reply_policy');
+	});
+
 	it('sends a reply target when the host provides one', async () => {
 		const bridge = new FakeHostBridge({
 			user: { id: 'alice', handle: 'alice' },

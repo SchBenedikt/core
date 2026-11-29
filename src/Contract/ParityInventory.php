@@ -240,7 +240,7 @@ final class ParityInventory
 				'Local posts with media, edits and revision history, boosts, '
 					. 'archives, quote authorization and post engagement reads.',
 				'core',
-				['posts', 'quote-authorizations', 'compose'],
+				['posts', 'quote-authorizations', 'reply-authorizations', 'compose'],
 				['posts', 'boosts'],
 				self::STATUS_EQUIVALENT,
 				'mixed',

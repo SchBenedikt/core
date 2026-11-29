@@ -6,7 +6,7 @@
             "repository": "SchBenedikt/core",
             "package_version": "0.8.0",
             "method": "derived: Routes::manifest() and the CapabilityManifest of Application::inMemory() at generation time",
-            "route_manifest_sha256": "78cf1d623e643294cb78dd1e54061d7fef960312ad598ac2df3bb6ff1dda7a6a",
+            "route_manifest_sha256": "74a117749625229394654085920a88cebb042b7000d9a0a93e48de23c313aa75",
             "capability_manifest_sha256": "b1f6ca957d6098f9f14ae9d0864ed14f2b18e8ddab00ca02312273ee10db2ce2"
         },
         "nextcloud": {
@@ -831,6 +831,16 @@
                         "summary": "Revoke a quote authorization as the quoted post author."
                     },
                     {
+                        "name": "reply-authorizations.get",
+                        "method": "GET",
+                        "path": "/api/v1/reply-authorizations/{id}",
+                        "handler": "AlohaSocial\\Core\\Api\\ReplyAuthorizationHandler",
+                        "requires_auth": false,
+                        "rate_limit": "120/60",
+                        "required_scopes": [],
+                        "summary": "Dereference a reply authorization; a withdrawn or mismatched grant is not found."
+                    },
+                    {
                         "name": "compose.tag",
                         "method": "POST",
                         "path": "/api/v1/compose/tag",
@@ -851,7 +861,7 @@
                         "summary": "Take the viewer's own name off a photo post."
                     }
                 ],
-                "route_count": 20,
+                "route_count": 21,
                 "verbs": [
                     "DELETE",
                     "GET",

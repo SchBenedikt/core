@@ -285,6 +285,9 @@ export class CoreApi {
 		if (input.inReplyToId !== undefined && input.inReplyToId !== null && input.inReplyToId !== '') {
 			body.in_reply_to_id = input.inReplyToId;
 		}
+		if (input.replyPolicy !== undefined && input.replyPolicy !== null && input.replyPolicy !== '') {
+			body.reply_policy = input.replyPolicy;
+		}
 
 		const data = await this.request<{ post?: unknown }>({
 			method: 'POST',
