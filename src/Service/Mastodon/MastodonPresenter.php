@@ -34,6 +34,7 @@ use AlohaSocial\Core\Exceptions\ConfigurationException;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
+use AlohaSocial\Core\Service\Federation\RemotePostAccess;
 use AlohaSocial\Core\Service\InstanceInfo;
 use AlohaSocial\Core\Service\LocalRelationshipService;
 use AlohaSocial\Core\Service\MediaService;
@@ -68,6 +69,7 @@ final class MastodonPresenter
 		private readonly ?LocalActorProfileProvider $profiles = null,
 		private readonly ?PostPinRepository $pins = null,
 		private readonly ?RemotePostRepository $remotePosts = null,
+		private readonly ?RemotePostAccess $remoteAccess = null,
 	) {
 	}
 
@@ -355,7 +357,7 @@ final class MastodonPresenter
 	 *
 	 * @return array<string, mixed>
 	 */
-	public function remoteStatus(RemotePost $post, bool $favourited, bool $reblogged = false, ?string $viewerId = null): array
+	public function remoteStatus(RemotePost $post, bool $favourited, bool $reblogged = false, ?string $viewerId = null, int $quoteDepth = 0): array
 	{
 		$attachments = [];
 		$attachmentIds = $this->remotePosts?->attachmentIdsFor([$post->activityId])[$post->activityId] ?? [];
@@ -410,7 +412,7 @@ final class MastodonPresenter
 			'emojis' => [],
 			'card' => null,
 			'poll' => null,
-			'quote' => null,
+			'quote' => $this->remoteQuote($post, $viewerId, $quoteDepth),
 			'favourited' => $favourited,
 			'reblogged' => $reblogged,
 			'bookmarked' => false,
@@ -777,6 +779,67 @@ final class MastodonPresenter
 		}
 
 		return $tags;
+	}
+
+	/**
+	 * The quoted object of a remote quote post (FEP-044f `quote`), when it
+	 * resolves to something this instance actually stores.
+	 *
+	 * A local target goes through the same visibility rule as a local quote;
+	 * a remote target must pass the remote read policy, so embedding it can
+	 * never widen who sees the quoted content. An object we do not have —
+	 * never fetched, or already deleted — reports null rather than a
+	 * fabricated state. Nesting is bounded so quote cycles cannot recurse.
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	private function remoteQuote(RemotePost $post, ?string $viewerId, int $depth): ?array
+	{
+		if ($post->quotedObjectId === null) {
+			return null;
+		}
+
+		$localId = $this->activities->postIdFromUrl($post->quotedObjectId);
+		$local = $localId === null ? null : $this->posts?->find($localId);
+		if ($local !== null) {
+			if ($local->isDeleted()) {
+				return ['state' => 'deleted', 'quoted_status' => null];
+			}
+
+			if (!$local->visibility->isPubliclyVisible()) {
+				return ['state' => 'unauthorized', 'quoted_status' => null];
+			}
+
+			return ['state' => 'accepted', 'quoted_status' => $this->status($local, $viewerId)];
+		}
+
+		if ($depth >= 2 || $this->remotePosts === null) {
+			return null;
+		}
+
+		$remote = $this->remotePosts->findPostByObjectId($post->quotedObjectId);
+		if ($remote === null) {
+			return null;
+		}
+
+		if ($this->remoteAccess?->viewerMayRead($remote, $viewerId) !== true) {
+			return ['state' => 'unauthorized', 'quoted_status' => null];
+		}
+
+		$interaction = $viewerId === null
+			? []
+			: ($this->reactions?->remoteInteractionsFor($viewerId, $remote) ?? []);
+
+		return [
+			'state' => 'accepted',
+			'quoted_status' => $this->remoteStatus(
+				$remote,
+				$interaction['viewer']['favourited'] ?? false,
+				$interaction['viewer']['reblogged'] ?? false,
+				$viewerId,
+				$depth + 1,
+			),
+		];
 	}
 
 	private function visibility(Visibility $visibility): string

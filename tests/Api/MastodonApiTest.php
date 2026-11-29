@@ -3544,6 +3544,92 @@ final class MastodonApiTest extends TestCase
 		], $status['poll']['options']);
 	}
 
+	public function testARemoteQuoteStatusEmbedsTheQuotedObjectWhenReadable(): void
+	{
+		$actorId = 'https://remote.example/users/bob';
+		$otherActorId = 'https://remote.example/users/carol';
+		$following = new InMemoryFollowingRepository();
+		$following->insert(new FollowedActor(
+			id: 'follow-remote-bob',
+			localUserId: 'alice',
+			actorId: $actorId,
+			inboxUrl: 'https://remote.example/users/bob/inbox',
+			followedAt: $this->clock->now(),
+			state: FollowState::Accepted,
+		));
+		$remotePosts = new InMemoryRemotePostRepository();
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/quoted-1',
+			objectId: 'https://remote.example/notes/quoted-1',
+			actorId: $actorId,
+			kind: RemotePostKind::Post,
+			content: 'the quoted remote post',
+			contentWarning: null,
+			publishedAt: $this->clock->now(),
+			objectAuthorId: $actorId,
+		));
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/quote-1',
+			objectId: 'https://remote.example/notes/quote-1',
+			actorId: $actorId,
+			kind: RemotePostKind::Post,
+			content: 'quoting it',
+			contentWarning: null,
+			publishedAt: $this->clock->now()->modify('+1 second'),
+			objectAuthorId: $actorId,
+			quotedObjectId: 'https://remote.example/notes/quoted-1',
+		));
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/hidden-quote-1',
+			objectId: 'https://remote.example/notes/hidden-quote-1',
+			actorId: $actorId,
+			kind: RemotePostKind::Post,
+			content: 'quoting a stranger',
+			contentWarning: null,
+			publishedAt: $this->clock->now()->modify('+2 seconds'),
+			objectAuthorId: $actorId,
+			quotedObjectId: 'https://remote.example/notes/unfollowed-1',
+		));
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/unfollowed-1',
+			objectId: 'https://remote.example/notes/unfollowed-1',
+			actorId: $otherActorId,
+			kind: RemotePostKind::Post,
+			content: 'not followed',
+			contentWarning: null,
+			publishedAt: $this->clock->now(),
+			objectAuthorId: $otherActorId,
+		));
+		$remoteApp = $this->app(
+			actors: ['alice'],
+			followingRepository: $following,
+			remotePostRepository: $remotePosts,
+		);
+
+		$timeline = $remoteApp->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/timelines/home',
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+		self::assertSame(200, $timeline->status);
+		$byId = [];
+		foreach ($timeline->decodedBody() as $entry) {
+			$byId[$entry['id']] = $entry;
+		}
+
+		$quote = $byId['https://remote.example/notes/quote-1'];
+		self::assertSame('accepted', $quote['quote']['state']);
+		self::assertStringContainsString(
+			'the quoted remote post',
+			(string) $quote['quote']['quoted_status']['content'],
+		);
+
+		$hidden = $byId['https://remote.example/notes/hidden-quote-1'];
+		self::assertSame('unauthorized', $hidden['quote']['state']);
+		self::assertNull($hidden['quote']['quoted_status']);
+	}
+
 	public function testImportedRemotePollsCanBeReadAndVotedThroughMastodonApi(): void
 	{
 		$pollId = 'https://remote.example/questions/42';
