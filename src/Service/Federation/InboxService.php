@@ -615,7 +615,7 @@ final class InboxService
 			$target = $this->importRemoteTarget($objectId);
 		}
 
-		$post = $this->remotePostFactory->fromAnnounce($actor->actorId, $activity, $target);
+		$post = $this->remotePostFactory->fromAnnounce($actor->actorId, $activity, $target, $actor->followersUrl);
 
 		// A boost must not smuggle back an object its author already deleted:
 		// the embedded author is verified content, so an owner-scoped

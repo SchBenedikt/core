@@ -1847,9 +1847,16 @@ final readonly class Application
 
 		// WebFinger maps a handle to the document route. It is gated like the
 		// document itself: if that route would answer 503, resolving to it
-		// would only hand a peer a dead URL.
+		// would only hand a peer a dead URL. The optional follow-intent URL is
+		// the host's remote-follow confirmation page (FEP-3b86); without it the
+		// JRD advertises only the actor document.
+		$followIntentUrl = $config->get('social', 'federation.follow_intent_url');
 		$webFinger = ($signingKey !== null && $localActors !== null)
-			? new WebFingerService($activities, $localActors)
+			? new WebFingerService(
+				$activities,
+				$localActors,
+				is_string($followIntentUrl) && $followIntentUrl !== '' ? $followIntentUrl : null,
+			)
 			: null;
 
 		// Media reads reuse the post visibility rule, so a followers-only image
