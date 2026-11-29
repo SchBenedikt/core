@@ -293,6 +293,33 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 		$repository->linkAttachments('post-1', ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11']);
 	}
 
+	public function testMediaUrlsAreReplacedPerActivityAndUnknownOnesStayAbsent(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->remote('post-1', 'note-1', 'bob', '2026-11-11T10:00:00Z'));
+		$repository->insert($this->remote('post-2', 'note-2', 'bob', '2026-11-11T10:01:00Z'));
+
+		// A revision that never carried an attachments field has no stored
+		// set: the import stays additive instead of filtering everything.
+		self::assertSame([], $repository->mediaUrlsFor(['post-1', 'missing']));
+
+		$repository->setMediaUrls('post-1', [
+			'https://media.example/one.png',
+			'https://media.example/two.png',
+		]);
+
+		self::assertSame(
+			['post-1' => ['https://media.example/one.png', 'https://media.example/two.png']],
+			$repository->mediaUrlsFor(['post-1', 'post-2', 'missing']),
+		);
+
+		// An emptied field is authoritative: it stores an empty set, which
+		// filters every queued candidate out.
+		$repository->setMediaUrls('post-1', []);
+
+		self::assertSame(['post-1' => []], $repository->mediaUrlsFor(['post-1']));
+	}
+
 	public function testPostsForAttachmentReturnsLinkedPostsIncludingDeletedRows(): void
 	{
 		$repository = $this->repository();
