@@ -1833,6 +1833,61 @@ final class InboundTimelineTest extends TestCase
 		self::assertNotNull($remotePosts->findPostByObjectId('https://remote.example/notes/carols-note'));
 	}
 
+	public function testARemoteReplyToAPostThatAllowsNobodyIsRefused(): void
+	{
+		$app = $this->app();
+		$localNoteId = $this->localPost($app, 'public', 'nobody');
+
+		$reply = $this->create(
+			'https://remote.example/activities/reply-nobody',
+			'https://remote.example/notes/reply-nobody',
+			'hi',
+			'2026-11-11T10:05:00Z',
+		);
+		$reply['object']['inReplyTo'] = $localNoteId;
+
+		$response = $this->deliver($app, $reply);
+
+		self::assertSame(403, $response->status);
+		self::assertSame('reply_not_allowed', $response->decodedBody()['error']['code']);
+	}
+
+	public function testARemoteReplyToAFollowersGatedPostFollowsTheGraph(): void
+	{
+		$app = $this->app();
+		$localNoteId = $this->localPost($app, 'public', 'followers');
+
+		// bob follows alice, so the followers part admits him; carol does not.
+		self::assertSame(202, $this->deliver($app, [
+			'id' => 'https://remote.example/activities/follow-for-replies',
+			'type' => 'Follow',
+			'actor' => self::BOB,
+			'object' => 'https://localhost:8080/@alice',
+		])->status);
+
+		$reply = $this->create(
+			'https://remote.example/activities/reply-follower',
+			'https://remote.example/notes/reply-follower',
+			'follower says hi',
+			'2026-11-11T10:05:00Z',
+		);
+		$reply['object']['inReplyTo'] = $localNoteId;
+		self::assertSame(202, $this->deliver($app, $reply)->status);
+
+		$carolReply = $this->create(
+			'https://remote.example/activities/carol-reply-gated',
+			'https://remote.example/notes/carol-reply-gated',
+			'carol says hi',
+			'2026-11-11T10:06:00Z',
+			self::CAROL,
+		);
+		$carolReply['object']['inReplyTo'] = $localNoteId;
+		$response = $this->deliverCarol($app, $carolReply);
+
+		self::assertSame(403, $response->status);
+		self::assertSame('reply_not_allowed', $response->decodedBody()['error']['code']);
+	}
+
 	private function app(
 		?InMemoryFollowingRepository $following = null,
 		?BlockedActorPolicy $blockedActors = null,
@@ -1925,21 +1980,26 @@ final class InboundTimelineTest extends TestCase
 	/**
 	 * Creates a local post for alice and returns its ActivityPub note id.
 	 */
-	private function localPost(Application $app, string $visibility): string
+	private function localPost(Application $app, string $visibility, ?string $replyPolicy = null): string
 	{
-		return $this->localPostWithId($app, $visibility)[1];
+		return $this->localPostWithId($app, $visibility, $replyPolicy)[1];
 	}
 
 	/**
 	 * @return array{0: string, 1: string} the post id and its note id
 	 */
-	private function localPostWithId(Application $app, string $visibility): array
+	private function localPostWithId(Application $app, string $visibility, ?string $replyPolicy = null): array
 	{
+		$body = ['content' => 'local ' . $visibility . ' post', 'visibility' => $visibility];
+		if ($replyPolicy !== null) {
+			$body['reply_policy'] = $replyPolicy;
+		}
+
 		$local = $app->handle(new Request(
 			method: 'POST',
 			path: '/api/v1/posts',
 			headers: ['Content-Type' => 'application/json'],
-			body: json_encode(['content' => 'local ' . $visibility . ' post', 'visibility' => $visibility], JSON_THROW_ON_ERROR),
+			body: json_encode($body, JSON_THROW_ON_ERROR),
 			userId: 'alice',
 		));
 		self::assertSame(201, $local->status, $local->body);

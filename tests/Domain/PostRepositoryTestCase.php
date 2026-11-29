@@ -372,6 +372,38 @@ abstract class PostRepositoryTestCase extends TestCase
 		self::assertSame('https://remote.example/notes/1', $repository->find('reply')?->remoteParentObjectId);
 	}
 
+	public function testReplyPolicySurvivesARoundTrip(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->post(
+			'thread',
+			'alice',
+			Visibility::Public,
+			'2026-11-11T10:01:00Z',
+			replyRule: 'followers,mentioned',
+			replyGrantees: ['https://social.example/@alice', 'https://social.example/@alice/followers'],
+			mentionActorIds: ['https://remote.example/users/carol'],
+		));
+
+		$post = $repository->find('thread');
+		self::assertNotNull($post);
+		self::assertSame('followers,mentioned', $post->replyRule);
+		self::assertSame('followers,mentioned', $post->toArray()['reply_policy']);
+		self::assertSame(
+			['https://social.example/@alice', 'https://social.example/@alice/followers'],
+			$post->replyGrantees,
+		);
+		self::assertSame(['https://remote.example/users/carol'], $post->mentionActorIds);
+
+		// An update that keeps the rule must keep the snapshot too.
+		$repository->softDelete('thread', Time::parse('2026-11-11T11:00:00Z'));
+		self::assertSame('followers,mentioned', $repository->find('thread')?->replyRule);
+		self::assertSame(
+			['https://remote.example/users/carol'],
+			$repository->find('thread')?->mentionActorIds,
+		);
+	}
+
 	public function testTimelineForAuthorsIncludesTheirLivePostsOnly(): void
 	{
 		$repository = $this->repository();
@@ -922,6 +954,9 @@ abstract class PostRepositoryTestCase extends TestCase
 		?string $remoteParentObjectId = null,
 		?string $remoteParentAuthorId = null,
 		?string $language = null,
+		string $replyRule = 'everyone',
+		array $replyGrantees = [],
+		array $mentionActorIds = [],
 		?string $quotedObjectId = null,
 		?QuoteState $quoteState = null,
 	): Post {
@@ -940,6 +975,9 @@ abstract class PostRepositoryTestCase extends TestCase
 			remoteParentObjectId: $remoteParentObjectId,
 			remoteParentAuthorId: $remoteParentAuthorId,
 			language: $language,
+			replyRule: $replyRule,
+			replyGrantees: $replyGrantees,
+			mentionActorIds: $mentionActorIds,
 			quotedObjectId: $quotedObjectId,
 			quoteState: $quoteState,
 		);
