@@ -29,7 +29,9 @@ final class RemotePostSchema
 	 * Columns an existing installation has to add.
 	 *
 	 * `updated_at` records the last applied `Update`; a null value is a post
-	 * that has only ever been seen in its created form.
+	 * that has only ever been seen in its created form. `media_urls` records
+	 * the attachment URLs the newest applied revision advertises, so a queued
+	 * media import can tell which candidates that revision still carries.
 	 *
 	 * @return list<string>
 	 */
@@ -42,6 +44,7 @@ final class RemotePostSchema
 			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN quoted_object_id VARCHAR(512) NULL',
 			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN in_reply_to_id VARCHAR(512) NULL',
 			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN audience VARCHAR(16) NULL',
+			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN media_urls TEXT NULL',
 		];
 	}
 
@@ -82,7 +85,8 @@ final class RemotePostSchema
 			. ' content_warning VARCHAR(255) NULL,'
 			. ' published_at VARCHAR(20) NOT NULL,'
 			. ' updated_at VARCHAR(20) NULL,'
-			. ' deleted_at VARCHAR(20) NULL'
+			. ' deleted_at VARCHAR(20) NULL,'
+			. ' media_urls TEXT NULL'
 			. ')',
 			'CREATE INDEX ' . self::TABLE . '_timeline ON ' . self::TABLE
 			. ' (actor_id, published_at)',

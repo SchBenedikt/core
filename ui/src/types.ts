@@ -115,3 +115,72 @@ export interface Post {
 	attachments?: Attachment[];
 	poll?: Poll | null;
 }
+
+/**
+ * An app.bsky.feed.generator view as `GET /atproto/feed-generators` and the
+ * suggested-feeds list return it. `created_at` stays a provider string; the
+ * UI does not parse it.
+ */
+export interface AtprotoFeedGenerator {
+	uri: string;
+	cid: string;
+	did: string;
+	handle: string | null;
+	display_name: string | null;
+	description: string | null;
+	avatar: string | null;
+	created_at: string | null;
+	like_count: number;
+}
+
+/**
+ * A saved feed subscription, as `GET/POST /atproto/feeds` returns it. The
+ * `type` discriminator is 'feed' today; other feed kinds may join later.
+ */
+export interface AtprotoFeedSubscription {
+	uri: string;
+	cid: string;
+	type: string;
+	name: string | null;
+	description: string | null;
+	avatar: string | null;
+	creator: string | null;
+	creator_did: string | null;
+	account_did: string;
+	pinned: boolean;
+	created_at: string;
+}
+
+export interface AtprotoFeedLabel {
+	value: string;
+	src: string;
+}
+
+export interface AtprotoFeedItemAuthor {
+	did: string;
+	handle: string;
+	display_name: string | null;
+}
+
+/**
+ * One post inside `GET /atproto/feeds/timeline`. The core page keeps the
+ * ATProto embed opaque, so `embed` stays unknown to the UI.
+ */
+export interface AtprotoFeedItem {
+	uri: string;
+	cid: string;
+	author: AtprotoFeedItemAuthor;
+	text: string;
+	created_at: string;
+	indexed_at: string | null;
+	reply_count: number;
+	repost_count: number;
+	like_count: number;
+	embed: unknown;
+	labels: AtprotoFeedLabel[];
+}
+
+export interface AtprotoFeedPage {
+	feed: AtprotoFeedItem[];
+	cursor: string | null;
+}

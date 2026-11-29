@@ -34,6 +34,11 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 	 */
 	private array $attachments = [];
 
+	/**
+	 * @var array<string, list<string>>
+	 */
+	private array $mediaUrls = [];
+
 	public function insert(RemotePost $post): void
 	{
 		if (isset($this->posts[$post->activityId])) {
@@ -358,6 +363,28 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		foreach (array_unique($activityIds) as $activityId) {
 			if (isset($this->attachments[$activityId])) {
 				$result[$activityId] = $this->attachments[$activityId];
+			}
+		}
+
+		return $result;
+	}
+
+	public function setMediaUrls(string $activityId, array $mediaUrls): void
+	{
+		$mediaUrls = array_values(array_unique(array_filter(
+			$mediaUrls,
+			static fn (mixed $url): bool => is_string($url) && $url !== '',
+		)));
+
+		$this->mediaUrls[$activityId] = $mediaUrls;
+	}
+
+	public function mediaUrlsFor(array $activityIds): array
+	{
+		$result = [];
+		foreach (array_unique($activityIds) as $activityId) {
+			if (array_key_exists($activityId, $this->mediaUrls)) {
+				$result[$activityId] = $this->mediaUrls[$activityId];
 			}
 		}
 

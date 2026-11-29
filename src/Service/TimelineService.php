@@ -21,6 +21,7 @@ use AlohaSocial\Core\Domain\Post\TimelineCursor;
 use AlohaSocial\Core\Domain\Timeline\HomeTimelineRepository;
 use AlohaSocial\Core\Domain\Timeline\TimelineEntry;
 use AlohaSocial\Core\Domain\Timeline\TimelineEntryDeduplicator;
+use AlohaSocial\Core\Domain\Timeline\TimelinePage;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use InvalidArgumentException;
@@ -40,12 +41,16 @@ final class TimelineService
 
 	public const MAX_LIMIT = 40;
 
+	private readonly TimelinePageBudget $pageBudget;
+
 	public function __construct(
 		private readonly PostRepository $posts,
 		private readonly HomeTimelineRepository $homeTimeline,
 		private readonly ?ModerationPolicy $moderation = null,
 		private readonly ?HiddenDomainRepository $hiddenDomains = null,
+		?TimelinePageBudget $pageBudget = null,
 	) {
+		$this->pageBudget = $pageBudget ?? TimelinePageBudget::defaults();
 	}
 
 	/**
@@ -60,11 +65,45 @@ final class TimelineService
 		?string $beforeId = null,
 		bool $hideReplies = false,
 		bool $hideBoosts = false,
-	): array
-	{
+	): array {
+		return $this->homePage(
+			$userId,
+			$limit,
+			$before,
+			$beforeId,
+			$hideReplies,
+			$hideBoosts,
+		)->entries;
+	}
+
+	/**
+	 * The home timeline as a bounded page.
+	 *
+	 * Moderation and domain hides can reject most of a batch, so filling the
+	 * requested number of unique entries used to mean scanning until the
+	 * timeline ran dry. The scan now stops at `home_scan_limit` raw rows (or
+	 * the caller's smaller `scanLimit`) and reports the raw resume cursor and
+	 * whether the source is exhausted, so a caller can continue instead of
+	 * repeating the read or stopping early.
+	 *
+	 * @throws InvalidCursorException
+	 */
+	public function homePage(
+		string $userId,
+		int $limit = self::DEFAULT_LIMIT,
+		?string $before = null,
+		?string $beforeId = null,
+		bool $hideReplies = false,
+		bool $hideBoosts = false,
+		?int $scanLimit = null,
+	): TimelinePage {
 		$target = $this->clamp($limit);
 		$cursor = $this->cursor($before, $beforeId);
+		$budget = max(1, $scanLimit ?? $this->pageBudget->homeScanLimit);
 		$entries = [];
+		$scanned = 0;
+		$resume = null;
+		$exhausted = false;
 		// Personal domain hides are a per-reader rule like a mute: the set is
 		// loaded once and applied to both the entry author and a boosted
 		// object's author. Local account ids carry no host, so they can never
@@ -73,19 +112,30 @@ final class TimelineService
 
 		// A repository limits its raw union before collapsing duplicate boosts.
 		// Keep reading older chunks until the caller has a full page of unique,
-		// moderation-allowed entries or the timeline is exhausted.
-		while (count($entries) < $target) {
-			$batch = $this->homeTimeline->forUser($userId, $target, $cursor, $hideReplies, $hideBoosts);
+		// moderation-allowed entries, the timeline is exhausted, or the raw
+		// scan budget is spent.
+		while (count($entries) < $target && $scanned < $budget) {
+			$batch = $this->homeTimeline->forUser(
+				$userId,
+				min($target, $budget - $scanned),
+				$cursor,
+				$hideReplies,
+				$hideBoosts,
+			);
 			if ($batch === []) {
+				$exhausted = true;
 				break;
 			}
 
+			$scanned += count($batch);
 			$last = $batch[array_key_last($batch)];
 			$next = new TimelineCursor($last->publishedAt, $last->id);
 			if (!$this->cursorAdvances($cursor, $next)) {
+				$exhausted = true;
 				break;
 			}
 			$cursor = $next;
+			$resume = $next;
 
 			$allowed = array_values(array_filter(
 				$batch,
@@ -97,7 +147,12 @@ final class TimelineService
 			$entries = TimelineEntryDeduplicator::deduplicateBoosts(array_merge($entries, $allowed));
 		}
 
-		return array_slice($entries, 0, $target);
+		return new TimelinePage(
+			array_slice($entries, 0, $target),
+			$scanned,
+			$exhausted ? null : $resume,
+			$exhausted,
+		);
 	}
 
 	/**

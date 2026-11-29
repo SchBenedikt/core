@@ -8,7 +8,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 292 routes in total; 70 use the
+`/api/mastodon/v2`). There are 298 routes in total; 70 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -48,6 +48,12 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `posts.unboost` | `DELETE` | `/api/v1/posts/{id}/boost` | yes | 60 / 900 s |
 | `atproto.publish` | `POST` | `/api/v1/posts/{id}/atproto` | yes | 10 / 900 s |
 | `atproto.publication` | `GET` | `/api/v1/posts/{id}/atproto` | yes | 120 / 60 s |
+| `atproto.feeds.list` | `GET` | `/api/v1/atproto/feeds` | yes | 120 / 60 s |
+| `atproto.feeds.subscribe` | `POST` | `/api/v1/atproto/feeds` | yes | 30 / 900 s |
+| `atproto.feeds.unsubscribe` | `DELETE` | `/api/v1/atproto/feeds` | yes | 30 / 900 s |
+| `atproto.feeds.suggested` | `GET` | `/api/v1/atproto/feeds/suggested` | yes | 120 / 60 s |
+| `atproto.feeds.timeline` | `GET` | `/api/v1/atproto/feeds/timeline` | yes | 120 / 60 s |
+| `atproto.feedGenerators.get` | `GET` | `/api/v1/atproto/feed-generators` | yes | 120 / 60 s |
 | `threads.get` | `GET` | `/api/v1/remote-posts/{id}/thread` | yes | 60 / 60 s |
 | `remote-posts.get` | `GET` | `/api/v1/remote-posts/{id}` | yes | 120 / 60 s |
 | `remote-posts.calendar` | `GET` | `/api/v1/remote-posts/{id}/calendar` | no | 120 / 60 s |
