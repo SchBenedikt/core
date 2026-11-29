@@ -12,6 +12,7 @@ namespace AlohaSocial\Core\Tests\Support;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Post\TimelineCursor;
+use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 use DateTimeImmutable;
 
@@ -56,8 +57,9 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 		string $content,
 		?string $contentWarning,
 		DateTimeImmutable $updatedAt,
+		?Visibility $audience = null,
 	): bool {
-		return $this->inner->updatePostContent($objectId, $actorId, $content, $contentWarning, $updatedAt);
+		return $this->inner->updatePostContent($objectId, $actorId, $content, $contentWarning, $updatedAt, $audience);
 	}
 
 	public function softDeleteByActivityId(

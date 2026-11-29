@@ -36,9 +36,22 @@ final class PendingRemoteUpdateSchema
 			. ' content TEXT NOT NULL,'
 			. ' content_warning VARCHAR(255) NULL,'
 			. ' updated_at VARCHAR(20) NOT NULL,'
-			. ' received_at VARCHAR(20) NOT NULL'
+			. ' received_at VARCHAR(20) NOT NULL,'
+			. ' audience VARCHAR(16) NULL'
 			. ')',
 			'CREATE INDEX ' . self::TABLE . '_received ON ' . self::TABLE . ' (received_at)',
+		];
+	}
+
+	/**
+	 * Columns an existing installation has to add to keep up with this schema.
+	 *
+	 * @return list<string>
+	 */
+	public static function upgradeStatements(): array
+	{
+		return [
+			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN audience VARCHAR(16) NULL',
 		];
 	}
 
