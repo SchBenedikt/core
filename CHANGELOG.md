@@ -68,6 +68,15 @@ All notable changes to this project are documented here. The format follows
   stored ActivityPub markup, Event objects expose their participation card,
   and the home timeline hydrates a page of remote statuses in one batched
   read. Part of #161.
+- Remote statuses now project the metadata the ingest pipeline verifies and
+  stores: custom emoji declared as ActivityStreams `Emoji` tags or
+  Misskey-style emoji maps (https icons only) appear in `emojis`, a
+  `contentMap` whose stored body matches exactly one translation reports
+  its language tag, and stored Video/Audio media metadata produces a
+  `media_attachments` entry with the declared source, thumbnail and
+  duration. Local statuses count stored remote Announce rows in
+  `reblogs_count`, matching what the rebloggers endpoint already lists.
+  Part of #161.
 - Remote-post interaction counts on the neutral API now report the observed
   outbound likes, boosts and emoji reactions across all local accounts
   instead of echoing the requesting viewer's own 0/1 state; the viewer's

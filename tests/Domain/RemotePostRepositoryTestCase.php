@@ -94,6 +94,10 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 					),
 				),
 				media: new RemoteMediaMetadata(durationSeconds: 90, sources: ['video/mp4' => 'https://cdn.example/v.mp4']),
+				language: 'en',
+				emojis: [
+					['shortcode' => 'gancio', 'url' => 'https://cdn.example/gancio.png'],
+				],
 			),
 		));
 
@@ -111,6 +115,11 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 		self::assertSame('2026-12-01T18:00:00Z', Time::format($found->metadata->event->startsAt));
 		self::assertSame(90, $found->metadata?->media?->durationSeconds);
 		self::assertSame(['video/mp4' => 'https://cdn.example/v.mp4'], $found->metadata?->media?->sources);
+		self::assertSame('en', $found->metadata?->language);
+		self::assertSame(
+			[['shortcode' => 'gancio', 'url' => 'https://cdn.example/gancio.png']],
+			$found->metadata?->emojis,
+		);
 	}
 
 	public function testAPostWithoutMetadataStaysANote(): void

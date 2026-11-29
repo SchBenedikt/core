@@ -12,6 +12,7 @@ namespace AlohaSocial\Core\Service\Federation;
 use AlohaSocial\Core\Domain\Federation\InboxRejectedException;
 use AlohaSocial\Core\Service\ReactionException;
 
+use function array_is_list;
 use function is_array;
 use function is_string;
 use function mb_strlen;
@@ -153,6 +154,28 @@ final class RemoteEmoji
 		}
 
 		return $value;
+	}
+
+	/**
+	 * The verified https icon URL an `Emoji` tag or emoji-map entry carries.
+	 *
+	 * ActivityStreams software spells the icon three ways — a plain URL
+	 * string, a Link object (`href`) and a Document/Image object (`url`) —
+	 * and sometimes wraps it in a one-element list. Anything that is not an
+	 * absolute https URL without credentials returns null, so callers only
+	 * ever store icons a client could safely load.
+	 */
+	public static function iconUrl(mixed $icon): ?string
+	{
+		if (is_array($icon) && array_is_list($icon) && isset($icon[0])) {
+			$icon = $icon[0];
+		}
+
+		$url = is_array($icon)
+			? ($icon['url'] ?? ($icon['href'] ?? null))
+			: $icon;
+
+		return is_string($url) && self::isSafeIconUrl($url) ? $url : null;
 	}
 
 	private static function isUnicodeEmoji(string $value): bool
