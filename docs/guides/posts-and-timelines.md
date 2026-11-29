@@ -139,7 +139,8 @@ the second. Unlisted posts stay in the author's own and home timelines.
 
 `GET /api/v1/timelines/public` returns local `public` posts, newest first, with
 the id as the tie-break. Unlisted posts are deliberately absent and remote
-posts are not copied into the public timeline. `?media=image|video|audio`
+posts are not copied into the local timeline (the federated scopes below
+cover them). `?media=image|video|audio`
 keeps only posts carrying at least one attachment of that kind; any other
 value is refused with a validation error.
 The response includes `has_more`, `next_before` and `next_before_id`; use both
@@ -164,6 +165,19 @@ followed tag, using the same `limit` and `before` cursor as the
 public tag timeline. A post with two followed tags is one entry, not two; the
 response repeats the followed tag list next to `posts` and includes the same
 page metadata.
+
+All three public-facing timelines accept `scope=local|federated|all`
+(default `local`). `local` is the historical behaviour above. `federated`
+lists only remote posts this instance already imported — a timeline request
+never contacts a peer — and `all` merges both stores into one
+`(published_at, key)`-ordered page whose cursor works across the mix. A
+remote row appears only when its stored audience is `public` (followers-only,
+direct, unlisted and never-verified rows never do) and only when the reader's
+blocks, mutes, moderation and domain hides allow it; the same rules apply to
+local rows. A `media=` filter excludes remote rows, which carry no local
+attachment kind. Each post carries `source` (`local` or `remote`); a remote
+row's `id` is its activity id, so `next_before_id` can name either namespace.
+An unknown scope is a `422 validation_failed` error.
 
 `GET /api/v1/timelines/home` is the combined repository page: the caller's own
 local posts and boosts plus live remote posts/boosts from followed remote

@@ -57,6 +57,7 @@ final class PdoRemotePostRepositoryTest extends RemotePostRepositoryTestCase
 		foreach (RemotePostSchema::upgradeStatements() as $statement) {
 			$connection->execute($statement);
 		}
+		RemotePostSchema::upgradeHashtags($connection);
 
 		$repository = new PdoRemotePostRepository($connection);
 		$repository->insert(new RemotePost(

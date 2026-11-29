@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Api;
 
 use AlohaSocial\Core\Domain\Filter\FilterContext;
 use AlohaSocial\Core\Domain\Media\MediaKind;
+use AlohaSocial\Core\Domain\Timeline\TimelineScope;
 use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
@@ -24,7 +25,7 @@ use AlohaSocial\Core\Service\TimelinePageBudget;
 use AlohaSocial\Core\Service\TimelineService;
 
 /**
- * `GET /api/v1/timelines/public?limit=&before=&before_id=&include_filtered=&media=`
+ * `GET /api/v1/timelines/public?limit=&before=&before_id=&include_filtered=&media=&scope=`
  *
  * Anonymous readers have no rules, so the page is unfiltered. A signed-in
  * reader gets the same visibility decision as before, followed by the
@@ -68,6 +69,15 @@ final class PublicTimelineHandler implements Handler
 			? !in_array(strtolower($hideRepliesParam), ['0', 'false', 'no'], true)
 			: $userId !== null && ($this->feedPreferences?->preference($userId)->hideReplies ?? true);
 
+		$scope = TimelineScope::Local;
+		$scopeParam = $request->queryParam('scope');
+		if ($scopeParam !== null) {
+			$scope = TimelineScope::parse($scopeParam);
+			if ($scope === null) {
+				throw HttpException::validationFailed(['scope' => 'Use local, federated or all.']);
+			}
+		}
+
 		try {
 			$page = PostTimelinePage::collect(
 				$limit,
@@ -79,11 +89,10 @@ final class PublicTimelineHandler implements Handler
 					hideReplies: $hideReplies,
 					mediaKind: $mediaKind,
 					viewerId: $userId,
+					scope: $scope,
 				),
 				$anonymous
-					? fn (array $posts): array => $this->media === null
-						? array_map(static fn ($post): array => $post->toArray(), $posts)
-						: $this->media->presentPosts($posts)
+					? fn (array $posts): array => PostTimelinePage::presentRows($this->media, $posts)
 					: fn (array $posts): array => $presenter->present(
 						(string) $userId,
 						FilterContext::Public,

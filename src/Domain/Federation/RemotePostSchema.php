@@ -25,6 +25,8 @@ final class RemotePostSchema
 
 	public const ATTACHMENT_TABLE = 'social_remote_post_attachment';
 
+	public const TAG_TABLE = 'social_remote_post_tag';
+
 	/**
 	 * Columns an existing installation has to add.
 	 *
@@ -46,6 +48,7 @@ final class RemotePostSchema
 			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN audience VARCHAR(16) NULL',
 			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN media_urls TEXT NULL',
 			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN reply_policy TEXT NULL',
+			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN hashtags TEXT NULL',
 		];
 	}
 
@@ -81,6 +84,38 @@ final class RemotePostSchema
 	}
 
 	/**
+	 * Adds the hashtag column and tag index an installation needs before
+	 * federated tag timelines can read stored remote posts. Idempotent
+	 * through the catalogue helpers, so a host may call it from the same
+	 * migration step on every deploy.
+	 */
+	public static function upgradeHashtags(Connection $connection): void
+	{
+		SchemaUpgrade::addColumnIfMissing(
+			$connection,
+			self::TABLE,
+			'hashtags',
+			'TEXT NULL',
+		);
+		SchemaUpgrade::createTableIfMissing(
+			$connection,
+			self::TAG_TABLE,
+			'CREATE TABLE ' . self::TAG_TABLE . ' ('
+			. ' activity_id VARCHAR(512) NOT NULL,'
+			. ' hashtag VARCHAR(100) NOT NULL,'
+			. ' position INTEGER NOT NULL,'
+			. ' PRIMARY KEY (activity_id, hashtag)'
+			. ')',
+		);
+		SchemaUpgrade::createIndexIfMissing(
+			$connection,
+			self::TAG_TABLE,
+			self::TAG_TABLE . '_hashtag',
+			'hashtag, activity_id',
+		);
+	}
+
+	/**
 	 * @return list<string>
 	 */
 	public static function statements(): array
@@ -103,7 +138,8 @@ final class RemotePostSchema
 			. ' updated_at VARCHAR(20) NULL,'
 			. ' deleted_at VARCHAR(20) NULL,'
 			. ' media_urls TEXT NULL,'
-			. ' reply_policy TEXT NULL'
+			. ' reply_policy TEXT NULL,'
+			. ' hashtags TEXT NULL'
 			. ')',
 			'CREATE INDEX ' . self::TABLE . '_timeline ON ' . self::TABLE
 			. ' (actor_id, published_at)',
@@ -121,6 +157,14 @@ final class RemotePostSchema
 			. ')',
 			'CREATE INDEX ' . self::ATTACHMENT_TABLE . '_activity ON ' . self::ATTACHMENT_TABLE
 			. ' (activity_id, position)',
+			'CREATE TABLE ' . self::TAG_TABLE . ' ('
+			. ' activity_id VARCHAR(512) NOT NULL,'
+			. ' hashtag VARCHAR(100) NOT NULL,'
+			. ' position INTEGER NOT NULL,'
+			. ' PRIMARY KEY (activity_id, hashtag)'
+			. ')',
+			'CREATE INDEX ' . self::TAG_TABLE . '_hashtag ON ' . self::TAG_TABLE
+			. ' (hashtag, activity_id)',
 		];
 	}
 
