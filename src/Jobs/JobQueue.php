@@ -62,6 +62,24 @@ interface JobQueue
 	public function deadLetter(Job $job, Throwable $error, DateTimeImmutable $now): void;
 
 	/**
+	 * The dead-lettered job with this id, or null.
+	 *
+	 * Dead rows are kept (not deleted) precisely so an operator can inspect
+	 * and retry them; this is the read side of that record.
+	 */
+	public function findDeadLettered(string $jobId): ?Job;
+
+	/**
+	 * Returns one dead-lettered job to the pending set for a fresh retry
+	 * cycle: attempts restart at zero so the retry gets the full backoff
+	 * budget again, and `retried_at`/`retried_by` record who revived it.
+	 *
+	 * @return ?Job the revived job, or null when the id is unknown or not
+	 *              dead-lettered — a live or finished job is never revived
+	 */
+	public function retryDeadLetter(string $jobId, string $retriedBy, DateTimeImmutable $now): ?Job;
+
+	/**
 	 * Jobs waiting to run, including those waiting for a retry.
 	 */
 	public function pendingCount(): int;

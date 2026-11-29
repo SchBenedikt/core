@@ -123,6 +123,20 @@ final class PdoPostDeliveryRepository implements PostDeliveryRepository
 		$this->transition($jobId, PostDeliveryState::Abandoned->value, null, $error, $at);
 	}
 
+	public function markWaiting(string $jobId, DateTimeImmutable $at): void
+	{
+		$this->db->execute(
+			'UPDATE ' . PostDeliverySchema::TABLE
+			. ' SET state = :state, attempts = 0, last_error = NULL, updated_at = :updated_at'
+			. ' WHERE job_id = :job_id',
+			[
+				'state' => PostDeliveryState::Waiting->value,
+				'updated_at' => Time::format($at),
+				'job_id' => $jobId,
+			],
+		);
+	}
+
 	private function transition(
 		string $jobId,
 		string $state,

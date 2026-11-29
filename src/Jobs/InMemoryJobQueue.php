@@ -165,6 +165,33 @@ final class InMemoryJobQueue implements JobQueue
 		);
 	}
 
+	public function findDeadLettered(string $jobId): ?Job
+	{
+		return $this->dead[$jobId] ?? null;
+	}
+
+	public function retryDeadLetter(string $jobId, string $retriedBy, DateTimeImmutable $now): ?Job
+	{
+		$dead = $this->dead[$jobId] ?? null;
+		if ($dead === null) {
+			return null;
+		}
+
+		unset($this->dead[$jobId]);
+
+		$job = new Job(
+			$dead->id,
+			$dead->type,
+			$dead->payload,
+			Time::toSecondPrecision($now),
+			0,
+			$dead->subject,
+		);
+		$this->pending[$job->id] = $job;
+
+		return $job;
+	}
+
 	/**
 	 * The jobs waiting to run, in the order they will be handed out.
 	 *

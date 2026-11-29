@@ -145,7 +145,7 @@ final class ParityInventory
 				'The server-to-server edge: shared and per-actor inboxes, actor '
 					. 'documents and collections, the outbox and WebFinger discovery.',
 				'core',
-				['inbox', 'webfinger', 'actors'],
+				['inbox', 'webfinger', 'actors', 'federation'],
 				[
 					'federation_inbox',
 					'federation_actor',

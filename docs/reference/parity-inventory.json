@@ -6,7 +6,7 @@
             "repository": "SchBenedikt/core",
             "package_version": "0.8.0",
             "method": "derived: Routes::manifest() and the CapabilityManifest of Application::inMemory() at generation time",
-            "route_manifest_sha256": "7cb47c0c9719920543f557153093d1b33bf3f76b549fb6efbe9e6b56494eea74",
+            "route_manifest_sha256": "78cf1d623e643294cb78dd1e54061d7fef960312ad598ac2df3bb6ff1dda7a6a",
             "capability_manifest_sha256": "b1f6ca957d6098f9f14ae9d0864ed14f2b18e8ddab00ca02312273ee10db2ce2"
         },
         "nextcloud": {
@@ -255,14 +255,24 @@
                         "rate_limit": "120/60",
                         "required_scopes": [],
                         "summary": "Cursor-paged OrderedCollection of the actors observed sharing a local post through Announce activities."
+                    },
+                    {
+                        "name": "federation.deliveries.retry",
+                        "method": "POST",
+                        "path": "/api/v1/federation/deliveries/{id}/retry",
+                        "handler": "AlohaSocial\\Core\\Api\\RetryFederationDeliveryHandler",
+                        "requires_auth": true,
+                        "rate_limit": "30/900",
+                        "required_scopes": [],
+                        "summary": "Revive one dead-lettered federation delivery of this account."
                     }
                 ],
-                "route_count": 12,
+                "route_count": 13,
                 "verbs": [
                     "GET",
                     "POST"
                 ],
-                "authentication": "public",
+                "authentication": "mixed",
                 "scopes": [],
                 "visibility": "federated",
                 "error_shape": "activitypub"
