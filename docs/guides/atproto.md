@@ -321,6 +321,15 @@ unreadable body `timeline_invalid_response` — an empty page would falsely say
 "no posts". Caching, rendering and mapping DIDs to local users stay with the
 host.
 
+`AtprotoTimelineService` (`$app->atprotoTimelines`) is the moderated read
+path over the same port: `timeline($userId, $limit, $cursor, $accountDid)`
+resolves the viewer's linked identity, applies the host
+`AtprotoModerationPolicy` and the viewer's `AtprotoViewerLabelPolicy` once
+per page — `hide` drops the item, `warn`/`ignore` keep it with the resolved
+`labelVerdict` attached — and fails closed for labelled items when no viewer
+context resolves, exactly like the synced reads. Hosts that want the raw
+AppView page keep calling `atprotoTimeline->getTimeline()` directly.
+
 ## Inbound sync
 
 `Domain\Atproto\AtprotoEventSource` is the host transport port. It names one
