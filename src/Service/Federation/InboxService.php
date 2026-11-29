@@ -139,6 +139,7 @@ final class InboxService
 		private readonly ?RemoteObjectTombstoneStore $remoteTombstones = null,
 		private readonly ?ReplyPolicyService $replyPolicies = null,
 		private readonly ?LocalRelationshipService $localRelationships = null,
+		private readonly ?BoostChainResolver $boostChains = null,
 	) {
 	}
 
@@ -639,6 +640,14 @@ final class InboxService
 	private function handleAnnounce(RemoteActor $actor, array $activity): void
 	{
 		$objectId = $this->remotePostFactory->targetId($activity['object'] ?? null, 'Announce');
+		$canonicalId = $this->boostChains?->resolve($objectId) ?? $objectId;
+		if ($canonicalId !== $objectId) {
+			// A boost of a boost names the earlier Announce's activity id.
+			// Retarget the announced reference to the canonical object so
+			// the stored row counts toward the root post, not the chain hop.
+			$activity['object'] = $canonicalId;
+			$objectId = $canonicalId;
+		}
 		if (!$this->isFollowed($actor)) {
 			$this->requireAddressedBoost($actor, $objectId);
 		}

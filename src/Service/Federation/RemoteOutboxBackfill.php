@@ -14,6 +14,7 @@ use AlohaSocial\Core\Domain\Federation\FollowingRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteBackfillCursor;
 use AlohaSocial\Core\Domain\Federation\InboxRejectedException;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectTombstoneStore;
+use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Platform\Clock\Clock;
@@ -98,6 +99,12 @@ final class RemoteOutboxBackfill
 		'totalItems', 'current', 'prev', 'last',
 	];
 
+	/** The actor whose followers collection the memo below belongs to. */
+	private ?string $followersActor = null;
+
+	/** The verified followers collection URL for {@see $followersActor}. */
+	private ?string $followersUrl = null;
+
 	public function __construct(
 		private readonly HttpClient $http,
 		private readonly RemotePostRepository $remotePosts,
@@ -108,6 +115,8 @@ final class RemoteOutboxBackfill
 		private readonly ?LoggerInterface $logger = null,
 		private readonly ?RemoteObjectTombstoneStore $tombstones = null,
 		private readonly ?Clock $clock = null,
+		private readonly ?RemoteActorFetcher $actors = null,
+		private readonly ?BoostChainResolver $boostChains = null,
 		private readonly int $referencesPerPage = self::DEFAULT_REFERENCES_PER_PAGE,
 	) {
 		if ($referencesPerPage < 1) {
@@ -844,6 +853,32 @@ final class RemoteOutboxBackfill
 	}
 
 	/**
+	 * The actor's advertised followers collection, resolved once per actor.
+	 *
+	 * The outbox walk only knows the actor id, so the verified collection
+	 * URL comes from the actor document through the same guarded fetcher
+	 * the rest of federation uses. An unavailable or collection-less
+	 * document yields null: followers-addressed objects then fail closed
+	 * while public ones still import.
+	 */
+	private function followersUrl(string $actorId): ?string
+	{
+		if ($this->followersActor === $actorId) {
+			return $this->followersUrl;
+		}
+
+		$this->followersActor = $actorId;
+		$this->followersUrl = null;
+		try {
+			$this->followersUrl = $this->actors?->fetch($actorId)->followersUrl;
+		} catch (\Throwable) {
+			// Unverified stays unverified; see the method docblock.
+		}
+
+		return $this->followersUrl;
+	}
+
+	/**
 	 * @param array<string, mixed> $activity
 	 *
 	 * @return 'stored'|'duplicate'|'skipped'
@@ -857,11 +892,17 @@ final class RemoteOutboxBackfill
 
 		try {
 			if ($type === 'Create') {
-				$post = $this->posts->fromCreate($actorId, $activity);
+				$post = $this->posts->fromCreate($actorId, $activity, $this->followersUrl($actorId));
 			} elseif ($type === 'Announce') {
-				$objectId = $this->posts->targetId($activity['object'] ?? null, 'Announce');
+				$announcedId = $this->posts->targetId($activity['object'] ?? null, 'Announce');
+				$objectId = $this->boostChains?->resolve($announcedId) ?? $announcedId;
+				if ($objectId !== $announcedId) {
+					// Same canonical retarget as the inbox: a boost of a boost
+					// counts toward the root object, not the chain hop.
+					$activity['object'] = $objectId;
+				}
 				$target = $this->remotePosts->findPostByObjectId($objectId);
-				$post = $this->posts->fromAnnounce($actorId, $activity, $target);
+				$post = $this->posts->fromAnnounce($actorId, $activity, $target, $this->followersUrl($actorId));
 			} else {
 				return 'skipped';
 			}
