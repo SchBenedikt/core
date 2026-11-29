@@ -1,0 +1,280 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Aloha Social contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+use AlohaSocial\Core\Http\Request;
+use AlohaSocial\Core\Tests\Support\FeedBenchmark;
+use AlohaSocial\Core\Tests\Support\FeedCorpus;
+
+require dirname(__DIR__) . '/vendor/autoload.php';
+
+/**
+ * Reproducible feed benchmark: seeds the deterministic corpus, then times
+ * each feed path through the production `Application::forHost` assembly on
+ * in-memory SQLite.
+ *
+ * Query counts and returned-row counts are exact and hardware-independent;
+ * latencies are warm-cache SQLite timings, useful for trend watching rather
+ * than absolute SLOs. `--explain` adds the EXPLAIN QUERY PLAN classification
+ * of every statement a path issued, which is how index regressions surface.
+ *
+ * Usage:
+ *   php bin/benchmark-feed [--seed=N] [--local-posts=N] [--remote-posts=N]
+ *       [--remote-actors=N] [--follows=N] [--iterations=N] [--warmup=N]
+ *       [--media-heavy] [--explain] [--json=PATH]
+ */
+
+$options = [
+	'seed' => FeedCorpus::DEFAULT_SEED,
+	'localPosts' => FeedCorpus::DEFAULT_LOCAL_POSTS,
+	'remotePosts' => FeedCorpus::DEFAULT_REMOTE_POSTS,
+	'remoteActors' => FeedCorpus::DEFAULT_REMOTE_ACTORS,
+	'follows' => FeedCorpus::DEFAULT_FOLLOWS,
+	'localBoosts' => FeedCorpus::DEFAULT_LOCAL_BOOSTS,
+	'iterations' => 25,
+	'warmup' => 3,
+	'mediaHeavy' => false,
+	'explain' => false,
+	'json' => null,
+];
+
+$flags = ['media-heavy' => 'mediaHeavy', 'explain' => 'explain'];
+$values = [
+	'seed' => 'seed',
+	'local-posts' => 'localPosts',
+	'remote-posts' => 'remotePosts',
+	'remote-actors' => 'remoteActors',
+	'follows' => 'follows',
+	'local-boosts' => 'localBoosts',
+	'iterations' => 'iterations',
+	'warmup' => 'warmup',
+	'json' => 'json',
+];
+
+foreach (array_slice($argv, 1) as $argument) {
+	if (preg_match('/^--([a-z-]+)(?:=(.*))?$/', $argument, $match) !== 1) {
+		fwrite(STDERR, "unknown argument: {$argument}\n");
+		exit(2);
+	}
+	if (isset($flags[$match[1]])) {
+		if (isset($match[2])) {
+			fwrite(STDERR, "--{$match[1]} takes no value\n");
+			exit(2);
+		}
+		$options[$flags[$match[1]]] = true;
+		continue;
+	}
+	if (!isset($values[$match[1]])) {
+		fwrite(STDERR, "unknown option: --{$match[1]}\n");
+		exit(2);
+	}
+	$name = $values[$match[1]];
+	$value = $match[2] ?? null;
+	if ($value === null) {
+		fwrite(STDERR, "--{$match[1]} needs a value\n");
+		exit(2);
+	}
+	$options[$name] = is_int($options[$name]) ? (int) $value : $value;
+}
+$options['iterations'] = max(1, $options['iterations']);
+$options['warmup'] = max(0, $options['warmup']);
+
+$started = microtime(true);
+$fixture = FeedBenchmark::build([
+	'localPosts' => $options['localPosts'],
+	'remotePosts' => $options['remotePosts'],
+	'remoteActors' => $options['remoteActors'],
+	'follows' => $options['follows'],
+	'localBoosts' => $options['localBoosts'],
+	'mediaHeavy' => $options['mediaHeavy'],
+]);
+$corpus = $fixture['corpus'];
+$seedSeconds = microtime(true) - $started;
+
+// A second home page exercises the cursor path (before/before_id).
+$cursorRequest = null;
+$first = FeedBenchmark::measure(
+	$fixture['app'],
+	$fixture['counting'],
+	FeedBenchmark::paths()['home']($corpus),
+);
+$body = $first['response']->decodedBody();
+if (($body['has_more'] ?? false) && isset($body['next_before'], $body['next_before_id'])) {
+	$cursorRequest = new Request(
+		method: 'GET',
+		path: '/api/v1/timelines/home',
+		query: [
+			'limit' => '20',
+			'before' => (string) $body['next_before'],
+			'before_id' => (string) $body['next_before_id'],
+		],
+		userId: $corpus->reader,
+		scopes: ['read'],
+	);
+}
+
+$paths = FeedBenchmark::paths();
+if ($cursorRequest !== null) {
+	$paths['home-cursor'] = static fn () => $cursorRequest;
+}
+
+$report = [];
+foreach ($paths as $name => $make) {
+	$request = $make($corpus);
+
+	for ($iteration = 0; $iteration < $options['warmup']; ++$iteration) {
+		FeedBenchmark::measure($fixture['app'], $fixture['counting'], $request);
+	}
+
+	$latencies = [];
+	$queries = null;
+	$rows = null;
+	$status = null;
+	for ($iteration = 0; $iteration < $options['iterations']; ++$iteration) {
+		$started = microtime(true);
+		$measurement = FeedBenchmark::measure($fixture['app'], $fixture['counting'], $request);
+		$latencies[] = (microtime(true) - $started) * 1000;
+		$queries = $measurement['queries'];
+		$rows = $measurement['rows'];
+		$status = $measurement['response']->status;
+	}
+
+	sort($latencies);
+	$at = static function (float $percentile) use ($latencies): float {
+		$index = max(0, (int) ceil(count($latencies) * $percentile / 100) - 1);
+
+		return $latencies[$index];
+	};
+
+	$entry = [
+		'p50_ms' => round($at(50), 3),
+		'p95_ms' => round($at(95), 3),
+		'p99_ms' => round($at(99), 3),
+		'queries' => $queries,
+		'rows' => $rows,
+		'status' => $status,
+	];
+
+	if ($options['explain']) {
+		$entry['plans'] = explain($fixture['pdo'], $fixture['counting']->statements);
+	}
+
+	$report[$name] = $entry;
+}
+
+$out = [
+	'seed' => $corpus->seed,
+	'local_posts' => $corpus->localPosts,
+	'remote_posts' => $corpus->remotePosts,
+	'remote_actors' => count($corpus->remoteActors),
+	'local_boosts' => $corpus->localBoosts,
+	'media_heavy' => $options['mediaHeavy'],
+	'iterations' => $options['iterations'],
+	'seed_seconds' => round($seedSeconds, 3),
+	'paths' => $report,
+];
+
+if (is_string($options['json'])) {
+	file_put_contents($options['json'], json_encode($out, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . PHP_EOL);
+}
+
+echo 'feed benchmark — seed ' . $corpus->seed
+	. ' (' . $corpus->localPosts . ' local, ' . $corpus->remotePosts . ' remote posts, '
+	. count($corpus->remoteActors) . ' remote actors) — seed+build '
+	. number_format($seedSeconds, 2) . "s\n\n";
+printf("%-14s %10s %10s %10s %8s %8s %6s\n", 'path', 'p50 ms', 'p95 ms', 'p99 ms', 'queries', 'rows', 'status');
+foreach ($report as $name => $entry) {
+	printf(
+		"%-14s %10.2f %10.2f %10.2f %8d %8d %6d\n",
+		$name,
+		$entry['p50_ms'],
+		$entry['p95_ms'],
+		$entry['p99_ms'],
+		$entry['queries'],
+		$entry['rows'],
+		$entry['status'],
+	);
+}
+
+if ($options['explain']) {
+	echo "\nEXPLAIN QUERY PLAN (unique statements per path; scans = full-table scans)\n";
+	foreach ($report as $name => $entry) {
+		$plans = $entry['plans'];
+		printf(
+			"%-14s statements=%d search=%d scan=%d other=%d\n",
+			$name,
+			$plans['statements'],
+			$plans['search'],
+			$plans['scan'],
+			$plans['other'],
+		);
+		foreach ($plans['scans'] as $sql) {
+			echo '    SCAN: ' . substr((string) preg_replace('/\s+/', ' ', $sql), 0, 120) . "\n";
+		}
+	}
+}
+
+/**
+ * Classifies every unique SELECT a path issued as index search, table scan
+ * or other, using EXPLAIN QUERY PLAN on the same PDO.
+ *
+ * @param list<string> $statements
+ *
+ * @return array{statements: int, search: int, scan: int, other: int, scans: list<string>}
+ */
+function explain(PDO $pdo, array $statements): array
+{
+	$seen = [];
+	$search = 0;
+	$scan = 0;
+	$other = 0;
+	$scans = [];
+
+	foreach ($statements as $sql) {
+		if (isset($seen[$sql]) || preg_match('/^\s*select\b/i', $sql) !== 1) {
+			continue;
+		}
+		$seen[$sql] = true;
+
+		try {
+			$plan = $pdo->query('EXPLAIN QUERY PLAN ' . $sql)->fetchAll(PDO::FETCH_ASSOC);
+		} catch (Throwable) {
+			++$other;
+
+			continue;
+		}
+
+		$bareScan = false;
+		$indexed = false;
+		foreach ($plan as $row) {
+			$detail = (string) ($row['detail'] ?? '');
+			if (preg_match('/^SCAN\s+\S+$/', $detail) === 1) {
+				$bareScan = true;
+			} elseif (preg_match('/\b(?:SCAN|SEARCH)\b.*\bUSING\b|^SEARCH\b/i', $detail) === 1) {
+				$indexed = true;
+			}
+		}
+		if ($bareScan) {
+			++$scan;
+			$scans[] = $sql;
+		} elseif ($indexed) {
+			++$search;
+		} else {
+			++$other;
+		}
+	}
+
+	return [
+		'statements' => count($seen),
+		'search' => $search,
+		'scan' => $scan,
+		'other' => $other,
+		'scans' => $scans,
+	];
+}
