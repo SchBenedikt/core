@@ -14,7 +14,11 @@ use AlohaSocial\Core\Api\BlockActorHandler;
 use AlohaSocial\Core\Api\BoostPostHandler;
 use AlohaSocial\Core\Api\BlocksHandler;
 use AlohaSocial\Core\Api\ClearNotificationsHandler;
+use AlohaSocial\Core\Api\ConversationDetailHandler;
 use AlohaSocial\Core\Api\ConversationMuteStatusHandler;
+use AlohaSocial\Core\Api\ConversationsHandler;
+use AlohaSocial\Core\Api\ConversationUnreadCountHandler;
+use AlohaSocial\Core\Api\DeleteConversationHandler;
 use AlohaSocial\Core\Api\DismissConversationHandler;
 use AlohaSocial\Core\Api\CreatePostHandler;
 use AlohaSocial\Core\Api\CreateFilterHandler;
@@ -80,6 +84,7 @@ use AlohaSocial\Core\Api\HashtagTimelineHandler;
 use AlohaSocial\Core\Api\HomeTimelineHandler;
 use AlohaSocial\Core\Api\DirectTimelineHandler;
 use AlohaSocial\Core\Api\MarkConversationReadHandler;
+use AlohaSocial\Core\Api\ReadAllConversationsHandler;
 use AlohaSocial\Core\Api\InboxHandler;
 use AlohaSocial\Core\Api\InstanceHandler;
 use AlohaSocial\Core\Api\LikeRemotePostHandler;
@@ -122,10 +127,14 @@ use AlohaSocial\Core\Api\Mastodon\MastodonGroupedNotificationUnreadCountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonGroupedNotificationsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDismissGroupedNotificationHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonInstanceHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonConversationsHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonConversationUnreadCountHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonDeleteConversationHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonListAccountsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonListHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonListsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonListTimelineHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonMarkConversationReadHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonMarkersHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonMediaUploadHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonMuteAccountHandler;
@@ -133,6 +142,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonMutesHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonNotificationUnreadCountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonNotificationsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonPollHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonReadAllConversationsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonPublicTimelineHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonHashtagTimelineHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonHomeTimelineHandler;
@@ -1622,7 +1632,7 @@ final readonly class Application
 			);
 		}
 		$timelines = new TimelineService($posts, $homeTimeline, $moderationPolicy, $hiddenDomainRepository);
-		$conversationService = new ConversationService($postService, $posts, $conversationMarkers);
+		$conversationService = new ConversationService($postService, $posts, $conversationMarkers, $conversationMutes);
 		$feedMarkerService = new FeedMarkerService($feedMarkers, $clock);
 		$feedPreferenceService = new FeedPreferenceService($feedPreferences, $clock);
 		$translationService = new TranslationService($postService, $translationProvider);
@@ -1668,6 +1678,7 @@ final readonly class Application
 			$feedMarkerService,
 			$hiddenDomainRepository,
 			$remotePostImporter,
+			$conversationService,
 		);
 		$blockedActors ??= new NoBlockedActors();
 		$followPolicy ??= new AcceptAllFollows();
@@ -1910,6 +1921,11 @@ final readonly class Application
 			->with(DirectTimelineHandler::class, static fn (): DirectTimelineHandler => new DirectTimelineHandler($timelines, $mediaService, $filterService, $conversationService))
 			->with(MarkConversationReadHandler::class, static fn (): MarkConversationReadHandler => new MarkConversationReadHandler($conversationService))
 			->with(DismissConversationHandler::class, static fn (): DismissConversationHandler => new DismissConversationHandler($conversationService))
+			->with(ConversationsHandler::class, static fn (): ConversationsHandler => new ConversationsHandler($conversationService, $mediaService))
+			->with(ConversationDetailHandler::class, static fn (): ConversationDetailHandler => new ConversationDetailHandler($conversationService, $mediaService))
+			->with(ConversationUnreadCountHandler::class, static fn (): ConversationUnreadCountHandler => new ConversationUnreadCountHandler($conversationService))
+			->with(ReadAllConversationsHandler::class, static fn (): ReadAllConversationsHandler => new ReadAllConversationsHandler($conversationService))
+			->with(DeleteConversationHandler::class, static fn (): DeleteConversationHandler => new DeleteConversationHandler($conversationService))
 			->with(FollowersHandler::class, static fn (): FollowersHandler => new FollowersHandler($followerService))
 			->with(FollowHandler::class, static fn (): FollowHandler => new FollowHandler($followerService))
 			->with(BlocksHandler::class, static fn (): BlocksHandler => new BlocksHandler($blockService))
@@ -1973,6 +1989,11 @@ final readonly class Application
 			->with(MastodonDismissNotificationHandler::class, static fn (): MastodonDismissNotificationHandler => new MastodonDismissNotificationHandler($mastodonService))
 			->with(MastodonClearNotificationsHandler::class, static fn (): MastodonClearNotificationsHandler => new MastodonClearNotificationsHandler($mastodonService))
 			->with(MastodonSearchHandler::class, static fn (): MastodonSearchHandler => new MastodonSearchHandler($mastodonService))
+			->with(MastodonConversationsHandler::class, static fn (): MastodonConversationsHandler => new MastodonConversationsHandler($mastodonService))
+			->with(MastodonConversationUnreadCountHandler::class, static fn (): MastodonConversationUnreadCountHandler => new MastodonConversationUnreadCountHandler($mastodonService))
+			->with(MastodonReadAllConversationsHandler::class, static fn (): MastodonReadAllConversationsHandler => new MastodonReadAllConversationsHandler($mastodonService))
+			->with(MastodonMarkConversationReadHandler::class, static fn (): MastodonMarkConversationReadHandler => new MastodonMarkConversationReadHandler($mastodonService))
+			->with(MastodonDeleteConversationHandler::class, static fn (): MastodonDeleteConversationHandler => new MastodonDeleteConversationHandler($mastodonService))
 			->with(MastodonCreateStatusHandler::class, static fn (): MastodonCreateStatusHandler => new MastodonCreateStatusHandler($mastodonService, $scheduledPostService, $scheduledPresenter))
 			->with(MastodonScheduledStatusesHandler::class, static fn (): MastodonScheduledStatusesHandler => new MastodonScheduledStatusesHandler($scheduledPostService, $scheduledPresenter))
 			->with(MastodonFiltersHandler::class, static fn (): MastodonFiltersHandler => new MastodonFiltersHandler($filterService, $filterPresenter, $clock))

@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Service\Mastodon;
 
+use AlohaSocial\Core\Domain\Conversation\Conversation;
 use AlohaSocial\Core\Domain\Federation\LocalActorDirectory;
 use AlohaSocial\Core\Domain\Federation\FollowState;
 use AlohaSocial\Core\Domain\Federation\Follower;
@@ -65,6 +66,7 @@ use AlohaSocial\Core\Platform\Storage\StorageException;
 use AlohaSocial\Core\Service\AccountListService;
 use AlohaSocial\Core\Service\BoostService;
 use AlohaSocial\Core\Service\CreatePost;
+use AlohaSocial\Core\Service\ConversationService;
 use AlohaSocial\Core\Service\FeedMarkerService;
 use AlohaSocial\Core\Service\FollowingBlockedException;
 use AlohaSocial\Core\Service\FollowingNotConfiguredException;
@@ -171,6 +173,7 @@ final class MastodonService
 		private readonly ?FeedMarkerService $feedMarkers = null,
 		private readonly ?HiddenDomainRepository $hiddenDomains = null,
 		private readonly ?RemotePostImporter $remotePostImporter = null,
+		private readonly ?ConversationService $conversations = null,
 	) {
 	}
 
@@ -2726,6 +2729,148 @@ final class MastodonService
 	public function baseUrl(): string
 	{
 		return $this->presenter->baseUrl();
+	}
+
+	/**
+	 * The account's direct-message threads as Mastodon `Conversation` entities.
+	 *
+	 * Paging is by message: `max_id` continues after the newest message of the
+	 * last returned thread, which is also the `Link` cursor the handler sends.
+	 * `since_id`/`min_id` are refused rather than silently ignored.
+	 *
+	 * @return array{conversations: list<array<string, mixed>>, next_max_id: ?string}
+	 */
+	public function conversations(
+		string $userId,
+		int $limit,
+		?string $maxId,
+		?string $sinceId,
+		?string $minId,
+	): array {
+		$this->requireEnabled();
+		if ($sinceId !== null && $sinceId !== '' || $minId !== null && $minId !== '') {
+			throw new MastodonRequestException(
+				422,
+				'validation_failed',
+				'Only max_id paging is supported for conversations.',
+			);
+		}
+
+		$before = null;
+		$beforeId = null;
+		if ($maxId !== null && $maxId !== '') {
+			$post = $this->posts->find($maxId);
+			if ($post === null || $post->isDeleted()) {
+				throw new MastodonRequestException(404, 'not_found', 'Conversation cursor not found.');
+			}
+			$before = $post->publishedAt;
+			$beforeId = $post->id;
+		}
+
+		$page = $this->requireConversations()->page(
+			$userId,
+			$this->clamp($limit),
+			$before?->format('Y-m-d\\TH:i:s\\Z'),
+			$beforeId,
+		);
+
+		$conversations = [];
+		foreach ($page->conversations as $conversation) {
+			$conversations[] = $this->conversationEntity($conversation, $userId);
+		}
+
+		return [
+			'conversations' => $conversations,
+			'next_max_id' => $page->hasMore ? $page->cursorPost?->id : null,
+		];
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	public function conversation(string $userId, string $conversationId): array
+	{
+		$this->requireEnabled();
+
+		try {
+			$conversation = $this->requireConversations()->markReadLatest($userId, $conversationId);
+		} catch (PostNotFoundException) {
+			throw new MastodonRequestException(404, 'not_found', 'Conversation not found.');
+		} catch (DatabaseException) {
+			throw new MastodonRequestException(503, 'conversations_unavailable', 'Conversation storage is not available.');
+		}
+
+		return $this->conversationEntity($conversation, $userId);
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	public function conversationEntity(Conversation $conversation, string $userId): array
+	{
+		return [
+			'id' => $conversation->id,
+			'unread' => $conversation->unread,
+			'accounts' => array_map(
+				fn (string $participantId): array => $this->presenter->account($participantId),
+				$conversation->participants,
+			),
+			'last_status' => $this->presenter->status($conversation->lastMessage, $userId),
+		];
+	}
+
+	/**
+	 * `{count}` — conversations holding an unread message, capped at 99.
+	 */
+	public function conversationUnreadCount(string $userId): int
+	{
+		$this->requireEnabled();
+		try {
+			return $this->requireConversations()->unreadCount($userId);
+		} catch (DatabaseException) {
+			throw new MastodonRequestException(503, 'conversations_unavailable', 'Conversation storage is not available.');
+		}
+	}
+
+	/**
+	 * Marks every unread conversation read; answers `{count}`.
+	 */
+	public function readAllConversations(string $userId): int
+	{
+		$this->requireEnabled();
+		try {
+			return $this->requireConversations()->markAllRead($userId);
+		} catch (DatabaseException) {
+			throw new MastodonRequestException(503, 'conversations_unavailable', 'Conversation storage is not available.');
+		}
+	}
+
+	/**
+	 * Removes the thread from the account's list; no message is deleted.
+	 */
+	public function deleteConversation(string $userId, string $conversationId): void
+	{
+		$this->requireEnabled();
+		try {
+			$this->requireConversations()->delete($userId, $conversationId);
+		} catch (PostNotFoundException) {
+			throw new MastodonRequestException(404, 'not_found', 'Conversation not found.');
+		} catch (DatabaseException) {
+			throw new MastodonRequestException(503, 'conversations_unavailable', 'Conversation storage is not available.');
+		}
+	}
+
+	private function requireConversations(): ConversationService
+	{
+		if ($this->conversations === null) {
+			throw new MastodonRequestException(
+				503,
+				'conversations_unavailable',
+				'Conversation storage is not configured.',
+			);
+		}
+
+		return $this->conversations;
 	}
 
 	private function visiblePost(string $postId, ?string $viewerId): Post
