@@ -116,6 +116,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonDeleteStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDismissNotificationHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonFavouriteStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonFollowAccountHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonGroupedNotificationsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonInstanceHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonListAccountsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonListHandler;
@@ -1936,6 +1937,7 @@ final readonly class Application
 			->with(MastodonReblogStatusHandler::class, static fn (): MastodonReblogStatusHandler => new MastodonReblogStatusHandler($mastodonService))
 			->with(MastodonUnreblogStatusHandler::class, static fn (): MastodonUnreblogStatusHandler => new MastodonUnreblogStatusHandler($mastodonService))
 			->with(MastodonNotificationsHandler::class, static fn (): MastodonNotificationsHandler => new MastodonNotificationsHandler($mastodonService))
+			->with(MastodonGroupedNotificationsHandler::class, static fn (): MastodonGroupedNotificationsHandler => new MastodonGroupedNotificationsHandler($mastodonService))
 			->with(MastodonPollHandler::class, static fn (): MastodonPollHandler => new MastodonPollHandler($mastodonService))
 			->with(MastodonVotePollHandler::class, static fn (): MastodonVotePollHandler => new MastodonVotePollHandler($mastodonService))
 			->with(MastodonNotificationUnreadCountHandler::class, static fn (): MastodonNotificationUnreadCountHandler => new MastodonNotificationUnreadCountHandler($mastodonService))
