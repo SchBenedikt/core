@@ -20,9 +20,12 @@ use AlohaSocial\Core\Domain\Federation\InMemoryInboundBlockRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryFollowerRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryFollowingRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryMuteRepository;
+use AlohaSocial\Core\Domain\Federation\InMemoryRemoteEngagementTotalsStore;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
 use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
+use AlohaSocial\Core\Domain\Federation\RemoteEngagementTotals;
+use AlohaSocial\Core\Domain\Federation\RemoteEngagementTotalsStore;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Interaction\InMemoryReactionRepository;
@@ -300,6 +303,62 @@ final class RemoteReactionTest extends TestCase
 		self::assertSame(2, $carol['favourites_count']);
 		self::assertFalse($carol['viewer']['favourited']);
 		self::assertSame([], $carol['viewer']['reactions']);
+	}
+
+	public function testReportedCountsCarryProvenanceAndFailClosedToNull(): void
+	{
+		$totals = new InMemoryRemoteEngagementTotalsStore();
+		$service = $this->service(engagementTotals: $totals);
+		$post = $this->remotePosts->findPostByObjectId(self::OBJECT);
+		self::assertNotNull($post);
+
+		// No cached answer: the key is present and explicitly unknown, so a
+		// reader never mistakes the observed lower bound for the peer's total.
+		$interaction = $service->remoteInteractionsFor('alice', $post);
+		self::assertArrayHasKey('reported_counts', $interaction);
+		self::assertNull($interaction['reported_counts']);
+
+		$totals->put(new RemoteEngagementTotals(
+			objectId: self::OBJECT,
+			likes: 12,
+			boosts: 4,
+			fetchedAt: $this->clock->now(),
+		));
+
+		$interaction = $service->remoteInteractionsFor('alice', $post);
+		self::assertSame(
+			[
+				'likes' => 12,
+				'boosts' => 4,
+				'fetched_at' => Time::format($this->clock->now()),
+				'stale' => false,
+			],
+			$interaction['reported_counts'],
+		);
+		// The observed integer counts are untouched by the reported answer.
+		self::assertSame(0, $interaction['favourites_count']);
+	}
+
+	public function testAStaleReportedTotalIsMarkedStale(): void
+	{
+		$totals = new InMemoryRemoteEngagementTotalsStore();
+		$totals->put(new RemoteEngagementTotals(
+			objectId: self::OBJECT,
+			likes: 3,
+			boosts: null,
+			fetchedAt: $this->clock->now()->modify(
+				'-' . (RemoteEngagementTotalsStore::TTL_SECONDS + 60) . ' seconds',
+			),
+		));
+
+		$service = $this->service(engagementTotals: $totals);
+		$post = $this->remotePosts->findPostByObjectId(self::OBJECT);
+		self::assertNotNull($post);
+
+		$interaction = $service->remoteInteractionsFor('alice', $post);
+		self::assertNotNull($interaction['reported_counts']);
+		self::assertTrue($interaction['reported_counts']['stale']);
+		self::assertSame(3, $interaction['reported_counts']['likes']);
 	}
 
 	public function testRemoteBoostCountsIncludeStoredRemoteAnnounces(): void
@@ -738,6 +797,7 @@ final class RemoteReactionTest extends TestCase
 		?InMemoryInboundBlockRepository $inboundBlocks = null,
 		?RemoteActorFetcher $remoteActors = null,
 		?ActorInboxResolver $actorInboxes = null,
+		?RemoteEngagementTotalsStore $engagementTotals = null,
 	): ReactionService
 	{
 		return new ReactionService(
@@ -755,6 +815,7 @@ final class RemoteReactionTest extends TestCase
 			inboundBlocks: $inboundBlocks,
 			remoteActors: $remoteActors,
 			actorInboxes: $actorInboxes,
+			engagementTotals: $engagementTotals,
 		);
 	}
 

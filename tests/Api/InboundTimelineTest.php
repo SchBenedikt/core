@@ -498,19 +498,23 @@ final class InboundTimelineTest extends TestCase
 			self::NOTE_1,
 		))->status);
 
+		// The boost's engagement on the remote target is its own event,
+		// between the boost create and the deletes.
 		$names = array_column($published, 'name');
 		self::assertSame(
-			['status.created', 'status.created', 'status.deleted', 'status.deleted'],
+			['status.created', 'status.created', 'status.interaction', 'status.deleted', 'status.deleted'],
 			$names,
 		);
+		self::assertSame('boost', $published[2]->payload['kind']);
+		self::assertSame(self::NOTE_1, $published[2]->payload['status_id']);
 		// The post delete names the canonical object; the boost delete names
 		// the Announce activity, matching what its create published.
-		self::assertSame(['status_id' => self::NOTE_1], $published[2]->payload);
+		self::assertSame(['status_id' => self::NOTE_1], $published[3]->payload);
 		self::assertSame(
 			['status_id' => 'https://remote.example/activities/announce-boosted', 'object_id' => self::NOTE_1],
-			$published[3]->payload,
+			$published[4]->payload,
 		);
-		self::assertSame(['alice'], $published[3]->recipientIds);
+		self::assertSame(['alice'], $published[4]->recipientIds);
 	}
 
 	public function testAnAnnouncePublishesBoostLifecycleEvents(): void
@@ -590,6 +594,203 @@ final class InboundTimelineTest extends TestCase
 			['status_id' => 'https://remote.example/activities/announce-deleted', 'object_id' => 'https://remote.example/notes/boost-target'],
 			$deleted[0]->payload,
 		);
+	}
+
+	public function testARemoteLikeOnALocalPostPublishesAnInteractionEvent(): void
+	{
+		$published = [];
+		$broker = $this->createMock(EventBroker::class);
+		$broker->method('publish')->willReturnCallback(
+			static function (StreamEventDraft $event) use (&$published): void { $published[] = $event; },
+		);
+		$app = $this->app(events: $broker);
+		[$postId, $noteId] = $this->localPostWithId($app, 'public');
+
+		$like = [
+			'id' => 'https://remote.example/activities/like-local',
+			'type' => 'Like',
+			'actor' => self::BOB,
+			'object' => $noteId,
+		];
+		self::assertSame(202, $this->deliver($app, $like)->status);
+
+		$interactions = $this->interactions($published);
+		self::assertCount(1, $interactions);
+		$event = $interactions[0];
+		self::assertSame(StreamAudience::Public, $event->audience);
+		// The status owner is the draft actor; the reactor is payload.
+		self::assertSame('alice', $event->actorId);
+		self::assertSame(['alice'], $event->recipientIds);
+		self::assertSame([
+			'status_id' => $postId,
+			'actor_id' => self::BOB,
+			'kind' => 'like',
+			'removed' => false,
+			'emoji' => null,
+		], $event->payload);
+
+		self::assertSame(202, $this->deliver($app, [
+			'id' => 'https://remote.example/activities/undo-like-local',
+			'type' => 'Undo',
+			'actor' => self::BOB,
+			'object' => $like,
+		])->status);
+
+		$interactions = $this->interactions($published);
+		self::assertCount(2, $interactions);
+		self::assertTrue($interactions[1]->payload['removed']);
+		self::assertSame('like', $interactions[1]->payload['kind']);
+	}
+
+	public function testARemoteEmojiReactOnALocalPostPublishesAnInteractionEvent(): void
+	{
+		$published = [];
+		$broker = $this->createMock(EventBroker::class);
+		$broker->method('publish')->willReturnCallback(
+			static function (StreamEventDraft $event) use (&$published): void { $published[] = $event; },
+		);
+		$app = $this->app(events: $broker);
+		[$postId, $noteId] = $this->localPostWithId($app, 'public');
+
+		self::assertSame(202, $this->deliver($app, [
+			'id' => 'https://remote.example/activities/react-local',
+			'type' => 'EmojiReact',
+			'actor' => self::BOB,
+			'object' => $noteId,
+			'content' => '🎉',
+		])->status);
+
+		$interactions = $this->interactions($published);
+		self::assertCount(1, $interactions);
+		self::assertSame('emoji', $interactions[0]->payload['kind']);
+		self::assertSame('🎉', $interactions[0]->payload['emoji']);
+		self::assertSame($postId, $interactions[0]->payload['status_id']);
+	}
+
+	public function testARemoteReplyToALocalPostPublishesAnInteractionEvent(): void
+	{
+		$published = [];
+		$broker = $this->createMock(EventBroker::class);
+		$broker->method('publish')->willReturnCallback(
+			static function (StreamEventDraft $event) use (&$published): void { $published[] = $event; },
+		);
+		$app = $this->app(events: $broker);
+		[$postId, $noteId] = $this->localPostWithId($app, 'public');
+
+		$reply = $this->create(
+			'https://remote.example/activities/reply-local',
+			'https://remote.example/notes/reply-local',
+			'a remote reply',
+			'2026-11-11T10:01:00Z',
+		);
+		$reply['object']['inReplyTo'] = ['type' => 'Link', 'href' => $noteId];
+		self::assertSame(202, $this->deliver($app, $reply)->status);
+
+		$interactions = $this->interactions($published);
+		self::assertCount(1, $interactions);
+		$event = $interactions[0];
+		self::assertSame('reply', $event->payload['kind']);
+		self::assertSame($postId, $event->payload['status_id']);
+		self::assertSame(self::BOB, $event->payload['actor_id']);
+		self::assertSame('alice', $event->actorId);
+		self::assertSame(['alice'], $event->recipientIds);
+	}
+
+	public function testARemoteBoostOfALocalPostPublishesAnInteractionEvent(): void
+	{
+		$published = [];
+		$broker = $this->createMock(EventBroker::class);
+		$broker->method('publish')->willReturnCallback(
+			static function (StreamEventDraft $event) use (&$published): void { $published[] = $event; },
+		);
+		$app = $this->app(events: $broker);
+		[$postId, $noteId] = $this->localPostWithId($app, 'public');
+
+		$announce = [
+			'id' => 'https://remote.example/activities/boost-local',
+			'type' => 'Announce',
+			'actor' => self::BOB,
+			'object' => $noteId,
+		];
+		self::assertSame(202, $this->deliver($app, $announce)->status);
+
+		$interactions = $this->interactions($published);
+		self::assertCount(1, $interactions);
+		$event = $interactions[0];
+		self::assertSame('boost', $event->payload['kind']);
+		self::assertSame($postId, $event->payload['status_id']);
+		self::assertSame(self::BOB, $event->payload['actor_id']);
+		self::assertFalse($event->payload['removed']);
+
+		self::assertSame(202, $this->deliver($app, [
+			'id' => 'https://remote.example/activities/undo-boost-local',
+			'type' => 'Undo',
+			'actor' => self::BOB,
+			'object' => $announce,
+		])->status);
+
+		$interactions = $this->interactions($published);
+		self::assertCount(2, $interactions);
+		self::assertTrue($interactions[1]->payload['removed']);
+	}
+
+	public function testARemoteBoostOfARemotePostPublishesAnInteractionEvent(): void
+	{
+		$this->following->insert(new FollowedActor(
+			'f-carol',
+			'alice',
+			self::CAROL,
+			self::CAROL_INBOX,
+			Time::parse('2026-11-11T09:30:00Z'),
+		));
+		$published = [];
+		$broker = $this->createMock(EventBroker::class);
+		$broker->method('publish')->willReturnCallback(
+			static function (StreamEventDraft $event) use (&$published): void { $published[] = $event; },
+		);
+		$app = $this->app(events: $broker);
+
+		$create = $this->create(
+			'https://remote.example/activities/create-boost-target',
+			self::NOTE_1,
+			'boost target',
+			'2026-11-11T10:01:00Z',
+		);
+		$create['object']['to'] = ['https://www.w3.org/ns/activitystreams#Public'];
+		self::assertSame(202, $this->deliver($app, $create)->status);
+
+		$announce = [
+			'id' => 'https://remote.example/activities/carol-boost',
+			'type' => 'Announce',
+			'actor' => self::CAROL,
+			'to' => ['https://www.w3.org/ns/activitystreams#Public'],
+			'object' => self::NOTE_1,
+		];
+		self::assertSame(202, $this->deliverCarol($app, $announce)->status);
+
+		$interactions = $this->interactions($published);
+		self::assertCount(1, $interactions);
+		$event = $interactions[0];
+		// The remote object's author stays the status owner; Carol is the
+		// reactor named in the payload.
+		self::assertSame(self::BOB, $event->actorId);
+		self::assertSame(self::NOTE_1, $event->payload['status_id']);
+		self::assertSame(self::CAROL, $event->payload['actor_id']);
+		self::assertSame('boost', $event->payload['kind']);
+		self::assertSame(['alice'], $event->recipientIds);
+	}
+
+	/**
+	 * @param list<StreamEventDraft> $published
+	 *
+	 * @return list<StreamEventDraft>
+	 */
+	private function interactions(array $published): array
+	{
+		return array_values(array_filter(
+			$published,
+			static fn (StreamEventDraft $event): bool => $event->name === 'status.interaction',
+		));
 	}
 
 	public function testObjectsOutsideTheVerifiedAudiencePublishNoLifecycleEvents(): void
