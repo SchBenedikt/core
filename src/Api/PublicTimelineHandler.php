@@ -15,6 +15,7 @@ use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
+use AlohaSocial\Core\Service\FeedPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\InvalidCursorException;
 use AlohaSocial\Core\Service\MediaService;
@@ -35,6 +36,7 @@ final class PublicTimelineHandler implements Handler
 		private readonly TimelineService $timelines,
 		private readonly ?MediaService $media = null,
 		?FilterService $filters = null,
+		private readonly ?FeedPreferenceService $feedPreferences = null,
 	) {
 		$this->presenter = $filters === null ? null : new PostFilterPresenter($filters, $media);
 	}
@@ -54,6 +56,13 @@ final class PublicTimelineHandler implements Handler
 		$presenter = $this->presenter;
 		$userId = $request->userId;
 		$includeFiltered = FilterRequestParser::includeFiltered($request);
+		// Signed-in readers get the same reply control as the home timeline:
+		// an explicit query parameter wins, then the stored preference, then
+		// the historical hide. Anonymous reads are unchanged.
+		$hideRepliesParam = $request->queryParam('hide_replies');
+		$hideReplies = $hideRepliesParam !== null
+			? !in_array(strtolower($hideRepliesParam), ['0', 'false', 'no'], true)
+			: $userId !== null && ($this->feedPreferences?->preference($userId)->hideReplies ?? true);
 
 		try {
 			$page = PostTimelinePage::collect(
@@ -63,7 +72,7 @@ final class PublicTimelineHandler implements Handler
 					$batchSize,
 					$before,
 					$beforeId,
-					hideReplies: $userId !== null,
+					hideReplies: $hideReplies,
 					mediaKind: $mediaKind,
 				),
 				$anonymous
