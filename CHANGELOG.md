@@ -38,6 +38,18 @@ All notable changes to this project are documented here. The format follows
   secretly landed is deduplicated and a late Accept/Reject still matches.
   Existing installations add the four `delivery_*` columns with the
   idempotent `FollowingSchema::upgrade()`.
+- **Privacy-preserving link preview cards:** posts that lead with an
+  http(s) link now carry a `link_card` (native API) / `card` (Mastodon API)
+  once a bounded background fetch has read the page's OpenGraph, Twitter
+  Card or title metadata. Only public and unlisted posts are ever fetched —
+  followers-only and direct posts never leave a request to a third-party
+  server. Fetches reuse the guarded remote transport (public-address
+  checks on every redirect, byte and time limits, no credentials), preview
+  images are imported through the media pipeline so clients only ever load
+  our own media URL, cards are keyed by post and revision and invalidated
+  on edit or delete, and remote posts reuse the title of their verified
+  signed metadata without any fetch. Gated by `social.link_preview.enabled`.
+  Part of #213.
 
 ### Fixed
 

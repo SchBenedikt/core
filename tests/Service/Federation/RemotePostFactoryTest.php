@@ -88,6 +88,52 @@ final class RemotePostFactoryTest extends TestCase
 		);
 	}
 
+	public function testACreateAddressedToAnotherActorsCollectionIsRejected(): void
+	{
+		// The advertised followers URL is only honoured on the actor's own
+		// server: naming a foreign collection must not turn a post addressed
+		// to it into this actor's followers audience.
+		$post = $this->create([
+			'id' => 'https://peer.example/notes/borrowed',
+			'type' => 'Note',
+			'content' => 'borrowed audience',
+			'attributedTo' => self::ACTOR,
+		]);
+		$post['object']['to'] = ['https://other.example/users/victim/followers'];
+
+		try {
+			$this->factory->fromCreate(
+				self::ACTOR,
+				$post,
+				'https://other.example/users/victim/followers',
+			);
+			self::fail('A foreign followers collection must not be honoured.');
+		} catch (InboxRejectedException $exception) {
+			self::assertSame('unsupported_audience', $exception->reason);
+		}
+	}
+
+	public function testAnAnnounceOfItsOwnPostHonoursTheAdvertisedCollection(): void
+	{
+		// A nonstandard but actor-owned followers URL is the verified audience
+		// for the actor's own Announce, exactly as for its Create.
+		$post = $this->factory->fromAnnounce(self::ACTOR, [
+			'id' => 'https://peer.example/announces/followers',
+			'type' => 'Announce',
+			'to' => ['https://peer.example/collections/friends'],
+			'object' => [
+				'id' => 'https://peer.example/notes/followers',
+				'type' => 'Note',
+				'content' => 'followers only',
+				'attributedTo' => self::ACTOR,
+				'to' => ['https://peer.example/collections/friends'],
+			],
+			'published' => '2026-11-11T11:00:00Z',
+		], null, 'https://peer.example/collections/friends');
+
+		self::assertSame(Visibility::Followers, $post->audience);
+	}
+
 	public function testAnArticleKeepsItsTitleWithAnEmptyBody(): void
 	{
 		$post = $this->factory->fromCreate(self::ACTOR, $this->create([
