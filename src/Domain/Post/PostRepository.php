@@ -286,7 +286,19 @@ interface PostRepository
 	 *
 	 * @return list<Post>
 	 */
-	public function repliesTo(string $postId, int $limit, ?DateTimeImmutable $before = null): array;
+	public function repliesTo(string $postId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array;
+
+	/**
+	 * Live local posts quoting one object, newest first.
+	 *
+	 * Only accepted quotes are listed: a pending, rejected or revoked
+	 * quote does not publish its target link. Visibility is not filtered
+	 * here — the caller applies the same per-viewer check as the detail
+	 * route before returning a row.
+	 *
+	 * @return list<Post>
+	 */
+	public function quotesFor(string $objectId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array;
 
 	/**
 	 * Number of live direct replies to one post.
