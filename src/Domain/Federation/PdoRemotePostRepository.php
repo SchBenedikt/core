@@ -32,7 +32,7 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 
 	private const COLUMNS = 'activity_id, object_id, object_author_id, actor_id, kind,'
 		. ' object_type, object_metadata, quoted_object_id, in_reply_to_id, audience, content, content_warning,'
-		. ' published_at, updated_at, deleted_at';
+		. ' published_at, updated_at, deleted_at, reply_policy';
 
 	public function __construct(
 		private readonly Connection $db,
@@ -47,7 +47,7 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 				. ' (' . self::COLUMNS . ')'
 				. ' VALUES (:activity_id, :object_id, :object_author_id, :actor_id, :kind,'
 				. ' :object_type, :object_metadata, :quoted_object_id, :in_reply_to_id, :audience, :content, :content_warning,'
-				. ' :published_at, :updated_at, :deleted_at)',
+				. ' :published_at, :updated_at, :deleted_at, :reply_policy)',
 				$this->parameters($post),
 			);
 		} catch (Throwable $exception) {
@@ -103,6 +103,7 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 			'published_at' => Time::format($post->publishedAt),
 			'updated_at' => $post->updatedAt === null ? null : Time::format($post->updatedAt),
 			'deleted_at' => $post->deletedAt === null ? null : Time::format($post->deletedAt),
+			'reply_policy' => $post->replyPolicy?->toJson(),
 		];
 	}
 
@@ -118,7 +119,7 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 			. ' object_metadata = :object_metadata, quoted_object_id = :quoted_object_id,'
 			. ' in_reply_to_id = :in_reply_to_id, audience = :audience, content = :content,'
 			. ' content_warning = :content_warning, published_at = :published_at,'
-			. ' updated_at = :updated_at, deleted_at = :deleted_at'
+			. ' updated_at = :updated_at, deleted_at = :deleted_at, reply_policy = :reply_policy'
 			. ' WHERE activity_id = :activity_id',
 			['activity_id' => $activityId, ...$parameters],
 		);
@@ -234,13 +235,15 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		?Visibility $audience = null,
 		?RemoteObjectType $objectType = null,
 		?RemoteObjectMetadata $metadata = null,
+		?RemoteReplyPolicy $replyPolicy = null,
 	): bool {
 		$updated = $this->db->execute(
 			'UPDATE ' . RemotePostSchema::TABLE
 			. ' SET content = :content, content_warning = :content_warning, updated_at = :updated_at,'
 			. ' audience = COALESCE(:audience, audience),'
 			. ' object_type = COALESCE(:object_type, object_type),'
-			. ' object_metadata = :object_metadata'
+			. ' object_metadata = :object_metadata,'
+			. ' reply_policy = COALESCE(:reply_policy, reply_policy)'
 			. ' WHERE object_id = :object_id AND actor_id = :actor_id'
 			. ' AND kind = :kind AND deleted_at IS NULL',
 			[
@@ -252,6 +255,7 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 				'audience' => $audience?->value,
 				'object_type' => $objectType?->value,
 				'object_metadata' => $metadata?->toJson(),
+				'reply_policy' => $replyPolicy?->toJson(),
 				'kind' => RemotePostKind::Post->value,
 			],
 		) > 0;
@@ -264,7 +268,8 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 				'UPDATE ' . RemotePostSchema::TABLE
 				. ' SET content = :content, content_warning = :content_warning,'
 				. ' object_type = COALESCE(:object_type, object_type),'
-				. ' object_metadata = :object_metadata'
+				. ' object_metadata = :object_metadata,'
+				. ' reply_policy = COALESCE(:reply_policy, reply_policy)'
 				. ' WHERE object_id = :object_id AND kind = :kind AND deleted_at IS NULL',
 				[
 					'object_id' => $objectId,
@@ -272,6 +277,7 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 					'content_warning' => $contentWarning,
 					'object_type' => $objectType?->value,
 					'object_metadata' => $metadata?->toJson(),
+					'reply_policy' => $replyPolicy?->toJson(),
 					'kind' => RemotePostKind::Boost->value,
 				],
 			);
@@ -681,6 +687,7 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 			quotedObjectId: ($row['quoted_object_id'] ?? null) === null ? null : (string) $row['quoted_object_id'],
 			inReplyToId: ($row['in_reply_to_id'] ?? null) === null ? null : (string) $row['in_reply_to_id'],
 			audience: ($row['audience'] ?? null) === null ? null : Visibility::tryFrom((string) $row['audience']),
+			replyPolicy: RemoteReplyPolicy::fromJson(($row['reply_policy'] ?? null) === null ? null : (string) $row['reply_policy']),
 		);
 	}
 }

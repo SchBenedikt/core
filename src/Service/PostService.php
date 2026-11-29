@@ -34,6 +34,7 @@ use AlohaSocial\Core\Domain\Post\PostConflictException;
 use AlohaSocial\Core\Domain\Post\PostNotFoundException;
 use AlohaSocial\Core\Domain\Post\PostPinRepository;
 use AlohaSocial\Core\Domain\Post\PostRepository;
+use AlohaSocial\Core\Domain\Post\ReplyRule;
 use AlohaSocial\Core\Domain\Post\PostRevision;
 use AlohaSocial\Core\Domain\Post\PostRevisionRepository;
 use AlohaSocial\Core\Domain\Post\Visibility;
@@ -114,6 +115,7 @@ final class PostService
 		private readonly ?PostDeliveryRepository $deliveries = null,
 		private readonly ?DirectMessagePolicy $directMessagePolicy = null,
 		private readonly ?LinkCardService $linkCards = null,
+		private readonly ?ReplyPolicyService $replyPolicies = null,
 	) {
 	}
 
@@ -171,6 +173,18 @@ final class PostService
 		}
 
 		$mentionTargets = $this->resolveMentions($content, $command->authorId);
+		$mentionActorIds = [];
+		foreach ($mentionTargets as $target) {
+			$mentionActorIds[] = $target->actorId;
+		}
+
+		$replyRule = $this->replyPolicies?->ruleForAuthor($command->authorId, $command->replyRule)
+			?? ReplyRule::forAuthor($command->replyRule);
+		$replyGrantees = $this->replyPolicies?->grantees($command->authorId, $replyRule, $mentionActorIds)
+			// No snapshot service: the wire form still names the author through
+			// ActivityFactory's own fallback, so an empty list is honest here
+			// and avoids needing the instance URL this path may not have.
+			?? [];
 
 		$post = new Post(
 			id: $postId,
@@ -192,6 +206,9 @@ final class PostService
 			quoteAuthorizationId: $quote?->authorizationId,
 			quoteRequestId: $quote?->requestId,
 			language: $language,
+			replyRule: $replyRule,
+			replyGrantees: $replyGrantees,
+			mentionActorIds: $mentionActorIds,
 		);
 
 		// The post row, its attachments/hashtags/poll, the scheduled AT
@@ -275,6 +292,7 @@ final class PostService
 				'in_reply_to_id' => $inReplyToId,
 				'quoted_post_id' => $command->quotedPostId,
 				'language' => $command->language,
+				'reply_rule' => $command->replyRule,
 			],
 			reason: trim($reason),
 			status: HeldPostStatus::Pending,
@@ -644,6 +662,11 @@ final class PostService
 			? ($command->language === null || trim($command->language) === '' ? null : trim($command->language))
 			: $post->language;
 
+		$replyRule = $command->replyRule === null
+			? $post->replyRule
+			: ($this->replyPolicies?->ruleForAuthor($post->authorId, $command->replyRule)
+				?? ReplyRule::forAuthor($command->replyRule));
+
 		$this->validateAudienceChange($post, $visibility);
 
 		// The reply target cannot change on an edit, but the parent still
@@ -664,6 +687,26 @@ final class PostService
 			$remoteParent,
 			$remoteParentMissing,
 		);
+
+		// An Update is only valid while the object keeps its audience. An
+		// audience change stays local: re-addressing the note could widen it
+		// or strand the previous delivery, and direct posts never federate.
+		$deliver = $visibility === $post->visibility && $visibility !== Visibility::Direct;
+
+		// The mention snapshot feeds both delivery tags and the `mentioned`
+		// reply part, so it is refreshed whenever the text or the rule can
+		// have changed — not only when the edit federates.
+		$needsMentionSnapshot = $deliver || $command->content !== null || $command->replyRule !== null;
+		$mentionTargets = $needsMentionSnapshot
+			? $this->resolveMentions($content, $post->authorId)
+			: [];
+		$mentionActorIds = $post->mentionActorIds;
+		if ($needsMentionSnapshot) {
+			$mentionActorIds = [];
+			foreach ($mentionTargets as $target) {
+				$mentionActorIds[] = $target->actorId;
+			}
+		}
 
 		$editedAt = Time::toSecondPrecision($this->clock->now());
 		$edited = new Post(
@@ -687,6 +730,15 @@ final class PostService
 			quoteRequestId: $post->quoteRequestId,
 			archivedAt: $post->archivedAt,
 			language: $language,
+			replyRule: $replyRule,
+			replyGrantees: $this->replyPolicies?->grantees(
+				$post->authorId,
+				$replyRule,
+				$mentionActorIds,
+			) ?? ($command->replyRule === null
+				? $post->replyGrantees
+				: [$this->activities->actorId($post->authorId)]),
+			mentionActorIds: $mentionActorIds,
 		);
 
 		$snapshot = new PostRevision(
@@ -699,12 +751,6 @@ final class PostService
 			editedAt: $post->editedAt ?? $post->publishedAt,
 			language: $post->language,
 		);
-
-		// An Update is only valid while the object keeps its audience. An
-		// audience change stays local: re-addressing the note could widen it
-		// or strand the previous delivery, and direct posts never federate.
-		$deliver = $visibility === $post->visibility && $visibility !== Visibility::Direct;
-		$mentionTargets = $deliver ? $this->resolveMentions($content, $post->authorId) : [];
 
 		$this->runWrite(function () use ($post, $edited, $snapshot, $editedAt, $deliver, $mentionTargets): void {
 			$this->posts->update($edited);
@@ -984,6 +1030,32 @@ final class PostService
 	}
 
 	/**
+	 * The author's reply rule on the parent, checked against the replier.
+	 *
+	 * A missing policy service leaves every reply allowed: the rule is a new
+	 * column, and an assembly without the service must not lock threads that
+	 * predate it.
+	 *
+	 * @return array<string, string>
+	 */
+	private function replyPolicyErrors(?Post $parent, ?RemotePost $remoteParent, string $authorId): array
+	{
+		if ($this->replyPolicies === null) {
+			return [];
+		}
+
+		if ($parent !== null && !$this->replyPolicies->allowsLocalReply($parent, $authorId)) {
+			return ['in_reply_to_id' => $this->replyPolicies->describe($parent->replyRule)];
+		}
+
+		if ($remoteParent !== null && !$this->replyPolicies->allowsRemoteParentReply($remoteParent, $authorId)) {
+			return ['in_reply_to_id' => $this->replyPolicies->describeRemote()];
+		}
+
+		return [];
+	}
+
+	/**
 	 * @param list<string> $recipientIds
 	 * @param array<string, string> $errors
 	 */
@@ -1016,6 +1088,7 @@ final class PostService
 		$errors += $this->attachmentErrors($command->attachmentIds, $command->authorId);
 		$errors += $this->parentErrors($parent, $command->visibility);
 		$errors += $this->remoteParentErrors($remoteParent, $command->visibility);
+		$errors += $this->replyPolicyErrors($parent, $remoteParent, $command->authorId);
 
 		if ($command->visibility === Visibility::Direct && $remoteParent !== null) {
 			$errors['in_reply_to_id'] = 'A direct reply needs a local parent.';

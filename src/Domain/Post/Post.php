@@ -55,6 +55,25 @@ final readonly class Post
 		/** Set when the author archived the post locally; it stays addressable. */
 		public ?DateTimeImmutable $archivedAt = null,
 		public ?string $language = null,
+		/**
+		 * Who may reply, normalized by {@see ReplyRule}; `everyone` for the
+		 * default. The author set it at creation or on a later edit.
+		 */
+		public string $replyRule = ReplyRule::EVERYONE,
+		/**
+		 * The snapshot of who the rule grants at this moment: the author's own
+		 * actor id plus every account the rule admits, resolved once so the
+		 * protocol layer never has to know about lists or follow state.
+		 *
+		 * @var list<string>
+		 */
+		public array $replyGrantees = [],
+		/**
+		 * The remote actor ids the post mentions, for the `mentioned` part.
+		 *
+		 * @var list<string>
+		 */
+		public array $mentionActorIds = [],
 	) {
 		if ($revision < 1) {
 			throw new InvalidArgumentException('A post revision starts at one.');
@@ -163,6 +182,18 @@ final readonly class Post
 				throw new InvalidArgumentException('The ' . $name . ' is too long.');
 			}
 		}
+
+		foreach (['replyGrantees' => $replyGrantees, 'mentionActorIds' => $mentionActorIds] as $name => $ids) {
+			if (!array_is_list($ids) || count($ids) > 256) {
+				throw new InvalidArgumentException('The ' . $name . ' list is invalid.');
+			}
+
+			foreach ($ids as $id) {
+				if (!is_string($id) || $id === '' || mb_strlen($id) > 1024) {
+					throw new InvalidArgumentException('The ' . $name . ' list is invalid.');
+				}
+			}
+		}
 	}
 
 	public function isDeleted(): bool
@@ -212,6 +243,9 @@ final readonly class Post
 			quoteRequestId: $this->quoteRequestId,
 			archivedAt: $archivedAt,
 			language: $this->language,
+			replyRule: $this->replyRule,
+			replyGrantees: $this->replyGrantees,
+			mentionActorIds: $this->mentionActorIds,
 		);
 	}
 
@@ -243,6 +277,7 @@ final readonly class Post
 			'quote_request_id' => $this->quoteRequestId,
 			'archived_at' => $this->archivedAt === null ? null : Time::format($this->archivedAt),
 			'recipient_ids' => $this->recipientIds,
+			'reply_policy' => $this->replyRule,
 		];
 	}
 }

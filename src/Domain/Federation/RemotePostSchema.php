@@ -44,6 +44,7 @@ final class RemotePostSchema
 			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN in_reply_to_id VARCHAR(512) NULL',
 			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN audience VARCHAR(16) NULL',
 			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN media_urls TEXT NULL',
+			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN reply_policy TEXT NULL',
 		];
 	}
 
@@ -69,7 +70,8 @@ final class RemotePostSchema
 			. ' published_at VARCHAR(20) NOT NULL,'
 			. ' updated_at VARCHAR(20) NULL,'
 			. ' deleted_at VARCHAR(20) NULL,'
-			. ' media_urls TEXT NULL'
+			. ' media_urls TEXT NULL,'
+			. ' reply_policy TEXT NULL'
 			. ')',
 			'CREATE INDEX ' . self::TABLE . '_timeline ON ' . self::TABLE
 			. ' (actor_id, published_at)',

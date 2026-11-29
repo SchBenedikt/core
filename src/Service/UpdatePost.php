@@ -34,6 +34,12 @@ final readonly class UpdatePost
 		public ?int $expectedRevision = null,
 		public ?string $language = null,
 		public bool $languageProvided = false,
+		/**
+		 * Who may reply to this post, in the rule language of
+		 * {@see \AlohaSocial\Core\Domain\Post\ReplyRule}. Only the author can
+		 * change it.
+		 */
+		public ?string $replyRule = null,
 	) {
 	}
 
@@ -46,6 +52,7 @@ final readonly class UpdatePost
 			&& !$this->contentWarningProvided
 			&& $this->attachmentIds === null
 			&& $this->visibility === null
-			&& !$this->languageProvided;
+			&& !$this->languageProvided
+			&& $this->replyRule === null;
 	}
 }

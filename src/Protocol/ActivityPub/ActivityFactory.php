@@ -16,6 +16,7 @@ use AlohaSocial\Core\Domain\Post\Boost;
 use AlohaSocial\Core\Domain\Federation\RemotePoll;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\QuoteGrant;
+use AlohaSocial\Core\Domain\Post\ReplyRule;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Domain\Story\Story;
 use AlohaSocial\Core\Exceptions\ConfigurationException;
@@ -23,6 +24,8 @@ use AlohaSocial\Core\Platform\Config\Config;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 
+use function array_unique;
+use function array_values;
 use function hash;
 use function in_array;
 use function is_string;
@@ -494,6 +497,21 @@ final class ActivityFactory
 		$attachments = $this->attachments?->presentActivityAttachments($post) ?? [];
 		if ($attachments !== []) {
 			$note['attachment'] = $attachments;
+		}
+
+		// A restricted reply rule is published as the interactionPolicy
+		// canReply clause GoToSocial and Mastodon read: the automaticApproval
+		// list names the author's actor id and every account the rule admits.
+		// The stored snapshot keeps this layer free of follow and list state;
+		// a post without one still names its author so the author is never
+		// locked out of their own thread.
+		if (ReplyRule::fromStored($post->replyRule)->isRestricted()) {
+			$grantees = $post->replyGrantees === [] ? [$actor] : $post->replyGrantees;
+			$note['interactionPolicy'] = [
+				'canReply' => [
+					'automaticApproval' => array_values(array_unique($grantees)),
+				],
+			];
 		}
 
 		return $note;

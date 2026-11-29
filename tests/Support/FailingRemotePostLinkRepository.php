@@ -13,6 +13,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteObjectMetadata;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
+use AlohaSocial\Core\Domain\Federation\RemoteReplyPolicy;
 use AlohaSocial\Core\Domain\Post\TimelineCursor;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
@@ -67,6 +68,7 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 		?Visibility $audience = null,
 		?RemoteObjectType $objectType = null,
 		?RemoteObjectMetadata $metadata = null,
+		?RemoteReplyPolicy $replyPolicy = null,
 	): bool {
 		return $this->inner->updatePostContent(
 			$objectId,
@@ -77,6 +79,7 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 			$audience,
 			$objectType,
 			$metadata,
+			$replyPolicy,
 		);
 	}
 

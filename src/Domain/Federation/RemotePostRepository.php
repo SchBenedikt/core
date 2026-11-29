@@ -90,6 +90,7 @@ interface RemotePostRepository
 		?Visibility $audience = null,
 		?RemoteObjectType $objectType = null,
 		?RemoteObjectMetadata $metadata = null,
+		?RemoteReplyPolicy $replyPolicy = null,
 	): bool;
 
 	/**

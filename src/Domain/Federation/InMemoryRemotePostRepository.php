@@ -106,6 +106,7 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		?Visibility $audience = null,
 		?RemoteObjectType $objectType = null,
 		?RemoteObjectMetadata $metadata = null,
+		?RemoteReplyPolicy $replyPolicy = null,
 	): bool {
 		foreach ($this->posts as $activityId => $post) {
 			if ($post->kind !== RemotePostKind::Post
@@ -116,6 +117,10 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 				continue;
 			}
 
+			// A revision that states no policy keeps the stored one: dropping
+			// a restriction is not something an ambiguous update may do.
+			$replyPolicy ??= $post->replyPolicy;
+
 			$this->posts[$activityId] = $this->rebuilt(
 				$post,
 				$content,
@@ -124,8 +129,9 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 				$audience ?? $post->audience,
 				$objectType ?? $post->objectType,
 				$metadata,
+				$replyPolicy,
 			);
-			$this->refreshBoostSnapshots($objectId, $content, $contentWarning, $objectType, $metadata);
+			$this->refreshBoostSnapshots($objectId, $content, $contentWarning, $objectType, $metadata, $replyPolicy);
 
 			return true;
 		}
@@ -143,6 +149,7 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		?string $contentWarning,
 		?RemoteObjectType $objectType,
 		?RemoteObjectMetadata $metadata,
+		?RemoteReplyPolicy $replyPolicy,
 	): void {
 		foreach ($this->posts as $activityId => $post) {
 			if ($post->kind === RemotePostKind::Boost
@@ -151,7 +158,8 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 				&& ($post->content !== $content
 					|| $post->contentWarning !== $contentWarning
 					|| ($objectType !== null && $post->objectType !== $objectType)
-					|| $post->metadata != $metadata)
+					|| $post->metadata != $metadata
+					|| $post->replyPolicy != $replyPolicy)
 			) {
 				$this->posts[$activityId] = $this->rebuilt(
 					$post,
@@ -161,6 +169,7 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 					$post->audience,
 					$objectType ?? $post->objectType,
 					$metadata,
+					$replyPolicy ?? $post->replyPolicy,
 				);
 			}
 		}
@@ -174,6 +183,7 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		?Visibility $audience,
 		RemoteObjectType $objectType,
 		?RemoteObjectMetadata $metadata,
+		?RemoteReplyPolicy $replyPolicy = null,
 	): RemotePost {
 		return new RemotePost(
 			activityId: $post->activityId,
@@ -191,6 +201,7 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 			quotedObjectId: $post->quotedObjectId,
 			inReplyToId: $post->inReplyToId,
 			audience: $audience,
+			replyPolicy: $replyPolicy ?? $post->replyPolicy,
 		);
 	}
 
@@ -445,6 +456,7 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 			quotedObjectId: $post->quotedObjectId,
 			inReplyToId: $post->inReplyToId,
 			audience: $post->audience,
+			replyPolicy: $post->replyPolicy,
 		);
 	}
 }
