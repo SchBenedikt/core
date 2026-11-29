@@ -58,6 +58,7 @@ final class FlakyNotificationRepository implements NotificationRepository
 		array $excludeTypes = [],
 		bool $includeRead = false,
 		array $excludeActorIds = [],
+		?string $accountId = null,
 	): array {
 		return $this->inner->listFor(
 			$recipientId,
@@ -70,6 +71,7 @@ final class FlakyNotificationRepository implements NotificationRepository
 			$excludeTypes,
 			$includeRead,
 			$excludeActorIds,
+			$accountId,
 		);
 	}
 

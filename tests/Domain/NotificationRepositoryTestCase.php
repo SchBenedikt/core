@@ -184,6 +184,31 @@ abstract class NotificationRepositoryTestCase extends TestCase
 		self::assertSame(0, $repository->countUnread('alice', excludeActorIds: ['bob', 'carol']));
 	}
 
+	public function testAccountIdNarrowsTheListToOneActor(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->notification('b1', 'alice', 'bob', NotificationType::Follow, null, '2026-11-11T10:00:00Z'));
+		$repository->insert($this->notification('c1', 'alice', 'carol', NotificationType::Favourite, 'p1', '2026-11-11T10:01:00Z'));
+		$repository->insert($this->notification('b2', 'alice', 'bob', NotificationType::Favourite, 'p2', '2026-11-11T10:02:00Z'));
+		$repository->insert($this->notification('other', 'carol', 'bob', NotificationType::Follow, null, '2026-11-11T10:03:00Z'));
+
+		self::assertSame(
+			['b2', 'b1'],
+			array_map(
+				static fn (Notification $notification): string => $notification->id,
+				$repository->listFor('alice', 10, accountId: 'bob'),
+			),
+		);
+		self::assertSame(
+			['c1'],
+			array_map(
+				static fn (Notification $notification): string => $notification->id,
+				$repository->listFor('alice', 10, accountId: 'carol'),
+			),
+		);
+		self::assertSame([], $repository->listFor('alice', 10, accountId: 'nobody'));
+	}
+
 	public function testReadMarkerIsScopedIdempotentAndHidesByDefault(): void
 	{
 		$repository = $this->repository();

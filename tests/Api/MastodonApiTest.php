@@ -2252,6 +2252,73 @@ final class MastodonApiTest extends TestCase
 		self::assertSame(403, $wrongScope->status);
 	}
 
+	public function testNotificationListsAndCountsFilterByAccountAndType(): void
+	{
+		$app = $this->app(actors: ['alice', 'bob', 'carol', 'dave']);
+		$status = $this->createStatus($app, ['status' => 'filtered target'], userId: 'alice')->decodedBody();
+		$this->favourite($app, $status['id'], 'favourite', userId: 'bob');
+		$this->favourite($app, $status['id'], 'favourite', userId: 'carol');
+		$this->followAccount($app, 'alice', userId: 'dave');
+
+		// The v1 list narrows to one sender like the reference API.
+		$bobsOnly = $this->notifications($app, ['account_id' => 'bob'], userId: 'alice');
+		self::assertSame(200, $bobsOnly->status);
+		self::assertCount(1, $bobsOnly->decodedBody());
+		self::assertSame('bob', $bobsOnly->decodedBody()[0]['account']['id']);
+		self::assertSame('favourite', $bobsOnly->decodedBody()[0]['type']);
+
+		$unknownSender = $this->notifications($app, ['account_id' => 'nobody'], userId: 'alice');
+		self::assertSame(200, $unknownSender->status);
+		self::assertSame([], $unknownSender->decodedBody());
+
+		$v2Prefix = substr(MastodonApiConfig::DEFAULT_PREFIX, 0, -1) . '2';
+
+		// The v2 grouped index applies the same sender filter before grouping.
+		$grouped = $app->handle(new Request(
+			method: 'GET',
+			path: $v2Prefix . '/notifications',
+			query: ['account_id' => 'bob'],
+			userId: 'alice',
+			scopes: ['read:notifications'],
+		));
+		self::assertSame(200, $grouped->status);
+		$groupedBody = $grouped->decodedBody();
+		self::assertCount(1, $groupedBody['notification_groups']);
+		self::assertSame('favourite', $groupedBody['notification_groups'][0]['type']);
+		self::assertSame(['bob'], array_column($groupedBody['accounts'], 'id'));
+
+		// The grouped unread count honours account and type filters.
+		$count = $app->handle(new Request(
+			method: 'GET',
+			path: $v2Prefix . '/notifications/unread_count',
+			query: ['account_id' => 'dave'],
+			userId: 'alice',
+			scopes: ['read:notifications'],
+		));
+		self::assertSame(200, $count->status);
+		self::assertSame(1, $count->decodedBody()['count']);
+
+		$favouritesOnly = $app->handle(new Request(
+			method: 'GET',
+			path: $v2Prefix . '/notifications/unread_count',
+			query: ['types' => ['favourite']],
+			userId: 'alice',
+			scopes: ['read:notifications'],
+		));
+		self::assertSame(200, $favouritesOnly->status);
+		self::assertSame(1, $favouritesOnly->decodedBody()['count']);
+
+		$withoutFollows = $app->handle(new Request(
+			method: 'GET',
+			path: $v2Prefix . '/notifications/unread_count',
+			query: ['exclude_types' => ['follow']],
+			userId: 'alice',
+			scopes: ['read:notifications'],
+		));
+		self::assertSame(200, $withoutFollows->status);
+		self::assertSame(1, $withoutFollows->decodedBody()['count']);
+	}
+
 	public function testFavouriteRequiresAuthAndWriteFavouritesScope(): void
 	{
 		$favourites = new InMemoryFavouriteRepository();

@@ -1797,10 +1797,11 @@ final class MastodonService
 		?string $minId,
 		array $types = [],
 		array $excludeTypes = [],
+		?string $accountId = null,
 	): array {
 		return array_map(
 			fn (Notification $notification): array => $this->presentNotification($notification, $userId),
-			$this->fetchNotifications($userId, $limit, $maxId, $sinceId, $minId, $types, $excludeTypes),
+			$this->fetchNotifications($userId, $limit, $maxId, $sinceId, $minId, $types, $excludeTypes, $accountId),
 		);
 	}
 
@@ -1826,6 +1827,7 @@ final class MastodonService
 		string $expandAccounts = 'all',
 		array $groupedTypes = [],
 		?string &$oldestNotificationId = null,
+		?string $accountId = null,
 	): array {
 		$this->requireEnabled();
 		$this->requireLocalAccount($userId);
@@ -1838,6 +1840,7 @@ final class MastodonService
 			$minId,
 			$types,
 			$excludeTypes,
+			$accountId,
 		);
 		$oldestNotificationId = $notifications === [] ? null : $notifications[array_key_last($notifications)]->id;
 		$groupableTypes = $this->notificationTypes($groupedTypes);
@@ -1952,6 +1955,7 @@ final class MastodonService
 		?string $minId,
 		array $types,
 		array $excludeTypes,
+		?string $accountId = null,
 	): array {
 		$service = $this->requireNotifications();
 		try {
@@ -1985,6 +1989,7 @@ final class MastodonService
 				$include,
 				$this->notificationTypes($excludeTypes),
 				$this->mutes?->notificationActorIds($userId) ?? [],
+				$accountId === '' ? null : $accountId,
 			);
 		} catch (DatabaseException) {
 			throw new MastodonRequestException(
@@ -2307,15 +2312,25 @@ final class MastodonService
 	 * bound, matching how the reference paginates groups by id range.
 	 *
 	 * @param list<string> $groupedTypes
+	 * @param list<string> $types
+	 * @param list<string> $excludeTypes
 	 */
 	public function groupedNotificationUnreadCount(
 		string $userId,
 		int $limit,
 		array $groupedTypes = [],
+		array $types = [],
+		array $excludeTypes = [],
+		?string $accountId = null,
 	): int {
 		$this->requireEnabled();
 		$this->requireLocalAccount($userId);
 		$service = $this->requireNotifications();
+
+		$include = $this->notificationTypes($types);
+		if ($types !== [] && $include === []) {
+			return 0;
+		}
 
 		try {
 			$notifications = $service->listFor(
@@ -2325,9 +2340,10 @@ final class MastodonService
 				null,
 				null,
 				null,
-				[],
-				[],
+				$include,
+				$this->notificationTypes($excludeTypes),
 				$this->mutes?->notificationActorIds($userId) ?? [],
+				$accountId === '' ? null : $accountId,
 			);
 		} catch (DatabaseException) {
 			throw new MastodonRequestException(

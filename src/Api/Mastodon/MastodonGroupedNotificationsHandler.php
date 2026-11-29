@@ -13,6 +13,8 @@ use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
 use AlohaSocial\Core\Service\Mastodon\MastodonService;
 
+use function trim;
+
 /**
  * `GET {mastodon.v2.prefix}/notifications`
  *
@@ -36,6 +38,7 @@ final class MastodonGroupedNotificationsHandler extends MastodonHandler
 			? 'partial_avatars'
 			: 'all';
 		$groupedTypes = $this->listQuery($request, 'grouped_types');
+		$accountId = $request->queryParam('account_id');
 
 		$oldestId = null;
 		$envelope = $this->mastodon->groupedNotifications(
@@ -49,6 +52,7 @@ final class MastodonGroupedNotificationsHandler extends MastodonHandler
 			$expandAccounts,
 			$groupedTypes,
 			$oldestId,
+			$accountId === null ? null : trim($accountId),
 		);
 
 		$response = Response::json($envelope);
@@ -68,6 +72,9 @@ final class MastodonGroupedNotificationsHandler extends MastodonHandler
 		}
 		if ($groupedTypes !== []) {
 			$extra['grouped_types'] = $groupedTypes;
+		}
+		if ($accountId !== null && trim($accountId) !== '') {
+			$extra['account_id'] = trim($accountId);
 		}
 
 		return $response->withHeader('Link', $this->nextLink(
