@@ -3544,6 +3544,64 @@ final class MastodonApiTest extends TestCase
 		], $status['poll']['options']);
 	}
 
+	public function testARemoteStatusCountsItsStoredReplies(): void
+	{
+		$actorId = 'https://remote.example/users/bob';
+		$following = new InMemoryFollowingRepository();
+		$following->insert(new FollowedActor(
+			id: 'follow-remote-bob',
+			localUserId: 'alice',
+			actorId: $actorId,
+			inboxUrl: 'https://remote.example/users/bob/inbox',
+			followedAt: $this->clock->now(),
+			state: FollowState::Accepted,
+		));
+		$remotePosts = new InMemoryRemotePostRepository();
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/parent-1',
+			objectId: 'https://remote.example/notes/parent-1',
+			actorId: $actorId,
+			kind: RemotePostKind::Post,
+			content: 'the parent',
+			contentWarning: null,
+			publishedAt: $this->clock->now(),
+			objectAuthorId: $actorId,
+		));
+		foreach (['reply-a', 'reply-b'] as $index => $suffix) {
+			$remotePosts->insert(new RemotePost(
+				activityId: 'https://remote.example/activities/' . $suffix,
+				objectId: 'https://remote.example/notes/' . $suffix,
+				actorId: $actorId,
+				kind: RemotePostKind::Post,
+				content: 'reply ' . $suffix,
+				contentWarning: null,
+				publishedAt: $this->clock->now()->modify('+' . ($index + 1) . ' seconds'),
+				objectAuthorId: $actorId,
+				inReplyToId: 'https://remote.example/notes/parent-1',
+			));
+		}
+		$app = $this->app(
+			actors: ['alice'],
+			followingRepository: $following,
+			remotePostRepository: $remotePosts,
+		);
+
+		$timeline = $app->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/timelines/home',
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+		self::assertSame(200, $timeline->status);
+
+		$byId = [];
+		foreach ($timeline->decodedBody() as $entry) {
+			$byId[$entry['id']] = $entry;
+		}
+
+		self::assertSame(2, $byId['https://remote.example/notes/parent-1']['replies_count']);
+	}
+
 	public function testARemoteQuoteStatusEmbedsTheQuotedObjectWhenReadable(): void
 	{
 		$actorId = 'https://remote.example/users/bob';

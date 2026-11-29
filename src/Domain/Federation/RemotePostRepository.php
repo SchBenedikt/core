@@ -147,6 +147,19 @@ interface RemotePostRepository
 	public function attachmentIdsFor(array $activityIds): array;
 
 	/**
+	 * Live direct replies known for each remote object id.
+	 *
+	 * Counts stored remote posts whose in-reply-to reference names the
+	 * object; it is an observed lower bound over imported rows, not the
+	 * peer's reported total.
+	 *
+	 * @param list<string> $objectIds
+	 *
+	 * @return array<string, int> every requested object id, zero when unknown
+	 */
+	public function replyCountsForObjects(array $objectIds): array;
+
+	/**
 	 * The remote posts and boosts that still link this attachment, deleted
 	 * rows included so callers can apply their own tombstone rule.
 	 *

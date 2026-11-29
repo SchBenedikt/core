@@ -103,6 +103,11 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 		return $this->inner->attachmentIdsFor($activityIds);
 	}
 
+	public function replyCountsForObjects(array $objectIds): array
+	{
+		return $this->inner->replyCountsForObjects($objectIds);
+	}
+
 	/**
 	 * @return list<RemotePost>
 	 */
