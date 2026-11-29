@@ -52,6 +52,7 @@ use AlohaSocial\Core\Api\DeleteScheduledPostHandler;
 use AlohaSocial\Core\Api\ScheduledPostsHandler;
 use AlohaSocial\Core\Api\ShowFilterHandler;
 use AlohaSocial\Core\Api\ShowScheduledPostHandler;
+use AlohaSocial\Core\Api\RemoteEventCalendarHandler;
 use AlohaSocial\Core\Api\RemotePollHandler;
 use AlohaSocial\Core\Api\RetryFollowHandler;
 use AlohaSocial\Core\Api\UpdateFilterHandler;
@@ -507,6 +508,7 @@ use AlohaSocial\Core\Service\Federation\RemoteOutboxBackfill;
 use AlohaSocial\Core\Service\Federation\RemotePollCloseHandler;
 use AlohaSocial\Core\Service\Federation\RemotePollService;
 use AlohaSocial\Core\Service\Federation\PostDeliveryTracker;
+use AlohaSocial\Core\Service\Federation\RemoteEventCalendarService;
 use AlohaSocial\Core\Service\Federation\RemotePostAccess;
 use AlohaSocial\Core\Service\Federation\RemotePostFactory;
 use AlohaSocial\Core\Service\Federation\RemoteThreadFetcher;
@@ -1920,6 +1922,12 @@ final readonly class Application
 			->with(QuoteAuthorizationHandler::class, static fn (): QuoteAuthorizationHandler => new QuoteAuthorizationHandler($quoteService))
 			->with(RevokeQuoteAuthorizationHandler::class, static fn (): RevokeQuoteAuthorizationHandler => new RevokeQuoteAuthorizationHandler($quoteService))
 			->with(ShowRemotePostHandler::class, static fn (): ShowRemotePostHandler => new ShowRemotePostHandler($reactionService))
+			->with(RemoteEventCalendarHandler::class, static fn (): RemoteEventCalendarHandler => new RemoteEventCalendarHandler(
+				new RemoteEventCalendarService(
+					$remotePosts,
+					new RemotePostAccess($followingRepository, $blockRepository, $inboundBlocks),
+				),
+			))
 			->with(LikeRemotePostHandler::class, static fn (): LikeRemotePostHandler => new LikeRemotePostHandler($reactionService))
 			->with(UnlikeRemotePostHandler::class, static fn (): UnlikeRemotePostHandler => new UnlikeRemotePostHandler($reactionService))
 			->with(ReactToRemotePostHandler::class, static fn (): ReactToRemotePostHandler => new ReactToRemotePostHandler($reactionService))
