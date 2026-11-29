@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Tests\Protocol;
 
+use AlohaSocial\Core\Domain\Emoji\CustomEmoji;
+use AlohaSocial\Core\Domain\Emoji\InMemoryEmojiCatalog;
 use AlohaSocial\Core\Domain\Federation\Block;
 use AlohaSocial\Core\Domain\Media\AttachmentPresenter;
 use AlohaSocial\Core\Domain\Post\Post;
@@ -16,6 +18,7 @@ use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Exceptions\ConfigurationException;
 use AlohaSocial\Core\Platform\Config\ArrayConfig;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
+use AlohaSocial\Core\Service\EmojiService;
 use AlohaSocial\Core\Support\Time;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -120,6 +123,46 @@ final class ActivityFactoryTest extends TestCase
 			'url' => 'https://social.example/api/v1/media/a1',
 			'mediaType' => 'image/png',
 		]], $activity['object']['attachment']);
+	}
+
+	public function testTheNoteAdvertisesOnlyVerifiedCatalogEmoji(): void
+	{
+		$catalog = new InMemoryEmojiCatalog();
+		$catalog->put(new CustomEmoji('wave', null, true, 'att-1'));
+		// A picker-hidden emoji still federates: visibility gates pickers,
+		// not rendering.
+		$catalog->put(new CustomEmoji('secret', null, false, 'att-2'));
+
+		$factory = new ActivityFactory(
+			new ArrayConfig(['social' => ['instance.url' => 'https://social.example']]),
+			emojis: new EmojiService(
+				new ArrayConfig(['social' => ['instance.url' => 'https://social.example']]),
+				$catalog,
+			),
+		);
+
+		$post = new Post(
+			'p1',
+			'alice',
+			'hi :wave: :secret: :unknown: :wave@remote.example:',
+			Visibility::Public,
+			Time::parse('2026-11-11T10:00:00Z'),
+		);
+
+		$activity = $factory->createNote($post);
+
+		self::assertSame([
+			[
+				'type' => 'Emoji',
+				'name' => ':wave:',
+				'icon' => ['type' => 'Image', 'url' => 'https://social.example/api/v1/emoji/wave'],
+			],
+			[
+				'type' => 'Emoji',
+				'name' => ':secret:',
+				'icon' => ['type' => 'Image', 'url' => 'https://social.example/api/v1/emoji/secret'],
+			],
+		], $activity['object']['tag']);
 	}
 
 	public function testAContentWarningBecomesSensitiveAndSummary(): void
