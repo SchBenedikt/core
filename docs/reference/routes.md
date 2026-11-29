@@ -8,7 +8,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 261 routes in total; 61 use the
+`/api/mastodon/v2`). There are 263 routes in total; 62 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -180,6 +180,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `mastodon.media.delete` | `DELETE` | `/api/mastodon/v1/media/{id}` | yes, `write:media` | 30 / 900 s |
 | `mastodon.statuses.show` | `GET` | `/api/mastodon/v1/statuses/{id}` | no | 120 / 60 s |
 | `mastodon.statuses.context` | `GET` | `/api/mastodon/v1/statuses/{id}/context` | no | 60 / 60 s |
+| `mastodon.statuses.rebloggers` | `GET` | `/api/mastodon/v1/statuses/{id}/rebloggers` | no | 60 / 60 s |
 | `mastodon.statuses.translate` | `POST` | `/api/mastodon/v1/statuses/{id}/translate` | yes | 30 / 60 s |
 | `mastodon.polls.show` | `GET` | `/api/mastodon/v1/polls/{id}` | no | 120 / 60 s |
 | `mastodon.polls.vote` | `POST` | `/api/mastodon/v1/polls/{id}/votes` | yes, `write:statuses` | 30 / 900 s |
@@ -240,6 +241,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `compat.mastodon.media.delete` | `DELETE` | `/api/v1/media/{id}` | yes, `write:media` | 30 / 900 s |
 | `compat.mastodon.statuses.show` | `GET` | `/api/v1/statuses/{id}` | no | 120 / 60 s |
 | `compat.mastodon.statuses.context` | `GET` | `/api/v1/statuses/{id}/context` | no | 60 / 60 s |
+| `compat.mastodon.statuses.rebloggers` | `GET` | `/api/v1/statuses/{id}/rebloggers` | no | 60 / 60 s |
 | `compat.mastodon.statuses.translate` | `POST` | `/api/v1/statuses/{id}/translate` | yes | 30 / 60 s |
 | `compat.mastodon.instance.translation_languages` | `GET` | `/api/v1/instance/translation_languages` | no | 120 / 60 s |
 | `compat.mastodon.statuses.create` | `POST` | `/api/v1/statuses` | yes, `write:statuses` | 30 / 900 s |

@@ -666,6 +666,49 @@ final class MastodonService
 	}
 
 	/**
+	 * `GET /statuses/{id}/rebloggers`: the accounts that boosted a visible
+	 * local status — local boosters plus remote actors whose stored Announce
+	 * names this post. Boosts are public by nature (they are federated
+	 * activities), so no extra audience check applies beyond the status's own
+	 * visibility. Newest first, capped like every bounded collection.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	public function statusRebloggers(string $postId, ?string $viewerId, int $limit): array
+	{
+		$this->requireEnabled();
+		$post = $this->visiblePost($postId, $viewerId);
+
+		$entries = [];
+		foreach ($this->boosts?->forPost($post->id) ?? [] as $boost) {
+			$entries[] = [
+				'account' => $this->presenter->account($boost->userId),
+				'at' => $boost->createdAt,
+			];
+		}
+
+		$objectId = $this->baseUrl() . '/api/v1/posts/' . $post->id;
+		foreach ($this->remotePosts?->boostsForObject($objectId) ?? [] as $remote) {
+			$entries[] = [
+				'account' => $this->presenter->actorAccount($remote->actorId),
+				'at' => $remote->publishedAt,
+			];
+		}
+
+		usort($entries, static fn (array $a, array $b): int => $b['at'] <=> $a['at']);
+
+		$accounts = [];
+		foreach ($entries as $entry) {
+			$id = (string) $entry['account']['id'];
+			if (!isset($accounts[$id])) {
+				$accounts[$id] = $entry['account'];
+			}
+		}
+
+		return array_slice(array_values($accounts), 0, $this->clamp($limit));
+	}
+
+	/**
 	 * Reblogs a visible local status; a repeat is idempotent.
 	 *
 	 * @return array<string, mixed>

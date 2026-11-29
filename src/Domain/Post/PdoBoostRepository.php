@@ -192,6 +192,17 @@ final class PdoBoostRepository implements BoostRepository
 		return [$placeholders, $parameters];
 	}
 
+	public function forPost(string $postId): array
+	{
+		$rows = $this->db->fetchAll(
+			'SELECT id, user_id, post_id, created_at FROM ' . BoostSchema::TABLE
+			. ' WHERE post_id = :post_id ORDER BY created_at ASC, id ASC',
+			['post_id' => $postId],
+		);
+
+		return array_map($this->hydrate(...), $rows);
+	}
+
 	/**
 	 * @param array<string, mixed> $row
 	 */

@@ -111,6 +111,14 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 	/**
 	 * @return list<RemotePost>
 	 */
+	public function boostsForObject(string $objectId): array
+	{
+		return $this->inner->boostsForObject($objectId);
+	}
+
+	/**
+	 * @return list<RemotePost>
+	 */
 	public function postsForAttachment(string $attachmentId): array
 	{
 		return $this->inner->postsForAttachment($attachmentId);

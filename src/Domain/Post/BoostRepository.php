@@ -39,6 +39,13 @@ interface BoostRepository
 	public function countForPost(string $postId): int;
 
 	/**
+	 * Live boosts of one post, ordered by creation time then id.
+	 *
+	 * @return list<Boost>
+	 */
+	public function forPost(string $postId): array;
+
+	/**
 	 * @param list<string> $postIds
 	 *
 	 * @return array<string, int> every requested id, with zero for no boosts

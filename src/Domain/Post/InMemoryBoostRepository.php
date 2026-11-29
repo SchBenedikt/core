@@ -92,6 +92,20 @@ final class InMemoryBoostRepository implements BoostRepository
 		return $count;
 	}
 
+	public function forPost(string $postId): array
+	{
+		$result = array_values(array_filter(
+			$this->boosts,
+			static fn (Boost $boost): bool => $boost->postId === $postId,
+		));
+		usort(
+			$result,
+			static fn (Boost $a, Boost $b): int => $a->createdAt <=> $b->createdAt ?: strcmp($a->id, $b->id),
+		);
+
+		return $result;
+	}
+
 	public function countsForPosts(array $postIds): array
 	{
 		$counts = array_fill_keys(array_values($postIds), 0);

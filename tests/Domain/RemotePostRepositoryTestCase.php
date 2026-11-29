@@ -490,6 +490,50 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 		self::assertSame([], $repository->replyCountsForObjects([]));
 	}
 
+	public function testBoostsForObjectReturnsOnlyLiveBoostsOfTheObject(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->remote(
+			'announce-2',
+			'note-1',
+			'carol',
+			'2026-11-11T10:02:00Z',
+			RemotePostKind::Boost,
+		));
+		$repository->insert($this->remote(
+			'announce-1',
+			'note-1',
+			'bob',
+			'2026-11-11T10:01:00Z',
+			RemotePostKind::Boost,
+		));
+		$repository->insert($this->remote('post-1', 'note-2', 'dave', '2026-11-11T10:03:00Z'));
+		$repository->insert($this->remote(
+			'announce-other',
+			'note-9',
+			'erin',
+			'2026-11-11T10:04:00Z',
+			RemotePostKind::Boost,
+		));
+		$repository->insert($this->remote(
+			'announce-deleted',
+			'note-1',
+			'frank',
+			'2026-11-11T10:05:00Z',
+			RemotePostKind::Boost,
+		));
+		$repository->softDeleteByActivityId(
+			'announce-deleted',
+			'frank',
+			Time::parse('2026-11-11T11:00:00Z'),
+		);
+
+		$boosts = $repository->boostsForObject('note-1');
+
+		self::assertSame(['announce-1', 'announce-2'], array_column($boosts, 'activityId'));
+		self::assertSame([], $repository->boostsForObject('missing'));
+	}
+
 	private function reply(string $activityId, string $objectId, string $actorId, string $inReplyToId): RemotePost
 	{
 		return new RemotePost(
