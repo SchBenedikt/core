@@ -291,6 +291,7 @@ use AlohaSocial\Core\Domain\Federation\PdoHiddenDomainRepository;
 use AlohaSocial\Core\Domain\Federation\PdoRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryPendingRemoteUpdateStore;
 use AlohaSocial\Core\Domain\Federation\InMemoryPostDeliveryRepository;
+use AlohaSocial\Core\Domain\Federation\InMemoryRemoteBackfillCheckpointStore;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemoteObjectTombstoneStore;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePollRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePollVoteRepository;
@@ -298,9 +299,11 @@ use AlohaSocial\Core\Domain\Federation\PendingRemoteUpdateStore;
 use AlohaSocial\Core\Domain\Federation\PostDeliveryRepository;
 use AlohaSocial\Core\Domain\Federation\PdoPendingRemoteUpdateStore;
 use AlohaSocial\Core\Domain\Federation\PdoPostDeliveryRepository;
+use AlohaSocial\Core\Domain\Federation\PdoRemoteBackfillCheckpointStore;
 use AlohaSocial\Core\Domain\Federation\PdoRemoteObjectTombstoneStore;
 use AlohaSocial\Core\Domain\Federation\PdoRemotePollRepository;
 use AlohaSocial\Core\Domain\Federation\PdoRemotePollVoteRepository;
+use AlohaSocial\Core\Domain\Federation\RemoteBackfillCheckpointStore;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectTombstoneStore;
 use AlohaSocial\Core\Domain\Federation\RemotePollRepository;
 use AlohaSocial\Core\Domain\Federation\RemotePollVoteRepository;
@@ -514,8 +517,10 @@ use AlohaSocial\Core\Service\Search\WebFingerRemoteActorSearch;
 use AlohaSocial\Core\Service\Federation\LinkPreviewFetcher;
 use AlohaSocial\Core\Service\Federation\RemoteMediaFetcher;
 use AlohaSocial\Core\Service\Federation\RemoteMediaJobHandler;
+use AlohaSocial\Core\Service\Federation\RemoteBackfillScheduler;
 use AlohaSocial\Core\Service\Federation\RemoteMediaService;
 use AlohaSocial\Core\Service\Federation\RemoteOutboxBackfill;
+use AlohaSocial\Core\Service\Federation\RemoteOutboxBackfillJobHandler;
 use AlohaSocial\Core\Service\Federation\RemotePollCloseHandler;
 use AlohaSocial\Core\Service\Federation\RemotePollService;
 use AlohaSocial\Core\Service\Federation\PostDeliveryTracker;
@@ -640,6 +645,7 @@ final readonly class Application
 		public ?BoostService $boosts = null,
 		public ?EventBroker $eventBroker = null,
 		public ?DiscoveryService $discovery = null,
+		public ?RemoteBackfillScheduler $backfillScheduler = null,
 	) {
 	}
 
@@ -745,6 +751,7 @@ final readonly class Application
 		?LinkCardRepository $linkCardRepository = null,
 		?DiscoverableAccountSource $discoverableAccounts = null,
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
+		?RemoteBackfillCheckpointStore $remoteBackfillCheckpoints = null,
 	): self {
 		$clock ??= new SystemClock();
 		$config ??= new ArrayConfig([
@@ -788,6 +795,7 @@ final readonly class Application
 		$postRevisions ??= new InMemoryPostRevisionRepository();
 		$pendingRemoteUpdates ??= new InMemoryPendingRemoteUpdateStore();
 		$remoteObjectTombstones ??= new InMemoryRemoteObjectTombstoneStore();
+		$remoteBackfillCheckpoints ??= new InMemoryRemoteBackfillCheckpointStore();
 		$postDeliveries ??= new InMemoryPostDeliveryRepository();
 		$discoverableAccounts ??= new InMemoryDiscoverableAccountSource();
 		$dismissedSuggestions ??= new InMemoryDismissedSuggestionRepository();
@@ -918,6 +926,7 @@ final readonly class Application
 			translationProvider: $translationProvider,
 			postDeliveries: $postDeliveries,
 			linkCardRepository: $linkCardRepository,
+			remoteBackfillCheckpoints: $remoteBackfillCheckpoints,
 			discoverableAccounts: $discoverableAccounts,
 			dismissedSuggestions: $dismissedSuggestions,
 		);
@@ -1021,6 +1030,7 @@ final readonly class Application
 		?LinkCardRepository $linkCardRepository = null,
 		?DiscoverableAccountSource $discoverableAccounts = null,
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
+		?RemoteBackfillCheckpointStore $remoteBackfillCheckpoints = null,
 	): self {
 		$clock ??= new SystemClock();
 		$pds = PdsConfig::enabled($config)
@@ -1045,6 +1055,7 @@ final readonly class Application
 		$postRevisions ??= new PdoPostRevisionRepository($database);
 		$pendingRemoteUpdates ??= new PdoPendingRemoteUpdateStore($database);
 		$remoteObjectTombstones ??= new PdoRemoteObjectTombstoneStore($database);
+		$remoteBackfillCheckpoints ??= new PdoRemoteBackfillCheckpointStore($database);
 		$postDeliveries ??= new PdoPostDeliveryRepository($database);
 		$dismissedSuggestions ??= new PdoDismissedSuggestionRepository($database);
 
@@ -1148,6 +1159,7 @@ final readonly class Application
 			inboundBlocks: $inboundBlocks,
 			translationProvider: $translationProvider,
 			postDeliveries: $postDeliveries,
+			remoteBackfillCheckpoints: $remoteBackfillCheckpoints,
 			discoverableAccounts: $discoverableAccounts,
 			dismissedSuggestions: $dismissedSuggestions,
 		);
@@ -1266,6 +1278,7 @@ final readonly class Application
 		?LinkCardRepository $linkCardRepository = null,
 		?DiscoverableAccountSource $discoverableAccounts = null,
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
+		?RemoteBackfillCheckpointStore $remoteBackfillCheckpoints = null,
 	): self {
 		// A delivery target requires something that can sign and something
 		// that can reach the peer. Failing here beats queueing a job that can
@@ -1281,6 +1294,7 @@ final readonly class Application
 		$pinRepository ??= new InMemoryPostPinRepository();
 		$mediaCollectionRepository ??= new InMemoryMediaCollectionRepository();
 		$linkCardRepository ??= new InMemoryLinkCardRepository();
+		$remoteBackfillCheckpoints ??= new InMemoryRemoteBackfillCheckpointStore();
 		$linkCardService = new LinkCardService($linkCardRepository, $queue, $config);
 		$pinService ??= new PinService($posts, $pinRepository, $clock);
 		$searchIndex ??= new InMemorySearchIndex();
@@ -1834,6 +1848,18 @@ final readonly class Application
 				clock: $clock,
 			);
 
+		// The queued backfill resumes from a durable checkpoint per actor, so
+		// a host only has to call schedule() once and drain the job queue.
+		$backfillScheduler = $backfill === null
+			? null
+			: new RemoteBackfillScheduler(
+				$backfill,
+				$remoteBackfillCheckpoints,
+				$queue,
+				$clock,
+				$logger,
+			);
+
 		// Inbound federation needs a way to resolve a key id, a client to
 		// reach the peer and a key to sign the Accept. Missing any of them
 		// leaves the endpoint honestly at 503 rather than half-working.
@@ -2199,6 +2225,12 @@ final readonly class Application
 				$remotePosts,
 				$remoteMedia,
 			));
+		if ($backfillScheduler !== null) {
+			$jobHandlers = $jobHandlers->with(
+				JobType::FEDERATION_OUTBOX_BACKFILL,
+				new RemoteOutboxBackfillJobHandler($backfillScheduler),
+			);
+		}
 
 		$routes = Routes::manifest(MastodonApiConfig::prefix($config));
 
@@ -2280,6 +2312,7 @@ final readonly class Application
 			$boostService,
 			$eventBroker,
 			$discoveryService,
+			$backfillScheduler,
 		);
 	}
 
