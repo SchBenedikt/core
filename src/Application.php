@@ -28,6 +28,7 @@ use AlohaSocial\Core\Api\CreateScheduledPostHandler;
 use AlohaSocial\Core\Api\CreateStoryHandler;
 use AlohaSocial\Core\Api\CreateStoryReactionHandler;
 use AlohaSocial\Core\Api\CreateStoryReplyHandler;
+use AlohaSocial\Core\Api\CustomEmojisHandler;
 use AlohaSocial\Core\Api\AccountDeletionStatusHandler;
 use AlohaSocial\Core\Api\AccountStatusesHandler;
 use AlohaSocial\Core\Api\AccountMoveStatusHandler;
@@ -132,6 +133,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonGroupedNotificationUnreadCountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonGroupedNotificationsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDismissGroupedNotificationHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonInstanceHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonCustomEmojisHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonConversationsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonConversationUnreadCountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDeleteConversationHandler;
@@ -186,6 +188,7 @@ use AlohaSocial\Core\Api\RelatedTagsHandler;
 use AlohaSocial\Core\Api\ShowRemotePostHandler;
 use AlohaSocial\Core\Api\ShowAtprotoPublicationHandler;
 use AlohaSocial\Core\Api\ShowLocalAccountHandler;
+use AlohaSocial\Core\Api\ShowEmojiHandler;
 use AlohaSocial\Core\Api\ShowMediaHandler;
 use AlohaSocial\Core\Api\ShowPostHandler;
 use AlohaSocial\Core\Api\PostHistoryHandler;
@@ -430,6 +433,12 @@ use AlohaSocial\Core\Api\UpdateCollectionHandler;
 use AlohaSocial\Core\Domain\Collection\InMemoryMediaCollectionRepository;
 use AlohaSocial\Core\Domain\Collection\MediaCollectionRepository;
 use AlohaSocial\Core\Domain\Collection\PdoMediaCollectionRepository;
+use AlohaSocial\Core\Domain\Emoji\EmojiCatalog;
+use AlohaSocial\Core\Domain\Emoji\InMemoryEmojiCatalog;
+use AlohaSocial\Core\Domain\Emoji\PdoEmojiCatalog;
+use AlohaSocial\Core\Domain\Federation\InMemoryRemoteEmojiRepository;
+use AlohaSocial\Core\Domain\Federation\PdoRemoteEmojiRepository;
+use AlohaSocial\Core\Domain\Federation\RemoteEmojiRepository;
 use AlohaSocial\Core\Domain\LinkCard\InMemoryLinkCardRepository;
 use AlohaSocial\Core\Domain\LinkCard\LinkCardRepository;
 use AlohaSocial\Core\Domain\LinkCard\PdoLinkCardRepository;
@@ -580,6 +589,7 @@ use AlohaSocial\Core\Service\Mastodon\MastodonService;
 use AlohaSocial\Core\Service\MediaAccess;
 use AlohaSocial\Core\Service\LinkCard\LinkCardService;
 use AlohaSocial\Core\Service\LinkCard\LinkPreviewJobHandler;
+use AlohaSocial\Core\Service\EmojiService;
 use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\MuteService;
 use AlohaSocial\Core\Platform\Moderation\AdminAuthorization;
@@ -758,6 +768,8 @@ final readonly class Application
 		?TranslationProvider $translationProvider = null,
 		?PostDeliveryRepository $postDeliveries = null,
 		?LinkCardRepository $linkCardRepository = null,
+		?EmojiCatalog $emojiCatalog = null,
+		?RemoteEmojiRepository $remoteEmojiRepository = null,
 		?DiscoverableAccountSource $discoverableAccounts = null,
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
 		?RemoteBackfillCheckpointStore $remoteBackfillCheckpoints = null,
@@ -936,6 +948,8 @@ final readonly class Application
 			translationProvider: $translationProvider,
 			postDeliveries: $postDeliveries,
 			linkCardRepository: $linkCardRepository,
+			emojiCatalog: $emojiCatalog,
+			remoteEmojiRepository: $remoteEmojiRepository,
 			remoteBackfillCheckpoints: $remoteBackfillCheckpoints,
 			discoverableAccounts: $discoverableAccounts,
 			dismissedSuggestions: $dismissedSuggestions,
@@ -1039,6 +1053,8 @@ final readonly class Application
 		?TranslationProvider $translationProvider = null,
 		?PostDeliveryRepository $postDeliveries = null,
 		?LinkCardRepository $linkCardRepository = null,
+		?EmojiCatalog $emojiCatalog = null,
+		?RemoteEmojiRepository $remoteEmojiRepository = null,
 		?DiscoverableAccountSource $discoverableAccounts = null,
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
 		?RemoteBackfillCheckpointStore $remoteBackfillCheckpoints = null,
@@ -1138,6 +1154,8 @@ final readonly class Application
 			pinRepository: new PdoPostPinRepository($database),
 			mediaCollectionRepository: new PdoMediaCollectionRepository($database),
 			linkCardRepository: $linkCardRepository ?? new PdoLinkCardRepository($database),
+			emojiCatalog: $emojiCatalog ?? new PdoEmojiCatalog($database),
+			remoteEmojiRepository: $remoteEmojiRepository ?? new PdoRemoteEmojiRepository($database),
 			scheduledPostRepository: $scheduledPostRepository ?? new PdoScheduledPostRepository($database),
 			filterRuleRepository: $filterRuleRepository ?? new PdoFilterRuleRepository($database),
 			remotePollRepository: new PdoRemotePollRepository($database),
@@ -1289,6 +1307,8 @@ final readonly class Application
 		?TranslationProvider $translationProvider = null,
 		?PostDeliveryRepository $postDeliveries = null,
 		?LinkCardRepository $linkCardRepository = null,
+		?EmojiCatalog $emojiCatalog = null,
+		?RemoteEmojiRepository $remoteEmojiRepository = null,
 		?DiscoverableAccountSource $discoverableAccounts = null,
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
 		?RemoteBackfillCheckpointStore $remoteBackfillCheckpoints = null,
@@ -1307,6 +1327,8 @@ final readonly class Application
 		$pinRepository ??= new InMemoryPostPinRepository();
 		$mediaCollectionRepository ??= new InMemoryMediaCollectionRepository();
 		$linkCardRepository ??= new InMemoryLinkCardRepository();
+		$emojiCatalog ??= new InMemoryEmojiCatalog();
+		$remoteEmojiRepository ??= new InMemoryRemoteEmojiRepository();
 		$remoteBackfillCheckpoints ??= new InMemoryRemoteBackfillCheckpointStore();
 		$linkCardService = new LinkCardService($linkCardRepository, $queue, $config);
 		$pinService ??= new PinService($posts, $pinRepository, $clock);
@@ -1350,7 +1372,8 @@ final readonly class Application
 				blobDeletion: $mediaBlobDeletion,
 				linkCards: $linkCardService,
 			);
-		$activities = new ActivityFactory($config, $mediaService);
+		$emojiService = new EmojiService($config, $emojiCatalog, $mediaService);
+		$activities = new ActivityFactory($config, $mediaService, $emojiService);
 		$accountData = $accountDataRepository === null || $blobStore === null
 			? null
 			: new AccountDataService($accountDataRepository, $blobStore, $activities, $queue, $clock);
@@ -1363,6 +1386,8 @@ final readonly class Application
 			$logger,
 			$mediaBlobDeletion,
 			$linkCardRepository,
+			$remoteEmojiRepository,
+			$emojiCatalog,
 		);
 		$notificationRelationships ??= new RepositoryNotificationRelationships(
 			$followers,
@@ -1765,7 +1790,7 @@ final readonly class Application
 			$config,
 			$posts,
 			$postService,
-			new MastodonPresenter($instance, $activities, $mediaService, $favouriteRepository, $localRelationships, $localActors, $clock, $pollVoteRepository, $posts, $boostRepository, $bookmarkRepository, $muteService, $reactionService, $localProfiles, $pinRepository, $remotePosts, new RemotePostAccess($followingRepository, $blockRepository, $inboundBlocks), $linkCardService),
+			new MastodonPresenter($instance, $activities, $mediaService, $favouriteRepository, $localRelationships, $localActors, $clock, $pollVoteRepository, $posts, $boostRepository, $bookmarkRepository, $muteService, $reactionService, $localProfiles, $pinRepository, $remotePosts, new RemotePostAccess($followingRepository, $blockRepository, $inboundBlocks), $linkCardService, $emojiService, $remoteEmojiRepository),
 			$localActors,
 			$mediaService,
 			$favouriteRepository,
@@ -1798,6 +1823,7 @@ final readonly class Application
 			$hiddenDomainRepository,
 			$remotePostImporter,
 			$conversationService,
+			$emojiService,
 		);
 		$blockedActors ??= new NoBlockedActors();
 		$followPolicy ??= new AcceptAllFollows();
@@ -1824,6 +1850,7 @@ final readonly class Application
 				$remotePosts,
 				$logger,
 				$queue,
+				$remoteEmojiRepository,
 			);
 
 		// Preview documents use the same guarded transport as remote media;
@@ -2041,6 +2068,8 @@ final readonly class Application
 			->with(ShowRemoteThreadHandler::class, static fn (): ShowRemoteThreadHandler => new ShowRemoteThreadHandler($remoteThreadService))
 			->with(UploadMediaHandler::class, static fn (): UploadMediaHandler => new UploadMediaHandler($mediaService))
 			->with(ShowMediaHandler::class, static fn (): ShowMediaHandler => new ShowMediaHandler($mediaService, $mediaAccess))
+			->with(CustomEmojisHandler::class, static fn (): CustomEmojisHandler => new CustomEmojisHandler($emojiService))
+			->with(ShowEmojiHandler::class, static fn (): ShowEmojiHandler => new ShowEmojiHandler($emojiCatalog, $mediaService, $mediaAccess))
 			->with(DeletePostHandler::class, static fn (): DeletePostHandler => new DeletePostHandler($postService))
 			->with(ArchivedPostsHandler::class, static fn (): ArchivedPostsHandler => new ArchivedPostsHandler($postService))
 			->with(ArchivePostHandler::class, static fn (): ArchivePostHandler => new ArchivePostHandler($postService))
@@ -2122,6 +2151,7 @@ final readonly class Application
 			->with(OutboxHandler::class, static fn (): OutboxHandler => new OutboxHandler($actorOutbox))
 			->with(WebFingerHandler::class, static fn (): WebFingerHandler => new WebFingerHandler($webFinger))
 			->with(MastodonInstanceHandler::class, static fn (): MastodonInstanceHandler => new MastodonInstanceHandler($mastodonService))
+			->with(MastodonCustomEmojisHandler::class, static fn (): MastodonCustomEmojisHandler => new MastodonCustomEmojisHandler($mastodonService))
 			->with(MastodonMediaUploadHandler::class, static fn (): MastodonMediaUploadHandler => new MastodonMediaUploadHandler($mastodonService))
 			->with(MastodonPublicTimelineHandler::class, static fn (): MastodonPublicTimelineHandler => new MastodonPublicTimelineHandler($mastodonService))
 			->with(MastodonHashtagTimelineHandler::class, static fn (): MastodonHashtagTimelineHandler => new MastodonHashtagTimelineHandler($mastodonService))
