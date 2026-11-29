@@ -112,6 +112,11 @@ final class PdoAccountDataRepository implements AccountDataRepository
 			'delete' => 'post_id IN (SELECT id FROM ' . PostSchema::TABLE . ' WHERE author_id = :user)',
 			'order' => 'post_id, hashtag',
 		],
+		PostSchema::LINK_TABLE => [
+			'export' => 'post_id IN (SELECT id FROM ' . PostSchema::TABLE . ' WHERE author_id = :user)',
+			'delete' => 'post_id IN (SELECT id FROM ' . PostSchema::TABLE . ' WHERE author_id = :user)',
+			'order' => 'post_id, url',
+		],
 		PostSchema::REVISION_TABLE => [
 			'export' => 'post_id IN (SELECT id FROM ' . PostSchema::TABLE . ' WHERE author_id = :user)',
 			'delete' => 'post_id IN (SELECT id FROM ' . PostSchema::TABLE . ' WHERE author_id = :user)',
@@ -367,6 +372,7 @@ final class PdoAccountDataRepository implements AccountDataRepository
 		PostSchema::ATTACHMENT_TABLE,
 		PostSchema::RECIPIENT_TABLE,
 		PostSchema::HASHTAG_TABLE,
+		PostSchema::LINK_TABLE,
 		PostSchema::REVISION_TABLE,
 		PostDeliverySchema::TABLE,
 		PollSchema::VOTE_TABLE,

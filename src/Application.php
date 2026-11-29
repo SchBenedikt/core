@@ -78,6 +78,7 @@ use AlohaSocial\Core\Api\HealthHandler;
 use AlohaSocial\Core\Api\PdsXrpcHandler;
 use AlohaSocial\Core\Api\HashtagTimelineHandler;
 use AlohaSocial\Core\Api\HomeTimelineHandler;
+use AlohaSocial\Core\Api\LinkTimelineHandler;
 use AlohaSocial\Core\Api\DirectTimelineHandler;
 use AlohaSocial\Core\Api\MarkConversationReadHandler;
 use AlohaSocial\Core\Api\InboxHandler;
@@ -145,6 +146,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonRemoveListAccountsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonSearchHandler;
 use AlohaSocial\Core\Api\SearchHandler;
 use AlohaSocial\Core\Api\TrendsHandler;
+use AlohaSocial\Core\Api\TrendingLinksHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonStatusContextHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonStatusRebloggersHandler;
@@ -1681,6 +1683,7 @@ final readonly class Application
 			$muteService,
 			$moderationPolicy,
 			$hiddenDomainRepository,
+			$posts,
 		);
 		$remoteMedia = ($mediaService !== null && $httpClient instanceof BoundedHttpClient)
 			? new RemoteMediaService(
@@ -1896,6 +1899,7 @@ final readonly class Application
 			->with(PublicTimelineHandler::class, static fn (): PublicTimelineHandler => new PublicTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService))
 			->with(AccountStatusesHandler::class, static fn (): AccountStatusesHandler => new AccountStatusesHandler($posts, $postService, $mediaService))
 			->with(HashtagTimelineHandler::class, static fn (): HashtagTimelineHandler => new HashtagTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService))
+			->with(LinkTimelineHandler::class, static fn (): LinkTimelineHandler => new LinkTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService))
 			->with(RelatedTagsHandler::class, static fn (): RelatedTagsHandler => new RelatedTagsHandler($timelines))
 			->with(FollowedHashtagTimelineHandler::class, static fn (): FollowedHashtagTimelineHandler => new FollowedHashtagTimelineHandler($followedHashtagService, $timelines, $mediaService, $filterService, $feedPreferenceService))
 			->with(FollowedTagsHandler::class, static fn (): FollowedTagsHandler => new FollowedTagsHandler($followedHashtagService))
@@ -1930,6 +1934,7 @@ final readonly class Application
 			->with(ClearNotificationsHandler::class, static fn (): ClearNotificationsHandler => new ClearNotificationsHandler($localAccounts))
 			->with(SearchHandler::class, static fn (): SearchHandler => new SearchHandler($searchService))
 			->with(TrendsHandler::class, static fn (): TrendsHandler => new TrendsHandler($searchService))
+			->with(TrendingLinksHandler::class, static fn (): TrendingLinksHandler => new TrendingLinksHandler($searchService))
 			->with(FollowRequestsHandler::class, static fn (): FollowRequestsHandler => new FollowRequestsHandler($followRequestService))
 			->with(AcceptFollowRequestHandler::class, static fn (): AcceptFollowRequestHandler => new AcceptFollowRequestHandler($followRequestService))
 			->with(RejectFollowRequestHandler::class, static fn (): RejectFollowRequestHandler => new RejectFollowRequestHandler($followRequestService))

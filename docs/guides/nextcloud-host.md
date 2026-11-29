@@ -277,6 +277,7 @@ ActivityLogSchema::create($connection);
 
 // Existing app database instead: JobSchema::upgrade($connection);
 // AccountDeletionSchema::upgrade($connection);
+// PostSchema::upgradeLinks($connection);
 $queue = new PdoJobQueue($connection, new SystemClock(), new RandomIdGenerator());
 $activityLog = new PdoActivityLog($connection);
 
@@ -299,8 +300,11 @@ definitions; the app's migration should translate their statements into
 Nextcloud's schema API rather than maintaining a second column list. For an
 existing app database, the migration must add the `subject_type`/`subject_id`
 columns and `social_job_subject` index and create `social_account_deletion`
-with its state index. The core's idempotent `JobSchema::upgrade($connection)`
-and `AccountDeletionSchema::upgrade($connection)` do exactly that through the
+with its state index. For installations that predate the link feeds,
+`PostSchema::upgradeLinks($connection)` creates `social_post_link` and its
+index the same way. The core's idempotent `JobSchema::upgrade($connection)`,
+`AccountDeletionSchema::upgrade($connection)` and
+`PostSchema::upgradeLinks($connection)` do exactly that through the
 `Connection` adapter; the equivalent Nextcloud schema migration must be
 idempotent as well and must not drop pending `social_job` rows.
 

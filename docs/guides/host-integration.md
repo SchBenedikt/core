@@ -341,17 +341,23 @@ idempotent upgrade methods from the same host migration step:
 
 ```php
 use AlohaSocial\Core\Domain\Account\AccountDeletionSchema;
+use AlohaSocial\Core\Domain\Post\PostSchema;
 use AlohaSocial\Core\Jobs\JobSchema;
 
 JobSchema::upgrade($connection);
 AccountDeletionSchema::upgrade($connection);
+PostSchema::upgradeLinks($connection);
 ```
 
 `JobSchema::upgrade()` adds the nullable `subject_type`/`subject_id` columns and
 the `social_job_subject` index to an old queue and leaves every pending row in
 place. `AccountDeletionSchema::upgrade()` creates the tombstone table and its
-state index. Both check the database catalogue before changing anything, so a
-retried or partially applied migration is safe. Legacy queue rows keep
+state index. `PostSchema::upgradeLinks()` creates `social_post_link` and its
+`(url, post_id)` index for installations that predate the link feeds; it is
+idempotent and does not backfill existing posts — new writes index their links
+either way, and a host that wants the feeds over older content may rebuild the
+rows itself. All three check the database catalogue before changing anything,
+so a retried or partially applied migration is safe. Legacy queue rows keep
 `NULL` subject columns; they are not guessed from their JSON payload and are
 listed under `not_attributable` in the account export.
 

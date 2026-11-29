@@ -89,6 +89,7 @@ use AlohaSocial\Core\Api\FollowingCollectionHandler;
 use AlohaSocial\Core\Api\FollowersHandler;
 use AlohaSocial\Core\Api\HealthHandler;
 use AlohaSocial\Core\Api\HashtagTimelineHandler;
+use AlohaSocial\Core\Api\LinkTimelineHandler;
 use AlohaSocial\Core\Api\HomeTimelineHandler;
 use AlohaSocial\Core\Api\DirectTimelineHandler;
 use AlohaSocial\Core\Api\InboxHandler;
@@ -133,6 +134,7 @@ use AlohaSocial\Core\Api\UnhideDomainHandler;
 use AlohaSocial\Core\Api\UploadMediaHandler;
 use AlohaSocial\Core\Api\UnfollowHandler;
 use AlohaSocial\Core\Api\SearchHandler;
+use AlohaSocial\Core\Api\TrendingLinksHandler;
 use AlohaSocial\Core\Api\TrendsHandler;
 use AlohaSocial\Core\Api\UnfollowLocalAccountHandler;
 use AlohaSocial\Core\Api\UnfollowRemoteActorHandler;
@@ -686,6 +688,15 @@ final class Routes
 				summary: 'Public posts carrying a hashtag, newest first.',
 			),
 			new Route(
+				name: 'timelines.link',
+				method: 'GET',
+				path: $base . '/timelines/link',
+				handler: LinkTimelineHandler::class,
+				requiresAuth: false,
+				rateLimit: '60/60',
+				summary: 'Public posts carrying one link, newest first.',
+			),
+			new Route(
 				name: 'tags.related',
 				method: 'GET',
 				path: $base . '/tags/{tag}/related',
@@ -711,6 +722,15 @@ final class Routes
 				requiresAuth: false,
 				rateLimit: '60/60',
 				summary: 'Hashtag counts over a bounded time window.',
+			),
+			new Route(
+				name: 'trends.links',
+				method: 'GET',
+				path: $base . '/trends/links',
+				handler: TrendingLinksHandler::class,
+				requiresAuth: false,
+				rateLimit: '60/60',
+				summary: 'Links most attached to public posts over a bounded time window.',
 			),
 			new Route(
 				name: 'timelines.followed_tags',

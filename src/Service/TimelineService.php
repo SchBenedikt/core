@@ -13,6 +13,7 @@ use AlohaSocial\Core\Domain\Media\MediaKind;
 use AlohaSocial\Core\Domain\Federation\HiddenDomainRepository;
 use AlohaSocial\Core\Domain\Moderation\DomainHides;
 use AlohaSocial\Core\Domain\Post\Hashtags;
+use AlohaSocial\Core\Domain\Post\Links;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Moderation\ModerationPolicy;
 use AlohaSocial\Core\Domain\Post\PostRepository;
@@ -198,6 +199,45 @@ final class TimelineService
 		}
 
 		return $this->posts->relatedHashtags($normalized, max(1, min(50, $limit)));
+	}
+
+	/**
+	 * Public posts carrying one link, newest first.
+	 *
+	 * The `url` parameter goes through the same normalization as index-time
+	 * extraction, so a URL the repository would never store matches nothing.
+	 * A malformed or unbounded URL is an empty page rather than an error: the
+	 * reference feed answers the same way for a URL no post carries.
+	 *
+	 * @return list<Post>
+	 *
+	 * @throws InvalidCursorException when the cursor is malformed
+	 */
+	public function links(
+		string $url,
+		int $limit = self::DEFAULT_LIMIT,
+		?string $before = null,
+		?string $beforeId = null,
+		bool $hideReplies = false,
+		?string $viewerId = null,
+	): array {
+		$normalized = Links::normalize($url);
+		if ($normalized === null) {
+			return [];
+		}
+
+		$cursor = $this->cursor($before, $beforeId);
+
+		return $this->onlyAllowedForViewer(
+			$this->posts->linkTimeline(
+				$normalized,
+				$this->clamp($limit),
+				$cursor instanceof TimelineCursor ? $cursor->publishedAt : $cursor,
+				$cursor instanceof TimelineCursor ? $cursor->id : null,
+				$hideReplies,
+			),
+			$viewerId,
+		);
 	}
 
 	/**
