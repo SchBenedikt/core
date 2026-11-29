@@ -20,11 +20,13 @@ use AlohaSocial\Core\Domain\Federation\InboxRejectedException;
 use AlohaSocial\Core\Domain\Federation\MuteRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
 use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
+use AlohaSocial\Core\Domain\Federation\RemoteEngagementTotalsStore;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\UnknownActorException;
 use AlohaSocial\Core\Domain\Interaction\Reaction;
 use AlohaSocial\Core\Domain\Moderation\StoredModerationPolicy;
+use AlohaSocial\Core\Platform\Events\EventBroker;
 use AlohaSocial\Core\Domain\Interaction\ReactionDirection;
 use AlohaSocial\Core\Domain\Interaction\ReactionKind;
 use AlohaSocial\Core\Domain\Interaction\ReactionRepository;
@@ -40,6 +42,7 @@ use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Platform\Db\TransactionRunner;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
 use AlohaSocial\Core\Service\Federation\RemoteEmoji;
+use AlohaSocial\Core\Service\Federation\RemoteInteractionEventFactory;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 
@@ -97,6 +100,8 @@ final class ReactionService
 		private readonly ?ActorInboxResolver $actorInboxes = null,
 		private readonly ?HiddenDomainRepository $hiddenDomains = null,
 		private readonly ?TransactionRunner $transactions = null,
+		private readonly ?RemoteEngagementTotalsStore $engagementTotals = null,
+		private readonly ?EventBroker $events = null,
 	) {
 	}
 
@@ -193,13 +198,21 @@ final class ReactionService
 			);
 		}
 
-		$this->reactions->remove(
-			ReactionDirection::In,
-			$stored->subjectId,
-			$stored->objectId,
-			$stored->kind,
-			$stored->emoji,
-		);
+		$this->write(function () use ($stored, $actor): bool {
+			$removed = $this->reactions->remove(
+				ReactionDirection::In,
+				$stored->subjectId,
+				$stored->objectId,
+				$stored->kind,
+				$stored->emoji,
+			);
+
+			if ($removed) {
+				$this->publishLocalInteractionRemoval($stored, $actor);
+			}
+
+			return $removed;
+		});
 
 		return true;
 	}
@@ -662,6 +675,7 @@ final class ReactionService
 			$objectIds,
 		);
 		$observed = $this->remoteCountsForObjects($objectIds);
+		$reported = $this->reportedCountsFor($objectIds);
 		$emojiCounts = $this->reactions->emojiCountsForObjects(ReactionDirection::Out, $objectIds);
 
 		$result = [];
@@ -691,6 +705,10 @@ final class ReactionService
 				'favourites_count' => $observed[$objectId]['likes'],
 				'reblogs_count' => $observed[$objectId]['boosts'],
 				'emoji_reactions' => $emoji,
+				// The peer's own totals, when a scheduled refresh cached
+				// them; null when the core has no reported answer, so a
+				// reader never mistakes observed-only for the peer's total.
+				'reported_counts' => $reported[$objectId] ?? null,
 				'viewer' => [
 					'favourited' => $favourited,
 					'reblogged' => $reblogged,
@@ -754,6 +772,108 @@ final class ReactionService
 	}
 
 	/**
+	 * The peer-reported totals cached for several remote objects.
+	 *
+	 * Reads only the bounded store — never the network — so the engagement
+	 * projection stays a fixed set of repository reads. A missing row, or a
+	 * store that was never wired, yields no entry: unknown, not zero.
+	 *
+	 * @param list<string> $objectIds
+	 *
+	 * @return array<string, array{likes: ?int, boosts: ?int, fetched_at: string, stale: bool}>
+	 */
+	private function reportedCountsFor(array $objectIds): array
+	{
+		if ($this->engagementTotals === null) {
+			return [];
+		}
+
+		$now = $this->now();
+		$reported = [];
+		foreach ($this->engagementTotals->findMany($objectIds) as $objectId => $totals) {
+			$reported[$objectId] = [
+				'likes' => $totals->likes,
+				'boosts' => $totals->boosts,
+				'fetched_at' => Time::format($totals->fetchedAt),
+				'stale' => $totals->isStale($now),
+			];
+		}
+
+		return $reported;
+	}
+
+	/**
+	 * Publishes the interaction event for a removed inbound reaction.
+	 *
+	 * The stored object id is the post's ActivityPub URL, so the local post
+	 * is resolved back through the same parser the inbound path used; a post
+	 * deleted since stays silent rather than addressing a gone status.
+	 */
+	private function publishLocalInteractionRemoval(Reaction $stored, RemoteActor $actor): void
+	{
+		$post = $this->localPostFor($stored->objectId);
+		if ($post === null) {
+			return;
+		}
+
+		$this->publishLocalInteraction(
+			$post,
+			$actor,
+			$stored->kind === ReactionKind::Like
+				? RemoteInteractionEventFactory::KIND_LIKE
+				: RemoteInteractionEventFactory::KIND_EMOJI,
+			true,
+			$stored->emoji,
+			$this->now(),
+		);
+	}
+
+	/**
+	 * Publishes one `status.interaction` draft for a remote actor's action on
+	 * a local post, inside the caller's transaction when one is open.
+	 *
+	 * Recipients are the post author plus the local accounts following them —
+	 * the same audience the post's own lifecycle events use — minus anyone
+	 * who personally hid the acting domain, so the payload never names an
+	 * actor its reader chose not to see.
+	 */
+	private function publishLocalInteraction(
+		Post $post,
+		RemoteActor $actor,
+		string $kind,
+		bool $removed,
+		?string $emoji,
+		DateTimeImmutable $occurredAt,
+	): void {
+		$broker = $this->events;
+		if ($broker === null) {
+			return;
+		}
+
+		$recipients = [$post->authorId];
+		foreach ($this->followers->localUserIdsFollowedBy($this->activities->actorId($post->authorId)) as $followerId) {
+			$recipients[] = $followerId;
+		}
+		$recipients = array_values(array_unique(array_filter(
+			$recipients,
+			fn (string $userId): bool => !$this->domainHiddenFor($userId, $actor->actorId),
+		)));
+
+		$draft = (new RemoteInteractionEventFactory())->forLocalPost(
+			$post,
+			$actor->actorId,
+			$kind,
+			$removed,
+			$emoji,
+			$recipients,
+			Time::format($occurredAt),
+		);
+		if ($draft !== null) {
+			$broker->publish($draft);
+		}
+	}
+
+	/**
 	 * @param array<string, mixed> $activity
 	 */
 	/**
@@ -808,24 +928,42 @@ final class ReactionService
 			createdAt: $this->now(),
 		);
 
-		try {
-			$this->reactions->insert($reaction);
-		} catch (DatabaseException $exception) {
-			// A retransmission with a new activity id is the same identity.
-			// Only a storage failure without a matching row is a real error.
-			// The notification below is idempotent on its deterministic id,
-			// so letting it run again heals one lost to an earlier partial
-			// failure instead of skipping it forever.
-			if ($this->reactions->find(
-				ReactionDirection::In,
-				$actor->actorId,
-				$reaction->objectId,
-				$kind,
-				$emoji,
-			) === null) {
-				throw $exception;
+		$inserted = true;
+		$this->write(function () use ($reaction, $post, $actor, $kind, $emoji, &$inserted): void {
+			try {
+				$this->reactions->insert($reaction);
+			} catch (DatabaseException $exception) {
+				// A retransmission with a new activity id is the same identity.
+				// Only a storage failure without a matching row is a real error.
+				// The notification below is idempotent on its deterministic id,
+				// so letting it run again heals one lost to an earlier partial
+				// failure instead of skipping it forever.
+				if ($this->reactions->find(
+					ReactionDirection::In,
+					$actor->actorId,
+					$reaction->objectId,
+					$kind,
+					$emoji,
+				) === null) {
+					throw $exception;
+				}
+
+				$inserted = false;
 			}
-		}
+
+			if ($inserted) {
+				$this->publishLocalInteraction(
+					$post,
+					$actor,
+					$kind === ReactionKind::Like
+						? RemoteInteractionEventFactory::KIND_LIKE
+						: RemoteInteractionEventFactory::KIND_EMOJI,
+					false,
+					$emoji,
+					$reaction->createdAt,
+				);
+			}
+		});
 
 		if ($post->authorId === $actor->actorId) {
 			return;
@@ -912,13 +1050,28 @@ final class ReactionService
 				// and makes the already-satisfied Undo a no-op.
 				$post = $this->localPostFor(trim($object));
 				if ($post !== null) {
-					$this->reactions->remove(
-						ReactionDirection::In,
-						$actor->actorId,
-						$this->activities->noteId($post),
-						$kind,
-						null,
-					);
+					$this->write(function () use ($post, $actor, $kind): void {
+						$removed = $this->reactions->remove(
+							ReactionDirection::In,
+							$actor->actorId,
+							$this->activities->noteId($post),
+							$kind,
+							null,
+						);
+
+						if ($removed) {
+							$this->publishLocalInteraction(
+								$post,
+								$actor,
+								$kind === ReactionKind::Like
+									? RemoteInteractionEventFactory::KIND_LIKE
+									: RemoteInteractionEventFactory::KIND_EMOJI,
+								true,
+								null,
+								$this->now(),
+							);
+						}
+					});
 				}
 
 				return;
@@ -953,13 +1106,19 @@ final class ReactionService
 			);
 		}
 
-		$this->reactions->remove(
-			ReactionDirection::In,
-			$stored->subjectId,
-			$stored->objectId,
-			$stored->kind,
-			$stored->emoji,
-		);
+		$this->write(function () use ($stored, $actor): void {
+			$removed = $this->reactions->remove(
+				ReactionDirection::In,
+				$stored->subjectId,
+				$stored->objectId,
+				$stored->kind,
+				$stored->emoji,
+			);
+
+			if ($removed) {
+				$this->publishLocalInteractionRemoval($stored, $actor);
+			}
+		});
 	}
 
 	private function authorize(Post $post, RemoteActor $actor): void

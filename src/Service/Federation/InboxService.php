@@ -52,6 +52,7 @@ use AlohaSocial\Core\Service\AccountMoveService;
 use AlohaSocial\Core\Service\FollowActor;
 use AlohaSocial\Core\Service\FollowerService;
 use AlohaSocial\Core\Service\FollowingService;
+use AlohaSocial\Core\Service\LocalRelationshipService;
 use AlohaSocial\Core\Service\Moderation\ModerationService;
 use AlohaSocial\Core\Service\NotificationService;
 use AlohaSocial\Core\Service\ReactionService;
@@ -62,6 +63,7 @@ use Throwable;
 use function array_fill_keys;
 use function array_filter;
 use function array_is_list;
+use function array_unique;
 use function array_values;
 use function hash;
 use function in_array;
@@ -135,6 +137,7 @@ final class InboxService
 		private readonly ?RemotePostImporter $remoteImporter = null,
 		private readonly ?RemoteObjectTombstoneStore $remoteTombstones = null,
 		private readonly ?ReplyPolicyService $replyPolicies = null,
+		private readonly ?LocalRelationshipService $localRelationships = null,
 	) {
 	}
 
@@ -396,7 +399,13 @@ final class InboxService
 			);
 		}
 
-		$this->persistRemotePostAndStreamEvent($post, $activity, $replacePlaceholder, $actor->followersUrl);
+		$this->persistRemotePostAndStreamEvent(
+			$post,
+			$activity,
+			$replacePlaceholder,
+			$actor->followersUrl,
+			fn () => $this->publishReplyInteraction($post, $actor),
+		);
 		$this->notifyForLocalReply($post, $actor);
 
 		// An Update that arrived before this Create is applied now, so the
@@ -645,23 +654,30 @@ final class InboxService
 			return;
 		}
 
-		$persist = function () use ($post, $activity): void {
+		$persist = function () use ($post, $activity, $actor): void {
 			$this->insertRemotePost($post);
 
 			// The media import job commits with the boost row, like the
 			// Create and Update paths.
 			$this->remoteMedia?->schedule($post, $activity['object'] ?? null);
 
-			if ($this->eventBroker === null) {
-				return;
-			}
+			if ($this->eventBroker !== null) {
+				$draft = (new RemoteStatusEventFactory())->forAnnounce(
+					$post,
+					$this->streamRecipientIds($post),
+				);
+				if ($draft !== null) {
+					$this->eventBroker->publish($draft);
+				}
 
-			$draft = (new RemoteStatusEventFactory())->forAnnounce(
-				$post,
-				$this->streamRecipientIds($post),
-			);
-			if ($draft !== null) {
-				$this->eventBroker->publish($draft);
+				// The boost is also engagement on its target's counts; the
+				// target's own audience decides who may hear about it.
+				$this->publishBoostInteraction(
+					$post->objectId,
+					$actor,
+					false,
+					Time::format($post->publishedAt),
+				);
 			}
 		};
 
@@ -706,6 +722,148 @@ final class InboxService
 		}
 
 		$this->notifications->recordReblog($post->authorId, $actor->actorId, $post->id);
+	}
+
+	/**
+	 * The parent-side interaction event for a remote reply.
+	 *
+	 * A reply produces its own `status.created` for the replier's followers;
+	 * this draft tells the parent's audience that its counts changed. Only a
+	 * reply whose own audience was verified non-direct may broadcast that —
+	 * an unaddressed or direct reply fails closed like every other event.
+	 */
+	private function publishReplyInteraction(RemotePost $reply, RemoteActor $actor): void
+	{
+		if ($reply->inReplyToId === null
+			|| $reply->audience === null
+			|| $reply->audience === Visibility::Direct
+		) {
+			return;
+		}
+
+		$this->publishParentInteraction(
+			$reply->inReplyToId,
+			$actor,
+			RemoteInteractionEventFactory::KIND_REPLY,
+			false,
+			Time::format($reply->publishedAt),
+		);
+	}
+
+	/**
+	 * The parent-side interaction event for a remote Announce, added or
+	 * undone. The announced object may be one of our posts or a stored
+	 * remote post; anything else has no audience here to notify.
+	 */
+	private function publishBoostInteraction(string $objectId, RemoteActor $actor, bool $removed, string $occurredAt): void
+	{
+		$this->publishParentInteraction(
+			$objectId,
+			$actor,
+			RemoteInteractionEventFactory::KIND_BOOST,
+			$removed,
+			$occurredAt,
+		);
+	}
+
+	/**
+	 * Resolves the interacted object — local post first, stored remote post
+	 * second — and publishes the matching interaction draft. The status
+	 * owner's audience decides both the stream audience and the recipients;
+	 * recipients who hid the acting domain are filtered out so the payload
+	 * never names an actor its reader chose not to see.
+	 */
+	private function publishParentInteraction(
+		string $objectRef,
+		RemoteActor $actor,
+		string $kind,
+		bool $removed,
+		string $occurredAt,
+	): void
+	{
+		$broker = $this->eventBroker;
+		if ($broker === null) {
+			return;
+		}
+
+		$factory = new RemoteInteractionEventFactory();
+		$draft = null;
+
+		$postId = $this->activities->postIdFromUrl($objectRef);
+		$parent = $postId === null || $this->posts === null
+			? null
+			: $this->posts->find($postId);
+		if ($parent !== null && !$parent->isDeleted()) {
+			$draft = $factory->forLocalPost(
+				$parent,
+				$actor->actorId,
+				$kind,
+				$removed,
+				null,
+				$this->localPostInteractionRecipients($parent, $actor),
+				$occurredAt,
+			);
+		} else {
+			$remoteParent = $this->remotePosts->findPostByObjectId($objectRef);
+			if ($remoteParent !== null) {
+				$draft = $factory->forRemotePost(
+					$remoteParent,
+					$actor->actorId,
+					$kind,
+					$removed,
+					null,
+					$this->remoteInteractionRecipients($remoteParent->actorId, $actor),
+					$occurredAt,
+				);
+			}
+		}
+
+		if ($draft !== null) {
+			$broker->publish($draft);
+		}
+	}
+
+	/**
+	 * The audience a local post's own lifecycle events use — its author plus
+	 * the local accounts following them — minus hidden-domain readers.
+	 *
+	 * @return list<string>
+	 */
+	private function localPostInteractionRecipients(Post $parent, RemoteActor $actor): array
+	{
+		$recipients = [$parent->authorId];
+		foreach ($this->localRelationships?->localFollowerIds($parent->authorId) ?? [] as $followerId) {
+			$recipients[] = $followerId;
+		}
+
+		return $this->filterInteractionRecipients($recipients, $actor->actorId);
+	}
+
+	/**
+	 * The local accounts following a remote status owner, minus
+	 * hidden-domain readers.
+	 *
+	 * @return list<string>
+	 */
+	private function remoteInteractionRecipients(string $ownerActorId, RemoteActor $actor): array
+	{
+		return $this->filterInteractionRecipients(
+			$this->following->localUserIdsForActor($ownerActorId),
+			$actor->actorId,
+		);
+	}
+
+	/**
+	 * @param list<string> $recipients
+	 *
+	 * @return list<string>
+	 */
+	private function filterInteractionRecipients(array $recipients, string $actorId): array
+	{
+		return array_values(array_unique(array_filter(
+			$recipients,
+			fn (string $userId): bool => !$this->domainHiddenFor($userId, $actorId),
+		)));
 	}
 
 	private function shouldNotify(string $recipientId, string $actorId): bool
@@ -1167,9 +1325,14 @@ final class InboxService
 	}
 
 	/** @param array<string, mixed> $activity */
-	private function persistRemotePostAndStreamEvent(RemotePost $post, array $activity, bool $replace = false, ?string $followersUrl = null): void
-	{
-		$persist = function () use ($post, $activity, $replace, $followersUrl): void {
+	private function persistRemotePostAndStreamEvent(
+		RemotePost $post,
+		array $activity,
+		bool $replace = false,
+		?string $followersUrl = null,
+		?\Closure $afterPersist = null,
+	): void {
+		$persist = function () use ($post, $activity, $replace, $followersUrl, $afterPersist): void {
 			$this->insertRemotePost($post, $replace);
 
 			// Media import is queued inside the same transaction, so an
@@ -1177,19 +1340,21 @@ final class InboxService
 			// The worker re-validates the post before any network access.
 			$this->remoteMedia?->schedule($post, $activity['object'] ?? null);
 
-			if ($this->eventBroker === null) {
-				return;
+			if ($this->eventBroker !== null) {
+				$draft = (new RemoteStatusEventFactory())->forCreate(
+					$post,
+					$activity,
+					$this->streamRecipientIds($post),
+					$followersUrl,
+				);
+				if ($draft !== null) {
+					$this->eventBroker->publish($draft);
+				}
 			}
 
-			$draft = (new RemoteStatusEventFactory())->forCreate(
-				$post,
-				$activity,
-				$this->streamRecipientIds($post),
-				$followersUrl,
-			);
-			if ($draft !== null) {
-				$this->eventBroker->publish($draft);
-			}
+			// Derived stream events — like the parent-side interaction a
+			// reply causes — commit or roll back with the post itself.
+			$afterPersist?->__invoke();
 		};
 
 		if ($this->transactions === null) {
@@ -1655,6 +1820,13 @@ final class InboxService
 				if ($draft !== null) {
 					$broker->publish($draft);
 				}
+
+				$this->publishBoostInteraction(
+					$stored->objectId,
+					$actor,
+					true,
+					Time::format($deletedAt),
+				);
 			}
 		};
 

@@ -292,6 +292,7 @@ use AlohaSocial\Core\Domain\Federation\InMemoryFollowingRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryMuteRepository;
 use AlohaSocial\Core\Domain\Federation\HiddenDomainRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryHiddenDomainRepository;
+use AlohaSocial\Core\Domain\Federation\InMemoryRemoteEngagementTotalsStore;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemoteThreadRepository;
 use AlohaSocial\Core\Domain\Federation\InboxResolver;
@@ -324,6 +325,7 @@ use AlohaSocial\Core\Domain\Federation\AccountMoveRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
 use AlohaSocial\Core\Domain\Federation\PdoMuteRepository;
 use AlohaSocial\Core\Domain\Federation\PdoHiddenDomainRepository;
+use AlohaSocial\Core\Domain\Federation\PdoRemoteEngagementTotalsStore;
 use AlohaSocial\Core\Domain\Federation\PdoRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryPendingRemoteUpdateStore;
 use AlohaSocial\Core\Domain\Federation\InMemoryPostDeliveryRepository;
@@ -347,6 +349,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteObjectTombstoneStore;
 use AlohaSocial\Core\Domain\Federation\RemotePollRepository;
 use AlohaSocial\Core\Domain\Federation\RemotePollVoteRepository;
 use AlohaSocial\Core\Domain\Federation\PdoRemoteThreadRepository;
+use AlohaSocial\Core\Domain\Federation\RemoteEngagementTotalsStore;
 use AlohaSocial\Core\Domain\Federation\RemotePostImporter;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteThreadRepository;
@@ -588,6 +591,7 @@ use AlohaSocial\Core\Service\Federation\RemotePollCloseHandler;
 use AlohaSocial\Core\Service\Federation\RemotePollService;
 use AlohaSocial\Core\Service\Federation\PostDeliveryTracker;
 use AlohaSocial\Core\Service\Federation\ReactionInteractionGuard;
+use AlohaSocial\Core\Service\Federation\RemoteEngagementTotalsRefresher;
 use AlohaSocial\Core\Service\Federation\RemoteEventCalendarService;
 use AlohaSocial\Core\Service\Federation\RemotePostAccess;
 use AlohaSocial\Core\Service\Federation\RemotePostFactory;
@@ -725,6 +729,7 @@ final readonly class Application
 		public ?AtprotoFeedService $atprotoFeeds = null,
 		public ?DiscoveryService $discovery = null,
 		public ?PeerCapabilityRefresher $peerCapabilityRefresher = null,
+		public ?RemoteEngagementTotalsRefresher $remoteEngagementTotalsRefresher = null,
 		public ?RemoteBackfillScheduler $backfillScheduler = null,
 		public CapabilityManifest $capabilities = new CapabilityManifest([]),
 		public ?GifService $gifs = null,
@@ -843,6 +848,7 @@ final readonly class Application
 		?DiscoverableAccountSource $discoverableAccounts = null,
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
 		?PeerCapabilityStore $peerCapabilities = null,
+		?RemoteEngagementTotalsStore $engagementTotals = null,
 		?RemoteBackfillCheckpointStore $remoteBackfillCheckpoints = null,
 		?FeaturedTagRepository $featuredTagRepository = null,
 		?TeamRepository $teamRepository = null,
@@ -898,6 +904,7 @@ final readonly class Application
 		$discoverableAccounts ??= new InMemoryDiscoverableAccountSource();
 		$dismissedSuggestions ??= new InMemoryDismissedSuggestionRepository();
 		$peerCapabilities ??= new InMemoryPeerCapabilityStore();
+		$engagementTotals ??= new InMemoryRemoteEngagementTotalsStore();
 		$scheduledPostRepository ??= new InMemoryScheduledPostRepository();
 		$filterRuleRepository ??= new InMemoryFilterRuleRepository();
 		$remotePollRepository ??= new InMemoryRemotePollRepository();
@@ -1040,6 +1047,7 @@ final readonly class Application
 			teamRepository: $teamRepository,
 			photoTagRepository: $photoTagRepository,
 			peerCapabilities: $peerCapabilities,
+			engagementTotals: $engagementTotals,
 		);
 	}
 
@@ -1147,6 +1155,7 @@ final readonly class Application
 		?DiscoverableAccountSource $discoverableAccounts = null,
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
 		?PeerCapabilityStore $peerCapabilities = null,
+		?RemoteEngagementTotalsStore $engagementTotals = null,
 		?RemoteBackfillCheckpointStore $remoteBackfillCheckpoints = null,
 		?FeaturedTagRepository $featuredTagRepository = null,
 		?TeamRepository $teamRepository = null,
@@ -1184,6 +1193,7 @@ final readonly class Application
 		$teamRepository ??= new PdoTeamRepository($database);
 		$photoTagRepository ??= new PdoPhotoTagRepository($database);
 		$peerCapabilities ??= new PdoPeerCapabilityStore($database);
+		$engagementTotals ??= new PdoRemoteEngagementTotalsStore($database);
 
 		return self::assemble(
 			clock: $clock,
@@ -1299,6 +1309,7 @@ final readonly class Application
 			teamRepository: $teamRepository,
 			photoTagRepository: $photoTagRepository,
 			peerCapabilities: $peerCapabilities,
+			engagementTotals: $engagementTotals,
 		);
 	}
 
@@ -1423,6 +1434,7 @@ final readonly class Application
 		?DiscoverableAccountSource $discoverableAccounts = null,
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
 		?PeerCapabilityStore $peerCapabilities = null,
+		?RemoteEngagementTotalsStore $engagementTotals = null,
 		?RemoteBackfillCheckpointStore $remoteBackfillCheckpoints = null,
 		?FeaturedTagRepository $featuredTagRepository = null,
 		?TeamRepository $teamRepository = null,
@@ -1468,6 +1480,7 @@ final readonly class Application
 		$teamRepository ??= new InMemoryTeamRepository();
 		$photoTagRepository ??= new InMemoryPhotoTagRepository();
 		$peerCapabilities ??= new InMemoryPeerCapabilityStore();
+		$engagementTotals ??= new InMemoryRemoteEngagementTotalsStore();
 		$notificationSenderAge ??= new UnknownNotificationSenderAge();
 		$notificationEventSink ??= new NullNotificationEventSink();
 		// Existing installations keep every stored interaction visible. A host
@@ -1668,6 +1681,8 @@ final readonly class Application
 			$actorInboxResolver,
 			hiddenDomains: $hiddenDomainRepository,
 			transactions: $transactions,
+			engagementTotals: $engagementTotals,
+			events: $eventBroker,
 		);
 		$blockService = new BlockService(
 			$blockRepository,
@@ -2084,6 +2099,16 @@ final readonly class Application
 			)
 			: null;
 
+		// Peer-reported engagement totals refresh the same way: an explicit,
+		// off-path operation whose answers the read path only ever looks up.
+		$remoteEngagementTotalsRefresher = $httpClient instanceof BoundedHttpClient
+			? new RemoteEngagementTotalsRefresher(
+				$engagementTotals,
+				new RemoteFetcher($httpClient, $resolver),
+				$clock,
+			)
+			: null;
+
 		// The backfill uses the same media importer as the inbox. This lets a
 		// later run repair historical posts whose media was disabled or failed
 		// without creating a second post row.
@@ -2151,6 +2176,7 @@ final readonly class Application
 				remoteImporter: $remotePostImporter,
 				remoteTombstones: $remoteObjectTombstones,
 				replyPolicies: $replyPolicyService,
+				localRelationships: $localRelationships,
 			)
 			: null;
 
@@ -2647,6 +2673,7 @@ final readonly class Application
 			$atprotoFeeds,
 			$discoveryService,
 			$peerCapabilityRefresher,
+			$remoteEngagementTotalsRefresher,
 			$backfillScheduler,
 			$capabilities,
 			$gifService,
