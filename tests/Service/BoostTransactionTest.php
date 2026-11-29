@@ -16,6 +16,9 @@ use AlohaSocial\Core\Domain\Post\PdoPostRepository;
 use AlohaSocial\Core\Domain\Post\PostSchema;
 use AlohaSocial\Core\Domain\Post\PollSchema;
 use AlohaSocial\Core\Jobs\InMemoryJobQueue;
+use AlohaSocial\Core\Jobs\JobSchema;
+use AlohaSocial\Core\Jobs\JobType;
+use AlohaSocial\Core\Jobs\PdoJobQueue;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
 use AlohaSocial\Core\Platform\Config\ArrayConfig;
 use AlohaSocial\Core\Platform\Db\PdoConnection;
@@ -27,6 +30,7 @@ use AlohaSocial\Core\Service\PostService;
 use AlohaSocial\Core\Support\RandomIdGenerator;
 use AlohaSocial\Core\Support\Time;
 use AlohaSocial\Core\Tests\Support\FixedInboxResolver;
+use AlohaSocial\Core\Tests\Support\RejectingJobQueue;
 use PDO;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -53,6 +57,7 @@ final class BoostTransactionTest extends TestCase
 		PostSchema::create($this->connection);
 		PollSchema::create($this->connection);
 		BoostSchema::create($this->connection);
+		JobSchema::create($this->connection);
 		$this->posts = new PdoPostRepository($this->connection);
 		$this->boosts = new PdoBoostRepository($this->connection);
 	}
@@ -132,6 +137,73 @@ final class BoostTransactionTest extends TestCase
 			])),
 			clock: $this->clock,
 			ids: new RandomIdGenerator(),
+			transactions: $this->connection,
+		);
+	}
+
+	public function testAFailingDeliveryRollsBackTheBoost(): void
+	{
+		$post = $this->postService()->create(new CreatePost(
+			authorId: 'alice',
+			content: 'boost me',
+			postId: 'tx-boost-delivery',
+		));
+
+		try {
+			$this->federatedBoostService(new RejectingJobQueue())->boost('bob', $post->id);
+			self::fail('Expected the delivery enqueue to fail.');
+		} catch (RuntimeException) {
+			// The boost row and its Announce jobs share one transaction.
+		}
+
+		self::assertNull($this->boosts->findByUserAndPost('bob', $post->id));
+		self::assertSame(0, $this->countRows(BoostSchema::TABLE));
+		self::assertSame(0, $this->countRows(JobSchema::TABLE));
+	}
+
+	public function testAnUnboostKeepsItsRowWhenTheUndoDeliveryFails(): void
+	{
+		$post = $this->postService()->create(new CreatePost(
+			authorId: 'alice',
+			content: 'boost me',
+			postId: 'tx-boost-undo',
+		));
+
+		$queue = new PdoJobQueue($this->connection, $this->clock, new RandomIdGenerator());
+		$this->federatedBoostService($queue)->boost('bob', $post->id);
+		self::assertSame(1, $this->countRows(JobSchema::TABLE));
+
+		try {
+			$this->federatedBoostService(new RejectingJobQueue())->unboost('bob', $post->id);
+			self::fail('Expected the undo delivery to fail.');
+		} catch (RuntimeException) {
+			// The delete and its Undo jobs share one transaction.
+		}
+
+		self::assertNotNull($this->boosts->findByUserAndPost('bob', $post->id));
+
+		$this->federatedBoostService($queue)->unboost('bob', $post->id);
+
+		self::assertNull($this->boosts->findByUserAndPost('bob', $post->id));
+		$types = array_map(
+			static fn (array $row): string => (string) $row['type'],
+			$this->connection->fetchAll('SELECT type FROM ' . JobSchema::TABLE),
+		);
+		self::assertSame([JobType::FEDERATION_DELIVER, JobType::FEDERATION_DELIVER], $types);
+	}
+
+	private function federatedBoostService(\AlohaSocial\Core\Jobs\JobQueue $queue): BoostService
+	{
+		return new BoostService(
+			posts: $this->postService(),
+			boosts: $this->boosts,
+			clock: $this->clock,
+			ids: new RandomIdGenerator(),
+			queue: $queue,
+			activities: new ActivityFactory(new ArrayConfig([
+				'social' => ['instance.url' => 'https://social.example'],
+			])),
+			inboxes: new FixedInboxResolver(['https://remote.example/inbox']),
 			transactions: $this->connection,
 		);
 	}
