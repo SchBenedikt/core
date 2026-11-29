@@ -1774,7 +1774,7 @@ final readonly class Application
 			->with(InstanceHandler::class, static fn (): InstanceHandler => new InstanceHandler($instance))
 			->with(CreatePostHandler::class, static fn (): CreatePostHandler => new CreatePostHandler($postService, $mediaService))
 			->with(SubmitReportHandler::class, static fn (): SubmitReportHandler => new SubmitReportHandler($moderationService))
-			->with(ShowPostHandler::class, static fn (): ShowPostHandler => new ShowPostHandler($postService, $mediaService, $reactionService, $filterService))
+			->with(ShowPostHandler::class, static fn (): ShowPostHandler => new ShowPostHandler($postService, $mediaService, $reactionService, $filterService, $activities))
 			->with(FiltersHandler::class, static fn (): FiltersHandler => new FiltersHandler($filterService))
 			->with(CreateFilterHandler::class, static fn (): CreateFilterHandler => new CreateFilterHandler($filterService))
 			->with(ShowFilterHandler::class, static fn (): ShowFilterHandler => new ShowFilterHandler($filterService))

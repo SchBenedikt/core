@@ -16,6 +16,7 @@ use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
+use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\PostService;
@@ -36,6 +37,7 @@ final class ShowPostHandler implements Handler
 		private readonly ?MediaService $media = null,
 		private readonly ?ReactionService $reactions = null,
 		private readonly ?FilterService $filters = null,
+		private readonly ?ActivityFactory $activities = null,
 	) {
 	}
 
@@ -47,6 +49,17 @@ final class ShowPostHandler implements Handler
 			$post = $this->posts->getVisible($id, $request->userId);
 		} catch (PostNotFoundException) {
 			throw HttpException::notFound('Post not found.');
+		}
+
+		// The object id of every outbound activity is this URL, so a peer
+		// asking for ActivityStreams JSON gets the dereferenceable Note the
+		// Create and Update embed — the same visibility check already ran.
+		if ($this->activities !== null && $this->wantsActivityJson($request)) {
+			return Response::json(
+				$this->activities->noteDocument($post),
+				200,
+				['Content-Type' => 'application/activity+json; charset=utf-8'],
+			);
 		}
 
 		$match = $request->userId === null || $this->filters === null
@@ -78,5 +91,13 @@ final class ShowPostHandler implements Handler
 		}
 
 		return Response::json(['post' => $presented]);
+	}
+
+	private function wantsActivityJson(Request $request): bool
+	{
+		$accept = $request->header('accept') ?? '';
+
+		return str_contains($accept, 'application/activity+json')
+			|| str_contains($accept, 'application/ld+json');
 	}
 }
