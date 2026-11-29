@@ -301,6 +301,7 @@ final class MastodonService
 					$object,
 					$interaction['viewer']['favourited'] ?? false,
 					$interaction['viewer']['reblogged'] ?? false,
+					$userId,
 				);
 				$statuses[] = $this->presenter->remoteBoostStatus($remote, $original);
 				continue;
@@ -311,6 +312,7 @@ final class MastodonService
 				$remote,
 				$interaction['viewer']['favourited'] ?? false,
 				$interaction['viewer']['reblogged'] ?? false,
+				$userId,
 			);
 		}
 
@@ -536,7 +538,7 @@ final class MastodonService
 			$post = $this->remotePost($viewerId, $postId);
 			$interaction = $this->requireReactionService()->remoteInteractionsFor($viewerId, $post);
 
-			return $this->presenter->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged']);
+			return $this->presenter->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged'], $viewerId);
 		}
 
 		$boost = $this->boosts?->find($postId);
@@ -679,7 +681,7 @@ final class MastodonService
 				throw $this->mapRemoteReactionException($exception);
 			}
 
-			return $this->presenter->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged']);
+			return $this->presenter->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged'], $userId);
 		}
 
 		$post = $this->visiblePost($postId, $userId);
@@ -712,7 +714,7 @@ final class MastodonService
 				throw $this->mapRemoteReactionException($exception);
 			}
 
-			return $this->presenter->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged']);
+			return $this->presenter->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged'], $userId);
 		}
 
 		$post = $this->visiblePost($postId, $userId);
@@ -998,7 +1000,7 @@ final class MastodonService
 				throw $this->mapRemoteReactionException($exception);
 			}
 
-			return $this->presenter->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged']);
+			return $this->presenter->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged'], $userId);
 		}
 
 		$post = $this->visiblePost($postId, $userId);
@@ -1043,7 +1045,7 @@ final class MastodonService
 				throw $this->mapRemoteReactionException($exception);
 			}
 
-			return $this->presenter->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged']);
+			return $this->presenter->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged'], $userId);
 		}
 
 		$post = $this->visiblePost($postId, $userId);
@@ -1810,6 +1812,7 @@ final class MastodonService
 						$remote,
 						($interactions['viewer']['favourited'] ?? false) === true,
 						($interactions['viewer']['reblogged'] ?? false) === true,
+						$userId,
 					);
 				} catch (MastodonRequestException) {
 					// A notification never grants access to a private or unfollowed

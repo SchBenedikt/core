@@ -354,7 +354,7 @@ final class MastodonPresenter
 	 *
 	 * @return array<string, mixed>
 	 */
-	public function remoteStatus(RemotePost $post, bool $favourited, bool $reblogged = false): array
+	public function remoteStatus(RemotePost $post, bool $favourited, bool $reblogged = false, ?string $viewerId = null): array
 	{
 		$attachments = [];
 		$attachmentIds = $this->remotePosts?->attachmentIdsFor([$post->activityId])[$post->activityId] ?? [];
@@ -413,7 +413,8 @@ final class MastodonPresenter
 			'favourited' => $favourited,
 			'reblogged' => $reblogged,
 			'bookmarked' => false,
-			'muted' => false,
+			'muted' => $viewerId !== null
+				&& ($this->mutes?->isMuted($viewerId, $post->objectAuthorId ?? $post->actorId) ?? false),
 		];
 	}
 
