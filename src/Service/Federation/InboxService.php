@@ -1218,35 +1218,54 @@ final class InboxService
 		}
 
 		$locked = $this->profiles?->profile($localUserId)?->locked ?? false;
-		$result = $this->followers->follow(
-			new FollowActor(
-				$localUserId,
-				$actor->actorId,
-				$actor->inboxUrl,
-				$actor->sharedInboxUrl,
-			),
-			requiresApproval: $locked,
-			followActivity: $activity,
-		);
 
-		// A pending request is not a follower yet: it must not receive
-		// content or a notification until the owner accepts it.
-		if ($result->follower->isPending()) {
-			return;
+		// The follower edge and its Accept commit together: a queue failure
+		// must not leave an accepted edge the peer never answered, because a
+		// peer retry would hit the existing-row path and never re-enqueue.
+		$accepted = false;
+		$work = function () use ($actor, $localUserId, $locked, $activity, &$accepted): void {
+			$result = $this->followers->follow(
+				new FollowActor(
+					$localUserId,
+					$actor->actorId,
+					$actor->inboxUrl,
+					$actor->sharedInboxUrl,
+				),
+				requiresApproval: $locked,
+				followActivity: $activity,
+			);
+
+			// A pending request is not a follower yet: it must not receive
+			// content or a notification until the owner accepts it.
+			if ($result->follower->isPending()) {
+				return;
+			}
+
+			$accepted = true;
+
+			// Record on every accepted Follow, not only the first edge: the
+			// deterministic id makes the write idempotent, and a retry after a
+			// notification-storage failure can heal the missing notification.
+			$this->notifications?->recordFollow($localUserId, $actor->actorId);
+
+			$accept = $this->activities->acceptFollow($localUserId, $result->follower->id, $activity);
+
+			$this->queue->push(JobType::FEDERATION_DELIVER, [
+				'inbox' => $actor->inboxUrl,
+				'activity' => $accept,
+				'key_id' => $this->activities->keyId($localUserId),
+			], subject: JobSubject::account($localUserId));
+		};
+
+		if ($this->transactions === null) {
+			$work();
+		} else {
+			$this->transactions->transaction($work);
 		}
 
-		// Record on every accepted Follow, not only the first edge: the
-		// deterministic id makes the write idempotent, and a retry after a
-		// notification-storage failure can heal the missing notification.
-		$this->notifications?->recordFollow($localUserId, $actor->actorId);
-
-		$accept = $this->activities->acceptFollow($localUserId, $result->follower->id, $activity);
-
-		$this->queue->push(JobType::FEDERATION_DELIVER, [
-			'inbox' => $actor->inboxUrl,
-			'activity' => $accept,
-			'key_id' => $this->activities->keyId($localUserId),
-		], subject: JobSubject::account($localUserId));
+		if (!$accepted) {
+			return;
+		}
 	}
 
 	/** @param array<string, mixed> $activity */
