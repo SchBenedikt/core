@@ -37,7 +37,8 @@ final class PendingRemoteUpdateSchema
 			. ' content_warning VARCHAR(255) NULL,'
 			. ' updated_at VARCHAR(20) NOT NULL,'
 			. ' received_at VARCHAR(20) NOT NULL,'
-			. ' audience VARCHAR(16) NULL'
+			. ' audience VARCHAR(16) NULL,'
+			. ' revision TEXT NULL'
 			. ')',
 			'CREATE INDEX ' . self::TABLE . '_received ON ' . self::TABLE . ' (received_at)',
 		];
@@ -52,6 +53,7 @@ final class PendingRemoteUpdateSchema
 	{
 		return [
 			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN audience VARCHAR(16) NULL',
+			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN revision TEXT NULL',
 		];
 	}
 

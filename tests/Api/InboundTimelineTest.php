@@ -25,6 +25,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteActor;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostImporter;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
+use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
@@ -857,6 +858,75 @@ final class InboundTimelineTest extends TestCase
 		self::assertSame(400, $response->status);
 		self::assertSame('invalid_activity', $response->decodedBody()['error']['code']);
 		self::assertSame('first version', $this->feed($app)->decodedBody()['posts'][0]['content']);
+	}
+
+	public function testAnUpdateWithOnlyTypedMetadataIsAccepted(): void
+	{
+		$remotePosts = new InMemoryRemotePostRepository();
+		$app = $this->app(remotePosts: $remotePosts);
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-1',
+			self::NOTE_1,
+			'first version',
+			'2026-11-11T10:01:00Z',
+		))->status);
+
+		$update = $this->update(
+			'https://remote.example/activities/update-1',
+			self::NOTE_1,
+			'placeholder',
+			'2026-11-11T10:05:00Z',
+		);
+		$update['object']['type'] = 'Article';
+		$update['object']['name'] = 'Retitled article';
+		unset($update['object']['content']);
+
+		self::assertSame(202, $this->deliver($app, $update)->status);
+
+		$post = $remotePosts->findPostByObjectId(self::NOTE_1);
+		self::assertNotNull($post);
+		self::assertSame(RemoteObjectType::Article, $post->objectType);
+		self::assertSame('Retitled article', $post->metadata?->title);
+		self::assertSame('first version', $post->content);
+	}
+
+	public function testAnEarlyUpdateWithTypedMetadataIsAppliedWhenThePostArrives(): void
+	{
+		$remotePosts = new InMemoryRemotePostRepository();
+		$app = $this->app(remotePosts: $remotePosts);
+
+		$update = $this->update(
+			'https://remote.example/activities/update-early',
+			self::NOTE_2,
+			'placeholder',
+			'2026-11-11T10:05:00Z',
+		);
+		$update['object']['type'] = 'Video';
+		$update['object']['name'] = 'Clip title';
+		$update['object']['url'] = [
+			['type' => 'Link', 'mediaType' => 'video/mp4', 'href' => 'https://remote.example/media/clip.mp4'],
+		];
+		unset($update['object']['content']);
+
+		self::assertSame(202, $this->deliver($app, $update)->status);
+		self::assertSame([], $this->feed($app)->decodedBody()['posts']);
+
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-1',
+			self::NOTE_2,
+			'original text',
+			'2026-11-11T10:01:00Z',
+		))->status);
+
+		$post = $remotePosts->findPostByObjectId(self::NOTE_2);
+		self::assertNotNull($post);
+		self::assertSame(RemoteObjectType::Video, $post->objectType);
+		self::assertSame('original text', $post->content);
+		self::assertSame('Clip title', $post->metadata?->title);
+		self::assertSame(
+			'https://remote.example/media/clip.mp4',
+			$post->metadata?->media?->sources['video/mp4'] ?? null,
+		);
 	}
 
 	public function testAnUnfollowedReplyToAPublicLocalPostIsAcceptedAndNotified(): void
