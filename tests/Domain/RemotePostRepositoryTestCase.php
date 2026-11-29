@@ -18,6 +18,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
+use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Support\Time;
 use PHPUnit\Framework\TestCase;
@@ -344,12 +345,54 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 		self::assertSame([], $repository->findByActivityIds([]));
 	}
 
+	public function testUpdatePostContentCanChangeTheAudience(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->remote(
+			'activity-1',
+			'note-1',
+			'bob',
+			'2026-11-11T10:00:00Z',
+			audience: Visibility::Public,
+		));
+
+		$updated = Time::parse('2026-11-11T11:00:00Z');
+		self::assertTrue($repository->updatePostContent(
+			'note-1',
+			'bob',
+			'edited',
+			null,
+			$updated,
+			Visibility::Followers,
+		));
+
+		$found = $repository->findPostByObjectId('note-1');
+		self::assertNotNull($found);
+		self::assertSame(Visibility::Followers, $found->audience);
+		self::assertSame('edited', $found->content);
+
+		// A null audience keeps the stored one, so a content-only edit never
+		// widens or narrows by accident.
+		self::assertTrue($repository->updatePostContent(
+			'note-1',
+			'bob',
+			'edited again',
+			null,
+			Time::parse('2026-11-11T12:00:00Z'),
+		));
+
+		$found = $repository->findPostByObjectId('note-1');
+		self::assertNotNull($found);
+		self::assertSame(Visibility::Followers, $found->audience);
+	}
+
 	protected function remote(
 		string $activityId,
 		string $objectId,
 		string $actorId,
 		string $publishedAt,
 		RemotePostKind $kind = RemotePostKind::Post,
+		?Visibility $audience = null,
 	): RemotePost {
 		return new RemotePost(
 			$activityId,
@@ -360,6 +403,7 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 			null,
 			Time::parse($publishedAt),
 			$actorId,
+			audience: $audience,
 		);
 	}
 }

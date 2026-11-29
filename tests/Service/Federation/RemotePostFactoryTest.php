@@ -386,6 +386,112 @@ final class RemotePostFactoryTest extends TestCase
 		self::assertSame('2026-11-11T11:30:00Z', Time::format($updated->updatedAt));
 	}
 
+	public function testAnUpdateThatNarrowsTheAudienceIsApplied(): void
+	{
+		$target = $this->factory->fromCreate(self::ACTOR, $this->create([
+			'id' => 'https://peer.example/notes/1',
+			'type' => 'Note',
+			'content' => 'Before',
+			'attributedTo' => self::ACTOR,
+		]));
+		self::assertSame(Visibility::Public, $target->audience);
+
+		$updated = $this->factory->fromUpdate($target, [
+			'id' => 'https://peer.example/updates/1',
+			'type' => 'Update',
+			'object' => [
+				'id' => 'https://peer.example/notes/1',
+				'type' => 'Note',
+				'content' => 'After',
+				'updated' => '2026-11-11T11:30:00Z',
+				'attributedTo' => self::ACTOR,
+				'to' => ['https://peer.example/users/bob/followers'],
+			],
+		]);
+
+		self::assertSame(Visibility::Followers, $updated->audience);
+	}
+
+	public function testAnUpdateAddressedToSpecificPeopleNarrowsToDirect(): void
+	{
+		$target = $this->factory->fromCreate(self::ACTOR, $this->create([
+			'id' => 'https://peer.example/notes/1',
+			'type' => 'Note',
+			'content' => 'Before',
+			'attributedTo' => self::ACTOR,
+		]));
+
+		$updated = $this->factory->fromUpdate($target, [
+			'id' => 'https://peer.example/updates/1',
+			'type' => 'Update',
+			'object' => [
+				'id' => 'https://peer.example/notes/1',
+				'type' => 'Note',
+				'content' => 'After',
+				'updated' => '2026-11-11T11:30:00Z',
+				'attributedTo' => self::ACTOR,
+				'to' => ['https://peer.example/users/carol'],
+			],
+		]);
+
+		self::assertSame(Visibility::Direct, $updated->audience);
+	}
+
+	public function testAnUpdateWithoutRecipientsKeepsTheStoredAudience(): void
+	{
+		$target = $this->factory->fromCreate(self::ACTOR, $this->create([
+			'id' => 'https://peer.example/notes/1',
+			'type' => 'Note',
+			'content' => 'Before',
+			'attributedTo' => self::ACTOR,
+		]));
+
+		$updated = $this->factory->fromUpdate($target, [
+			'id' => 'https://peer.example/updates/1',
+			'type' => 'Update',
+			'object' => [
+				'id' => 'https://peer.example/notes/1',
+				'type' => 'Note',
+				'content' => 'After',
+				'updated' => '2026-11-11T11:30:00Z',
+				'attributedTo' => self::ACTOR,
+			],
+		]);
+
+		self::assertSame(Visibility::Public, $updated->audience);
+	}
+
+	public function testAnUpdateThatWouldWidenTheAudienceIsRefused(): void
+	{
+		$create = $this->create([
+			'id' => 'https://peer.example/notes/1',
+			'type' => 'Note',
+			'content' => 'Before',
+			'attributedTo' => self::ACTOR,
+		]);
+		$create['to'] = ['https://peer.example/users/bob/followers'];
+		$target = $this->factory->fromCreate(self::ACTOR, $create);
+		self::assertSame(Visibility::Followers, $target->audience);
+
+		try {
+			$this->factory->fromUpdate($target, [
+				'id' => 'https://peer.example/updates/1',
+				'type' => 'Update',
+				'object' => [
+					'id' => 'https://peer.example/notes/1',
+					'type' => 'Note',
+					'content' => 'After',
+					'updated' => '2026-11-11T11:30:00Z',
+					'attributedTo' => self::ACTOR,
+					'to' => ['https://www.w3.org/ns/activitystreams#Public'],
+				],
+			]);
+			self::fail('A widening update must not be applied.');
+		} catch (InboxRejectedException $exception) {
+			self::assertSame('unsupported_audience', $exception->reason);
+		}
+	}
+
 	/**
 	 * @param array<string, mixed> $object
 	 *
