@@ -9,7 +9,9 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Service;
 
+use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
+use AlohaSocial\Core\Domain\LinkCard\LinkCard;
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Media\AttachmentPresenter;
 use AlohaSocial\Core\Domain\Media\AttachmentRepository;
@@ -26,9 +28,13 @@ use AlohaSocial\Core\Platform\Image\ImageProcessor;
 use AlohaSocial\Core\Platform\Media\MediaProbe;
 use AlohaSocial\Core\Platform\Media\MediaTranscoder;
 use AlohaSocial\Core\Platform\Storage\BlobStore;
+use AlohaSocial\Core\Service\LinkCard\LinkCardService;
 use AlohaSocial\Core\Support\IdGenerator;
 use AlohaSocial\Core\Support\Time;
 
+use function array_map;
+use function array_unique;
+use function array_values;
 use function in_array;
 use function is_array;
 use function max;
@@ -72,6 +78,7 @@ final class MediaService implements AttachmentPresenter
 		private readonly ?MediaTranscoder $transcoder = null,
 		private readonly ?MediaMetadataStripper $stripper = null,
 		private readonly ?MediaBlobDeletion $blobDeletion = null,
+		private readonly ?LinkCardService $linkCards = null,
 	) {
 	}
 
@@ -368,6 +375,11 @@ final class MediaService implements AttachmentPresenter
 			$data['attachments'] = array_map(fn (Attachment $attachment): array => $this->present($attachment), $attachments);
 		}
 
+		$card = $this->linkCards?->cardForPost($post);
+		if ($card !== null) {
+			$data['link_card'] = $this->presentLinkCard($card);
+		}
+
 		return $data;
 	}
 
@@ -491,7 +503,39 @@ final class MediaService implements AttachmentPresenter
 	 */
 	public function presentPosts(array $posts): array
 	{
-		return array_map(fn (Post $post): array => $this->presentPost($post), $posts);
+		// Cards hydrate in one batch for the whole page; their images join the
+		// same attachment lookup so a list response stays a constant number of
+		// queries.
+		$cards = $this->linkCards?->cardsForPosts(array_map(
+			static fn (Post $post): string => $post->id,
+			array_values($posts),
+		)) ?? [];
+
+		$imageIds = [];
+		foreach ($cards as $card) {
+			if ($card->imageAttachmentId !== null) {
+				$imageIds[] = $card->imageAttachmentId;
+			}
+		}
+		$cardImages = $this->forIds(array_values(array_unique($imageIds)));
+
+		$result = [];
+		foreach ($posts as $post) {
+			$data = $post->toArray();
+			$attachments = array_values($this->forIds($post->attachmentIds));
+			if ($attachments !== []) {
+				$data['attachments'] = array_map(fn (Attachment $attachment): array => $this->present($attachment), $attachments);
+			}
+
+			$card = $cards[$post->id] ?? null;
+			if ($card !== null) {
+				$data['link_card'] = $this->presentLinkCard($card, $cardImages);
+			}
+
+			$result[] = $data;
+		}
+
+		return $result;
 	}
 
 	/**
@@ -517,10 +561,25 @@ final class MediaService implements AttachmentPresenter
 		$idsByRemotePost = $this->remotePosts === null
 			? []
 			: $this->remotePosts->attachmentIdsFor(array_values(array_unique($remoteIds)));
+
+		// Cards hydrate in the same batch as attachments: one query for the
+		// page's local cards, one for the remote posts' verified metadata.
+		// Remote cards never trigger a fetch — they reuse what the peer
+		// signed and the factory already validated.
+		$linkCards = $this->linkCards?->cardsForPosts(array_values(array_unique($postIds))) ?? [];
+		$remoteById = $this->remotePosts === null || $remoteIds === []
+			? []
+			: $this->remotePosts->findByActivityIds(array_values(array_unique($remoteIds)));
+
 		$allIds = [];
 		foreach (array_merge($idsByPost, $idsByRemotePost) as $ids) {
 			foreach ($ids as $id) {
 				$allIds[$id] = true;
+			}
+		}
+		foreach ($linkCards as $card) {
+			if ($card->imageAttachmentId !== null) {
+				$allIds[$card->imageAttachmentId] = true;
 			}
 		}
 
@@ -543,10 +602,84 @@ final class MediaService implements AttachmentPresenter
 				$data['attachments'] = $presented;
 			}
 
+			if ($entry->visibility !== null) {
+				$card = $linkCards[$entry->id] ?? null;
+				if ($card !== null) {
+					$data['link_card'] = $this->presentLinkCard($card, $attachments);
+				}
+			} else {
+				$remoteCard = $this->remoteLinkCard($remoteById[$entry->id] ?? null, $entry->isBoost());
+				if ($remoteCard !== null) {
+					$data['link_card'] = $remoteCard;
+				}
+			}
+
 			$result[] = $data;
 		}
 
 		return $result;
+	}
+
+	/**
+	 * The card shape of a stored link preview. The image is served through
+	 * the media route — the attachment was imported by the guarded fetcher —
+	 * so a client never contacts the origin server that published the page.
+	 *
+	 * @param array<string, Attachment> $attachments already-loaded attachments keyed by id
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function presentLinkCard(LinkCard $card, ?array $attachments = null): array
+	{
+		if ($this->linkCards === null) {
+			return [
+				'url' => $card->url,
+				'title' => $card->title,
+				'description' => $card->description,
+				'image_url' => null,
+			];
+		}
+
+		$imageUrl = null;
+		if ($card->imageAttachmentId !== null) {
+			$attachment = $attachments !== null
+				? ($attachments[$card->imageAttachmentId] ?? null)
+				: $this->attachments->find($card->imageAttachmentId);
+			if ($attachment !== null) {
+				$imageUrl = $this->url($attachment);
+			}
+		}
+
+		return $this->linkCards->present($card, $imageUrl);
+	}
+
+	/**
+	 * The card of a remote post comes from its signed, already-validated
+	 * metadata: no fetch is ever made for a remote link.
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	private function remoteLinkCard(?RemotePost $post, bool $isBoost): ?array
+	{
+		if ($post === null || $isBoost || $post->deletedAt !== null) {
+			return null;
+		}
+
+		if ($post->audience !== null && !$post->audience->isPubliclyVisible()) {
+			return null;
+		}
+
+		$title = $post->metadata?->title;
+		if ($title === null) {
+			return null;
+		}
+
+		return [
+			'url' => $post->objectId,
+			'title' => $title,
+			'description' => null,
+			'image_url' => null,
+		];
 	}
 
 	/**

@@ -77,6 +77,7 @@ Each table's definition lives next to its repository or adapter:
 - `src/Domain/Federation/RemoteObjectTombstoneSchema.php` → `social_remote_object_tombstone` (owner-scoped, bounded, expiring record of remote objects an actor deleted, so a late Create, Update, backfill or thread fetch cannot resurrect them)
 - `src/Domain/Federation/PostDeliverySchema.php` → `social_post_delivery` (one row per queued post delivery, keyed by job id and advanced by the worker lifecycle observer, so the author's delivery view survives the queue deleting completed jobs; bounded by a seven-day retention window)
 - `src/Domain/Federation/RemoteThreadSchema.php` → `social_remote_thread_post`
+- `src/Domain/LinkCard/LinkCardSchema.php` → `social_link_card` (one preview per post revision and normalized first link: bounded title/description text and the imported preview image's attachment id; `LinkCardSchema::upgrade()` adds the table and its image index to an older installation)
 - `src/Domain/Federation/BlockSchema.php` → `social_block`
 - `src/Domain/Federation/InboundBlockSchema.php` → `social_inbound_block` (remote actor blocks per local account, with the owning Block activity URI)
 - `src/Jobs/JobSchema.php` → `social_job` (including the optional `subject_type`/`subject_id` envelope used to cancel one account's queued work)
