@@ -372,6 +372,23 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		);
 	}
 
+	public function publicPostsSince(DateTimeImmutable $since, int $limit): array
+	{
+		$rows = $this->db->fetchAll(
+			'SELECT ' . self::COLUMNS . ' FROM ' . RemotePostSchema::TABLE
+			. " WHERE deleted_at IS NULL AND kind = '" . RemotePostKind::Post->value . "'"
+			. " AND audience = '" . Visibility::Public->value . "'"
+			. ' AND published_at >= :since'
+			. ' ORDER BY published_at DESC, activity_id DESC LIMIT ' . max(1, $limit),
+			['since' => Time::format($since)],
+		);
+
+		return array_map(
+			fn (array $row): RemotePost => $this->hydrate($row),
+			$rows,
+		);
+	}
+
 	public function linkAttachments(string $activityId, array $attachmentIds): void
 	{
 		$attachmentIds = array_values(array_unique($attachmentIds));
@@ -614,6 +631,92 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 			}
 
 			throw new DatabaseException('Remote boosts for an object could not be read.', 0, $exception);
+		}
+
+		return array_map(fn (array $row): RemotePost => $this->hydrate($row), $rows);
+	}
+
+	public function boostsForObjectPage(string $objectId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
+	{
+		$sql = 'SELECT ' . self::COLUMNS . ' FROM ' . RemotePostSchema::TABLE . ' r'
+			. ' WHERE r.object_id = :object_id AND r.kind = :kind AND r.deleted_at IS NULL'
+			// One member per actor: a retransmitted Announce under a fresh
+			// activity id is the same boost, and only its newest row survives.
+			. ' AND NOT EXISTS ('
+			. 'SELECT 1 FROM ' . RemotePostSchema::TABLE . ' newer'
+			. ' WHERE newer.object_id = r.object_id AND newer.kind = r.kind'
+			. ' AND newer.actor_id = r.actor_id AND newer.deleted_at IS NULL'
+			. ' AND (newer.published_at > r.published_at'
+			. ' OR (newer.published_at = r.published_at AND newer.activity_id > r.activity_id))'
+			. ')';
+		$parameters = [
+			'object_id' => $objectId,
+			'kind' => RemotePostKind::Boost->value,
+		];
+
+		if ($before instanceof TimelineCursor) {
+			$sql .= ' AND (r.published_at < :before OR (r.published_at = :before_equal AND r.actor_id < :before_id))';
+			$parameters['before'] = Time::format($before->publishedAt);
+			$parameters['before_equal'] = Time::format($before->publishedAt);
+			$parameters['before_id'] = $before->id;
+		} elseif ($before !== null) {
+			$sql .= ' AND r.published_at < :before';
+			$parameters['before'] = Time::format($before);
+		}
+
+		$sql .= ' ORDER BY r.published_at DESC, r.actor_id DESC LIMIT ' . max(1, $limit);
+
+		try {
+			$rows = $this->db->fetchAll($sql, $parameters);
+		} catch (Throwable $exception) {
+			if ($exception instanceof DatabaseException) {
+				throw $exception;
+			}
+
+			throw new DatabaseException('Remote boosts for an object could not be read.', 0, $exception);
+		}
+
+		return array_map(fn (array $row): RemotePost => $this->hydrate($row), $rows);
+	}
+
+	public function quotesForObject(string $objectId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
+	{
+		$sql = 'SELECT ' . self::COLUMNS . ' FROM ' . RemotePostSchema::TABLE . ' r'
+			. ' WHERE r.quoted_object_id = :object_id AND r.kind = :kind AND r.deleted_at IS NULL'
+			// One member per quoted post: the same rule as
+			// findPostByObjectId(), the newest live row wins.
+			. ' AND NOT EXISTS ('
+			. 'SELECT 1 FROM ' . RemotePostSchema::TABLE . ' newer'
+			. ' WHERE newer.quoted_object_id = r.quoted_object_id AND newer.object_id = r.object_id'
+			. ' AND newer.kind = r.kind AND newer.deleted_at IS NULL'
+			. ' AND (newer.published_at > r.published_at'
+			. ' OR (newer.published_at = r.published_at AND newer.activity_id > r.activity_id))'
+			. ')';
+		$parameters = [
+			'object_id' => $objectId,
+			'kind' => RemotePostKind::Post->value,
+		];
+
+		if ($before instanceof TimelineCursor) {
+			$sql .= ' AND (r.published_at < :before OR (r.published_at = :before_equal AND r.object_id < :before_id))';
+			$parameters['before'] = Time::format($before->publishedAt);
+			$parameters['before_equal'] = Time::format($before->publishedAt);
+			$parameters['before_id'] = $before->id;
+		} elseif ($before !== null) {
+			$sql .= ' AND r.published_at < :before';
+			$parameters['before'] = Time::format($before);
+		}
+
+		$sql .= ' ORDER BY r.published_at DESC, r.object_id DESC LIMIT ' . max(1, $limit);
+
+		try {
+			$rows = $this->db->fetchAll($sql, $parameters);
+		} catch (Throwable $exception) {
+			if ($exception instanceof DatabaseException) {
+				throw $exception;
+			}
+
+			throw new DatabaseException('Remote quotes for an object could not be read.', 0, $exception);
 		}
 
 		return array_map(fn (array $row): RemotePost => $this->hydrate($row), $rows);

@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Tests\Protocol;
 
+use AlohaSocial\Core\Domain\Emoji\CustomEmoji;
+use AlohaSocial\Core\Domain\Emoji\InMemoryEmojiCatalog;
 use AlohaSocial\Core\Domain\Federation\Block;
 use AlohaSocial\Core\Domain\Media\AttachmentPresenter;
 use AlohaSocial\Core\Domain\Post\Post;
@@ -16,6 +18,7 @@ use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Exceptions\ConfigurationException;
 use AlohaSocial\Core\Platform\Config\ArrayConfig;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
+use AlohaSocial\Core\Service\EmojiService;
 use AlohaSocial\Core\Support\Time;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -106,6 +109,11 @@ final class ActivityFactoryTest extends TestCase
 					'mediaType' => 'image/png',
 				]];
 			}
+
+			public function presentActivityVideo(Post $post): ?array
+			{
+				return null;
+			}
 		};
 
 		$factory = new ActivityFactory(
@@ -120,6 +128,46 @@ final class ActivityFactoryTest extends TestCase
 			'url' => 'https://social.example/api/v1/media/a1',
 			'mediaType' => 'image/png',
 		]], $activity['object']['attachment']);
+	}
+
+	public function testTheNoteAdvertisesOnlyVerifiedCatalogEmoji(): void
+	{
+		$catalog = new InMemoryEmojiCatalog();
+		$catalog->put(new CustomEmoji('wave', null, true, 'att-1'));
+		// A picker-hidden emoji still federates: visibility gates pickers,
+		// not rendering.
+		$catalog->put(new CustomEmoji('secret', null, false, 'att-2'));
+
+		$factory = new ActivityFactory(
+			new ArrayConfig(['social' => ['instance.url' => 'https://social.example']]),
+			emojis: new EmojiService(
+				new ArrayConfig(['social' => ['instance.url' => 'https://social.example']]),
+				$catalog,
+			),
+		);
+
+		$post = new Post(
+			'p1',
+			'alice',
+			'hi :wave: :secret: :unknown: :wave@remote.example:',
+			Visibility::Public,
+			Time::parse('2026-11-11T10:00:00Z'),
+		);
+
+		$activity = $factory->createNote($post);
+
+		self::assertSame([
+			[
+				'type' => 'Emoji',
+				'name' => ':wave:',
+				'icon' => ['type' => 'Image', 'url' => 'https://social.example/api/v1/emoji/wave'],
+			],
+			[
+				'type' => 'Emoji',
+				'name' => ':secret:',
+				'icon' => ['type' => 'Image', 'url' => 'https://social.example/api/v1/emoji/secret'],
+			],
+		], $activity['object']['tag']);
 	}
 
 	public function testAContentWarningBecomesSensitiveAndSummary(): void
@@ -199,6 +247,128 @@ final class ActivityFactoryTest extends TestCase
 		self::assertSame('https://social.example/api/v1/blocks/b1/block/undo', $undo['id']);
 	}
 
+	public function testTheVideoVariantKeepsTheNoteIdentity(): void
+	{
+		$factory = new ActivityFactory(
+			new ArrayConfig(['social' => ['instance.url' => 'https://social.example']]),
+			$this->videoPresenter(),
+		);
+		$post = $this->post('p1', Visibility::Public);
+
+		$note = $factory->createNote($post);
+		$video = $factory->createNote($post, true);
+
+		// The object id, the activity id and the audience are identical: a
+		// peer must never see two different objects for one post.
+		self::assertSame($note['id'], $video['id']);
+		self::assertSame($note['object']['id'], $video['object']['id']);
+		self::assertSame($note['to'], $video['to']);
+		self::assertSame($note['cc'], $video['cc']);
+		self::assertSame($note['object']['attributedTo'], $video['object']['attributedTo']);
+		self::assertSame($note['object']['content'], $video['object']['content']);
+		self::assertSame($note['object']['attachment'], $video['object']['attachment']);
+
+		$object = $video['object'];
+		self::assertSame('Video', $object['type']);
+		self::assertSame('text/markdown', $object['mediaType']);
+		self::assertSame('hello', $object['name']);
+		self::assertSame('PT30S', $object['duration']);
+		self::assertSame('2026-11-11T10:00:00Z', $object['updated']);
+		self::assertSame(0, $object['views']);
+		self::assertSame(1, $object['state']);
+		self::assertFalse($object['waitTranscoding']);
+		self::assertTrue($object['downloadEnabled']);
+		self::assertFalse($object['isLiveBroadcast']);
+		self::assertMatchesRegularExpression(
+			'/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/',
+			$object['uuid'],
+		);
+		self::assertSame([[
+			'type' => 'Image',
+			'mediaType' => 'image/jpeg',
+			'url' => 'https://social.example/api/v1/media/m1/thumbnail',
+			'width' => 320,
+			'height' => 180,
+		]], $object['icon']);
+		self::assertSame([
+			[
+				'type' => 'Link',
+				'mediaType' => 'text/html',
+				'href' => 'https://social.example/api/v1/posts/p1',
+			],
+			[
+				'type' => 'Link',
+				'mediaType' => 'video/mp4',
+				'href' => 'https://social.example/api/v1/media/m1',
+				'width' => 1280,
+				'height' => 720,
+				'size' => 4096,
+			],
+		], $object['url']);
+	}
+
+	public function testTheVideoUuidIsStableAcrossBuilds(): void
+	{
+		$factory = new ActivityFactory(
+			new ArrayConfig(['social' => ['instance.url' => 'https://social.example']]),
+			$this->videoPresenter(),
+		);
+		$post = $this->post('p1', Visibility::Public);
+
+		$first = $factory->createNote($post, true)['object']['uuid'];
+		$second = $factory->updateNote(
+			$post,
+			Time::parse('2026-11-11T11:00:00Z'),
+			true,
+		)['object']['uuid'];
+
+		self::assertSame($first, $second);
+	}
+
+	public function testTheVideoVariantFallsBackToTheNoteWhenThePostCannotMakeOne(): void
+	{
+		$presenter = new class implements AttachmentPresenter {
+			public function presentActivityAttachments(Post $post): array
+			{
+				return [];
+			}
+
+			public function presentActivityVideo(Post $post): ?array
+			{
+				return null;
+			}
+		};
+		$factory = new ActivityFactory(
+			new ArrayConfig(['social' => ['instance.url' => 'https://social.example']]),
+			$presenter,
+		);
+
+		$activity = $factory->createNote($this->post('p1', Visibility::Public), true);
+
+		self::assertSame('Note', $activity['object']['type']);
+		self::assertSame('text/plain', $activity['object']['mediaType']);
+		self::assertArrayNotHasKey('uuid', $activity['object']);
+	}
+
+	public function testTheVideoNameFallsBackToTheAltText(): void
+	{
+		$factory = new ActivityFactory(
+			new ArrayConfig(['social' => ['instance.url' => 'https://social.example']]),
+			$this->videoPresenter(),
+		);
+		$post = new Post(
+			'p1',
+			'alice',
+			"\n\n",
+			Visibility::Public,
+			Time::parse('2026-11-11T10:00:00Z'),
+		);
+
+		$object = $factory->createNote($post, true)['object'];
+
+		self::assertSame('A cat', $object['name']);
+	}
+
 	public function testRefusesWithoutAnInstanceUrl(): void
 	{
 		$factory = new ActivityFactory(new ArrayConfig());
@@ -217,6 +387,40 @@ final class ActivityFactoryTest extends TestCase
 		$this->expectException(ConfigurationException::class);
 
 		$factory->baseUrl();
+	}
+
+	private function videoPresenter(): AttachmentPresenter
+	{
+		return new class implements AttachmentPresenter {
+			public function presentActivityAttachments(Post $post): array
+			{
+				return [[
+					'type' => 'Document',
+					'mediaType' => 'video/mp4',
+					'url' => 'https://social.example/api/v1/media/m1',
+				]];
+			}
+
+			public function presentActivityVideo(Post $post): ?array
+			{
+				return [
+					'media_type' => 'video/mp4',
+					'url' => 'https://social.example/api/v1/media/m1',
+					'width' => 1280,
+					'height' => 720,
+					'size' => 4096,
+					'duration_seconds' => 30,
+					'icon' => [
+						'type' => 'Image',
+						'mediaType' => 'image/jpeg',
+						'url' => 'https://social.example/api/v1/media/m1/thumbnail',
+						'width' => 320,
+						'height' => 180,
+					],
+					'alt' => 'A cat',
+				];
+			}
+		};
 	}
 
 	private function post(

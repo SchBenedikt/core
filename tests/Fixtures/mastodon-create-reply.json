@@ -1,0 +1,68 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/activitystreams",
+    "https://w3id.org/security/v1",
+    {
+      "Emoji": "toot:Emoji",
+      "Hashtag": "as:Hashtag",
+      "atomUri": "ostatus:atomUri",
+      "conversation": "ostatus:conversation",
+      "inReplyToAtomUri": "ostatus:inReplyToAtomUri",
+      "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+      "movedTo": "as:movedTo",
+      "ostatus": "http://ostatus.org#",
+      "sensitive": "as:sensitive",
+      "toot": "http://joinmastodon.org/ns#",
+      "votersCount": "toot:votersCount"
+    }
+  ],
+  "id": "https://mastodon.example/users/carol/statuses/115000000000000010/activity",
+  "type": "Create",
+  "actor": "https://mastodon.example/users/carol",
+  "published": "2026-11-11T10:06:00Z",
+  "to": ["https://www.w3.org/ns/activitystreams#Public"],
+  "cc": [
+    "https://mastodon.example/users/carol/followers",
+    "{{LOCAL_ACTOR_URL}}"
+  ],
+  "object": {
+    "id": "https://mastodon.example/users/carol/statuses/115000000000000010",
+    "type": "Note",
+    "summary": null,
+    "inReplyTo": "{{LOCAL_NOTE_URL}}",
+    "published": "2026-11-11T10:06:00Z",
+    "url": "https://mastodon.example/@carol/115000000000000010",
+    "attributedTo": "https://mastodon.example/users/carol",
+    "to": ["https://www.w3.org/ns/activitystreams#Public"],
+    "cc": [
+      "https://mastodon.example/users/carol/followers",
+      "{{LOCAL_ACTOR_URL}}"
+    ],
+    "sensitive": false,
+    "atomUri": "https://mastodon.example/users/carol/statuses/115000000000000010",
+    "inReplyToAtomUri": "{{LOCAL_NOTE_URL}}",
+    "conversation": "tag:mastodon.example,2026-11-11:objectId=42:objectType=Conversation",
+    "content": "<p>Great post!</p>",
+    "contentMap": {
+      "en": "<p>Great post!</p>"
+    },
+    "attachment": [],
+    "tag": [
+      {
+        "type": "Mention",
+        "href": "{{LOCAL_ACTOR_URL}}",
+        "name": "@alice@localhost:8080"
+      }
+    ],
+    "replies": {
+      "id": "https://mastodon.example/users/carol/statuses/115000000000000010/replies",
+      "type": "Collection",
+      "first": {
+        "type": "CollectionPage",
+        "next": "https://mastodon.example/users/carol/statuses/115000000000000010/replies?page=true",
+        "partOf": "https://mastodon.example/users/carol/statuses/115000000000000010/replies",
+        "items": []
+      }
+    }
+  }
+}

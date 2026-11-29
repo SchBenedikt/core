@@ -17,17 +17,21 @@ use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
 use AlohaSocial\Core\Service\FilterService;
+use AlohaSocial\Core\Service\InvalidCursorException;
 use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\PostService;
 use AlohaSocial\Core\Service\TimelineService;
 
+use function is_string;
+
 /**
- * `GET /api/v1/posts/{id}/replies?limit=`
+ * `GET /api/v1/posts/{id}/replies?limit=&before=&before_id=`
  *
- * The direct replies to one post, newest first. The parent must be visible
- * to the reader (a hidden or restricted parent answers 404 like the detail
- * route) and every member passes the same visibility and filter rules, so
- * the collection never confirms what the reader could not open.
+ * The direct replies to one post, newest first, paged by a stable
+ * `before`/`before_id` cursor. The parent must be visible to the reader (a
+ * hidden or restricted parent answers 404 like the detail route) and every
+ * member passes the same visibility and filter rules, so the collection
+ * never confirms what the reader could not open.
  */
 final class PostRepliesHandler implements Handler
 {
@@ -45,16 +49,30 @@ final class PostRepliesHandler implements Handler
 	{
 		$id = (string) $request->attribute('id', '');
 		$limit = $request->queryInt('limit', TimelineService::DEFAULT_LIMIT, 1, TimelineService::MAX_LIMIT);
+		$before = $this->cursorParam($request, 'before');
+		$beforeId = $this->cursorParam($request, 'before_id');
 
 		try {
-			$replies = $this->posts->replies($id, $limit, $request->userId);
+			$page = $this->posts->replies($id, $limit, $request->userId, $before, $beforeId);
 		} catch (PostNotFoundException) {
 			throw HttpException::notFound('Post not found.');
+		} catch (InvalidCursorException $exception) {
+			throw HttpException::badRequest('invalid_cursor', $exception->getMessage());
 		}
 
-		$presented = $this->present($replies, $request);
+		return Response::json([
+			'replies' => $this->present($page['replies'], $request),
+			'has_more' => $page['has_more'],
+			'next_before' => $page['next_before'],
+			'next_before_id' => $page['next_before_id'],
+		]);
+	}
 
-		return Response::json(['replies' => $presented]);
+	private function cursorParam(Request $request, string $name): ?string
+	{
+		$value = $request->queryParam($name);
+
+		return is_string($value) && trim($value) !== '' ? trim($value) : null;
 	}
 
 	/**

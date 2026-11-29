@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Service\Cleanup;
 
+use AlohaSocial\Core\Domain\Emoji\EmojiCatalog;
+use AlohaSocial\Core\Domain\Federation\RemoteEmojiRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteThreadRepository;
 use AlohaSocial\Core\Domain\LinkCard\LinkCardRepository;
 use AlohaSocial\Core\Domain\Media\Attachment;
@@ -47,6 +49,8 @@ final class CleanupService
 		private readonly ?MediaBlobDeletion $blobDeletion = null,
 		private readonly ?LinkCardRepository $linkCards = null,
 		private readonly ?MediaRenditionRepository $renditions = null,
+		private readonly ?RemoteEmojiRepository $remoteEmojis = null,
+		private readonly ?EmojiCatalog $emojiCatalog = null,
 	) {
 	}
 
@@ -115,6 +119,15 @@ final class CleanupService
 			array_map(static fn (Attachment $attachment): string => $attachment->id, $candidates),
 		) ?? [];
 		$cardImages = array_fill_keys($cardImages, true);
+		// Emoji icons follow the same rule: catalog emoji and imported
+		// remote emoji tags reference their attachment without a post link.
+		$candidateIds = array_map(static fn (Attachment $attachment): string => $attachment->id, $candidates);
+		foreach ($this->remoteEmojis?->referencedAttachmentIds($candidateIds) ?? [] as $id) {
+			$cardImages[$id] = true;
+		}
+		foreach ($this->emojiCatalog?->all() ?? [] as $emoji) {
+			$cardImages[$emoji->attachmentId] = true;
+		}
 
 		foreach ($candidates as $attachment) {
 			if (isset($cardImages[$attachment->id])) {

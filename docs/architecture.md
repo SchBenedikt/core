@@ -211,7 +211,15 @@ instead call `RemoteBackfillScheduler::schedule()`, which writes a durable
 per-actor checkpoint (`social_remote_backfill_checkpoint`) and queues
 `federation.outbox.backfill` jobs. Each job advances the checkpoint by a
 bounded item/page budget and requeues itself until the outbox ends, so the
-walk survives restarts; the synchronous `backfill()` is unchanged.
+walk survives restarts; the synchronous `backfill()` runs the same batches
+internally. Both forms share one walk: `first`/`next` accept URL strings,
+Links, references and embedded pages with relative links resolved against the
+page's own `id`; URI-only `orderedItems` entries and `Create.object`
+references are fetched on the outbox origin under a per-page budget, must
+answer with the exact requested `id`, and defer — via the cursor offset —
+when the budget is exhausted rather than being dropped. The scheduler fails
+a checkpoint that exceeds a cumulative page budget, so a cyclic `next` chain
+cannot requeue forever.
 
 ## Home timeline
 
