@@ -9,11 +9,18 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Domain\Interaction;
 
+use AlohaSocial\Core\Domain\Post\TimelineCursor;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
+use DateTimeImmutable;
 
+use function array_filter;
 use function array_fill_keys;
+use function array_slice;
 use function array_values;
 use function ksort;
+use function max;
+use function strcmp;
+use function usort;
 
 /**
  * Reactions in memory, for tests, the demo and tools.
@@ -153,6 +160,70 @@ final class InMemoryReactionRepository implements ReactionRepository
 		unset($emojis);
 
 		return $counts;
+	}
+
+	public function likesForPost(string $localPostId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
+	{
+		$rows = array_values(array_filter(
+			$this->rows,
+			static fn (Reaction $row): bool => $row->direction === ReactionDirection::In
+				&& $row->localPostId === $localPostId
+				&& $row->kind === ReactionKind::Like
+				&& self::afterCursor($row, $before),
+		));
+
+		return self::page($rows, $limit);
+	}
+
+	public function forObject(
+		ReactionDirection $direction,
+		string $objectId,
+		ReactionKind $kind,
+		int $limit,
+		DateTimeImmutable|TimelineCursor|null $before = null,
+	): array {
+		$rows = array_values(array_filter(
+			$this->rows,
+			static fn (Reaction $row): bool => $row->direction === $direction
+				&& $row->objectId === $objectId
+				&& $row->kind === $kind
+				&& self::afterCursor($row, $before),
+		));
+
+		return self::page($rows, $limit);
+	}
+
+	/**
+	 * Pages ordered by (created_at DESC, subject_id DESC), matching the SQL
+	 * adapter's keyset filter on the reacting actor id.
+	 *
+	 * @param list<Reaction> $rows
+	 *
+	 * @return list<Reaction>
+	 */
+	private static function page(array $rows, int $limit): array
+	{
+		usort(
+			$rows,
+			static fn (Reaction $a, Reaction $b): int => $b->createdAt <=> $a->createdAt
+				?: strcmp($b->subjectId, $a->subjectId),
+		);
+
+		return array_slice($rows, 0, max(1, $limit));
+	}
+
+	private static function afterCursor(Reaction $row, DateTimeImmutable|TimelineCursor|null $before): bool
+	{
+		if ($before === null) {
+			return true;
+		}
+
+		if ($before instanceof TimelineCursor) {
+			return $row->createdAt < $before->publishedAt
+				|| ($row->createdAt == $before->publishedAt && strcmp($row->subjectId, $before->id) < 0);
+		}
+
+		return $row->createdAt < $before;
 	}
 
 	private function idFor(

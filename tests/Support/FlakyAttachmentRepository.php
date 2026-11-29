@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Tests\Support;
 
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Media\AttachmentRepository;
+use AlohaSocial\Core\Domain\Media\MediaProcessingState;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 use DateTimeImmutable;
 
@@ -70,6 +71,30 @@ final class FlakyAttachmentRepository implements AttachmentRepository
 	public function updateFocus(string $id, ?float $focusX, ?float $focusY): void
 	{
 		$this->inner->updateFocus($id, $focusX, $focusY);
+	}
+
+	public function updateProcessing(
+		string $id,
+		MediaProcessingState $state,
+		?string $error,
+		int $attempts,
+	): void {
+		$this->inner->updateProcessing($id, $state, $error, $attempts);
+	}
+
+	public function updateThumbnailKey(string $id, string $thumbnailKey): void
+	{
+		$this->inner->updateThumbnailKey($id, $thumbnailKey);
+	}
+
+	public function updateCaptions(string $id, ?string $captionsKey, ?string $captionLanguage): void
+	{
+		$this->inner->updateCaptions($id, $captionsKey, $captionLanguage);
+	}
+
+	public function videoBytesForOwner(string $ownerId): int
+	{
+		return $this->inner->videoBytesForOwner($ownerId);
 	}
 
 	public function findBySourceUrl(string $sourceUrl): ?Attachment

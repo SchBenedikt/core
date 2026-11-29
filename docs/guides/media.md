@@ -338,9 +338,43 @@ again; when absent, the uploaded video is stored unchanged. A failed
 transcoder is a `422`, never a silent passthrough.
 
 AVIF, HEIC/HEIF and MOV are not accepted by the core. A host has to convert
-them to an accepted type before upload. Rendition/poster generation and any
-background media queue are host-owned; the core stores a playable original and
-only generates a still thumbnail for images.
+them to an accepted type before upload.
+
+## Processing lifecycle
+
+A video upload is two phases. The request stores the validated original and
+answers immediately; derived media is produced afterwards by an optional host
+worker. When the host supplies a `MediaProcessor` to `Application::forHost()`
+(or `inMemory()`), the attachment starts `pending` and a `media.process` job is
+queued; the state machine is `pending → processing → ready`, with `failed` and
+`cancelled` reachable from `pending`/`processing`, and `failed`/`cancelled`
+eligible for an owner retry back to `pending`. Without a processor a video is
+`ready` at upload — no FFmpeg is not an error, the original is the product.
+
+The processor port is `AlohaSocial\Core\Platform\Media\MediaProcessor`:
+`process(string $sourceBytes, ProbedMedia $source): ProcessedMedia`. It returns
+a poster (mime type plus bytes, stored as the attachment's thumbnail), up to
+four `ProcessedRendition`s (a media playlist that must reference its media
+through the `{media}` placeholder, the media bytes, mime type, dimensions and
+bandwidth) and an optional bounded WebVTT caption track with a language tag.
+Rendition rows live in `social_media_rendition`; the HLS master playlist is
+derived from those rows on every read, so it cannot advertise a rung that is
+not stored. The stored original is never replaced, and every derived object is
+removed again on discard, account-data erasure and orphan cleanup.
+
+`GET /api/v1/media/{id}/status` is the polling contract:
+`{processing: {state, error, attempts, renditions, playlist_url,
+captions_url}}`. `error` is a bounded stable reason, never decoder output.
+`GET …/playlist`, `…/renditions/{ordinal}`, `…/renditions/{ordinal}/media`
+(single-range `206`/`416`) and `…/captions` serve the ladder under the same
+`MediaAccess` rule as the bytes — private media answers `404` for the whole
+surface. `POST …/processing/retry` and `DELETE …/processing` are owner-only;
+non-owners and unknown ids share the same `404`, and a state that cannot
+transition answers `422 invalid_media_state`.
+
+`media.owner_video_quota_bytes` bounds the total stored video bytes per
+account (`0` = unlimited); exceeding it refuses the upload with `422
+validation_failed` before any blob is written.
 
 ### Orphan cleanup
 
