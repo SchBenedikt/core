@@ -21,7 +21,6 @@ use AlohaSocial\Core\Service\Federation\RemotePostAccess;
 use DateTimeImmutable;
 
 use function array_values;
-use function mb_strtolower;
 
 /**
  * Rehydrates recommendation candidates from the canonical stores.
@@ -88,7 +87,7 @@ final class LiveRecommendationCandidates implements RecommendationCandidateRefre
 			$post->content,
 			$post->contentWarning,
 			$post->publishedAt,
-			$post->language === null ? [] : [mb_strtolower($post->language)],
+			self::localLanguages($post),
 		);
 	}
 
@@ -109,8 +108,40 @@ final class LiveRecommendationCandidates implements RecommendationCandidateRefre
 			$post->content,
 			$post->contentWarning,
 			$post->publishedAt,
-			[],
+			self::remoteLanguages($post),
 		);
+	}
+
+	/**
+	 * @return list<string>
+	 */
+	private static function localLanguages(Post $post): array
+	{
+		if ($post->language === null) {
+			return [];
+		}
+
+		$normalized = RecommendationCandidate::normalizeLanguageTag($post->language);
+
+		return $normalized === null ? [] : [$normalized];
+	}
+
+	/**
+	 * The language the origin proved at ingest, kept through a cursor-page
+	 * refresh so a verified remote row is not demoted back to unknown.
+	 *
+	 * @return list<string>
+	 */
+	private static function remoteLanguages(RemotePost $post): array
+	{
+		$language = $post->metadata?->language;
+		if ($language === null) {
+			return [];
+		}
+
+		$normalized = RecommendationCandidate::normalizeLanguageTag($language);
+
+		return $normalized === null ? [] : [$normalized];
 	}
 
 	/**

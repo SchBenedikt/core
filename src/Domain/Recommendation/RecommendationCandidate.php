@@ -20,6 +20,7 @@ use function count;
 use function in_array;
 use function is_array;
 use function is_string;
+use function mb_strtolower;
 use function mb_strlen;
 use function preg_match;
 use function trim;
@@ -114,6 +115,19 @@ final readonly class RecommendationCandidate
 		if ($engagement < 0) {
 			throw new InvalidArgumentException('Recommendation engagement cannot be negative.');
 		}
+	}
+
+	/**
+	 * Normalizes a stored language tag into the candidate vocabulary, or
+	 * returns null when the tag cannot be represented safely. Sources use
+	 * this so a peer-declared tag that is too exotic stays "unknown" rather
+	 * than being guessed at.
+	 */
+	public static function normalizeLanguageTag(string $tag): ?string
+	{
+		$tag = mb_strtolower(trim($tag));
+
+		return preg_match('/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/D', $tag) === 1 ? $tag : null;
 	}
 
 	/**

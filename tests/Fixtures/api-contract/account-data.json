@@ -155,7 +155,7 @@
                     "expires_at": null,
                     "enabled": false,
                     "underfilled": true,
-                    "algorithm_version": "for-you-v1"
+                    "algorithm_version": "for-you-v2"
                 }
             }
         },
@@ -173,7 +173,7 @@
                     "Cache-Control": "private, no-store"
                 },
                 "body": {
-                    "algorithm_version": "for-you-v1",
+                    "algorithm_version": "for-you-v2",
                     "preferences": {
                         "enabled": false,
                         "behavioral_consent": false,

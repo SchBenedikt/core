@@ -15,7 +15,7 @@ namespace AlohaSocial\Core\Domain\Recommendation;
  */
 final class RecommendationAlgorithm
 {
-	public const VERSION = 'for-you-v1';
+	public const VERSION = 'for-you-v2';
 
 	private function __construct()
 	{

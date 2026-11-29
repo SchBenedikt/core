@@ -34,12 +34,10 @@ use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use JsonException;
 
-use function array_fill_keys;
 use function array_filter;
 use function array_is_list;
 use function array_key_exists;
 use function array_keys;
-use function array_merge;
 use function array_slice;
 use function array_values;
 use function base64_decode;
@@ -100,6 +98,8 @@ final class RecommendationService
 	 */
 	public const SIGNAL_NOISE_WINDOW_SECONDS = 86400;
 
+	private readonly RecommendationDiversifier $diversifier;
+
 	public function __construct(
 		private readonly Config $config,
 		private readonly RecommendationCandidateSource $candidates,
@@ -110,7 +110,9 @@ final class RecommendationService
 		private readonly IdGenerator $ids,
 		private readonly RecommendationSnapshotCache $snapshots,
 		private readonly ?RecommendationCandidateRefresher $refresher = null,
+		?RecommendationDiversifier $diversifier = null,
 	) {
+		$this->diversifier = $diversifier ?? new RecommendationDiversifier();
 	}
 
 	public function enabled(): bool
@@ -318,80 +320,7 @@ final class RecommendationService
 	 */
 	private function diversify(array $items): array
 	{
-		$groups = [];
-		foreach ($items as $item) {
-			$groups[$item->candidate->authorId][] = $item;
-		}
-
-		$primary = [];
-		$deferred = [];
-		$served = array_fill_keys(array_keys($groups), 0);
-		$position = array_fill_keys(array_keys($groups), 0);
-		$lastAuthor = null;
-		$run = 0;
-
-		while ($groups !== []) {
-			$chosen = null;
-			foreach (array_keys($groups) as $author) {
-				if ($served[$author] >= 3) {
-					while (isset($groups[$author][$position[$author]])) {
-						$deferred[] = $groups[$author][$position[$author]];
-						++$position[$author];
-					}
-					unset($groups[$author]);
-					continue;
-				}
-
-				if (!isset($groups[$author][$position[$author]])) {
-					unset($groups[$author]);
-					continue;
-				}
-
-				if ($author === $lastAuthor && $run >= 2) {
-					continue;
-				}
-
-				$chosen = $author;
-				break;
-			}
-
-			// Only a single remaining author can be blocked by the consecutive
-			// rule; that is an underfilled pool, so it is allowed through rather
-			// than dropping the item.
-			if ($chosen === null) {
-				foreach (array_keys($groups) as $author) {
-					if ($served[$author] < 3 && isset($groups[$author][$position[$author]])) {
-						$chosen = $author;
-						break;
-					}
-				}
-			}
-
-			if ($chosen === null) {
-				break;
-			}
-
-			$primary[] = $groups[$chosen][$position[$chosen]];
-			++$position[$chosen];
-			++$served[$chosen];
-			if ($chosen === $lastAuthor) {
-				++$run;
-			} else {
-				$lastAuthor = $chosen;
-				$run = 1;
-			}
-		}
-
-		// Rows beyond the per-author cap remain available for a later page or
-		// an underfilled page, after every author has had a fair turn.
-		foreach ($groups as $author => $remaining) {
-			while (isset($remaining[$position[$author]])) {
-				$deferred[] = $remaining[$position[$author]];
-				++$position[$author];
-			}
-		}
-
-		return array_merge($primary, $deferred);
+		return $this->diversifier->diversify($items);
 	}
 
 	/**

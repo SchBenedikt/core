@@ -127,4 +127,46 @@ final class PdoRecommendationCandidateSourceTest extends TestCase
 		// favourite + boost + reaction + live reply; the deleted reply does not count.
 		self::assertSame(4, $post->engagement);
 	}
+
+	public function testRemoteCandidatesCarryTheLanguageProvenAtIngest(): void
+	{
+		$db = new PdoConnection(new PDO('sqlite::memory:'));
+		PostSchema::create($db);
+		RemotePostSchema::create($db);
+		FavouriteSchema::create($db);
+		BoostSchema::create($db);
+		ReactionSchema::create($db);
+		$at = '2026-11-15T12:00:00Z';
+
+		$db->execute(
+			"INSERT INTO social_remote_post (activity_id, object_id, actor_id, kind, content, published_at, audience, object_metadata) VALUES ('https://remote/a/en', 'https://remote/o/en', 'https://remote/users/a', 'post', 'hallo', :at, 'public', '{\"language\":\"EN\"}')",
+			['at' => $at],
+		);
+		$db->execute(
+			"INSERT INTO social_remote_post (activity_id, object_id, actor_id, kind, content, published_at, audience, object_metadata) VALUES ('https://remote/a/bad', 'https://remote/o/bad', 'https://remote/users/b', 'post', 'hallo', :at, 'public', '{\"language\":\"abcdef-gh\"}')",
+			['at' => $at],
+		);
+		$db->execute(
+			"INSERT INTO social_remote_post (activity_id, object_id, actor_id, kind, content, published_at, audience, object_metadata) VALUES ('https://remote/a/none', 'https://remote/o/none', 'https://remote/users/c', 'post', 'hallo', :at, 'public', NULL)",
+			['at' => $at],
+		);
+		$db->execute(
+			"INSERT INTO social_remote_post (activity_id, object_id, actor_id, kind, content, published_at, audience, object_metadata) VALUES ('https://remote/a/broken', 'https://remote/o/broken', 'https://remote/users/d', 'post', 'hallo', :at, 'public', 'not json')",
+			['at' => $at],
+		);
+
+		$candidates = (new PdoRecommendationCandidateSource($db))->candidates('alice', 20, Time::parse($at));
+
+		$byId = [];
+		foreach ($candidates as $candidate) {
+			$byId[$candidate->id] = $candidate;
+		}
+
+		self::assertSame(['en'], $byId['remote:https://remote/a/en']->languages);
+		// A tag the candidate contract cannot represent stays unknown rather
+		// than being guessed at.
+		self::assertSame([], $byId['remote:https://remote/a/bad']->languages);
+		self::assertSame([], $byId['remote:https://remote/a/none']->languages);
+		self::assertSame([], $byId['remote:https://remote/a/broken']->languages);
+	}
 }

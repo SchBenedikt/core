@@ -60,6 +60,18 @@ All notable changes to this project are documented here. The format follows
   on edit or delete, and remote posts reuse the title of their verified
   signed metadata without any fetch. Gated by `social.link_preview.enabled`.
   Part of #213.
+- For You recommendations (`for-you-v2`): candidate ranking now diversifies
+  across author, remote domain, candidate kind (local store vs federated
+  cache) and hashtag topic with sliding-window caps, and every item the
+  rules held back explains itself through `diversity:*` reasons. Remote
+  candidates carry the language proven at ingest from stored object
+  metadata — through the initial candidate read and the cursor-page
+  revalidation — so a language preference no longer excludes every remote
+  row, while unproven languages stay unknown and are surfaced as
+  `language:unknown` rather than dropped silently. An offline evaluation
+  harness (`tests/Recommendation/RecommendationEvaluationTest.php` with the
+  public-only corpus in `tests/Fixtures/recommendations/`) pins relevance,
+  diversity, coverage and the bounded retrieval budget. Refs #168.
 
 ### Fixed
 

@@ -62,6 +62,19 @@ final class DefaultRecommendationRanker implements RecommendationRanker
 				}
 			}
 
+			// Language is surfaced, never guessed: a match with the reader's
+			// preference is a reason, and a candidate whose language was never
+			// proven says so instead of vanishing silently.
+			if ($candidate->languages === []) {
+				$reasons[] = 'language:unknown';
+			} else {
+				foreach ($candidate->languages as $language) {
+					if (in_array($language, $preference->languages, true)) {
+						$reasons[] = 'language:' . $language;
+					}
+				}
+			}
+
 			$ageHours = intdiv(max(0, $now->getTimestamp() - $candidate->publishedAt->getTimestamp()), 3600);
 			$freshness = max(0, 72 - min(72, $ageHours));
 			$score += $freshness;

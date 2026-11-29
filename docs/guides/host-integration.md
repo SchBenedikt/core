@@ -385,19 +385,52 @@ without changing the API.
 and returns at most 40 items (`limit`, default 20). The first page loads four
 times the requested limit, capped by the candidate bound; subsequent pages read
 a snapshot rather than re-ranking. Ranking is linear in the candidate pool
-(200 rows) plus the reader's newest 5,000 signals; there is no per-reader
+(200 rows) plus the reader's newest 5,000 signals, and diversification is a
+bounded in-memory pass over the same pool; there is no per-reader
 network call and no cross-user model. Snapshots live for 300 seconds. The
 default snapshot cache is process-local; a multi-worker host that wants cursor
 continuity across workers must inject a shared `RecommendationSnapshotCache`,
 otherwise a cursor from another worker is rejected as `invalid_cursor`.
 
-**Evaluation limitations.** `for-you-v1` is a deliberately small deterministic
+**Diversity and explanations.** `for-you-v2` diversifies across four
+dimensions after ranking: author (at most 3 items per author, no run of more
+than 2), remote domain (at most 3 per author host in any window of 8),
+candidate kind — the local store versus the federated remote cache stands in
+for protocol — (at most 5 per window) and hashtag topic (at most 2 per
+window). Caps are sliding-window rules over the served page; when the
+eligible pool cannot satisfy them the highest-ranked remainder is served
+rather than dropped, so a small instance never loses coverage. Every item
+the rules held back carries a `diversity:author`, `diversity:domain`,
+`diversity:protocol` or `diversity:topic` reason next to the ranking
+reasons, and every item also carries `language:<tag>` for each verified
+language matching the reader's preference or `language:unknown` when the
+language was never proven.
+
+**Language metadata.** Local candidates read the post `language` column.
+Remote candidates read the `language` stored in `object_metadata` — the tag
+the origin proved at ingest — both in the initial candidate read and again
+when a cached page is revalidated. A remote row without proven metadata
+stays unknown: with a language preference set it is excluded (fail-closed,
+as before), and without one it is served with the `language:unknown`
+reason. Nothing guesses a language from content.
+
+**Evaluation.** `tests/Recommendation/RecommendationEvaluationTest.php`
+runs the pipeline offline against the public-only corpus in
+`tests/Fixtures/recommendations/corpus.php` and asserts relevance@10,
+language coverage, author/domain/protocol/topic diversity floors, the
+pinned reference order and the resource budget: one candidate read of at
+most 200 rows (`RecommendationService::MAX_CANDIDATES`), at most 40 items
+per page, no network call and no per-reader model. Update the reference
+order only together with an intentional ranking change.
+
+**Evaluation limitations.** `for-you-v2` is a deliberately small deterministic
 baseline: explicit interest matches, freshness, stored engagement, the reader's
-own consented signals and feedback. It is not a trained relevance model, does
-not learn from other readers, does not measure offline quality and its score is
-not comparable across deployments. Hosts that need evaluation must measure their
-own pool and ranking against their policy; the core only guarantees the hard
-filters, owner isolation, stable cursor semantics and explainable reasons.
+own consented signals and feedback, plus the diversity passes above. It is not
+a trained relevance model, does not learn from other readers and its score is
+not comparable across deployments. The offline harness measures the fixed
+corpus only; hosts that need evaluation against their own pool must measure
+it themselves. The core guarantees the hard filters, owner isolation, stable
+cursor semantics and explainable reasons.
 There is no ActivityPub or Mastodon status projection for recommendation pages:
 they are an app-level read, and a client that needs statuses maps the returned
 candidate target ids through the existing post/remote-post endpoints.
