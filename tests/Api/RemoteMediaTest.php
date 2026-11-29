@@ -176,6 +176,64 @@ final class RemoteMediaTest extends TestCase
 		self::assertLessThanOrEqual(640, $thumbnailInfo[1]);
 	}
 
+	public function testASingularAttachmentFieldIsImportedLikeThePlural(): void
+	{
+		$app = $this->app();
+
+		// Mastodon and this core's own outbound notes carry `attachment`;
+		// the plural-only reader used to drop every one of those images.
+		$activity = $this->create(
+			'https://remote.example/activities/create-singular',
+			'https://remote.example/notes/singular',
+			'with a singular attachment',
+			'2026-11-11T10:01:00Z',
+			[[
+				'type' => 'Image',
+				'url' => self::MEDIA_HOST . '/image.png?singular',
+				'mediaType' => 'image/png',
+				'name' => 'Singular field image',
+			]],
+		);
+		$activity['object']['attachment'] = $activity['object']['attachments'];
+		unset($activity['object']['attachments']);
+
+		$response = $this->deliver($app, $activity);
+
+		self::assertSame(202, $response->status);
+
+		$posts = $this->feed($app)->decodedBody()['posts'];
+		self::assertCount(1, $posts);
+		self::assertCount(1, $posts[0]['attachments']);
+		self::assertSame('Singular field image', $posts[0]['attachments'][0]['alt_text']);
+		self::assertSame(1, $this->attachments->count());
+	}
+
+	public function testASingleAttachmentObjectIsTreatedAsAListOfOne(): void
+	{
+		$app = $this->app();
+
+		$activity = $this->create(
+			'https://remote.example/activities/create-one-object',
+			'https://remote.example/notes/one-object',
+			'with one attachment object',
+			'2026-11-11T10:01:00Z',
+		);
+		$activity['object']['attachment'] = [
+			'type' => 'Image',
+			'url' => self::MEDIA_HOST . '/image.png?one-object',
+			'mediaType' => 'image/png',
+		];
+
+		$response = $this->deliver($app, $activity);
+
+		self::assertSame(202, $response->status);
+
+		$posts = $this->feed($app)->decodedBody()['posts'];
+		self::assertCount(1, $posts);
+		self::assertCount(1, $posts[0]['attachments']);
+		self::assertSame(1, $this->attachments->count());
+	}
+
 	public function testRepeatedRemoteUrlsReuseOneLocalAttachment(): void
 	{
 		$app = $this->app();

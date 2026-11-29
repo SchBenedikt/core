@@ -143,15 +143,34 @@ final class RemoteMediaService
 	 */
 	private function candidates(RemotePost $post, mixed $object): array
 	{
-		if (!is_array($object) || !array_key_exists('attachments', $object)) {
+		if (!is_array($object)) {
 			return [];
 		}
 
-		$rawAttachments = $object['attachments'];
+		// Peers disagree on the field name: Mastodon and this core's own
+		// outbound notes use the singular `attachment`, others the plural
+		// `attachments`. The plural wins when both are present.
+		$rawAttachments = null;
+		foreach (['attachments', 'attachment'] as $field) {
+			if (array_key_exists($field, $object)) {
+				$rawAttachments = $object[$field];
+				break;
+			}
+		}
+
+		if ($rawAttachments === null) {
+			return [];
+		}
+
 		if (!is_array($rawAttachments)) {
 			$this->skip($post, null, 'remote_media_invalid_metadata', 'The attachments field is not a list.');
 
 			return [];
+		}
+
+		// A single attachment object is a list of one.
+		if ($rawAttachments !== [] && !array_is_list($rawAttachments)) {
+			$rawAttachments = [$rawAttachments];
 		}
 
 		$candidates = [];
