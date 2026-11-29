@@ -12,6 +12,7 @@ namespace AlohaSocial\Core\Domain\Atproto;
 use DateTimeImmutable;
 use InvalidArgumentException;
 
+use function array_is_list;
 use function mb_strlen;
 use function trim;
 
@@ -27,6 +28,7 @@ final readonly class AtprotoRemoteRecord
 {
 	/**
 	 * @param array<string, mixed> $record
+	 * @param list<AtprotoLabel>   $labels labels the latest accepted event carried
 	 */
 	public function __construct(
 		public string $source,
@@ -42,6 +44,7 @@ final readonly class AtprotoRemoteRecord
 		public ?DateTimeImmutable $publishedAt,
 		public DateTimeImmutable $receivedAt,
 		public DateTimeImmutable $updatedAt,
+		public array $labels = [],
 	) {
 		if ($source === '' || !AtprotoIdentifiers::isDid($did)
 			|| !AtprotoIdentifiers::isCollection($collection)
@@ -64,6 +67,16 @@ final readonly class AtprotoRemoteRecord
 
 		if (!$deleted && $record === []) {
 			throw new InvalidArgumentException('A live remote record needs a body.');
+		}
+
+		if (!array_is_list($labels)) {
+			throw new InvalidArgumentException('Remote record labels must be a list.');
+		}
+
+		foreach ($labels as $label) {
+			if (!$label instanceof AtprotoLabel) {
+				throw new InvalidArgumentException('Remote record labels must be label values.');
+			}
 		}
 	}
 

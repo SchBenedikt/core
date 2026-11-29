@@ -12,8 +12,15 @@ namespace AlohaSocial\Core\Domain\Atproto;
 use DateTimeImmutable;
 use InvalidArgumentException;
 
+use function array_is_list;
+use function is_array;
+use function is_bool;
+use function is_string;
 use function mb_strlen;
+use function preg_match;
 use function trim;
+
+use const DATE_ATOM;
 
 /**
  * One label emitted with an event or returned by an AppView.
@@ -74,5 +81,89 @@ final readonly class AtprotoLabel
 		return $this->subject === null
 			|| $this->subject === $subjectUri
 			|| $this->subject === $authorDid;
+	}
+
+	/**
+	 * The lexicon-shaped wire form (`val`, `src`, `neg`, `exp`, `uri`) used by
+	 * AppView payloads and by the inbound record store.
+	 *
+	 * @return array{val: string, src: string, neg: bool, exp: ?string, uri: ?string}
+	 */
+	public function toArray(): array
+	{
+		return [
+			'val' => $this->value,
+			'src' => $this->labelerDid,
+			'neg' => $this->negated,
+			'exp' => $this->expiresAt?->format(DATE_ATOM),
+			'uri' => $this->subject,
+		];
+	}
+
+	/**
+	 * Reads one lexicon-shaped label; `null` when any field is unusable because
+	 * a label whose lifetime or provenance cannot be judged is dropped, never
+	 * guessed. `cts` and `ver` are accepted and ignored.
+	 */
+	public static function fromArray(mixed $value): ?self
+	{
+		if (!is_array($value) || array_is_list($value)) {
+			return null;
+		}
+
+		$val = $value['val'] ?? null;
+		$src = $value['src'] ?? null;
+		if (!is_string($val) || !is_string($src)) {
+			return null;
+		}
+
+		$neg = $value['neg'] ?? false;
+		if (!is_bool($neg)) {
+			return null;
+		}
+
+		$expiresAt = null;
+		$exp = $value['exp'] ?? null;
+		if ($exp !== null) {
+			if (!is_string($exp)) {
+				return null;
+			}
+
+			$expiresAt = self::expiry($exp);
+			if ($expiresAt === null) {
+				return null;
+			}
+		}
+
+		$subject = $value['uri'] ?? null;
+		if ($subject !== null && !is_string($subject)) {
+			return null;
+		}
+
+		try {
+			return new self(
+				$val,
+				$src,
+				$neg,
+				is_string($subject) ? $subject : null,
+				$expiresAt,
+			);
+		} catch (InvalidArgumentException) {
+			return null;
+		}
+	}
+
+	private static function expiry(string $value): ?DateTimeImmutable
+	{
+		$value = trim($value);
+		if (preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/D', $value) !== 1) {
+			return null;
+		}
+
+		try {
+			return new DateTimeImmutable($value);
+		} catch (\Exception) {
+			return null;
+		}
 	}
 }

@@ -83,7 +83,10 @@ what a host must provide.
   `AtprotoFeedService` resolves the viewer's `AtprotoViewerLabelPolicy` once per
   feed page: labels from unsubscribed labelers, expired labels, out-of-scope
   subjects and negated labels produce no verdict, `hide` drops the item and
-  `warn` attaches the resolved verdict to the timeline item. The host
+  `warn` attaches the resolved verdict to the timeline item, which the
+  `/api/v1/atproto/feeds/timeline` route serializes as `label_verdict`
+  (`{action, labels[]}`) so clients can tell a warned item from an unjudged
+  one. The host
   `AtprotoModerationPolicy` remains the instance-wide ingest and read gate —
   viewer preferences never widen it.
 - `Domain\Atproto\AtprotoProvenanceAware` lets an event source declare its
@@ -355,13 +358,34 @@ equal key with a different CID is a conflict that is counted but not applied.
 - Labels from a blocked labeler and authors refused by
   `AtprotoModerationPolicy` are skipped. `AllowAllAtprotoContent` is the
   default; a host supplies its policy through the assembly.
+- Every accepted record event retains the labels it carried — value, labeler
+  DID, negation flag, subject scope and expiry — on the stored
+  `AtprotoRemoteRecord` (`labels_json` column), verbatim and unjudged. A later
+  revision without labels clears the set, and tombstones store none. The
+  per-viewer judgement is deferred to read time so a preference change or a
+  newly blocked labeler applies to already-synced content.
 
 `backfill()` is bounded to 10 pages of at most 100 events and defaults to a
 30-day publication window (maximum 3650 days). Account events and tombstones
 are applied even outside the window, so a revocation is not lost because its
 timestamp is old. `status()` combines the persisted checkpoint with the
-source adapter's health; `feed($did, $limit, $cursor)` returns cached posts
-newest first with an opaque cursor, at most `100` per page.
+source adapter's health; `feed($did, $limit, $cursor, $viewerUserId,
+$viewerAccountDid)` and `profile($did, $viewerUserId, $viewerAccountDid)`
+return cached content newest first with an opaque cursor, at most `100` per
+page.
+
+Both read paths apply the same per-viewer label policy as the AppView feed:
+the host `AtprotoModerationPolicy::allowsLabel` is re-checked against the
+stored labels, then `AtprotoSyncService` resolves the viewer's
+`AtprotoViewerLabelPolicy` through the wired `AtprotoLabelerService`. `hide`
+drops the item (`profile()` returns `null`), `warn`/`ignore` keep it with the
+resolved `AtprotoLabelVerdict` attached for the host to serialize. When no
+viewer context can be resolved — no viewer user id, no labeler service wired,
+or the viewer has no linked AT identity — a labelled record fails closed and
+is not served; unlabelled records are unaffected. Hosts exposing these reads
+to signed-in users should pass their local user id (and `account_did` when the
+user has several linked identities) so labelled content is judged per viewer
+rather than hidden for everyone.
 
 `JobType::ATPROTO_SYNC` (`atproto.sync`) runs one page from the worker with an
 optional integer `limit` between 1 and 100. A source/transport failure is left
@@ -378,8 +402,12 @@ reason includes a token, a record body or a source URL.
 
 `AtprotoInboundSchema` creates `social_atproto_sync_checkpoint` (one cursor and
 outcome row per source), `social_atproto_remote_record` (opaque records and
-tombstones keyed by source and URI) and `social_atproto_remote_account`
-(handle, status, active flag). The PDO adapter is the production store; the
+tombstones keyed by source and URI, including the retained `labels_json`
+label set) and `social_atproto_remote_account`
+(handle, status, active flag). `AtprotoInboundSchema::upgrade()` adds
+`labels_json` to a `social_atproto_remote_record` table created before labels
+were retained; hosts run it with their other schema upgrades. The PDO adapter
+is the production store; the
 in-memory adapter is for tests and tools. No schema is shared with the
 outbound `social_atproto_publication` table.
 

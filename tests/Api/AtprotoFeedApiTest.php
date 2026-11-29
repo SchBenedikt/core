@@ -120,6 +120,54 @@ final class AtprotoFeedApiTest extends TestCase
 		);
 	}
 
+	public function testTheTimelineSerializesTheResolvedLabelVerdict(): void
+	{
+		$app = $this->app();
+
+		$subscribed = $app->handle(new Request(
+			method: 'POST',
+			path: '/api/v1/atproto/labelers',
+			body: json_encode(['labeler_did' => 'did:plc:labeler'], JSON_THROW_ON_ERROR),
+			userId: 'alice',
+		));
+		self::assertSame(201, $subscribed->status);
+
+		$preference = $app->handle(new Request(
+			method: 'PUT',
+			path: '/api/v1/atproto/label-preferences',
+			body: json_encode(['label' => 'spam', 'action' => 'warn'], JSON_THROW_ON_ERROR),
+			userId: 'alice',
+		));
+		self::assertSame(200, $preference->status);
+
+		$this->http->queueResponse(new HttpResponse(200, [], json_encode([
+			'feed' => [[
+				'post' => [
+					'uri' => 'at://did:plc:bob/app.bsky.feed.post/abc',
+					'cid' => 'bafy-post',
+					'author' => ['did' => 'did:plc:bob', 'handle' => 'bob.test'],
+					'text' => 'hello',
+					'createdAt' => '2026-11-11T09:00:00.000Z',
+					'labels' => [['val' => 'spam', 'src' => 'did:plc:labeler']],
+				],
+			]],
+		], JSON_THROW_ON_ERROR)));
+
+		$response = $app->handle(new Request(
+			method: 'GET',
+			path: '/api/v1/atproto/feeds/timeline',
+			query: ['feed' => self::FEED_URI],
+			userId: 'alice',
+		));
+
+		self::assertSame(200, $response->status);
+		$item = json_decode($response->body, true, 64, JSON_THROW_ON_ERROR)['feed'][0];
+		self::assertSame([['value' => 'spam', 'src' => 'did:plc:labeler']], $item['labels']);
+		self::assertSame('warn', $item['label_verdict']['action']);
+		self::assertSame('spam', $item['label_verdict']['labels'][0]['value']);
+		self::assertSame('did:plc:labeler', $item['label_verdict']['labels'][0]['src']);
+	}
+
 	public function testTheGeneratorResolveAndSuggestedRoutes(): void
 	{
 		$app = $this->app();

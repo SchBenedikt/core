@@ -21,6 +21,8 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoFeedPage;
 use AlohaSocial\Core\Domain\Atproto\AtprotoIdentifiers;
 use AlohaSocial\Core\Domain\Atproto\AtprotoInboundRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoLabel;
+use AlohaSocial\Core\Domain\Atproto\AtprotoLabelAction;
+use AlohaSocial\Core\Domain\Atproto\AtprotoLabelVerdict;
 use AlohaSocial\Core\Domain\Atproto\AtprotoModerationPolicy;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPendingEvent;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPendingEventRepository;
@@ -34,6 +36,7 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoSourceStatus;
 use AlohaSocial\Core\Domain\Atproto\AtprotoSyncCheckpoint;
 use AlohaSocial\Core\Domain\Atproto\AtprotoSyncResult;
 use AlohaSocial\Core\Domain\Atproto\AtprotoVerificationResult;
+use AlohaSocial\Core\Domain\Atproto\AtprotoViewerLabelPolicy;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Db\TransactionRunner;
 use AlohaSocial\Core\Support\Time;
@@ -89,6 +92,7 @@ final class AtprotoSyncService
 		private readonly ?AtprotoBlobUrlBuilder $blobs = null,
 		private readonly ?AtprotoPendingEventRepository $pendingEvents = null,
 		private readonly ?AtprotoDestructiveVerifier $verifier = null,
+		private readonly ?AtprotoLabelerService $labelers = null,
 	) {
 	}
 
@@ -231,9 +235,22 @@ final class AtprotoSyncService
 
 	/**
 	 * Reads cached posts for one author without touching the network.
+	 *
+	 * Records that carry labels are judged by the viewer's
+	 * {@see AtprotoViewerLabelPolicy}: `hide` drops the post, `warn` and
+	 * `ignore` keep it with the resolved verdict attached for the host to
+	 * serialize. When no viewer context can be resolved — no viewer named, no
+	 * labeler service wired or the viewer has no linked AT identity — a
+	 * labelled record fails closed and is not served; unlabelled records are
+	 * unaffected.
 	 */
-	public function feed(string $did, int $limit = 20, ?string $cursor = null): AtprotoFeedPage
-	{
+	public function feed(
+		string $did,
+		int $limit = 20,
+		?string $cursor = null,
+		?string $viewerUserId = null,
+		?string $viewerAccountDid = null,
+	): AtprotoFeedPage {
 		$limit = max(1, min(self::MAX_LIMIT, $limit));
 		$checkpoint = $this->store->checkpoint($this->source->name());
 		$status = $this->statusFor($checkpoint);
@@ -257,14 +274,26 @@ final class AtprotoSyncService
 		$hasMore = count($rows) > $limit;
 		$rows = array_slice($rows, 0, $limit);
 		$account = $this->store->account($this->source->name(), $did);
+		$labelPolicy = $this->viewerLabelPolicy($viewerUserId, $viewerAccountDid);
 		$posts = [];
 		$last = $rows === [] ? null : $rows[count($rows) - 1];
 
 		foreach ($rows as $row) {
 			$post = AtprotoPostProjection::fromRecord($row, $this->blobs, $account?->handle);
-			if ($post !== null) {
-				$posts[] = $post;
+			if ($post === null) {
+				continue;
 			}
+
+			$verdict = $this->labelVerdict($row->labels, $row->uri, $row->did, $labelPolicy);
+			if ($verdict === false) {
+				continue;
+			}
+
+			if ($verdict instanceof AtprotoLabelVerdict && $verdict->labels !== []) {
+				$post = $post->withLabelVerdict($verdict);
+			}
+
+			$posts[] = $post;
 		}
 
 		return new AtprotoFeedPage(
@@ -284,8 +313,11 @@ final class AtprotoSyncService
 	 * the projection. Like `feed()` this serves cached state only and applies
 	 * the host's author moderation policy.
 	 */
-	public function profile(string $did): ?AtprotoActorProfile
-	{
+	public function profile(
+		string $did,
+		?string $viewerUserId = null,
+		?string $viewerAccountDid = null,
+	): ?AtprotoActorProfile {
 		if (!AtprotoIdentifiers::isDid($did) || !$this->moderation->allowsAuthor($did)) {
 			return null;
 		}
@@ -317,7 +349,26 @@ final class AtprotoSyncService
 
 		$account = $this->store->account($source, $did);
 
-		return AtprotoActorProfile::fromRecords($record, $linkRecords, $account?->handle);
+		$profile = AtprotoActorProfile::fromRecords($record, $linkRecords, $account?->handle);
+		if ($profile === null) {
+			return null;
+		}
+
+		$verdict = $this->labelVerdict(
+			$record->labels,
+			$record->uri,
+			$record->did,
+			$this->viewerLabelPolicy($viewerUserId, $viewerAccountDid),
+		);
+		if ($verdict === false) {
+			return null;
+		}
+
+		if ($verdict instanceof AtprotoLabelVerdict && $verdict->labels !== []) {
+			$profile = $profile->withLabelVerdict($verdict);
+		}
+
+		return $profile;
 	}
 
 	/**
@@ -613,6 +664,7 @@ final class AtprotoSyncService
 			null,
 			Time::toSecondPrecision($event->receivedAt),
 			Time::toSecondPrecision($this->clock->now()),
+			$event->labels,
 		);
 
 		$publishedAt = null;
@@ -643,6 +695,7 @@ final class AtprotoSyncService
 			$publishedAt,
 			$candidate->receivedAt,
 			$candidate->updatedAt,
+			$candidate->labels,
 		));
 
 		return ['applied' => 1, 'skipped' => 0, 'conflicted' => 0, 'deleted' => 0];
@@ -651,6 +704,61 @@ final class AtprotoSyncService
 	private function allowsLabel(AtprotoLabel $label): bool
 	{
 		return $this->moderation->allowsLabel($label);
+	}
+
+	/**
+	 * The viewer's resolved label policy, or `null` when no viewer context
+	 * exists: no viewer named, no labeler service wired, or the viewer has no
+	 * linked AT identity. A `null` policy fails closed for labelled records.
+	 */
+	private function viewerLabelPolicy(?string $viewerUserId, ?string $viewerAccountDid): ?AtprotoViewerLabelPolicy
+	{
+		if ($viewerUserId === null || trim($viewerUserId) === '' || $this->labelers === null) {
+			return null;
+		}
+
+		try {
+			return $this->labelers->viewerPolicy($viewerUserId, $viewerAccountDid);
+		} catch (AtprotoAccountNotConnectedException) {
+			return null;
+		}
+	}
+
+	/**
+	 * Judges one stored record's retained labels for a read.
+	 *
+	 * @param list<AtprotoLabel> $labels
+	 *
+	 * @return AtprotoLabelVerdict|false|null the verdict to attach, `false`
+	 *         when the record must be hidden, `null` when there is nothing to judge
+	 */
+	private function labelVerdict(
+		array $labels,
+		string $subjectUri,
+		string $authorDid,
+		?AtprotoViewerLabelPolicy $policy,
+	): AtprotoLabelVerdict|false|null {
+		if ($labels === []) {
+			return null;
+		}
+
+		// The host policy is re-checked at read so a labeler blocked after the
+		// record was stored cannot resurface through the cache.
+		foreach ($labels as $label) {
+			if (!$this->allowsLabel($label)) {
+				return false;
+			}
+		}
+
+		if ($policy === null) {
+			// No viewer context: the verdict cannot be computed, so the
+			// labelled record fails closed rather than being served unjudged.
+			return false;
+		}
+
+		$verdict = $policy->verdict($labels, $subjectUri, $authorDid);
+
+		return $verdict->action === AtprotoLabelAction::Hide ? false : $verdict;
 	}
 
 	/**

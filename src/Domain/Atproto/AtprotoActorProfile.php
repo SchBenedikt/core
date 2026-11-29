@@ -57,6 +57,7 @@ final readonly class AtprotoActorProfile
 
 	/**
 	 * @param list<AtprotoActorProfileLink> $links in profile display order
+	 * @param list<AtprotoLabel> $labels labels retained from the latest accepted event
 	 */
 	public function __construct(
 		public string $uri,
@@ -70,6 +71,8 @@ final readonly class AtprotoActorProfile
 		public ?string $pinnedPostUri,
 		public ?string $joinedViaStarterPackUri,
 		public array $links,
+		public array $labels = [],
+		public ?AtprotoLabelVerdict $labelVerdict = null,
 	) {
 	}
 
@@ -105,6 +108,31 @@ final readonly class AtprotoActorProfile
 			self::atUri($record['pinnedPost'] ?? null),
 			self::atUri($record['joinedViaStarterPack'] ?? null),
 			self::links($record['links'] ?? null, $linkRecords),
+			$profile->labels,
+		);
+	}
+
+	/**
+	 * Returns a copy carrying the viewer's resolved label decision. Used by
+	 * the sync read path after the viewer label policy ran; the stored
+	 * record itself is never rewritten.
+	 */
+	public function withLabelVerdict(AtprotoLabelVerdict $verdict): self
+	{
+		return new self(
+			uri: $this->uri,
+			cid: $this->cid,
+			did: $this->did,
+			handle: $this->handle,
+			displayName: $this->displayName,
+			description: $this->description,
+			pronouns: $this->pronouns,
+			website: $this->website,
+			pinnedPostUri: $this->pinnedPostUri,
+			joinedViaStarterPackUri: $this->joinedViaStarterPackUri,
+			links: $this->links,
+			labels: $this->labels,
+			labelVerdict: $verdict,
 		);
 	}
 

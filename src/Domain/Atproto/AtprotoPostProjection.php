@@ -62,6 +62,7 @@ final readonly class AtprotoPostProjection
 	/**
 	 * @param list<array{url: ?string, cid: string, alt: string, width: ?int, height: ?int}> $images
 	 * @param array{uri: string, title: string, description: ?string, thumb_url: ?string}|null $external
+	 * @param list<AtprotoLabel> $labels labels retained from the latest accepted event
 	 */
 	public function __construct(
 		public string $uri,
@@ -74,6 +75,8 @@ final readonly class AtprotoPostProjection
 		public ?string $rootUri,
 		public array $images,
 		public ?array $external,
+		public array $labels = [],
+		public ?AtprotoLabelVerdict $labelVerdict = null,
 	) {
 	}
 
@@ -186,6 +189,30 @@ final readonly class AtprotoPostProjection
 			$root,
 			$images,
 			$external,
+			$record->labels,
+		);
+	}
+
+	/**
+	 * Returns a copy carrying the viewer's resolved label decision. Used by
+	 * the sync read paths after the viewer label policy ran; the stored
+	 * record itself is never rewritten.
+	 */
+	public function withLabelVerdict(AtprotoLabelVerdict $verdict): self
+	{
+		return new self(
+			uri: $this->uri,
+			cid: $this->cid,
+			did: $this->did,
+			handle: $this->handle,
+			text: $this->text,
+			createdAt: $this->createdAt,
+			replyToUri: $this->replyToUri,
+			rootUri: $this->rootUri,
+			images: $this->images,
+			external: $this->external,
+			labels: $this->labels,
+			labelVerdict: $verdict,
 		);
 	}
 

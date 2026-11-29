@@ -9,15 +9,20 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Tests\Service;
 
+use AlohaSocial\Core\Domain\Atproto\AtprotoAccount;
 use AlohaSocial\Core\Domain\Atproto\AtprotoAccountStatus;
 use AlohaSocial\Core\Domain\Atproto\AtprotoEvent;
 use AlohaSocial\Core\Domain\Atproto\AtprotoEventKind;
 use AlohaSocial\Core\Domain\Atproto\AtprotoEventPage;
 use AlohaSocial\Core\Domain\Atproto\AtprotoLabel;
+use AlohaSocial\Core\Domain\Atproto\AtprotoLabelAction;
 use AlohaSocial\Core\Domain\Atproto\AtprotoRecordOperation;
 use AlohaSocial\Core\Domain\Atproto\AtprotoSourceStatus;
+use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoAccountResolver;
 use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoInboundRepository;
+use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoLabelerRepository;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
+use AlohaSocial\Core\Service\Atproto\AtprotoLabelerService;
 use AlohaSocial\Core\Service\Atproto\AtprotoSyncException;
 use AlohaSocial\Core\Service\Atproto\AtprotoSyncService;
 use AlohaSocial\Core\Support\Time;
@@ -597,6 +602,170 @@ final class AtprotoSyncServiceTest extends TestCase
 		);
 	}
 
+	public function testEventLabelsAreRetainedOnTheStoredRecord(): void
+	{
+		$service = $this->service();
+		$subject = $this->uri('a');
+		$this->source->append([new AtprotoEventPage([
+			$this->labelledPostEvent('a', 1, [
+				new AtprotoLabel('spam', 'did:plc:labeler'),
+				new AtprotoLabel('gore', 'did:plc:labeler', true, $subject, $this->at('2027-01-01T00:00:00Z')),
+			], 'cid-a'),
+		], null)]);
+		$service->sync();
+
+		$stored = $this->store->record('relay', $subject);
+		self::assertNotNull($stored);
+		self::assertCount(2, $stored->labels);
+		self::assertSame('spam', $stored->labels[0]->value);
+		self::assertSame('did:plc:labeler', $stored->labels[0]->labelerDid);
+		self::assertFalse($stored->labels[0]->negated);
+		self::assertTrue($stored->labels[1]->negated);
+		self::assertSame($subject, $stored->labels[1]->subject);
+		self::assertSame('2027-01-01T00:00:00+00:00', $stored->labels[1]->expiresAt?->format(DATE_ATOM));
+
+		// A later revision without labels clears the retained set.
+		$this->source->append([new AtprotoEventPage([
+			new AtprotoEvent(
+				'relay',
+				AtprotoEventKind::Record,
+				self::DID,
+				$this->at('2026-11-15T11:00:00Z'),
+				operation: AtprotoRecordOperation::Update,
+				collection: 'app.bsky.feed.post',
+				rkey: 'a',
+				cid: 'cid-a2',
+				rev: '3ka2',
+				sequence: 2,
+				record: $this->post('updated', '2026-11-15T11:00:00Z'),
+			),
+		], null)]);
+		$service->sync();
+
+		self::assertSame([], $this->store->record('relay', $subject)?->labels);
+	}
+
+	public function testFeedFailsClosedForLabelledPostsWithoutAViewerContext(): void
+	{
+		$service = $this->service();
+		$this->source->append([new AtprotoEventPage([
+			$this->labelledPostEvent('a', 1, [new AtprotoLabel('spam', 'did:plc:labeler')], 'cid-a'),
+			$this->postEvent('b', 2, $this->post('plain', '2026-11-15T11:00:00Z'), 'cid-b'),
+		], null)]);
+		$service->sync();
+
+		// No viewer named: the labelled post cannot be judged and is hidden.
+		$page = $service->feed(self::DID);
+		self::assertSame(['plain'], array_map(static fn ($post): string => $post->text, $page->posts));
+
+		// A viewer without a linked AT identity fails closed the same way.
+		$page = $service->feed(self::DID, 20, null, 'mallory');
+		self::assertSame(['plain'], array_map(static fn ($post): string => $post->text, $page->posts));
+
+		// A wired labeler service is not enough: the viewer still needs a
+		// resolvable label policy.
+		$page = $this->service(labelers: $this->labelerService())->feed(self::DID, 20, null, 'mallory');
+		self::assertSame(['plain'], array_map(static fn ($post): string => $post->text, $page->posts));
+	}
+
+	public function testFeedAppliesTheViewerLabelVerdicts(): void
+	{
+		$labelers = $this->labelerService();
+		$labelers->subscribe('alice', 'did:plc:labeler');
+		$labelers->setPreference('alice', 'spam', 'warn');
+		$labelers->setPreference('alice', 'gore', 'hide');
+		$labelers->setPreference('alice', 'ignore-me', 'ignore');
+
+		$service = $this->service(labelers: $labelers);
+		$this->source->append([new AtprotoEventPage([
+			$this->labelledPostEvent('warned', 1, [new AtprotoLabel('spam', 'did:plc:labeler')], 'cid-warned'),
+			$this->labelledPostEvent('hidden', 2, [new AtprotoLabel('gore', 'did:plc:labeler')], 'cid-hidden'),
+			$this->labelledPostEvent('ignored', 3, [new AtprotoLabel('ignore-me', 'did:plc:labeler')], 'cid-ignored'),
+			$this->labelledPostEvent('unsubscribed', 4, [new AtprotoLabel('spam', 'did:plc:other')], 'cid-other'),
+			$this->labelledPostEvent('expired', 5, [
+				new AtprotoLabel('spam', 'did:plc:labeler', false, null, $this->at('2026-01-01T00:00:00Z')),
+			], 'cid-expired'),
+			$this->postEvent('plain', 6, $this->post('plain', '2026-11-15T12:00:00Z'), 'cid-plain'),
+		], null)]);
+		$service->sync();
+
+		$page = $service->feed(self::DID, 20, null, 'alice');
+		$posts = array_column($page->posts, null, 'text');
+
+		self::assertArrayNotHasKey('hidden', $posts);
+
+		self::assertSame(AtprotoLabelAction::Warn, $posts['warned']->labelVerdict?->action);
+		self::assertCount(1, $posts['warned']->labelVerdict?->labels);
+		self::assertSame(AtprotoLabelAction::Ignore, $posts['ignored']->labelVerdict?->action);
+		self::assertCount(1, $posts['ignored']->labelVerdict?->labels);
+
+		// Labels from an unsubscribed labeler and expired labels produce no verdict.
+		self::assertNull($posts['unsubscribed']->labelVerdict);
+		self::assertNull($posts['expired']->labelVerdict);
+		self::assertNull($posts['plain']->labelVerdict);
+	}
+
+	public function testFeedHidesLabelledPostsWhenTheHostBlocksTheLabelerAfterSync(): void
+	{
+		$labelers = $this->labelerService();
+		$labelers->subscribe('alice', 'did:plc:labeler');
+
+		$service = $this->service();
+		$this->source->append([new AtprotoEventPage([
+			$this->labelledPostEvent('a', 1, [new AtprotoLabel('spam', 'did:plc:labeler')], 'cid-a'),
+		], null)]);
+		$service->sync();
+
+		// The host policy tightened after the record was stored: the cached
+		// label is re-checked at read and the post fails closed.
+		$blocked = $this->service(
+			new DenyingAtprotoModerationPolicy([], ['did:plc:labeler']),
+			labelers: $labelers,
+		);
+		self::assertSame([], $blocked->feed(self::DID, 20, null, 'alice')->posts);
+	}
+
+	public function testProfileFailsClosedAndAppliesTheViewerLabelVerdicts(): void
+	{
+		$profileUri = 'at://' . self::DID . '/app.bsky.actor.profile/self';
+		$profile = $this->recordEvent('app.bsky.actor.profile', 'self', 1, [
+			'$type' => 'app.bsky.actor.profile',
+			'displayName' => 'Alice',
+			'createdAt' => '2026-11-15T09:00:00Z',
+		], 'cid-profile');
+		$profile = new AtprotoEvent(
+			$profile->source, $profile->kind, $profile->did, $profile->receivedAt,
+			operation: $profile->operation, collection: $profile->collection, rkey: $profile->rkey,
+			cid: $profile->cid, rev: $profile->rev, sequence: $profile->sequence,
+			record: $profile->record,
+			labels: [new AtprotoLabel('spam', 'did:plc:labeler')],
+		);
+
+		$service = $this->service();
+		$this->source->append([new AtprotoEventPage([$profile], null)]);
+		$service->sync();
+
+		self::assertNull($service->profile(self::DID));
+		self::assertNull($service->profile(self::DID, 'mallory'));
+
+		$warn = $this->labelerService();
+		$warn->subscribe('alice', 'did:plc:labeler');
+		$warn->setPreference('alice', 'spam', 'warn');
+		$read = $this->service(labelers: $warn)->profile(self::DID, 'alice');
+		self::assertNotNull($read);
+		self::assertSame(AtprotoLabelAction::Warn, $read->labelVerdict?->action);
+
+		$hide = $this->labelerService();
+		$hide->subscribe('alice', 'did:plc:labeler');
+		$hide->setPreference('alice', 'spam', 'hide');
+		self::assertNull($this->service(labelers: $hide)->profile(self::DID, 'alice'));
+
+		// An unsubscribed labeler leaves the profile readable and unjudged.
+		$plain = $this->service(labelers: $this->labelerService())->profile(self::DID, 'alice');
+		self::assertNotNull($plain);
+		self::assertNull($plain->labelVerdict);
+	}
+
 	private function recordEvent(
 		string $collection,
 		string $rkey,
@@ -622,6 +791,7 @@ final class AtprotoSyncServiceTest extends TestCase
 	private function service(
 		?\AlohaSocial\Core\Domain\Atproto\AtprotoModerationPolicy $policy = null,
 		?\AlohaSocial\Core\Domain\Atproto\AtprotoBlobUrlBuilder $blobs = null,
+		?AtprotoLabelerService $labelers = null,
 	): AtprotoSyncService {
 		return new AtprotoSyncService(
 			$this->source,
@@ -630,6 +800,45 @@ final class AtprotoSyncServiceTest extends TestCase
 			$this->clock,
 			null,
 			$blobs,
+			null,
+			null,
+			$labelers,
+		);
+	}
+
+	private function labelerService(): AtprotoLabelerService
+	{
+		return new AtprotoLabelerService(
+			new InMemoryAtprotoAccountResolver([
+				'alice' => new AtprotoAccount('did:plc:viewer', 'viewer.test', 'https://pds.example', 'token'),
+			]),
+			new InMemoryAtprotoLabelerRepository(),
+			$this->clock,
+		);
+	}
+
+	/**
+	 * @param list<AtprotoLabel> $labels
+	 */
+	private function labelledPostEvent(
+		string $rkey,
+		int $sequence,
+		array $labels,
+		?string $cid = null,
+	): AtprotoEvent {
+		return new AtprotoEvent(
+			'relay',
+			AtprotoEventKind::Record,
+			self::DID,
+			$this->at('2026-11-15T10:00:00Z'),
+			operation: AtprotoRecordOperation::Create,
+			collection: 'app.bsky.feed.post',
+			rkey: $rkey,
+			cid: $cid ?? 'cid-' . $rkey,
+			rev: '3k' . $rkey,
+			sequence: $sequence,
+			record: $this->post($rkey, '2026-11-15T10:00:00Z'),
+			labels: $labels,
 		);
 	}
 
