@@ -14,6 +14,7 @@ use AlohaSocial\Core\Domain\Account\PdoAccountDataRepository;
 use AlohaSocial\Core\Jobs\InMemoryJobQueue;
 use AlohaSocial\Core\Jobs\JobSubject;
 use AlohaSocial\Core\Jobs\JobType;
+use AlohaSocial\Core\Domain\Atproto\AtprotoFeedSubscriptionSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoFollowSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoInteractionSchema;
@@ -137,6 +138,7 @@ final class AccountDataServiceTest extends TestCase
 		self::assertSame(['coll-alice'], array_column($archive['data']['social_media_collection'], 'id'));
 		self::assertSame(['pub-a'], array_column($archive['data']['social_atproto_publication'], 'post_id'));
 		self::assertSame(['interaction-a'], array_column($archive['data']['social_atproto_interaction'], 'post_id'));
+		self::assertSame(['alice'], array_column($archive['data']['social_atproto_feed_subscription'], 'user_id'));
 		self::assertSame(
 			['did:plc:followed-by-alice'],
 			array_column($archive['data']['social_atproto_follow'], 'subject_did'),
@@ -214,6 +216,7 @@ final class AccountDataServiceTest extends TestCase
 		self::assertSame(['coll-bob'], array_column($this->rows(MediaCollectionSchema::ITEM_TABLE), 'collection_id'));
 		self::assertSame(['pub-b'], array_column($this->rows(AtprotoPublicationSchema::TABLE), 'post_id'));
 		self::assertSame(['interaction-b'], array_column($this->rows(AtprotoInteractionSchema::TABLE), 'post_id'));
+		self::assertSame(['bob'], array_column($this->rows(AtprotoFeedSubscriptionSchema::TABLE), 'user_id'));
 		self::assertSame(
 			['did:plc:followed-by-bob'],
 			array_column($this->rows(AtprotoFollowSchema::TABLE), 'subject_did'),
@@ -569,6 +572,7 @@ final class AccountDataServiceTest extends TestCase
 		FeedMarkerSchema::create($this->database);
 		FollowedHashtagSchema::create($this->database);
 		AtprotoPublicationSchema::create($this->database);
+		AtprotoFeedSubscriptionSchema::create($this->database);
 		AtprotoInteractionSchema::create($this->database);
 		AtprotoFollowSchema::create($this->database);
 		LinkCardSchema::create($this->database);
@@ -1006,6 +1010,15 @@ final class AccountDataServiceTest extends TestCase
 				'rkey' => 'like-' . $user,
 				'uri' => 'at://did:plc:' . $user . '/app.bsky.feed.like/like-' . $user,
 				'created_at' => '2026-11-16T10:52:00Z',
+			]);
+			$this->insert(AtprotoFeedSubscriptionSchema::TABLE, [
+				'user_id' => $user,
+				'account_did' => 'did:plc:' . $user,
+				'feed_uri' => 'at://did:plc:gen.test/app.bsky.feed.generator/feed-' . $user,
+				'cid' => 'bafyfeed' . $user,
+				'name' => 'Feed ' . $user,
+				'pinned' => 0,
+				'created_at' => '2026-11-16T10:53:00Z',
 			]);
 		}
 
