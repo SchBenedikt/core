@@ -15,6 +15,8 @@ use AlohaSocial\Core\Support\Time;
 use PDOException;
 use Throwable;
 
+use function is_string;
+
 final class PdoFeedPreferenceRepository implements FeedPreferenceRepository
 {
 	public function __construct(private readonly Connection $db)
@@ -25,7 +27,7 @@ final class PdoFeedPreferenceRepository implements FeedPreferenceRepository
 	{
 		try {
 			$row = $this->db->fetchOne(
-				'SELECT user_id, hide_replies, hide_boosts, updated_at FROM '
+				'SELECT user_id, hide_replies, hide_boosts, thread_sort, updated_at FROM '
 				. FeedPreferenceSchema::TABLE . ' WHERE user_id = :user',
 				['user' => $userId],
 			);
@@ -38,6 +40,7 @@ final class PdoFeedPreferenceRepository implements FeedPreferenceRepository
 			hideReplies: (int) $row['hide_replies'] === 1,
 			hideBoosts: (int) $row['hide_boosts'] === 1,
 			updatedAt: Time::parse((string) $row['updated_at']),
+			threadSort: is_string($row['thread_sort']) ? $row['thread_sort'] : FeedPreference::DEFAULT_THREAD_SORT,
 		);
 	}
 
@@ -47,6 +50,7 @@ final class PdoFeedPreferenceRepository implements FeedPreferenceRepository
 			'user_id' => $preference->userId,
 			'hide_replies' => $preference->hideReplies ? 1 : 0,
 			'hide_boosts' => $preference->hideBoosts ? 1 : 0,
+			'thread_sort' => $preference->threadSort,
 			'updated_at' => Time::format($preference->updatedAt),
 		];
 
@@ -55,6 +59,7 @@ final class PdoFeedPreferenceRepository implements FeedPreferenceRepository
 				$this->db->execute(
 					'UPDATE ' . FeedPreferenceSchema::TABLE . ' SET'
 					. ' hide_replies = :hide_replies, hide_boosts = :hide_boosts,'
+					. ' thread_sort = :thread_sort,'
 					. ' updated_at = :updated_at WHERE user_id = :user_id',
 					$parameters,
 				);
@@ -68,8 +73,8 @@ final class PdoFeedPreferenceRepository implements FeedPreferenceRepository
 		try {
 			$this->db->execute(
 				'INSERT INTO ' . FeedPreferenceSchema::TABLE
-				. ' (user_id, hide_replies, hide_boosts, updated_at)'
-				. ' VALUES (:user_id, :hide_replies, :hide_boosts, :updated_at)',
+				. ' (user_id, hide_replies, hide_boosts, thread_sort, updated_at)'
+				. ' VALUES (:user_id, :hide_replies, :hide_boosts, :thread_sort, :updated_at)',
 				$parameters,
 			);
 		} catch (Throwable $exception) {

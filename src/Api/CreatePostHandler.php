@@ -22,9 +22,11 @@ use AlohaSocial\Core\Service\CreatePost;
 use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\PostHeldException;
 use AlohaSocial\Core\Service\PostService;
+use AlohaSocial\Core\Service\UserPreferenceService;
 use AlohaSocial\Core\Service\ValidationException;
 use InvalidArgumentException;
 
+use function array_key_exists;
 use function hash;
 use function is_string;
 use function substr;
@@ -42,6 +44,7 @@ final class CreatePostHandler implements Handler
 	public function __construct(
 		private readonly PostService $posts,
 		private readonly ?MediaService $media = null,
+		private readonly ?UserPreferenceService $userPreferences = null,
 	) {
 	}
 
@@ -54,6 +57,11 @@ final class CreatePostHandler implements Handler
 
 		$body = $request->json();
 
+		// Stored composer defaults fill what the request leaves out; an
+		// explicit value always wins, and no stored choice means the
+		// historical public/unlabelled start.
+		$preference = $this->userPreferences?->preference($userId);
+
 		$content = $body['content'] ?? '';
 		if (!is_string($content)) {
 			throw HttpException::validationFailed(['content' => 'content must be a string.']);
@@ -64,7 +72,9 @@ final class CreatePostHandler implements Handler
 			throw HttpException::validationFailed(['content_warning' => 'content_warning must be a string or null.']);
 		}
 
-		$language = $body['language'] ?? null;
+		$language = array_key_exists('language', $body)
+			? $body['language']
+			: $preference?->postingLanguage;
 		if ($language !== null && !is_string($language)) {
 			throw HttpException::validationFailed(['language' => 'language must be a string or null.']);
 		}
@@ -112,7 +122,9 @@ final class CreatePostHandler implements Handler
 			throw HttpException::validationFailed(['reply_policy' => 'reply_policy must be a string or null.']);
 		}
 
-		$rawVisibility = $body['visibility'] ?? Visibility::Public->value;
+		$rawVisibility = $body['visibility']
+			?? $preference?->postingVisibility?->value
+			?? Visibility::Public->value;
 		if (!is_string($rawVisibility)) {
 			throw HttpException::validationFailed(['visibility' => 'visibility must be a string.']);
 		}
