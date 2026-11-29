@@ -1,0 +1,7 @@
+# Attribution guard baseline: full hashes of commits already on the
+# published history whose trailers predate the guard. Listed commits are
+# exempt; every other commit is still checked. Do not add new entries —
+# fix the commit message before merging instead.
+79439b1374eb423dca72a400c3fc5c3845e3520e
+b94dd892a8a573c4958db1efae95b4a205643603
+e55c1f2ae436313232fcac384807212950529cee

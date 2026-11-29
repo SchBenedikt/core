@@ -25,6 +25,7 @@ path = [
 	"ui/README.md",
 	".github/**",
 	"tools/lint.sh",
+	"tools/attribution-baseline.txt",
 ]
 SPDX-FileCopyrightText = "2026 Aloha Social contributors"
 SPDX-License-Identifier = "AGPL-3.0-or-later"

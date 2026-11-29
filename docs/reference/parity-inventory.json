@@ -6,7 +6,7 @@
             "repository": "SchBenedikt/core",
             "package_version": "0.8.0",
             "method": "derived: Routes::manifest() and the CapabilityManifest of Application::inMemory() at generation time",
-            "route_manifest_sha256": "01d396fe640a727540423f230dbf9ed1036e3b8b972f36478f2ae66226a31e51",
+            "route_manifest_sha256": "fe2fd164a709adc1b005d72734f5b32d37cf1d2731b3c48769294f21954bb9bc",
             "capability_manifest_sha256": "b465c94a61f2158d405787775772d8c46e284f627797b6af4ad787a76c2b5396"
         },
         "nextcloud": {
@@ -297,6 +297,16 @@
                         "summary": "Profile timeline of one local account, scoped to the viewer."
                     },
                     {
+                        "name": "accounts.tagged",
+                        "method": "GET",
+                        "path": "/api/v1/accounts/{id}/tagged",
+                        "handler": "AlohaSocial\\Core\\Api\\TaggedPostsHandler",
+                        "requires_auth": true,
+                        "rate_limit": "120/60",
+                        "required_scopes": [],
+                        "summary": "Photo posts naming the account, each read with the viewer's own visibility."
+                    },
+                    {
                         "name": "accounts.move.status",
                         "method": "GET",
                         "path": "/api/v1/accounts/me/move",
@@ -335,9 +345,19 @@
                         "rate_limit": "60/900",
                         "required_scopes": [],
                         "summary": "Remove a local follow; an absent edge is a successful no-op."
+                    },
+                    {
+                        "name": "teams.list",
+                        "method": "GET",
+                        "path": "/api/v1/teams",
+                        "handler": "AlohaSocial\\Core\\Api\\TeamsHandler",
+                        "requires_auth": true,
+                        "rate_limit": "60/60",
+                        "required_scopes": [],
+                        "summary": "Team accounts the signed-in user may publish as right now."
                     }
                 ],
-                "route_count": 6,
+                "route_count": 8,
                 "verbs": [
                     "DELETE",
                     "GET",
@@ -598,7 +618,7 @@
                         "requires_auth": true,
                         "rate_limit": "30/900",
                         "required_scopes": [],
-                        "summary": "Write a post."
+                        "summary": "Write a post; `post_as` publishes it as a team account the writer belongs to."
                     },
                     {
                         "name": "posts.archived",
@@ -769,9 +789,29 @@
                         "rate_limit": "30/900",
                         "required_scopes": [],
                         "summary": "Revoke a quote authorization as the quoted post author."
+                    },
+                    {
+                        "name": "compose.tag",
+                        "method": "POST",
+                        "path": "/api/v1/compose/tag",
+                        "handler": "AlohaSocial\\Core\\Api\\ComposeTagHandler",
+                        "requires_auth": true,
+                        "rate_limit": "30/900",
+                        "required_scopes": [],
+                        "summary": "Replace the named-people list of the viewer's own photo post."
+                    },
+                    {
+                        "name": "compose.untagme",
+                        "method": "POST",
+                        "path": "/api/v1/compose/tag/untagme",
+                        "handler": "AlohaSocial\\Core\\Api\\ComposeUntagMeHandler",
+                        "requires_auth": true,
+                        "rate_limit": "60/900",
+                        "required_scopes": [],
+                        "summary": "Take the viewer's own name off a photo post."
                     }
                 ],
-                "route_count": 18,
+                "route_count": 20,
                 "verbs": [
                     "DELETE",
                     "GET",
