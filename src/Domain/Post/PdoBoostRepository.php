@@ -203,6 +203,27 @@ final class PdoBoostRepository implements BoostRepository
 		return array_map($this->hydrate(...), $rows);
 	}
 
+	public function forPostPage(string $postId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
+	{
+		$sql = 'SELECT id, user_id, post_id, created_at FROM ' . BoostSchema::TABLE
+			. ' WHERE post_id = :post_id';
+		$parameters = ['post_id' => $postId];
+
+		if ($before instanceof TimelineCursor) {
+			$sql .= ' AND (created_at < :before OR (created_at = :before_equal AND user_id < :before_id))';
+			$parameters['before'] = Time::format($before->publishedAt);
+			$parameters['before_equal'] = Time::format($before->publishedAt);
+			$parameters['before_id'] = $before->id;
+		} elseif ($before !== null) {
+			$sql .= ' AND created_at < :before';
+			$parameters['before'] = Time::format($before);
+		}
+
+		$sql .= ' ORDER BY created_at DESC, user_id DESC LIMIT ' . max(1, $limit);
+
+		return array_map($this->hydrate(...), $this->db->fetchAll($sql, $parameters));
+	}
+
 	/**
 	 * @param array<string, mixed> $row
 	 */

@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Domain\Interaction;
 
 use AlohaSocial\Core\Platform\Db\Connection;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
+use AlohaSocial\Core\Domain\Post\TimelineCursor;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use PDOException;
@@ -236,6 +237,62 @@ final class PdoReactionRepository implements ReactionRepository
 		unset($emojis);
 
 		return $counts;
+	}
+
+	public function likesForPost(string $localPostId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
+	{
+		$sql = 'SELECT * FROM ' . ReactionSchema::TABLE
+			. ' WHERE direction = :direction AND local_post_id = :local_post_id AND kind = :kind';
+		$parameters = [
+			'direction' => ReactionDirection::In->value,
+			'local_post_id' => $localPostId,
+			'kind' => ReactionKind::Like->value,
+		];
+
+		$this->appendCursor($sql, $parameters, $before, 'subject_id');
+		$sql .= ' ORDER BY created_at DESC, subject_id DESC LIMIT ' . max(1, $limit);
+
+		return array_map(fn (array $row): Reaction => $this->hydrate($row), $this->db->fetchAll($sql, $parameters));
+	}
+
+	public function forObject(
+		ReactionDirection $direction,
+		string $objectId,
+		ReactionKind $kind,
+		int $limit,
+		DateTimeImmutable|TimelineCursor|null $before = null,
+	): array {
+		$sql = 'SELECT * FROM ' . ReactionSchema::TABLE
+			. ' WHERE direction = :direction AND object_id = :object_id AND kind = :kind';
+		$parameters = [
+			'direction' => $direction->value,
+			'object_id' => $objectId,
+			'kind' => $kind->value,
+		];
+
+		$this->appendCursor($sql, $parameters, $before, 'subject_id');
+		$sql .= ' ORDER BY created_at DESC, subject_id DESC LIMIT ' . max(1, $limit);
+
+		return array_map(fn (array $row): Reaction => $this->hydrate($row), $this->db->fetchAll($sql, $parameters));
+	}
+
+	/**
+	 * Appends the shared keyset filter for (created_at DESC, member DESC)
+	 * pages; the member column is the reacting actor id in both directions.
+	 *
+	 * @param array<string, string> $parameters
+	 */
+	private function appendCursor(string &$sql, array &$parameters, DateTimeImmutable|TimelineCursor|null $before, string $memberColumn): void
+	{
+		if ($before instanceof TimelineCursor) {
+			$sql .= ' AND (created_at < :before OR (created_at = :before_equal AND ' . $memberColumn . ' < :before_id))';
+			$parameters['before'] = Time::format($before->publishedAt);
+			$parameters['before_equal'] = Time::format($before->publishedAt);
+			$parameters['before_id'] = $before->id;
+		} elseif ($before !== null) {
+			$sql .= ' AND created_at < :before';
+			$parameters['before'] = Time::format($before);
+		}
 	}
 
 	/**
