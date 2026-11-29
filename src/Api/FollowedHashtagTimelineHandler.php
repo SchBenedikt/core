@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Api;
 
 use AlohaSocial\Core\Domain\Filter\FilterContext;
+use AlohaSocial\Core\Domain\Timeline\FeedPreference;
 use AlohaSocial\Core\Domain\Timeline\TimelineScope;
 use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
@@ -21,6 +22,7 @@ use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\FollowedHashtagService;
 use AlohaSocial\Core\Service\InvalidCursorException;
 use AlohaSocial\Core\Service\MediaService;
+use AlohaSocial\Core\Service\ReplyAudienceService;
 use AlohaSocial\Core\Service\TimelinePageBudget;
 use AlohaSocial\Core\Service\TimelineService;
 
@@ -44,6 +46,7 @@ final class FollowedHashtagTimelineHandler implements Handler
 		private readonly ?FeedPreferenceService $feedPreferences = null,
 		private readonly ?TimelinePageBudget $pageBudget = null,
 		private readonly ?AiContentService $aiContent = null,
+		private readonly ?ReplyAudienceService $replyAudience = null,
 	) {
 		$this->presenter = $filters === null ? null : new PostFilterPresenter($filters, $media, $aiContent);
 	}
@@ -61,10 +64,9 @@ final class FollowedHashtagTimelineHandler implements Handler
 
 		$presenter = $this->presenter;
 		$includeFiltered = FilterRequestParser::includeFiltered($request);
-		$hideRepliesParam = $request->queryParam('hide_replies');
-		$hideReplies = $hideRepliesParam !== null
-			? !in_array(strtolower($hideRepliesParam), ['0', 'false', 'no'], true)
-			: ($this->feedPreferences?->preference($userId)->hideReplies ?? true);
+		$replyMode = FeedReplyMode::resolve($request, $this->feedPreferences?->preference($userId), true);
+		$hideReplies = $replyMode === FeedPreference::REPLY_MODE_NONE;
+		$followedReplies = FeedReplyMode::followedSet($replyMode, $userId, $this->replyAudience);
 
 		$scope = TimelineScope::Local;
 		$scopeParam = $request->queryParam('scope');
@@ -89,11 +91,15 @@ final class FollowedHashtagTimelineHandler implements Handler
 					scope: $scope,
 				),
 				$presenter === null
-					? fn (array $posts): array => PostTimelinePage::presentRows($this->media, $posts, $this->aiContent)
+					? fn (array $posts): array => PostTimelinePage::presentRows(
+						$this->media,
+						ReplyAudienceService::visiblePosts($posts, $followedReplies),
+						$this->aiContent,
+					)
 					: fn (array $posts): array => $presenter->present(
 						$userId,
 						FilterContext::Public,
-						$posts,
+						ReplyAudienceService::visiblePosts($posts, $followedReplies),
 						$includeFiltered,
 					),
 				$request->queryParam('before'),

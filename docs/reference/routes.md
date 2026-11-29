@@ -988,17 +988,29 @@ Content-Type: application/json
 ```
 
 `GET` answers `{"preference": {"hide_replies": true, "hide_boosts": false,
-"updated_at": "…"}}` — the defaults preserve the historical behaviour and a
-reader who never saved a row gets them back. `PATCH` accepts either boolean
-field, keeps the other at its current value and answers the stored
-preference. The values are per-account display choices persisted in
-`social_feed_preference`; they are exported and erased with the rest of the
-account data. They steer filtering only — visibility, blocks and content
-warnings still apply to every entry.
+"thread_sort": "oldest", "reply_mode": "none", "updated_at": "…"}}` — the
+defaults preserve the historical behaviour and a reader who never saved a row
+gets them back. `reply_mode` is the source of truth for reply filtering:
+`none` removes replies inside the storage queries (and reports
+`hide_replies: true`), `all` shows every reply (`hide_replies: false`), and
+`followed` keeps only replies whose author the reader follows on the local,
+ActivityPub or AT Protocol graph — applied per entry inside the page-fill
+loops so cursors and `has_more` stay consistent. `PATCH` accepts `reply_mode`,
+either legacy boolean or `thread_sort`, keeps every other field at its
+current value and answers the stored preference; an unknown mode is a `422`.
+Writing `hide_replies` maps onto the mode (`true` → `none`, `false` → `all`)
+so older clients keep working. The values are per-account display choices
+persisted in `social_feed_preference`; they are exported and erased with the
+rest of the account data. They steer filtering only — visibility, blocks and
+content warnings still apply to every entry.
 
-On `GET /api/v1/timelines/home` an explicit `hide_replies`/`hide_boosts`
-query parameter wins over the stored preference; when the parameter is
-absent the stored value applies. `grouped=1` switches the page to
+On `GET /api/v1/timelines/home`, `/api/v1/timelines/public`,
+`/api/v1/timelines/tag/{tag}` and `/api/v1/timelines/link` an explicit
+`reply_mode` (or legacy `hide_replies`) query parameter wins over the stored
+preference; when the parameter is absent the stored value applies, and an
+unknown mode is a `422`. Anonymous readers have no follow graph: `followed`
+cannot apply to them and resolves to `all` — the historical anonymous
+behaviour. `grouped=1` on the home timeline switches the page to
 conversation grouping: verified reply chains collapse into a `conversation`
 payload on the newest member (canonical parent context or a neutral
 placeholder, participants, at most five member replies plus

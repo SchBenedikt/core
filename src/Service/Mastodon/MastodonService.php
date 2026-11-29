@@ -102,6 +102,7 @@ use AlohaSocial\Core\Service\MuteService;
 use AlohaSocial\Core\Service\PostService;
 use AlohaSocial\Core\Service\ReactionException;
 use AlohaSocial\Core\Service\ReactionService;
+use AlohaSocial\Core\Service\ReplyAudienceService;
 use AlohaSocial\Core\Service\TimelinePageBudget;
 use AlohaSocial\Core\Service\TimelineService;
 use AlohaSocial\Core\Service\UserPreferenceService;
@@ -236,8 +237,10 @@ final class MastodonService
 			$beforeId,
 			$after,
 			$afterId,
-			hideReplies: $this->feedPreference($userId)?->hideReplies ?? false,
+			hideReplies: $this->replyMode($userId) === FeedPreference::REPLY_MODE_NONE,
 		);
+
+		$posts = $this->visibleReplies($posts, $userId);
 
 		return $this->presenter->statuses($this->withoutHiddenDomains($posts, $userId), $userId);
 	}
@@ -266,12 +269,14 @@ final class MastodonService
 				$this->clamp($limit),
 				$before?->format('Y-m-d\\TH:i:s\\Z'),
 				$beforeId,
-				hideReplies: $this->feedPreference($userId)?->hideReplies ?? false,
+				hideReplies: $this->replyMode($userId) === FeedPreference::REPLY_MODE_NONE,
 				viewerId: $userId,
 			);
 		} catch (\AlohaSocial\Core\Service\InvalidHashtagException $exception) {
 			throw new MastodonRequestException(422, 'validation_failed', $exception->getMessage());
 		}
+
+		$posts = $this->visibleReplies($posts, $userId);
 
 		return $this->presenter->statuses($posts, $userId);
 	}
@@ -310,15 +315,26 @@ final class MastodonService
 		// visible status. A stored feed preference steers replies and boosts;
 		// without one the historical Mastodon surface keeps showing both.
 		$preference = $this->feedPreference($userId);
+		$replyMode = $preference?->replyMode ?? FeedPreference::REPLY_MODE_ALL;
 		$entries = $this->homeTimelines->homePage(
 			$userId,
 			$this->clamp($limit),
 			$cursorTime?->format('Y-m-d\\TH:i:s\\Z'),
 			$cursorId,
-			hideReplies: $preference?->hideReplies ?? false,
+			hideReplies: $replyMode === FeedPreference::REPLY_MODE_NONE,
 			hideBoosts: $preference?->hideBoosts ?? false,
 			scanLimit: TimelinePageBudget::fromConfig($this->config)->homeScanLimit,
 		)->entries;
+
+		$followedReplies = $replyMode === FeedPreference::REPLY_MODE_FOLLOWED
+			? $this->replyAudience()?->followedSet($userId)
+			: null;
+		if ($followedReplies !== null) {
+			$entries = array_values(array_filter(
+				$entries,
+				static fn (TimelineEntry $entry): bool => !ReplyAudienceService::isHiddenReply($entry, $followedReplies),
+			));
+		}
 
 		if ($after !== null && $afterId !== null) {
 			$entries = array_values(array_filter($entries, static fn (TimelineEntry $entry): bool =>
@@ -420,6 +436,50 @@ final class MastodonService
 		}
 
 		return $this->feedPreferences->preference($userId);
+	}
+
+	/**
+	 * The reply mode the compatibility surface runs with. Like the native
+	 * API the stored preference is the default and there is no per-request
+	 * override; a reader who never saved one keeps the historical Mastodon
+	 * behaviour of showing replies.
+	 */
+	private function replyMode(?string $userId): string
+	{
+		return $this->feedPreference($userId)?->replyMode ?? FeedPreference::REPLY_MODE_ALL;
+	}
+
+	/**
+	 * The audience service for the `followed` reply mode, built lazily from
+	 * the follow graphs this service already holds. Null when no graph is
+	 * wired, in which case `followed` degrades to `all` — a display choice,
+	 * never an authorization one.
+	 */
+	private function replyAudience(): ?ReplyAudienceService
+	{
+		if ($this->followingRepository === null && $this->atprotoFollows === null && $this->relationships === null) {
+			return null;
+		}
+
+		return new ReplyAudienceService($this->followingRepository, $this->atprotoFollows, $this->relationships);
+	}
+
+	/**
+	 * Applies the `followed` reply mode to a page of local/remote posts.
+	 *
+	 * @param list<Post|RemotePost> $posts
+	 *
+	 * @return list<Post|RemotePost>
+	 */
+	private function visibleReplies(array $posts, ?string $userId): array
+	{
+		if ($this->replyMode($userId) !== FeedPreference::REPLY_MODE_FOLLOWED || $userId === null) {
+			return $posts;
+		}
+
+		$followed = $this->replyAudience()?->followedSet($userId);
+
+		return ReplyAudienceService::visiblePosts($posts, $followed);
 	}
 
 	/**
