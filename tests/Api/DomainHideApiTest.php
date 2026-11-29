@@ -113,6 +113,18 @@ final class DomainHideApiTest extends TestCase
 		self::assertSame([], $this->hides->domainsFor('alice'));
 	}
 
+	public function testUnicodeDomainsAreStoredAndMatchedInPunycode(): void
+	{
+		$created = $this->hide('alice', 'münchen.de');
+		self::assertSame(201, $created->status, $created->body);
+		self::assertSame('xn--mnchen-3ya.de', $created->decodedBody()['domain']);
+
+		// Hiding the punycode spelling of the same domain is idempotent.
+		$again = $this->hide('alice', 'xn--mnchen-3ya.de');
+		self::assertSame(200, $again->status, $again->body);
+		self::assertSame(['xn--mnchen-3ya.de'], $this->hides->domainsFor('alice'));
+	}
+
 	public function testListAndUnhideAreOwnerScopedAndNewestFirst(): void
 	{
 		$this->hide('alice', 'a.example');

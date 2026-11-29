@@ -91,6 +91,17 @@ final class StoredModerationPolicy implements ModerationPolicy
 
 		$value = strtolower(trim($value));
 		$value = rtrim($value, '.');
+
+		// Unicode hosts (IDN) are compared in their ASCII form so a hidden
+		// "münchen.de" matches an actor on "xn--mnchen-3ya.de". Without intl
+		// the raw value falls through to the ASCII-only validation below.
+		if (function_exists('idn_to_ascii')) {
+			$ascii = idn_to_ascii($value, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46);
+			if (is_string($ascii) && $ascii !== '') {
+				$value = $ascii;
+			}
+		}
+
 		if (str_starts_with($value, '[') && str_ends_with($value, ']')) {
 			$value = substr($value, 1, -1);
 		}
