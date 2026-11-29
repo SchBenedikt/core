@@ -265,6 +265,50 @@ final class RemoteReactionTest extends TestCase
 		self::assertSame([], $carol['viewer']['reactions']);
 	}
 
+	public function testRemoteBoostCountsIncludeStoredRemoteAnnounces(): void
+	{
+		// Remote actors announcing the same object land as boost rows in the
+		// remote store; they are observed engagement the status may report.
+		foreach (['carol-remote', 'dave-remote'] as $actor) {
+			$this->remotePosts->insert(new RemotePost(
+				activityId: 'https://remote.example/activities/announce-' . $actor,
+				objectId: self::OBJECT,
+				actorId: 'https://' . $actor . '.example/users/' . $actor,
+				kind: RemotePostKind::Boost,
+				content: '',
+				contentWarning: null,
+				publishedAt: Time::parse('2026-11-11T10:00:00Z'),
+			));
+		}
+		$this->remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/announce-deleted',
+			objectId: self::OBJECT,
+			actorId: 'https://erin.example/users/erin',
+			kind: RemotePostKind::Boost,
+			content: '',
+			contentWarning: null,
+			publishedAt: Time::parse('2026-11-11T10:00:00Z'),
+		));
+		$this->remotePosts->softDeleteByActivityId(
+			'https://remote.example/activities/announce-deleted',
+			'https://erin.example/users/erin',
+			Time::parse('2026-11-11T11:00:00Z'),
+		);
+
+		$service = $this->service();
+		$service->boostRemote('alice', self::OBJECT);
+
+		$alice = $service->remoteInteractionsFor('alice', $this->remotePosts->findPostByObjectId(self::OBJECT));
+		$carol = $service->remoteInteractionsFor('carol', $this->remotePosts->findPostByObjectId(self::OBJECT));
+
+		// One local boost plus two live remote announces; the tombstoned
+		// announce is not counted.
+		self::assertSame(3, $alice['reblogs_count']);
+		self::assertTrue($alice['viewer']['reblogged']);
+		self::assertSame(3, $carol['reblogs_count']);
+		self::assertFalse($carol['viewer']['reblogged']);
+	}
+
 	public function testAnInvalidOutboundEmojiIsRefused(): void
 	{
 		$service = $this->service();
