@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Tests;
 
 use AlohaSocial\Core\Application;
+
 use AlohaSocial\Core\Domain\Account\PdoAccountDataRepository;
 use AlohaSocial\Core\Domain\Federation\ActorResolver;
 use AlohaSocial\Core\Domain\Federation\FollowedActor;
@@ -118,7 +119,7 @@ final class ApplicationHostTest extends TestCase
 		$http = new FakeHttpClient();
 		$app = $this->host($database, $http);
 
-		self::assertCount(328, $app->routes->routes());
+		self::assertCount(338, $app->routes->routes());
 
 		$post = $app->handle(new Request(
 			method: 'POST',

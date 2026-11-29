@@ -55,6 +55,7 @@ Each table's definition lives next to its repository or adapter:
 - `src/Domain/Discovery/DismissedSuggestionSchema.php` → `social_suggestion_dismissal` (private per-reader dismissed account suggestions, unique by reader and target)
 - `src/Domain/Timeline/AccountListSchema.php` → `social_account_list` and `social_account_list_member` (private lists and their local account membership)
 - `src/Domain/Timeline/FollowedHashtagSchema.php` → `social_followed_hashtag` (private per-user followed tags)
+- `src/Domain/Account/FeaturedTagSchema.php` → `social_featured_tag` (public per-account pinned profile hashtags, keyed by user and normalized tag)
 - `src/Domain/Post/BoostSchema.php` → `social_boost` (local reblogs, unique by user and post, with an Announce-compatible id)
 - `src/Domain/Notification/NotificationSchema.php` → `social_notification` (local favourites, follows, mentions and reblogs, keyed by a deterministic event id, with a nullable `read_at` marker and nullable `status`, `conversation_id`, `policy_category` and `policy_action` audit columns)
 - `src/Domain/Notification/NotificationPolicySchema.php` → `social_notification_policy` (one JSON category-action map and new-account threshold per recipient)

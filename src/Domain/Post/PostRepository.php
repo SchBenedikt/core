@@ -160,6 +160,32 @@ interface PostRepository
 	public function relatedHashtags(string $hashtag, int $limit): array;
 
 	/**
+	 * Hashtag usage across one author's live public and unlisted posts,
+	 * most used first with the hashtag ascending on a tie.
+	 *
+	 * A post contributes once per hashtag, so the count is "how many of the
+	 * author's posts carry the tag". Unlisted posts count because their
+	 * author chose to publish them; followers-only and direct posts never
+	 * do, matching the profile surfaces that read this.
+	 *
+	 * @return array<string, int> hashtag => number of distinct posts, ordered
+	 */
+	public function authorHashtagCounts(string $userId, int $limit): array;
+
+	/**
+	 * Per-tag post counts and newest post time for one author's live public
+	 * and unlisted posts, restricted to the supplied normalized tags.
+	 *
+	 * The corpus rule matches {@see authorHashtagCounts()}. Tags the author
+	 * never used are absent from the result rather than reported as zero.
+	 *
+	 * @param list<string> $hashtags normalized by the caller
+	 *
+	 * @return array<string, array{uses: int, last: ?DateTimeImmutable}> keyed by hashtag
+	 */
+	public function authorHashtagStats(string $userId, array $hashtags): array;
+
+	/**
 	 * Public posts carrying one normalized link, newest first.
 	 *
 	 * The URL is already normalized by the caller ({@see Links::normalize()}),

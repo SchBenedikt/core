@@ -135,7 +135,11 @@ use AlohaSocial\Core\Api\Mastodon\MastodonScheduledStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonScheduledStatusesHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateScheduledStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDeleteStatusHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonAccountFeaturedTagsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDismissNotificationHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonFeaturedTagsHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonFeaturedTagSuggestionsHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonFeatureTagHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonFavouriteStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonFollowAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonGroupedNotificationHandler;
@@ -184,6 +188,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonUnfollowAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnmuteAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnreblogStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnbookmarkStatusHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonUnfeatureTagHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnfavouriteStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateListHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateMediaHandler;
@@ -233,6 +238,9 @@ use AlohaSocial\Core\Api\UnfollowRemoteActorHandler;
 use AlohaSocial\Core\Api\WebFingerHandler;
 use AlohaSocial\Core\Contract\Routes;
 use AlohaSocial\Core\Domain\Account\AccountDataRepository;
+use AlohaSocial\Core\Domain\Account\FeaturedTagRepository;
+use AlohaSocial\Core\Domain\Account\InMemoryFeaturedTagRepository;
+use AlohaSocial\Core\Domain\Account\PdoFeaturedTagRepository;
 use AlohaSocial\Core\Domain\Account\PdoAccountDataRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoAccountResolver;
 use AlohaSocial\Core\Domain\Atproto\AtprotoBlobUrlBuilder;
@@ -596,6 +604,7 @@ use AlohaSocial\Core\Service\Cleanup\CleanupService;
 use AlohaSocial\Core\Service\ConversationGroupingService;
 use AlohaSocial\Core\Service\ConversationService;
 use AlohaSocial\Core\Service\Federation\WebFingerService;
+use AlohaSocial\Core\Service\FeaturedTagService;
 use AlohaSocial\Core\Service\FollowedHashtagService;
 use AlohaSocial\Core\Service\DiscoveryService;
 use AlohaSocial\Core\Service\DomainHideService;
@@ -835,6 +844,7 @@ final readonly class Application
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
 		?PeerCapabilityStore $peerCapabilities = null,
 		?RemoteBackfillCheckpointStore $remoteBackfillCheckpoints = null,
+		?FeaturedTagRepository $featuredTagRepository = null,
 		?TeamRepository $teamRepository = null,
 		?PhotoTagRepository $photoTagRepository = null,
 	): self {
@@ -877,6 +887,7 @@ final readonly class Application
 		$hiddenDomainRepository ??= new InMemoryHiddenDomainRepository();
 		$accountListRepository ??= new InMemoryAccountListRepository();
 		$followedHashtagRepository ??= new InMemoryFollowedHashtagRepository();
+		$featuredTagRepository ??= new InMemoryFeaturedTagRepository();
 		$postRevisions ??= new InMemoryPostRevisionRepository();
 		$pendingRemoteUpdates ??= new InMemoryPendingRemoteUpdateStore();
 		$remoteObjectTombstones ??= new InMemoryRemoteObjectTombstoneStore();
@@ -950,6 +961,7 @@ final readonly class Application
 			hiddenDomainRepository: $hiddenDomainRepository,
 			accountListRepository: $accountListRepository,
 			followedHashtagRepository: $followedHashtagRepository,
+			featuredTagRepository: $featuredTagRepository,
 			postRevisions: $postRevisions,
 			pendingRemoteUpdates: $pendingRemoteUpdates,
 			remoteObjectTombstones: $remoteObjectTombstones,
@@ -1136,6 +1148,7 @@ final readonly class Application
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
 		?PeerCapabilityStore $peerCapabilities = null,
 		?RemoteBackfillCheckpointStore $remoteBackfillCheckpoints = null,
+		?FeaturedTagRepository $featuredTagRepository = null,
 		?TeamRepository $teamRepository = null,
 		?PhotoTagRepository $photoTagRepository = null,
 		?MediaProcessor $mediaProcessor = null,
@@ -1161,6 +1174,7 @@ final readonly class Application
 		$hiddenDomainRepository ??= new PdoHiddenDomainRepository($database);
 		$accountListRepository ??= new PdoAccountListRepository($database);
 		$followedHashtagRepository ??= new PdoFollowedHashtagRepository($database);
+		$featuredTagRepository ??= new PdoFeaturedTagRepository($database);
 		$postRevisions ??= new PdoPostRevisionRepository($database);
 		$pendingRemoteUpdates ??= new PdoPendingRemoteUpdateStore($database);
 		$remoteObjectTombstones ??= new PdoRemoteObjectTombstoneStore($database);
@@ -1209,6 +1223,7 @@ final readonly class Application
 			hiddenDomainRepository: $hiddenDomainRepository,
 			accountListRepository: $accountListRepository,
 			followedHashtagRepository: $followedHashtagRepository,
+			featuredTagRepository: $featuredTagRepository,
 			postRevisions: $postRevisions,
 			pendingRemoteUpdates: $pendingRemoteUpdates,
 			remoteObjectTombstones: $remoteObjectTombstones,
@@ -1409,6 +1424,7 @@ final readonly class Application
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
 		?PeerCapabilityStore $peerCapabilities = null,
 		?RemoteBackfillCheckpointStore $remoteBackfillCheckpoints = null,
+		?FeaturedTagRepository $featuredTagRepository = null,
 		?TeamRepository $teamRepository = null,
 		?PhotoTagRepository $photoTagRepository = null,
 	): self {
@@ -1431,6 +1447,7 @@ final readonly class Application
 		$gifCatalog ??= new InMemoryGifCatalog();
 		$remoteEmojiRepository ??= new InMemoryRemoteEmojiRepository();
 		$remoteBackfillCheckpoints ??= new InMemoryRemoteBackfillCheckpointStore();
+		$featuredTagRepository ??= new InMemoryFeaturedTagRepository();
 		$linkCardService = new LinkCardService($linkCardRepository, $queue, $config);
 		$pinService ??= new PinService($posts, $pinRepository, $clock);
 		$searchIndex ??= new InMemorySearchIndex();
@@ -1539,6 +1556,7 @@ final readonly class Application
 			$atprotoFollowRepository,
 		);
 		$followedHashtagService = new FollowedHashtagService($followedHashtagRepository, $clock);
+		$featuredTagService = new FeaturedTagService($featuredTagRepository, $posts, $clock);
 		$remotePostFactory = new RemotePostFactory($clock);
 		$targetGuard = new FederationTargetGuard($hostResolver, $moderationPolicy);
 		$actorInboxResolver ??= $httpClient === null ? null : new HttpActorInboxResolver($httpClient, $targetGuard);
@@ -1983,6 +2001,8 @@ final readonly class Application
 			$conversationService,
 			$reactionRepository,
 			$emojiService,
+			$featuredTagService,
+			$followedHashtagRepository,
 			$atprotoFollowRepository,
 		);
 		$blockedActors ??= new NoBlockedActors();
@@ -2400,6 +2420,11 @@ final readonly class Application
 			->with(MastodonTranslateStatusHandler::class, static fn (): MastodonTranslateStatusHandler => new MastodonTranslateStatusHandler($mastodonService))
 			->with(MastodonTranslationLanguagesHandler::class, static fn (): MastodonTranslationLanguagesHandler => new MastodonTranslationLanguagesHandler($mastodonService))
 			->with(MastodonTrendsTagsHandler::class, static fn (): MastodonTrendsTagsHandler => new MastodonTrendsTagsHandler($mastodonService))
+			->with(MastodonFeaturedTagsHandler::class, static fn (): MastodonFeaturedTagsHandler => new MastodonFeaturedTagsHandler($mastodonService))
+			->with(MastodonFeatureTagHandler::class, static fn (): MastodonFeatureTagHandler => new MastodonFeatureTagHandler($mastodonService))
+			->with(MastodonUnfeatureTagHandler::class, static fn (): MastodonUnfeatureTagHandler => new MastodonUnfeatureTagHandler($mastodonService))
+			->with(MastodonFeaturedTagSuggestionsHandler::class, static fn (): MastodonFeaturedTagSuggestionsHandler => new MastodonFeaturedTagSuggestionsHandler($mastodonService))
+			->with(MastodonAccountFeaturedTagsHandler::class, static fn (): MastodonAccountFeaturedTagsHandler => new MastodonAccountFeaturedTagsHandler($mastodonService))
 			->with(MastodonStatusContextHandler::class, static fn (): MastodonStatusContextHandler => new MastodonStatusContextHandler($mastodonService))
 			->with(MastodonStatusRebloggersHandler::class, static fn (): MastodonStatusRebloggersHandler => new MastodonStatusRebloggersHandler($mastodonService))
 			->with(MastodonStatusFavouritersHandler::class, static fn (): MastodonStatusFavouritersHandler => new MastodonStatusFavouritersHandler($mastodonService))

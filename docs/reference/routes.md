@@ -8,7 +8,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 328 routes in total; 73 use the
+`/api/mastodon/v2`). There are 338 routes in total; 78 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -238,6 +238,11 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `mastodon.timelines.public` | `GET` | `/api/mastodon/v1/timelines/public` | no | 60 / 60 s |
 | `mastodon.timelines.tag` | `GET` | `/api/mastodon/v1/timelines/tag/{tag}` | no | 60 / 60 s |
 | `mastodon.trends.tags` | `GET` | `/api/mastodon/v1/trends/tags` | no | 60 / 60 s |
+| `mastodon.featured_tags.list` | `GET` | `/api/mastodon/v1/featured_tags` | yes, `read:accounts` | 60 / 60 s |
+| `mastodon.featured_tags.create` | `POST` | `/api/mastodon/v1/featured_tags` | yes, `write:accounts` | 30 / 900 s |
+| `mastodon.featured_tags.delete` | `DELETE` | `/api/mastodon/v1/featured_tags/{id}` | yes, `write:accounts` | 30 / 900 s |
+| `mastodon.featured_tags.suggestions` | `GET` | `/api/mastodon/v1/featured_tags/suggestions` | yes, `read:accounts` | 60 / 60 s |
+| `mastodon.accounts.featured_tags` | `GET` | `/api/mastodon/v1/accounts/{id}/featured_tags` | no | 60 / 60 s |
 | `mastodon.statuses.delete` | `DELETE` | `/api/mastodon/v1/statuses/{id}` | yes, `write:statuses` | 30 / 900 s |
 | `mastodon.scheduled_statuses.list` | `GET` | `/api/mastodon/v1/scheduled_statuses` | yes, `read:statuses` | 60 / 60 s |
 | `mastodon.scheduled_statuses.show` | `GET` | `/api/mastodon/v1/scheduled_statuses/{id}` | yes, `read:statuses` | 120 / 60 s |
@@ -347,6 +352,11 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `compat.mastodon.accounts.following` | `GET` | `/api/v1/accounts/{id}/following` | no | 60 / 60 s |
 | `compat.mastodon.accounts.verify_credentials` | `GET` | `/api/v1/accounts/verify_credentials` | yes, `read:accounts` | 60 / 60 s |
 | `compat.mastodon.trends.tags` | `GET` | `/api/v1/trends/tags` | no | 60 / 60 s |
+| `compat.mastodon.featured_tags.list` | `GET` | `/api/v1/featured_tags` | yes, `read:accounts` | 60 / 60 s |
+| `compat.mastodon.featured_tags.create` | `POST` | `/api/v1/featured_tags` | yes, `write:accounts` | 30 / 900 s |
+| `compat.mastodon.featured_tags.delete` | `DELETE` | `/api/v1/featured_tags/{id}` | yes, `write:accounts` | 30 / 900 s |
+| `compat.mastodon.featured_tags.suggestions` | `GET` | `/api/v1/featured_tags/suggestions` | yes, `read:accounts` | 60 / 60 s |
+| `compat.mastodon.accounts.featured_tags` | `GET` | `/api/v1/accounts/{id}/featured_tags` | no | 60 / 60 s |
 Auth and rate limits are **declared** here and enforced by the host. A host that
 ignores the declaration is a host bug; the manifest is what both hosts are
 checked against.

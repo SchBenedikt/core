@@ -329,6 +329,72 @@ final class InMemoryPostRepository implements PostRepository, PostSearchReposito
 		return $related;
 	}
 
+	public function authorHashtagCounts(string $userId, int $limit): array
+	{
+		$counts = [];
+		foreach ($this->posts as $post) {
+			if (
+				$post->authorId !== $userId
+				|| $post->isDeleted()
+				|| $post->isArchived()
+				|| !$post->visibility->isPubliclyVisible()
+			) {
+				continue;
+			}
+
+			foreach (Hashtags::extract($post->content) as $hashtag) {
+				$counts[$hashtag] = ($counts[$hashtag] ?? 0) + 1;
+			}
+		}
+
+		$ordered = array_keys($counts);
+		usort(
+			$ordered,
+			static fn (string $a, string $b): int => ($counts[$b] <=> $counts[$a]) ?: strcmp($a, $b),
+		);
+
+		$result = [];
+		foreach (array_slice($ordered, 0, max(1, $limit)) as $hashtag) {
+			$result[$hashtag] = $counts[$hashtag];
+		}
+
+		return $result;
+	}
+
+	public function authorHashtagStats(string $userId, array $hashtags): array
+	{
+		if ($hashtags === []) {
+			return [];
+		}
+
+		$wanted = array_fill_keys($hashtags, true);
+		$stats = [];
+		foreach ($this->posts as $post) {
+			if (
+				$post->authorId !== $userId
+				|| $post->isDeleted()
+				|| $post->isArchived()
+				|| !$post->visibility->isPubliclyVisible()
+			) {
+				continue;
+			}
+
+			foreach (array_unique(Hashtags::extract($post->content)) as $hashtag) {
+				if (!isset($wanted[$hashtag])) {
+					continue;
+				}
+
+				$stats[$hashtag] ??= ['uses' => 0, 'last' => null];
+				$stats[$hashtag]['uses']++;
+				if ($stats[$hashtag]['last'] === null || $post->publishedAt > $stats[$hashtag]['last']) {
+					$stats[$hashtag]['last'] = $post->publishedAt;
+				}
+			}
+		}
+
+		return $stats;
+	}
+
 	public function linkTimeline(
 		string $url,
 		int $limit,
