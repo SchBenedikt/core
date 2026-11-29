@@ -111,6 +111,14 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 		return $this->inner->timelineForActors($actorIds, $limit, $before);
 	}
 
+	/**
+	 * @return list<RemotePost>
+	 */
+	public function publicPostsSince(DateTimeImmutable $since, int $limit): array
+	{
+		return $this->inner->publicPostsSince($since, $limit);
+	}
+
 	public function linkAttachments(string $activityId, array $attachmentIds): void
 	{
 		throw new DatabaseException('The test link failure.');
@@ -142,6 +150,16 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 	public function boostsForObject(string $objectId): array
 	{
 		return $this->inner->boostsForObject($objectId);
+	}
+
+	public function boostsForObjectPage(string $objectId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
+	{
+		return $this->inner->boostsForObjectPage($objectId, $limit, $before);
+	}
+
+	public function quotesForObject(string $objectId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
+	{
+		return $this->inner->quotesForObject($objectId, $limit, $before);
 	}
 
 	public function boostCountsForObjects(array $objectIds): array

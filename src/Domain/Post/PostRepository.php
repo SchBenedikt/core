@@ -189,6 +189,19 @@ interface PostRepository
 	public function trendingLinks(DateTimeImmutable $since, int $limit, int $offset): array;
 
 	/**
+	 * Newest live public posts published at or after `$since`.
+	 *
+	 * A bounded scan for aggregation reads (federated trends): the same corpus
+	 * rule as {@see publicTimeline()} — unlisted, followers-only, direct,
+	 * archived and deleted posts never appear — restricted to a recent window
+	 * and capped by `$limit`. Ordering is `published_at` descending with the
+	 * post id as the deterministic tie-break.
+	 *
+	 * @return list<Post>
+	 */
+	public function publicPostsSince(DateTimeImmutable $since, int $limit): array;
+
+	/**
 	 * Live posts of one author, with the same id-aware cursor as
 	 * {@see publicTimeline()}.
 	 *
@@ -273,7 +286,19 @@ interface PostRepository
 	 *
 	 * @return list<Post>
 	 */
-	public function repliesTo(string $postId, int $limit, ?DateTimeImmutable $before = null): array;
+	public function repliesTo(string $postId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array;
+
+	/**
+	 * Live local posts quoting one object, newest first.
+	 *
+	 * Only accepted quotes are listed: a pending, rejected or revoked
+	 * quote does not publish its target link. Visibility is not filtered
+	 * here — the caller applies the same per-viewer check as the detail
+	 * route before returning a row.
+	 *
+	 * @return list<Post>
+	 */
+	public function quotesFor(string $objectId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array;
 
 	/**
 	 * Number of live direct replies to one post.

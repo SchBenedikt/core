@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Domain\Post;
 
+use DateTimeImmutable;
+
 /**
  * Storage of per-user post favourites.
  *
@@ -48,4 +50,15 @@ interface FavouriteRepository
 	 * @return array<string, bool> every requested id, with false for no favourite
 	 */
 	public function existsForPosts(string $userId, array $postIds): array;
+
+	/**
+	 * Favourites of one post, newest first.
+	 *
+	 * Ordered by creation time then user id — the member identity a
+	 * collection page exposes — so a {@see TimelineCursor} continues
+	 * without repeating or skipping an account.
+	 *
+	 * @return list<Favourite>
+	 */
+	public function forPost(string $postId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array;
 }

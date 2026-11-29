@@ -60,6 +60,7 @@ use AlohaSocial\Core\Api\DeleteAccountDataHandler;
 use AlohaSocial\Core\Api\DeleteRecommendationDataHandler;
 use AlohaSocial\Core\Api\ExportAccountDataHandler;
 use AlohaSocial\Core\Api\ExportRecommendationDataHandler;
+use AlohaSocial\Core\Api\FederatedTrendingHandler;
 use AlohaSocial\Core\Api\GetFeedPreferencesHandler;
 use AlohaSocial\Core\Api\GetRecommendationPreferencesHandler;
 use AlohaSocial\Core\Api\GetRecommendationsHandler;
@@ -125,10 +126,19 @@ use AlohaSocial\Core\Api\ShowLocalAccountHandler;
 use AlohaSocial\Core\Api\UpdatePostHandler;
 use AlohaSocial\Core\Api\ShowEmojiHandler;
 use AlohaSocial\Core\Api\ShowMediaHandler;
+use AlohaSocial\Core\Api\ShowMediaStatusHandler;
+use AlohaSocial\Core\Api\ShowMediaPlaylistHandler;
+use AlohaSocial\Core\Api\ShowMediaRenditionHandler;
+use AlohaSocial\Core\Api\ShowMediaRenditionMediaHandler;
+use AlohaSocial\Core\Api\ShowMediaCaptionsHandler;
+use AlohaSocial\Core\Api\RetryMediaProcessingHandler;
+use AlohaSocial\Core\Api\CancelMediaProcessingHandler;
 use AlohaSocial\Core\Api\ShowPostHandler;
 use AlohaSocial\Core\Api\PostDeliveryHandler;
+use AlohaSocial\Core\Api\PostEngagementHandler;
 use AlohaSocial\Core\Api\PostHistoryHandler;
 use AlohaSocial\Core\Api\PostRepliesHandler;
+use AlohaSocial\Core\Api\RemotePostEngagementHandler;
 use AlohaSocial\Core\Api\PostSourceHandler;
 use AlohaSocial\Core\Api\SubmitReportHandler;
 use AlohaSocial\Core\Api\StartAccountMoveHandler;
@@ -209,6 +219,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonRejectFollowRequestHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonRemoveListAccountsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonSearchHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonStatusContextHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonStatusFavouritersHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonStatusRebloggersHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonTranslateStatusHandler;
@@ -448,6 +459,30 @@ final class Routes
 				summary: 'Direct replies to a post the reader may see, newest first; a hidden parent or member answers 404 or is skipped.',
 			),
 			new Route(
+				name: 'posts.likes',
+				method: 'GET',
+				path: $base . '/posts/{id}/likes',
+				handler: PostEngagementHandler::class,
+				requiresAuth: false,
+				summary: 'Accounts that liked a post the reader may see, newest first with a stable cursor; only observed engagement is listed.',
+			),
+			new Route(
+				name: 'posts.boosts',
+				method: 'GET',
+				path: $base . '/posts/{id}/boosts',
+				handler: PostEngagementHandler::class,
+				requiresAuth: false,
+				summary: 'Accounts that boosted a post the reader may see, newest first with a stable cursor; local and remote actors merge.',
+			),
+			new Route(
+				name: 'posts.quotes',
+				method: 'GET',
+				path: $base . '/posts/{id}/quotes',
+				handler: PostEngagementHandler::class,
+				requiresAuth: false,
+				summary: 'Accepted quotes of a post the reader may see, newest first with a stable cursor; each member passes the same visibility check.',
+			),
+			new Route(
 				name: 'atproto.publish',
 				method: 'POST',
 				path: $base . '/posts/{id}/atproto',
@@ -536,6 +571,33 @@ final class Routes
 				requiresAuth: true,
 				rateLimit: '120/60',
 				summary: 'Read one stored remote post with the signed-in account\'s reaction state.',
+			),
+			new Route(
+				name: 'remote-posts.likes',
+				method: 'GET',
+				path: $base . '/remote-posts/{id}/likes',
+				handler: RemotePostEngagementHandler::class,
+				requiresAuth: true,
+				rateLimit: '120/60',
+				summary: 'Stored likes of a readable remote object, newest first with a stable cursor; only observed engagement is listed.',
+			),
+			new Route(
+				name: 'remote-posts.boosts',
+				method: 'GET',
+				path: $base . '/remote-posts/{id}/boosts',
+				handler: RemotePostEngagementHandler::class,
+				requiresAuth: true,
+				rateLimit: '120/60',
+				summary: 'Stored boosts of a readable remote object, newest first with a stable cursor; local and remote actors merge.',
+			),
+			new Route(
+				name: 'remote-posts.quotes',
+				method: 'GET',
+				path: $base . '/remote-posts/{id}/quotes',
+				handler: RemotePostEngagementHandler::class,
+				requiresAuth: true,
+				rateLimit: '120/60',
+				summary: 'Quotes of a readable remote object, newest first with a stable cursor; each member passes the same visibility check.',
 			),
 			new Route(
 				name: 'remote-posts.calendar',
@@ -753,6 +815,69 @@ final class Routes
 				summary: 'Fetch an uploaded image, or its thumbnail with ?variant=thumbnail.',
 			),
 			new Route(
+				name: 'media.status',
+				method: 'GET',
+				path: $base . '/media/{id}/status',
+				handler: ShowMediaStatusHandler::class,
+				requiresAuth: false,
+				rateLimit: '240/60',
+				summary: 'Poll the media processing lifecycle: state, error and derived URLs.',
+			),
+			new Route(
+				name: 'media.playlist',
+				method: 'GET',
+				path: $base . '/media/{id}/playlist',
+				handler: ShowMediaPlaylistHandler::class,
+				requiresAuth: false,
+				rateLimit: '240/60',
+				summary: 'Fetch the HLS master playlist of a processed video.',
+			),
+			new Route(
+				name: 'media.rendition',
+				method: 'GET',
+				path: $base . '/media/{id}/renditions/{ordinal}',
+				handler: ShowMediaRenditionHandler::class,
+				requiresAuth: false,
+				rateLimit: '240/60',
+				summary: 'Fetch the media playlist of one adaptive video rendition.',
+			),
+			new Route(
+				name: 'media.rendition.media',
+				method: 'GET',
+				path: $base . '/media/{id}/renditions/{ordinal}/media',
+				handler: ShowMediaRenditionMediaHandler::class,
+				requiresAuth: false,
+				rateLimit: '240/60',
+				summary: 'Fetch rendition bytes, honoring a single bytes= range request.',
+			),
+			new Route(
+				name: 'media.captions',
+				method: 'GET',
+				path: $base . '/media/{id}/captions',
+				handler: ShowMediaCaptionsHandler::class,
+				requiresAuth: false,
+				rateLimit: '240/60',
+				summary: 'Fetch the WebVTT caption track of a processed video.',
+			),
+			new Route(
+				name: 'media.processing.retry',
+				method: 'POST',
+				path: $base . '/media/{id}/processing/retry',
+				handler: RetryMediaProcessingHandler::class,
+				requiresAuth: true,
+				rateLimit: '20/900',
+				summary: 'Re-enqueue processing of a failed or cancelled video.',
+			),
+			new Route(
+				name: 'media.processing.cancel',
+				method: 'DELETE',
+				path: $base . '/media/{id}/processing',
+				handler: CancelMediaProcessingHandler::class,
+				requiresAuth: true,
+				rateLimit: '20/900',
+				summary: 'Cancel processing of an owned video.',
+			),
+			new Route(
 				name: 'emoji.catalog',
 				method: 'GET',
 				path: $base . '/custom_emojis',
@@ -830,6 +955,15 @@ final class Routes
 				requiresAuth: false,
 				rateLimit: '60/60',
 				summary: 'Links most attached to public posts over a bounded time window.',
+			),
+			new Route(
+				name: 'trends.federated',
+				method: 'GET',
+				path: $base . '/trends/federated',
+				handler: FederatedTrendingHandler::class,
+				requiresAuth: false,
+				rateLimit: '60/60',
+				summary: 'Domain-weighted hashtag, link and account trends over stored local and remote public posts.',
 			),
 			new Route(
 				name: 'directory',
@@ -1668,6 +1802,15 @@ final class Routes
 				requiresAuth: false,
 				rateLimit: '60/60',
 				summary: 'Accounts that boosted a visible local status, newest first.',
+			),
+			new Route(
+				name: 'mastodon.statuses.favouriters',
+				method: 'GET',
+				path: $mastodon . '/statuses/{id}/favourited_by',
+				handler: MastodonStatusFavouritersHandler::class,
+				requiresAuth: false,
+				rateLimit: '60/60',
+				summary: 'Accounts that liked a visible local status, newest first.',
 			),
 			new Route(
 				name: 'mastodon.statuses.translate',

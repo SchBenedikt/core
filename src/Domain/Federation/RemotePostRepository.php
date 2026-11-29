@@ -143,6 +143,20 @@ interface RemotePostRepository
 	): array;
 
 	/**
+	 * Newest live posts published at or after `$since`, for bounded trend scans.
+	 *
+	 * Only rows that may be enumerated publicly are returned: boosts are
+	 * excluded (a boost is engagement on another object, not new content),
+	 * deleted rows are excluded, and the stored audience must be `public` —
+	 * followers-only, direct and never-verified (`null`) audiences fail
+	 * closed. Ordering is `published_at` descending with the activity id as
+	 * the deterministic tie-break.
+	 *
+	 * @return list<RemotePost>
+	 */
+	public function publicPostsSince(DateTimeImmutable $since, int $limit): array;
+
+	/**
 	 * Replaces the imported-attachment links for one activity.
 	 *
 	 * Linking is deliberately separate from insert so a post stays available
@@ -209,6 +223,32 @@ interface RemotePostRepository
 	 * @return list<RemotePost>
 	 */
 	public function boostsForObject(string $objectId): array;
+
+	/**
+	 * Live boost rows naming one object, newest first.
+	 *
+	 * Same observed set as {@see boostsForObject()}, paged for a
+	 * collection: ordered by publication time then actor id so a
+	 * {@see TimelineCursor} continues without repeating or skipping an
+	 * account. At most one row per actor is returned — a retransmitted
+	 * Announce under a fresh activity id is the same member, and only its
+	 * newest row survives.
+	 *
+	 * @return list<RemotePost>
+	 */
+	public function boostsForObjectPage(string $objectId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array;
+
+	/**
+	 * Live remote posts quoting one object, newest first.
+	 *
+	 * Boost rows are excluded: a boost of a quote is not itself a quote.
+	 * At most one row per quoted post survives, matching
+	 * {@see findPostByObjectId()}'s live-row choice. The caller applies
+	 * the per-viewer audience rule to every row.
+	 *
+	 * @return list<RemotePost>
+	 */
+	public function quotesForObject(string $objectId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array;
 
 	/**
 	 * Live boost rows per object id, counted in one bounded read.
