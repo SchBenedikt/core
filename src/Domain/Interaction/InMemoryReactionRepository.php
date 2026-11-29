@@ -114,6 +114,22 @@ final class InMemoryReactionRepository implements ReactionRepository
 		return $rows;
 	}
 
+	public function countsForObjects(ReactionDirection $direction, array $objectIds, ReactionKind $kind): array
+	{
+		$counts = array_fill_keys(array_values(array_unique($objectIds)), 0);
+		foreach ($this->rows as $row) {
+			if ($row->direction !== $direction || $row->kind !== $kind) {
+				continue;
+			}
+
+			if (array_key_exists($row->objectId, $counts)) {
+				$counts[$row->objectId]++;
+			}
+		}
+
+		return $counts;
+	}
+
 	private function idFor(
 		ReactionDirection $direction,
 		string $subjectId,

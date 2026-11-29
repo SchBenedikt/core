@@ -377,6 +377,11 @@ final class MastodonPresenter
 			? null
 			: $this->activities->postIdFromUrl($post->inReplyToId);
 		$replyParent = $replyParentId === null ? null : $this->posts?->find($replyParentId);
+		// Observed local engagement stored for this remote object; the
+		// remote side's own totals are not tracked, so the counts are a
+		// lower bound over imported reactions, never the peer's total.
+		$interactionCounts = $this->reactions?->remoteCountsFor($post->objectId)
+			?? ['likes' => 0, 'boosts' => 0];
 
 		return [
 			'id' => $post->objectId,
@@ -396,12 +401,11 @@ final class MastodonPresenter
 			'uri' => $post->objectId,
 			'url' => $post->objectId,
 			// replies_count is the observed number of stored remote replies;
-			// engagement totals are not tracked, so they stay zero rather
-			// than echoing viewer state as a total. The viewer's own
-			// favourite/reblog lives in the dedicated flags below.
+			// favourites/reblogs report the observed outbound reactions. The
+			// viewer's own state lives in the dedicated flags below.
 			'replies_count' => $this->remotePosts?->replyCountsForObjects([$post->objectId])[$post->objectId] ?? 0,
-			'reblogs_count' => 0,
-			'favourites_count' => 0,
+			'reblogs_count' => $interactionCounts['boosts'],
+			'favourites_count' => $interactionCounts['likes'],
 			'edited_at' => $post->updatedAt?->format('Y-m-d\\TH:i:s.000\\Z'),
 			'content' => $this->html($post->content),
 			'reblog' => null,
