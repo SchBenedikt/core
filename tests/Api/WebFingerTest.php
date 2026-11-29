@@ -65,6 +65,42 @@ final class WebFingerTest extends TestCase
 		);
 	}
 
+	public function testTheFollowIntentRelationIsAdvertisedWhenConfigured(): void
+	{
+		$app = Application::inMemory(
+			config: new ArrayConfig([
+				'social' => [
+					'instance.url' => 'https://localhost:8080',
+					'federation.follow_intent_url' => 'https://localhost:8080/follow?uri={uri}',
+				],
+			]),
+			signingKey: self::$localKey,
+			localActors: new InMemoryActorDirectory(['alice']),
+		);
+
+		$response = $this->webFinger($app, self::RESOURCE);
+
+		self::assertSame(200, $response->status);
+		$links = $response->decodedBody()['links'];
+		self::assertCount(2, $links);
+
+		$follow = $links[1];
+		self::assertSame('https://schema.org/Follow', $follow['rel']);
+		self::assertSame('text/html', $follow['type']);
+		self::assertSame(
+			'https://localhost:8080/follow?uri=' . rawurlencode('acct:alice@localhost:8080'),
+			$follow['href'],
+		);
+	}
+
+	public function testNoFollowIntentIsAdvertisedWithoutConfiguration(): void
+	{
+		$links = $this->webFinger($this->app(), self::RESOURCE)->decodedBody()['links'];
+
+		self::assertCount(1, $links);
+		self::assertSame('self', $links[0]['rel']);
+	}
+
 	public function testTheHostMatchIsCaseInsensitive(): void
 	{
 		$response = $this->webFinger($this->app(), 'ACCT:alice@LOCALHOST:8080');
