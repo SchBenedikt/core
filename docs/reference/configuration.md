@@ -29,6 +29,10 @@ the database — the core does not care.
 | `social` | `media.remote_max_bytes` | no | Hard per-response body limit for a remote image; defaults to 5 MiB, clamped to 1 byte–`Attachment::MAX_BYTES` |
 | `social` | `media.remote_timeout_seconds` | no | Per-hop remote fetch timeout; defaults to 10, clamped to 1–30 |
 | `social` | `media.remote_max_redirects` | no | Redirects followed per remote fetch; defaults to 3, clamped to 0–5 |
+| `social` | `link_preview.enabled` | no | Enables background link preview cards for public and unlisted posts; defaults to `true`. Set `false`/`0`/`off`/`no` to stop scheduling fetches and to make queued jobs exit without a request |
+| `social` | `link_preview.max_bytes` | no | Hard per-response body limit for a preview page; defaults to 256 KiB, clamped to 1 byte–1 MiB |
+| `social` | `link_preview.timeout_seconds` | no | Per-hop preview fetch timeout; defaults to 10, clamped to 1–30 |
+| `social` | `link_preview.max_redirects` | no | Redirects followed per preview fetch; defaults to 3, clamped to 0–5 |
 | `social` | `thread.fetch` | no | Enables the authenticated thread/context route. Defaults to `true`; `false`/`0`/`off`/`no` makes the route answer `503 thread_fetch_disabled` without a request to the peer |
 | `social` | `thread.max_depth` | no | Maximum ancestors walked from the target; defaults to 5, clamped to 0–10. `0` returns only the target and its direct replies |
 | `social` | `thread.max_replies` | no | Maximum direct replies returned; defaults to 20, clamped to 0–40 |

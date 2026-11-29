@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Service\Cleanup;
 
 use AlohaSocial\Core\Domain\Federation\RemoteThreadRepository;
+use AlohaSocial\Core\Domain\LinkCard\LinkCardRepository;
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Media\AttachmentRepository;
 use AlohaSocial\Core\Domain\Notification\NotificationRepository;
@@ -21,6 +22,9 @@ use DateTimeImmutable;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Throwable;
+
+use function array_fill_keys;
+use function array_map;
 
 /**
  * Retention cleanup for orphan media, read notifications and thread caches.
@@ -40,6 +44,7 @@ final class CleanupService
 		private readonly Clock $clock,
 		private readonly LoggerInterface $logger = new NullLogger(),
 		private readonly ?MediaBlobDeletion $blobDeletion = null,
+		private readonly ?LinkCardRepository $linkCards = null,
 	) {
 	}
 
@@ -101,7 +106,19 @@ final class CleanupService
 		}
 
 		$deleted = 0;
-		foreach ($this->attachments->unattachedBefore($cutoff, $options->limit) as $attachment) {
+		$candidates = $this->attachments->unattachedBefore($cutoff, $options->limit);
+		// A link card image is unattached by design — the card, not a post,
+		// references it — so the card table decides whether it is an orphan.
+		$cardImages = $this->linkCards?->referencedImageIds(
+			array_map(static fn (Attachment $attachment): string => $attachment->id, $candidates),
+		) ?? [];
+		$cardImages = array_fill_keys($cardImages, true);
+
+		foreach ($candidates as $attachment) {
+			if (isset($cardImages[$attachment->id])) {
+				continue;
+			}
+
 			if (!$this->attachments->deleteIfUnattached($attachment->id)) {
 				continue;
 			}
