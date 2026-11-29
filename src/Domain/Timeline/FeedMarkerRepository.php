@@ -15,6 +15,12 @@ interface FeedMarkerRepository
 	public function find(string $userId, string $feed): ?FeedMarker;
 
 	/**
+	 * How many distinct feed names one account has markers for. The service
+	 * bounds this so marker storage cannot grow without limit.
+	 */
+	public function countForUser(string $userId): int;
+
+	/**
 	 * Stores the marker, advancing the anchor only when it is newer than the
 	 * stored one; an older or equal anchor leaves the row untouched.
 	 */
