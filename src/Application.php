@@ -469,6 +469,12 @@ use AlohaSocial\Core\Domain\Post\InMemoryPostPinRepository;
 use AlohaSocial\Core\Domain\Post\PdoPostPinRepository;
 use AlohaSocial\Core\Domain\Post\PostPinRepository;
 use AlohaSocial\Core\Domain\Translation\TranslationProvider;
+use AlohaSocial\Core\Domain\Tagging\InMemoryPhotoTagRepository;
+use AlohaSocial\Core\Domain\Tagging\PhotoTagRepository;
+use AlohaSocial\Core\Domain\Tagging\PdoPhotoTagRepository;
+use AlohaSocial\Core\Domain\Team\InMemoryTeamRepository;
+use AlohaSocial\Core\Domain\Team\PdoTeamRepository;
+use AlohaSocial\Core\Domain\Team\TeamRepository;
 use AlohaSocial\Core\Service\Collection\MediaCollectionService;
 use AlohaSocial\Core\Service\PinService;
 use AlohaSocial\Core\Http\HandlerMap;
@@ -621,11 +627,13 @@ use AlohaSocial\Core\Platform\Moderation\AdminAuthorization;
 use AlohaSocial\Core\Platform\Moderation\NoAdministrators;
 use AlohaSocial\Core\Service\Moderation\HeldPostService;
 use AlohaSocial\Core\Service\Moderation\ModerationService;
+use AlohaSocial\Core\Service\PhotoTagService;
 use AlohaSocial\Core\Service\PostEngagementService;
 use AlohaSocial\Core\Service\PostService;
 use AlohaSocial\Core\Service\QuoteService;
 use AlohaSocial\Core\Service\TimelinePageBudget;
 use AlohaSocial\Core\Service\TimelineService;
+use AlohaSocial\Core\Service\Team\TeamService;
 use AlohaSocial\Core\Service\Translation\TranslationService;
 use AlohaSocial\Core\Security\OpenSslSecretBox;
 use AlohaSocial\Core\Security\SecretBox;
@@ -692,6 +700,8 @@ final readonly class Application
 		public ?PeerCapabilityRefresher $peerCapabilityRefresher = null,
 		public ?RemoteBackfillScheduler $backfillScheduler = null,
 		public CapabilityManifest $capabilities = new CapabilityManifest([]),
+		public ?TeamService $teams = null,
+		public ?PhotoTagService $photoTags = null,
 	) {
 	}
 
@@ -804,6 +814,8 @@ final readonly class Application
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
 		?PeerCapabilityStore $peerCapabilities = null,
 		?RemoteBackfillCheckpointStore $remoteBackfillCheckpoints = null,
+		?TeamRepository $teamRepository = null,
+		?PhotoTagRepository $photoTagRepository = null,
 	): self {
 		$clock ??= new SystemClock();
 		$config ??= new ArrayConfig([
@@ -848,6 +860,8 @@ final readonly class Application
 		$pendingRemoteUpdates ??= new InMemoryPendingRemoteUpdateStore();
 		$remoteObjectTombstones ??= new InMemoryRemoteObjectTombstoneStore();
 		$remoteBackfillCheckpoints ??= new InMemoryRemoteBackfillCheckpointStore();
+		$teamRepository ??= new InMemoryTeamRepository();
+		$photoTagRepository ??= new InMemoryPhotoTagRepository();
 		$postDeliveries ??= new InMemoryPostDeliveryRepository();
 		$discoverableAccounts ??= new InMemoryDiscoverableAccountSource();
 		$dismissedSuggestions ??= new InMemoryDismissedSuggestionRepository();
@@ -987,6 +1001,8 @@ final readonly class Application
 			remoteBackfillCheckpoints: $remoteBackfillCheckpoints,
 			discoverableAccounts: $discoverableAccounts,
 			dismissedSuggestions: $dismissedSuggestions,
+			teamRepository: $teamRepository,
+			photoTagRepository: $photoTagRepository,
 			peerCapabilities: $peerCapabilities,
 		);
 	}
@@ -1094,6 +1110,8 @@ final readonly class Application
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
 		?PeerCapabilityStore $peerCapabilities = null,
 		?RemoteBackfillCheckpointStore $remoteBackfillCheckpoints = null,
+		?TeamRepository $teamRepository = null,
+		?PhotoTagRepository $photoTagRepository = null,
 		?MediaProcessor $mediaProcessor = null,
 		?MediaRenditionRepository $mediaRenditions = null,
 	): self {
@@ -1123,6 +1141,8 @@ final readonly class Application
 		$remoteBackfillCheckpoints ??= new PdoRemoteBackfillCheckpointStore($database);
 		$postDeliveries ??= new PdoPostDeliveryRepository($database);
 		$dismissedSuggestions ??= new PdoDismissedSuggestionRepository($database);
+		$teamRepository ??= new PdoTeamRepository($database);
+		$photoTagRepository ??= new PdoPhotoTagRepository($database);
 		$peerCapabilities ??= new PdoPeerCapabilityStore($database);
 
 		return self::assemble(
@@ -1233,6 +1253,8 @@ final readonly class Application
 			remoteBackfillCheckpoints: $remoteBackfillCheckpoints,
 			discoverableAccounts: $discoverableAccounts,
 			dismissedSuggestions: $dismissedSuggestions,
+			teamRepository: $teamRepository,
+			photoTagRepository: $photoTagRepository,
 			peerCapabilities: $peerCapabilities,
 		);
 	}
@@ -1357,6 +1379,8 @@ final readonly class Application
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
 		?PeerCapabilityStore $peerCapabilities = null,
 		?RemoteBackfillCheckpointStore $remoteBackfillCheckpoints = null,
+		?TeamRepository $teamRepository = null,
+		?PhotoTagRepository $photoTagRepository = null,
 	): self {
 		// A delivery target requires something that can sign and something
 		// that can reach the peer. Failing here beats queueing a job that can
@@ -1393,6 +1417,8 @@ final readonly class Application
 		$hiddenDomainRepository ??= new InMemoryHiddenDomainRepository();
 		$discoverableAccounts ??= new InMemoryDiscoverableAccountSource();
 		$dismissedSuggestions ??= new InMemoryDismissedSuggestionRepository();
+		$teamRepository ??= new InMemoryTeamRepository();
+		$photoTagRepository ??= new InMemoryPhotoTagRepository();
 		$peerCapabilities ??= new InMemoryPeerCapabilityStore();
 		$notificationSenderAge ??= new UnknownNotificationSenderAge();
 		$notificationEventSink ??= new NullNotificationEventSink();
@@ -1728,6 +1754,19 @@ final readonly class Application
 			$localAccounts,
 			$localRelationships,
 			$mediaService,
+		);
+		$teamService = new TeamService($teamRepository, $clock, $ids);
+		$photoTagService = new PhotoTagService(
+			$photoTagRepository,
+			$posts,
+			$attachmentRepository,
+			$postService,
+			$activities,
+			$clock,
+			mentions: $mentionResolver,
+			localActors: $localActors,
+			notifications: $notificationService,
+			transactions: $transactions,
 		);
 		$mediaCollectionService ??= new MediaCollectionService(
 			$mediaCollectionRepository,
@@ -2524,6 +2563,8 @@ final readonly class Application
 			$peerCapabilityRefresher,
 			$backfillScheduler,
 			$capabilities,
+			$teamService,
+			$photoTagService,
 		);
 	}
 
