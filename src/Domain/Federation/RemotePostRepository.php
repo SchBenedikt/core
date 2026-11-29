@@ -189,6 +189,22 @@ interface RemotePostRepository
 	public function boostsForObject(string $objectId): array;
 
 	/**
+	 * Live boost rows per object id, counted in one bounded read.
+	 *
+	 * Same observed set as {@see boostsForObject()}, aggregated for status
+	 * projections: a remote actor's Announce of a remote object is stored
+	 * engagement the origin never reports back, so the count is a lower
+	 * bound over imported rows, not a peer-reported total. A boost is an
+	 * account-level action, so rows are counted per distinct actor: a
+	 * retransmission under a fresh activity id cannot inflate the total.
+	 *
+	 * @param list<string> $objectIds
+	 *
+	 * @return array<string, int> every requested object id, zero when unknown
+	 */
+	public function boostCountsForObjects(array $objectIds): array;
+
+	/**
 	 * The remote posts and boosts that still link this attachment, deleted
 	 * rows included so callers can apply their own tombstone rule.
 	 *
