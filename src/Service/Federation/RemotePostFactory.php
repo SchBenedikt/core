@@ -821,6 +821,25 @@ final class RemotePostFactory
 			return null;
 		}
 
+		// AS2 allows inReplyTo to carry a list of ancestor references and
+		// real peers send it that way. The first resolvable entry wins,
+		// matching RemoteThreadFetcher::firstId so the stored parent agrees
+		// with what a later thread fetch computes for the same object.
+		if (is_array($value) && array_is_list($value)) {
+			foreach ($value as $entry) {
+				try {
+					$id = $this->referenceId($entry);
+				} catch (InboxRejectedException) {
+					continue;
+				}
+				if ($id !== null) {
+					return $id;
+				}
+			}
+
+			return null;
+		}
+
 		$id = is_array($value) ? ($value['id'] ?? $value['@id'] ?? $value['href'] ?? null) : $value;
 		if (!is_string($id) || trim($id) === '' || mb_strlen(trim($id)) > RemotePost::MAX_ID_LENGTH) {
 			throw new InboxRejectedException('invalid_activity', 'The reply target must have a valid id.');
