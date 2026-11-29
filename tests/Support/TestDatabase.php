@@ -55,6 +55,8 @@ use AlohaSocial\Core\Domain\Scheduling\ScheduledPostSchema;
 use AlohaSocial\Core\Domain\Search\SearchIndexSchema;
 use AlohaSocial\Core\Domain\Search\TrendSchema;
 use AlohaSocial\Core\Domain\Story\StorySchema;
+use AlohaSocial\Core\Domain\Tagging\PhotoTagSchema;
+use AlohaSocial\Core\Domain\Team\TeamSchema;
 use AlohaSocial\Core\Domain\Timeline\AccountListSchema;
 use AlohaSocial\Core\Domain\Timeline\FeedMarkerSchema;
 use AlohaSocial\Core\Domain\Timeline\FeedPreferenceSchema;
@@ -89,6 +91,8 @@ final class TestDatabase
 		FilterSchema::create($database);
 		RecommendationSchema::create($database);
 		StorySchema::create($database);
+		TeamSchema::create($database);
+		PhotoTagSchema::create($database);
 		RemotePollSchema::create($database);
 		QuoteGrantSchema::create($database);
 		NotificationSchema::create($database);
