@@ -13,6 +13,7 @@ use AlohaSocial\Core\Domain\Federation\LocalActorDirectory;
 use AlohaSocial\Core\Domain\Federation\LocalActorProfile;
 use AlohaSocial\Core\Domain\Federation\LocalActorProfileProvider;
 use AlohaSocial\Core\Domain\Federation\RemoteEventMetadata;
+use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\LinkCard\LinkCard;
@@ -202,7 +203,7 @@ final class MastodonPresenter
 			'uri' => $url,
 			'url' => $url,
 			'replies_count' => $repliesCount ?? ($this->posts?->replyCount($post->id) ?? 0),
-			'reblogs_count' => $reblogsCount ?? ($this->boosts?->countForPost($post->id) ?? 0),
+			'reblogs_count' => $reblogsCount ?? $this->observedReblogsCount($post),
 			'favourites_count' => $favouritesCount
 				?? ($this->reactions?->favouritesCountFor($post) ?? ($this->favourites?->countForPost($post->id) ?? 0)),
 			'edited_at' => $post->editedAt?->format('Y-m-d\TH:i:s.000\Z'),
@@ -325,6 +326,7 @@ final class MastodonPresenter
 			: ($this->favourites?->existsForPosts($viewerId, $postIds) ?? []);
 		$replies = $this->posts?->replyCountsForPosts($postIds) ?? [];
 		$reblogs = $this->boosts?->countsForPosts($postIds) ?? [];
+		$remoteReblogs = $this->remoteReblogsForPosts($posts);
 		$reblogged = $viewerId === null
 			? []
 			: ($this->boosts?->existsForPosts($viewerId, $postIds) ?? []);
@@ -355,13 +357,58 @@ final class MastodonPresenter
 				$pollVotes[$post->id] ?? null,
 				true,
 				$replies[$post->id] ?? 0,
-				$reblogs[$post->id] ?? 0,
+				($reblogs[$post->id] ?? 0) + ($remoteReblogs[$post->id] ?? 0),
 				$reblogged[$post->id] ?? false,
 				$bookmarked[$post->id] ?? false,
 				isset($muted[$post->authorId]),
 				$linkCards[$post->id] ?? null,
 				true,
 			);
+		}
+
+		return $result;
+	}
+
+	/**
+	 * The boost total a local status reports: local boosts plus the remote
+	 * Announce rows the origin's peers stored for the same object.
+	 */
+	private function observedReblogsCount(Post $post): int
+	{
+		return ($this->boosts?->countForPost($post->id) ?? 0)
+			+ ($this->remoteReblogsForPosts([$post])[$post->id] ?? 0);
+	}
+
+	/**
+	 * Stored remote Announce counts for a page of local posts, keyed by post id.
+	 *
+	 * A remote boost of our object is a real reblog the local boost table
+	 * never sees; the remote store already keeps those rows keyed by the
+	 * post's canonical object id, so one batched read covers the page.
+	 *
+	 * @param list<Post> $posts
+	 *
+	 * @return array<string, int>
+	 */
+	private function remoteReblogsForPosts(array $posts): array
+	{
+		if ($this->remotePosts === null || $posts === []) {
+			return [];
+		}
+
+		$objectIds = [];
+		foreach ($posts as $post) {
+			$objectIds[$post->id] = $this->activities->noteIdFor($post->id);
+		}
+
+		$counts = $this->remotePosts->boostCountsForObjects(array_values($objectIds));
+
+		$result = [];
+		foreach ($objectIds as $postId => $objectId) {
+			$count = $counts[$objectId] ?? 0;
+			if ($count > 0) {
+				$result[$postId] = $count;
+			}
 		}
 
 		return $result;
@@ -618,9 +665,9 @@ final class MastodonPresenter
 			'visibility' => $post->audience === null
 				? 'unlisted'
 				: $this->visibility($post->audience),
-			// The inbound pipeline does not store the origin's language tag,
-			// so the projection reports null instead of guessing from text.
-			'language' => null,
+			// The ingest pipeline only stores a language the origin's own
+			// contentMap proves for the stored body; anything else stays null.
+			'language' => $post->metadata?->language,
 			'uri' => $post->objectId,
 			'url' => $post->objectId,
 			// replies_count is the observed number of stored remote replies;
@@ -635,12 +682,13 @@ final class MastodonPresenter
 			'reblog' => null,
 			'application' => null,
 			'account' => $this->actorAccount($post->objectAuthorId ?? $post->actorId),
-			'media_attachments' => $context['attachments'][$post->activityId] ?? [],
+			'media_attachments' => [
+				...($context['attachments'][$post->activityId] ?? []),
+				...$this->remoteMediaAttachments($post),
+			],
 			'mentions' => $this->remoteMentions($post->content),
 			'tags' => $this->tags($post->content),
-			// Custom emoji are not stored for remote objects; reporting an
-			// empty list is honest where inventing shortcodes would not be.
-			'emojis' => [],
+			'emojis' => $this->remoteEmojis($post),
 			'card' => $this->remoteCard($post),
 			'poll' => null,
 			'quote' => $this->remoteQuote($post, $viewerId, $quoteDepth, $context),
@@ -758,6 +806,87 @@ final class MastodonPresenter
 		}
 
 		return $mentions;
+	}
+
+	/**
+	 * The custom emoji the ingest pipeline verified and stored on the object.
+	 *
+	 * Only `Emoji` tag entries and emoji-map declarations with an absolute
+	 * https icon are kept at ingest, so every projected entry points at a
+	 * real image the origin declared. `visible_in_picker` follows Mastodon's
+	 * own convention for status emoji; `category` stays null because
+	 * ActivityStreams carries no category.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	private function remoteEmojis(RemotePost $post): array
+	{
+		return array_map(
+			static fn (array $emoji): array => [
+				'category' => null,
+				'shortcode' => $emoji['shortcode'],
+				'static_url' => $emoji['url'],
+				'url' => $emoji['url'],
+				'visible_in_picker' => true,
+			],
+			$post->metadata?->emojis ?? [],
+		);
+	}
+
+	/**
+	 * The media attachment a stored Video or Audio object justifies.
+	 *
+	 * PeerTube-style objects carry no importable image attachment; their
+	 * playable files and thumbnail live in the stored media metadata instead.
+	 * The projection reports exactly that: the first declared source as the
+	 * media URL (the origin's own ordering is its preference), the stored
+	 * thumbnail as preview, and the duration when known. Dimensions and alt
+	 * text are not part of the stored metadata, so they report zero/none
+	 * rather than invented values. `url` is the remote file itself — the core
+	 * never proxies it — while `remote_url` keeps the canonical object link.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	private function remoteMediaAttachments(RemotePost $post): array
+	{
+		$media = $post->metadata?->media;
+		if (!$post->objectType->isMedia() || $media === null || $media->sources === []) {
+			return [];
+		}
+
+		$source = null;
+		foreach ($media->sources as $url) {
+			if (is_string($url) && $url !== '') {
+				$source = $url;
+				break;
+			}
+		}
+		if ($source === null) {
+			return [];
+		}
+
+		$type = $post->objectType === RemoteObjectType::Audio ? 'audio' : 'video';
+		$duration = $media->durationSeconds ?? 0;
+		$meta = $this->mediaMeta(0, 0, $duration);
+		$thumbnail = $media->thumbnailUrl;
+
+		return [[
+			// Stable per stored activity so clients can cache the attachment;
+			// the hash keeps the id bounded no matter how long the IRI is.
+			'id' => 'remote-media-' . substr(hash('sha256', $post->activityId), 0, 24),
+			'type' => $type,
+			'url' => $source,
+			'preview_url' => $thumbnail,
+			'remote_url' => $post->objectId,
+			'preview_remote_url' => $thumbnail,
+			'text_url' => null,
+			'meta' => [
+				'original' => $meta,
+				'small' => $meta,
+			],
+			'description' => null,
+			'blurhash' => null,
+		]];
 	}
 
 	/**

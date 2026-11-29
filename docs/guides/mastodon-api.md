@@ -145,16 +145,31 @@ The remote status projection reports only what the core actually stored:
   in the stored ActivityPub markup and resolve through the same account
   projection as the author; ordinary links are never reported as mentions.
 - `tags` are extracted from the stored content like local statuses;
-  `media_attachments` carry the imported attachments with their alt text.
+  `media_attachments` carry the imported attachments with their alt text,
+  plus — for stored Video and Audio objects — one entry built from the
+  verified media metadata: the first declared source as `url`, the stored
+  thumbnail as `preview_url`, the duration in `meta` and the canonical
+  object as `remote_url`. Dimensions and alt text are not part of the
+  stored metadata and report as absent rather than invented.
 - `card` is populated only for a stored Event's participation URL; every
   other object reports null.
 - `poll` is attached for cached Questions through the remote poll
   projection described below.
+- `language` is the tag the ingest pipeline could prove: when the origin
+  sent a `contentMap` and the stored body is byte-identical to exactly one
+  tagged translation, that tag is reported; an unmatched or ambiguous map
+  keeps `language` null.
+- `emojis` lists the custom emoji the origin declared on the object —
+  ActivityStreams `Emoji` tags and Misskey-style emoji maps — but only the
+  entries whose icon verified as an absolute https URL at ingest.
 
 Fields the inbound pipeline does not persist stay honest placeholders:
-`language` is null (the origin's language tag is not stored), `emojis` is
-empty (custom emoji are not stored for remote objects) and `bookmarked` is
-false (bookmarks only exist for local posts).
+`bookmarked` is false (bookmarks only exist for local posts), and `language`
+and `emojis` are empty whenever the origin carried no verifiable claim.
+
+Local statuses count every stored boost: `reblogs_count` is the local boost
+rows plus the remote Announce rows other instances delivered for the same
+object, matching what `/statuses/{id}/rebloggers` already lists.
 
 Remote poll reads and votes are supported for cached Questions when the local
 account follows the author and the poll has not expired. They use the shared
