@@ -56,6 +56,7 @@ final class Scenarios
 				'app' => self::remotePostsApp(...),
 				'steps' => self::remotePosts(),
 			],
+			'mastodon-client' => ['steps' => self::mastodonClient()],
 		];
 	}
 
@@ -547,6 +548,61 @@ final class Scenarios
 				'emoji' => '🎉',
 			]),
 			self::step('remote.unreact', 'DELETE', '/api/v1/remote-posts/https%3A%2F%2Fremote.example%2Fnotes%2F1/reactions/%F0%9F%8E%89', user: 'alice'),
+		];
+	}
+
+	/**
+	 * The Mastodon compatibility surface, exercised the way a Mastodon client
+	 * walks it: instance metadata, credential verification, compose, status
+	 * reads, timeline paging, social graph, notifications and discovery.
+	 * The surface is already enabled in the canonical application.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	private static function mastodonClient(): array
+	{
+		$prefix = '/api/mastodon/v1';
+
+		return [
+			self::step('mastodon.instance', 'GET', $prefix . '/instance'),
+			self::step('mastodon.custom_emojis', 'GET', $prefix . '/custom_emojis'),
+			self::step('mastodon.verify_credentials.anonymous', 'GET', $prefix . '/accounts/verify_credentials'),
+			self::step('mastodon.verify_credentials', 'GET', $prefix . '/accounts/verify_credentials', user: 'alice', scopes: ['read:accounts']),
+			self::step('mastodon.verify_credentials.wrong_scope', 'GET', $prefix . '/accounts/verify_credentials', user: 'alice', scopes: ['read:statuses']),
+
+			// Compose with the client's retry key, then read the status back.
+			self::step('mastodon.statuses.create.anonymous', 'POST', $prefix . '/statuses', body: ['status' => 'no auth']),
+			self::step('mastodon.statuses.create.empty', 'POST', $prefix . '/statuses', user: 'bob', scopes: ['write:statuses'], body: ['status' => '   ', 'visibility' => 'public']),
+			self::step('mastodon.statuses.create', 'POST', $prefix . '/statuses', user: 'bob', scopes: ['write:statuses'], body: [
+				'status' => 'contract post #hello',
+				'visibility' => 'public',
+				'language' => 'en',
+			], capture: ['status' => 'id']),
+			self::step('mastodon.statuses.create.retry', 'POST', $prefix . '/statuses', user: 'bob', scopes: ['write:statuses'], body: [
+				'status' => 'contract post #hello',
+				'visibility' => 'public',
+				'language' => 'en',
+			]),
+			self::step('mastodon.statuses.show', 'GET', $prefix . '/statuses/{{status}}'),
+			self::step('mastodon.statuses.context', 'GET', $prefix . '/statuses/{{status}}/context'),
+			self::step('mastodon.timelines.public', 'GET', $prefix . '/timelines/public'),
+			self::step('mastodon.timelines.public.page', 'GET', $prefix . '/timelines/public', query: ['limit' => '1']),
+			self::step('mastodon.timelines.tag', 'GET', $prefix . '/timelines/tag/hello'),
+			self::step('mastodon.trends.tags', 'GET', $prefix . '/trends/tags'),
+
+			// Social graph: follow, relationships, lookup and search.
+			self::step('mastodon.accounts.follow', 'POST', $prefix . '/accounts/bob/follow', user: 'alice', scopes: ['write:follows']),
+			self::step('mastodon.accounts.relationships', 'GET', $prefix . '/accounts/relationships', user: 'alice', query: ['id' => ['bob']], scopes: ['read:follows']),
+			self::step('mastodon.accounts.lookup', 'GET', $prefix . '/accounts/lookup', user: 'alice', query: ['acct' => 'bob'], scopes: ['read:accounts']),
+			self::step('mastodon.search', 'GET', $prefix . '/search', user: 'alice', query: ['q' => 'hello', 'type' => 'statuses'], scopes: ['read:search']),
+			self::step('mastodon.accounts.statuses', 'GET', $prefix . '/accounts/bob/statuses'),
+
+			// Status actions feed the author's notification poll.
+			self::step('mastodon.statuses.favourite', 'POST', $prefix . '/statuses/{{status}}/favourite', user: 'alice', scopes: ['write:favourites']),
+			self::step('mastodon.statuses.favourite.repeat', 'POST', $prefix . '/statuses/{{status}}/favourite', user: 'alice', scopes: ['write:favourites']),
+			self::step('mastodon.notifications', 'GET', $prefix . '/notifications', user: 'bob', scopes: ['read:notifications']),
+			self::step('mastodon.notifications.unread_count', 'GET', $prefix . '/notifications/unread_count', user: 'bob', scopes: ['read:notifications']),
+			self::step('mastodon.timelines.home', 'GET', $prefix . '/timelines/home', user: 'alice', scopes: ['read:statuses']),
 		];
 	}
 
