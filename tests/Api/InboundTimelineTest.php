@@ -1575,6 +1575,47 @@ final class InboundTimelineTest extends TestCase
 		self::assertNull($remotePosts->findPostByObjectId('https://remote.example/notes/reply-private-parent'));
 	}
 
+	public function testABoostOfABoostIsStoredAgainstTheCanonicalObject(): void
+	{
+		$remotePosts = new InMemoryRemotePostRepository();
+		$app = $this->app(remotePosts: $remotePosts);
+
+		$create = $this->create(
+			'https://remote.example/activities/create-boosted',
+			self::NOTE_1,
+			'amplified twice',
+			'2026-11-11T10:01:00Z',
+		);
+		$create['object']['to'] = ['https://www.w3.org/ns/activitystreams#Public'];
+		self::assertSame(202, $this->deliver($app, $create)->status);
+
+		$first = $this->announce(
+			'https://remote.example/activities/announce-first',
+			self::NOTE_1,
+			'amplified twice',
+			'2026-11-11T10:02:00Z',
+		);
+		$first['to'] = ['https://www.w3.org/ns/activitystreams#Public'];
+		self::assertSame(202, $this->deliver($app, $first)->status);
+
+		// carol boosts bob's Announce itself: the announced id is the first
+		// boost's activity id, and the stored row must land on the root post.
+		$second = [
+			'id' => 'https://remote.example/activities/announce-second',
+			'type' => 'Announce',
+			'actor' => self::CAROL,
+			'to' => ['https://www.w3.org/ns/activitystreams#Public'],
+			'object' => 'https://remote.example/activities/announce-first',
+			'published' => '2026-11-11T10:03:00Z',
+		];
+		self::assertSame(202, $this->deliverCarol($app, $second)->status);
+
+		$stored = $remotePosts->findByActivityId('https://remote.example/activities/announce-second');
+		self::assertNotNull($stored);
+		self::assertSame(self::NOTE_1, $stored->objectId);
+		self::assertSame(2, $remotePosts->boostCountsForObjects([self::NOTE_1])[self::NOTE_1]);
+	}
+
 	public function testAnUnfollowedBoostOfAnUncachedPublicRemotePostIsAcceptedThroughTheImporter(): void
 	{
 		$remotePosts = new InMemoryRemotePostRepository();

@@ -134,6 +134,29 @@ final class RemotePostFactoryTest extends TestCase
 		self::assertSame(Visibility::Followers, $post->audience);
 	}
 
+	public function testAnAnnounceOfItsOwnPostKeepsTheConventionalCollectionFallback(): void
+	{
+		// The actor's own `{actor}/followers` URL is a self-claim on the
+		// actor's own server: without an advertised collection it remains
+		// the fallback, exactly as for a Create. Only third-party authors
+		// fail closed, because their collection was never verified.
+		$post = $this->factory->fromAnnounce(self::ACTOR, [
+			'id' => 'https://peer.example/announces/fallback',
+			'type' => 'Announce',
+			'to' => ['https://www.w3.org/ns/activitystreams#Public'],
+			'object' => [
+				'id' => 'https://peer.example/notes/fallback',
+				'type' => 'Note',
+				'content' => 'followers only',
+				'attributedTo' => self::ACTOR,
+				'to' => [self::ACTOR . '/followers'],
+			],
+			'published' => '2026-11-11T11:00:00Z',
+		]);
+
+		self::assertSame(Visibility::Followers, $post->audience);
+	}
+
 	public function testAnArticleKeepsItsTitleWithAnEmptyBody(): void
 	{
 		$post = $this->factory->fromCreate(self::ACTOR, $this->create([
@@ -490,7 +513,12 @@ final class RemotePostFactoryTest extends TestCase
 			'published' => '2026-11-11T11:00:00Z',
 		]);
 
-		self::assertSame(Visibility::Followers, $post->audience);
+		// The embedded object is addressed to its author's followers, but
+		// that collection was never verified: only the announcer's own actor
+		// document is known on this path. The conventional
+		// `{author}/followers` guess must not upgrade the claim, so the
+		// audience stays unknown rather than followers-visible.
+		self::assertNull($post->audience);
 	}
 
 	public function testAnEmbeddedObjectAddressedToStrangersStaysUnknown(): void
