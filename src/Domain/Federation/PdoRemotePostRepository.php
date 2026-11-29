@@ -366,6 +366,7 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		array $actorIds,
 		int $limit,
 		DateTimeImmutable|TimelineCursor|null $before = null,
+		DateTimeImmutable|TimelineCursor|null $after = null,
 	): array {
 		$actorIds = array_values(array_unique($actorIds));
 		if ($actorIds === []) {
@@ -392,6 +393,16 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		} elseif ($before !== null) {
 			$sql .= ' AND published_at < :before';
 			$parameters['before'] = Time::format($before);
+		}
+
+		if ($after instanceof TimelineCursor) {
+			$sql .= ' AND (published_at > :after OR (published_at = :after_equal AND activity_id > :after_id))';
+			$parameters['after'] = Time::format($after->publishedAt);
+			$parameters['after_equal'] = Time::format($after->publishedAt);
+			$parameters['after_id'] = $after->id;
+		} elseif ($after !== null) {
+			$sql .= ' AND published_at > :after';
+			$parameters['after'] = Time::format($after);
 		}
 
 		$sql .= ' ORDER BY published_at DESC, activity_id DESC LIMIT ' . max(1, $limit);

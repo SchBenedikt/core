@@ -112,8 +112,9 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 		array $actorIds,
 		int $limit,
 		DateTimeImmutable|TimelineCursor|null $before = null,
+		DateTimeImmutable|TimelineCursor|null $after = null,
 	): array {
-		return $this->inner->timelineForActors($actorIds, $limit, $before);
+		return $this->inner->timelineForActors($actorIds, $limit, $before, $after);
 	}
 
 	/**

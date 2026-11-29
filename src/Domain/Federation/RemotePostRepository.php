@@ -141,6 +141,11 @@ interface RemotePostRepository
 	/**
 	 * Live posts and boosts by the given actors, newest first.
 	 *
+	 * `$before` pages backwards and `$after` pages forwards; both accept a
+	 * {@see TimelineCursor} so the (published_at, activity id) pair breaks
+	 * timestamp ties exactly like the public timelines. The two cursors are
+	 * exclusive and may not be combined with each other.
+	 *
 	 * @param list<string> $actorIds
 	 *
 	 * @return list<RemotePost>
@@ -149,6 +154,7 @@ interface RemotePostRepository
 		array $actorIds,
 		int $limit,
 		DateTimeImmutable|TimelineCursor|null $before = null,
+		DateTimeImmutable|TimelineCursor|null $after = null,
 	): array;
 
 	/**

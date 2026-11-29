@@ -14,7 +14,7 @@ use function array_key_exists;
 /**
  * A fixed profile map for tests, the demo and tools.
  */
-final class InMemoryLocalActorProfileProvider implements LocalActorProfileProvider
+final class InMemoryLocalActorProfileProvider implements LocalActorProfileProvider, LocalActorProfileWriter
 {
 	/**
 	 * @param array<string, LocalActorProfile> $profiles
@@ -32,6 +32,11 @@ final class InMemoryLocalActorProfileProvider implements LocalActorProfileProvid
 	public function put(LocalActorProfile $profile): void
 	{
 		$this->profiles[$profile->userId] = $profile;
+	}
+
+	public function save(LocalActorProfile $profile): void
+	{
+		$this->put($profile);
 	}
 
 	public function remove(string $userId): void

@@ -67,18 +67,49 @@ final class InMemoryBlockRepository implements BlockRepository
 		return true;
 	}
 
-	public function blocks(string $localUserId, int $limit, ?DateTimeImmutable $before = null): array
-	{
+	public function blocks(
+		string $localUserId,
+		int $limit,
+		?DateTimeImmutable $before = null,
+		?string $beforeActorId = null,
+		?DateTimeImmutable $after = null,
+		?string $afterActorId = null,
+	): array {
 		$matching = array_values(array_filter(
 			$this->blocks,
-			static fn (Block $block): bool => $block->localUserId === $localUserId
-				&& ($before === null || $block->blockedAt < $before),
+			static function (Block $block) use ($localUserId, $before, $beforeActorId, $after, $afterActorId): bool {
+				if ($block->localUserId !== $localUserId) {
+					return false;
+				}
+
+				if ($before !== null) {
+					$older = $beforeActorId === null
+						? $block->blockedAt < $before
+						: ($block->blockedAt < $before
+							|| ($block->blockedAt == $before && strcmp($block->actorId, $beforeActorId) < 0));
+					if (!$older) {
+						return false;
+					}
+				}
+
+				if ($after !== null) {
+					$newer = $afterActorId === null
+						? $block->blockedAt > $after
+						: ($block->blockedAt > $after
+							|| ($block->blockedAt == $after && strcmp($block->actorId, $afterActorId) > 0));
+					if (!$newer) {
+						return false;
+					}
+				}
+
+				return true;
+			},
 		));
 
 		usort($matching, static function (Block $a, Block $b): int {
 			$byTime = $b->blockedAt <=> $a->blockedAt;
 
-			return $byTime !== 0 ? $byTime : strcmp($b->id, $a->id);
+			return $byTime !== 0 ? $byTime : strcmp($b->actorId, $a->actorId);
 		});
 
 		return array_slice($matching, 0, max(1, $limit));

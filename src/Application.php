@@ -125,6 +125,8 @@ use AlohaSocial\Core\Api\Mastodon\MastodonAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonAccountLookupHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonAccountStatusesHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonAddListAccountsHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonBlockAccountHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonBlocksHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonBookmarkStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonBookmarksHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonClearNotificationsHandler;
@@ -137,6 +139,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonDeleteMediaHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDeleteScheduledStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonFiltersHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonShowFilterHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonUpdateCredentialsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateFilterHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonScheduledStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonScheduledStatusesHandler;
@@ -197,6 +200,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonStatusRebloggersHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonTranslateStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonTranslationLanguagesHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonTrendsTagsHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonUnblockAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnfollowAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnmuteAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnreblogStatusHandler;
@@ -332,6 +336,7 @@ use AlohaSocial\Core\Domain\Federation\InMemoryRemoteThreadRepository;
 use AlohaSocial\Core\Domain\Federation\InboxResolver;
 use AlohaSocial\Core\Domain\Federation\LocalActorDirectory;
 use AlohaSocial\Core\Domain\Federation\LocalActorProfileProvider;
+use AlohaSocial\Core\Domain\Federation\LocalActorProfileWriter;
 use AlohaSocial\Core\Domain\Federation\LocalActorSearch;
 use AlohaSocial\Core\Domain\Federation\MentionResolver;
 use AlohaSocial\Core\Domain\Federation\MuteRepository;
@@ -868,6 +873,7 @@ final readonly class Application
 		?RemoteActorSearch $remoteActorSearch = null,
 		?SearchService $search = null,
 		?LocalActorProfileProvider $localProfiles = null,
+		?LocalActorProfileWriter $profileWriter = null,
 		?FollowRequestService $followRequests = null,
 		?ActorProfileUpdateService $profileUpdates = null,
 		?AccountMoveRepository $accountMoveRepository = null,
@@ -1076,6 +1082,7 @@ final readonly class Application
 			remoteActorSearch: $remoteActorSearch,
 			search: $search,
 			localProfiles: $localProfiles,
+			profileWriter: $profileWriter,
 			followRequests: $followRequests,
 			profileUpdates: $profileUpdates,
 			accountMoveRepository: $accountMoveRepository,
@@ -1213,6 +1220,7 @@ final readonly class Application
 		?RemoteActorSearch $remoteActorSearch = null,
 		?SearchService $search = null,
 		?LocalActorProfileProvider $localProfiles = null,
+		?LocalActorProfileWriter $profileWriter = null,
 		?FollowRequestService $followRequests = null,
 		?ActorProfileUpdateService $profileUpdates = null,
 		?AccountMoveRepository $accountMoveRepository = null,
@@ -1359,6 +1367,7 @@ final readonly class Application
 			remoteActorSearch: $remoteActorSearch,
 			search: $search,
 			localProfiles: $localProfiles,
+			profileWriter: $profileWriter,
 			followRequests: $followRequests,
 			profileUpdates: $profileUpdates,
 			accountMoveRepository: $accountMoveRepository ?? new PdoAccountMoveRepository($database),
@@ -1517,6 +1526,7 @@ final readonly class Application
 		?RemoteActorSearch $remoteActorSearch = null,
 		?SearchService $search = null,
 		?LocalActorProfileProvider $localProfiles = null,
+		?LocalActorProfileWriter $profileWriter = null,
 		?FollowRequestService $followRequests = null,
 		?ActorProfileUpdateService $profileUpdates = null,
 		?AccountMoveRepository $accountMoveRepository = null,
@@ -2218,55 +2228,6 @@ final readonly class Application
 		$remoteActorSearch ??= $httpClient instanceof BoundedHttpClient
 			? new WebFingerRemoteActorSearch(new RemoteFetcher($httpClient, $resolver), $clock)
 			: null;
-		$mastodonService = new MastodonService(
-			$config,
-			$posts,
-			$postService,
-			new MastodonPresenter($instance, $activities, $mediaService, $favouriteRepository, $localRelationships, $localActors, $clock, $pollVoteRepository, $posts, $boostRepository, $bookmarkRepository, $muteService, $reactionService, $localProfiles, $pinRepository, $remotePosts, new RemotePostAccess($followingRepository, $blockRepository, $inboundBlocks), $linkCardService, $emojiService, $remoteEmojiRepository, $userPreferenceService, $aiContentService),
-			$localActors,
-			$mediaService,
-			$favouriteRepository,
-			$clock,
-			$localRelationships,
-			$notificationService,
-			$posts instanceof PostSearchRepository ? $posts : null,
-			$localActors instanceof LocalActorSearch ? $localActors : null,
-			$pollVoteRepository,
-			$boostRepository,
-			$boostService,
-			$bookmarkRepository,
-			$muteService,
-			$accountListService,
-			$trends,
-			$localProfiles,
-			$followingService,
-			$followingRepository,
-			$remoteActors,
-			$blockRepository,
-			$inboundBlocks,
-			$remotePollService,
-			$reactionService,
-			$timelines,
-			$remotePosts,
-			$remoteActorSearch,
-			$followRequestService,
-			$translationService,
-			$feedMarkerService,
-			$hiddenDomainRepository,
-			$remotePostImporter,
-			$conversationService,
-			$reactionRepository,
-			$emojiService,
-			$featuredTagService,
-			$followedHashtagRepository,
-			$atprotoFollowRepository,
-			$feedPreferences,
-			$accountNoteService,
-			$endorsementService,
-			$familiarFollowers,
-			userPreferences: $userPreferenceService,
-			aiContent: $aiContentService,
-		);
 		$blockedActors ??= new NoBlockedActors();
 		$followPolicy ??= new AcceptAllFollows();
 
@@ -2447,10 +2408,71 @@ final readonly class Application
 				$posts,
 			)
 			: null;
+		// A profile provider that also writes lets the Mastodon
+		// update_credentials route persist through the same store the
+		// provider reads; hosts with separate stores pass the writer
+		// explicitly. Without either, the route answers 503.
+		$profileWriter ??= $localProfiles instanceof LocalActorProfileWriter
+			? $localProfiles
+			: null;
 		$profileUpdateService = $profileUpdates
 			?? ($actorDocuments !== null && $localProfiles !== null
 				? new ActorProfileUpdateService($actorDocuments, $followers, $activities, $queue, $localProfiles)
 				: null);
+
+		$mastodonService = new MastodonService(
+			$config,
+			$posts,
+			$postService,
+			new MastodonPresenter($instance, $activities, $mediaService, $favouriteRepository, $localRelationships, $localActors, $clock, $pollVoteRepository, $posts, $boostRepository, $bookmarkRepository, $muteService, $reactionService, $localProfiles, $pinRepository, $remotePosts, new RemotePostAccess($followingRepository, $blockRepository, $inboundBlocks), $linkCardService, $emojiService, $remoteEmojiRepository, $userPreferenceService, $aiContentService),
+			$localActors,
+			$mediaService,
+			$favouriteRepository,
+			$clock,
+			$localRelationships,
+			$notificationService,
+			$posts instanceof PostSearchRepository ? $posts : null,
+			$localActors instanceof LocalActorSearch ? $localActors : null,
+			$pollVoteRepository,
+			$boostRepository,
+			$boostService,
+			$bookmarkRepository,
+			$muteService,
+			$accountListService,
+			$trends,
+			$localProfiles,
+			$followingService,
+			$followingRepository,
+			$remoteActors,
+			$blockRepository,
+			$inboundBlocks,
+			$remotePollService,
+			$reactionService,
+			$timelines,
+			$remotePosts,
+			$remoteActorSearch,
+			$followRequestService,
+			$translationService,
+			$feedMarkerService,
+			$hiddenDomainRepository,
+			$remotePostImporter,
+			$conversationService,
+			$reactionRepository,
+			$emojiService,
+			$featuredTagService,
+			$followedHashtagRepository,
+			$atprotoFollowRepository,
+			$feedPreferences,
+			$accountNoteService,
+			$endorsementService,
+			$familiarFollowers,
+			userPreferences: $userPreferenceService,
+			aiContent: $aiContentService,
+			blockService: $blockService,
+			remoteAccess: new RemotePostAccess($followingRepository, $blockRepository, $inboundBlocks),
+			profileWriter: $profileWriter,
+			profileUpdates: $profileUpdateService,
+		);
 
 		// The outbox reads the same post repository the local API writes.
 		// It is enabled with the rest of the actor surface, so an instance
@@ -2763,6 +2785,10 @@ final readonly class Application
 			->with(MastodonMuteAccountHandler::class, static fn (): MastodonMuteAccountHandler => new MastodonMuteAccountHandler($mastodonService))
 			->with(MastodonUnmuteAccountHandler::class, static fn (): MastodonUnmuteAccountHandler => new MastodonUnmuteAccountHandler($mastodonService))
 			->with(MastodonMutesHandler::class, static fn (): MastodonMutesHandler => new MastodonMutesHandler($mastodonService))
+			->with(MastodonBlockAccountHandler::class, static fn (): MastodonBlockAccountHandler => new MastodonBlockAccountHandler($mastodonService))
+			->with(MastodonUnblockAccountHandler::class, static fn (): MastodonUnblockAccountHandler => new MastodonUnblockAccountHandler($mastodonService))
+			->with(MastodonBlocksHandler::class, static fn (): MastodonBlocksHandler => new MastodonBlocksHandler($mastodonService))
+			->with(MastodonUpdateCredentialsHandler::class, static fn (): MastodonUpdateCredentialsHandler => new MastodonUpdateCredentialsHandler($mastodonService))
 			->with(MastodonListsHandler::class, static fn (): MastodonListsHandler => new MastodonListsHandler($mastodonService))
 			->with(MastodonCreateListHandler::class, static fn (): MastodonCreateListHandler => new MastodonCreateListHandler($mastodonService))
 			->with(MastodonListHandler::class, static fn (): MastodonListHandler => new MastodonListHandler($mastodonService))
