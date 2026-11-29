@@ -135,7 +135,14 @@ reports observed engagement counts — the local accounts' stored outbound
 likes and boosts, the stored remote Announce rows, and emoji reactions, all
 as a lower bound and never the peer's own total — alongside imported media;
 the viewer's personal favourite/reblog state stays in the dedicated flags.
-Public remote timelines remain outside this API slice.
+Peer-reported totals are deliberately not folded into the Mastodon integer
+fields: the status contract has no place for the `fetched_at`/`stale`
+provenance the native interaction API returns as `reported_counts`, so an
+unverified cached claim would read as an observed count. The native remote
+interaction endpoints expose the reported answer with its provenance; the
+scheduled refresher only asks public and unlisted objects, so followers-only
+and direct remote posts honestly report no peer total at all. Public remote
+timelines remain outside this API slice.
 
 The remote status projection reports only what the core actually stored:
 

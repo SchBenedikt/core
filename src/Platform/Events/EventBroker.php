@@ -15,7 +15,15 @@ namespace AlohaSocial\Core\Platform\Events;
  * Implementations must preserve a stable cursor order across processes,
  * honor the channel semantics in each subscription (including restricting
  * `public:local` to locally owned actors), enforce audience/recipient
- * visibility, and bound reads to the requested limit. A `list` subscription
+ * visibility, and bound reads to the requested limit. Visibility is
+ * per-viewer and re-evaluated on every read, including replay after a
+ * reconnect or cursor catch-up: a follow, block, mute or token revocation
+ * that postdates the publish must already be reflected in what `read()`
+ * returns, and a draft addressed to recipients who may no longer see it is
+ * dropped rather than delivered. Producers publish at-least-once, so
+ * implementations deduplicate a republished draft (same name, actor,
+ * timestamp and payload) instead of cursoring it twice. A `list`
+ * subscription
  * is private to its owner: validate that the list belongs to `userId`, read
  * only statuses by current members, and recheck list membership and status
  * visibility before writing a frame. Direct statuses never enter a list
