@@ -67,6 +67,7 @@ use AlohaSocial\Core\Service\AccountListService;
 use AlohaSocial\Core\Service\BoostService;
 use AlohaSocial\Core\Service\CreatePost;
 use AlohaSocial\Core\Service\ConversationService;
+use AlohaSocial\Core\Service\EmojiService;
 use AlohaSocial\Core\Service\FeedMarkerService;
 use AlohaSocial\Core\Service\FollowingBlockedException;
 use AlohaSocial\Core\Service\FollowingNotConfiguredException;
@@ -176,6 +177,7 @@ final class MastodonService
 		private readonly ?HiddenDomainRepository $hiddenDomains = null,
 		private readonly ?RemotePostImporter $remotePostImporter = null,
 		private readonly ?ConversationService $conversations = null,
+		private readonly ?EmojiService $emojis = null,
 	) {
 	}
 
@@ -607,6 +609,22 @@ final class MastodonService
 		}
 
 		return $this->presenter->status($this->visiblePost($postId, $viewerId), $viewerId);
+	}
+
+	/**
+	 * `GET {prefix}/custom_emojis` and `{prefix}/instance/custom_emojis`.
+	 *
+	 * The whole catalog is returned with each entry's `visible_in_picker`
+	 * flag, matching Mastodon's contract: clients filter for their picker
+	 * while rendering follows the shortcode wherever it is written.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	public function customEmojis(): array
+	{
+		$this->requireEnabled();
+
+		return $this->emojis?->catalogEntries() ?? [];
 	}
 
 	/**
