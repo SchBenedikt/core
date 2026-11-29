@@ -1663,6 +1663,7 @@ final readonly class Application
 			$localRelationships,
 			$muteService,
 			$moderationPolicy,
+			$hiddenDomainRepository,
 		);
 		$remoteMedia = ($mediaService !== null && $httpClient instanceof BoundedHttpClient)
 			? new RemoteMediaService(
