@@ -31,6 +31,7 @@ the database — the core does not care.
 | `social` | `media.remote_max_bytes` | no | Hard per-response body limit for a remote image; defaults to 5 MiB, clamped to 1 byte–`Attachment::MAX_BYTES` |
 | `social` | `media.remote_timeout_seconds` | no | Per-hop remote fetch timeout; defaults to 10, clamped to 1–30 |
 | `social` | `media.remote_max_redirects` | no | Redirects followed per remote fetch; defaults to 3, clamped to 0–5 |
+| `social` | `reading.media_policy` | no | Instance-wide media display policy for readers who never chose one: `show_all` displays sensitive media, `default` (the fallback for anything unrecognized) blurs it and `hide_all` does not draw it. A reader's own `expand_media` choice in `PUT /api/v1/preferences` always wins; an empty choice follows this value |
 | `social` | `link_preview.enabled` | no | Enables background link preview cards for public and unlisted posts; defaults to `true`. Set `false`/`0`/`off`/`no` to stop scheduling fetches and to make queued jobs exit without a request |
 | `social` | `link_preview.max_bytes` | no | Hard per-response body limit for a preview page; defaults to 256 KiB, clamped to 1 byte–1 MiB |
 | `social` | `link_preview.timeout_seconds` | no | Per-hop preview fetch timeout; defaults to 10, clamped to 1–30 |

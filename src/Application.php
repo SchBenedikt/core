@@ -61,9 +61,15 @@ use AlohaSocial\Core\Api\UpdateFilterHandler;
 use AlohaSocial\Core\Api\VoteRemotePollHandler;
 use AlohaSocial\Core\Api\QuoteAuthorizationHandler;
 use AlohaSocial\Core\Api\RevokeQuoteAuthorizationHandler;
+use AlohaSocial\Core\Api\GetAiContentHandler;
+use AlohaSocial\Core\Api\GetCountsHandler;
 use AlohaSocial\Core\Api\GetFeedPreferencesHandler;
+use AlohaSocial\Core\Api\GetPreferencesHandler;
 use AlohaSocial\Core\Api\UpdateFeedMarkerHandler;
+use AlohaSocial\Core\Api\UpdateAiContentHandler;
+use AlohaSocial\Core\Api\UpdateCountsHandler;
 use AlohaSocial\Core\Api\UpdateFeedPreferencesHandler;
+use AlohaSocial\Core\Api\UpdatePreferencesHandler;
 use AlohaSocial\Core\Api\UpdateScheduledPostHandler;
 use AlohaSocial\Core\Api\DeletePostHandler;
 use AlohaSocial\Core\Api\DismissNotificationHandler;
@@ -414,6 +420,9 @@ use AlohaSocial\Core\Domain\Timeline\InMemoryHomeTimelineRepository;
 use AlohaSocial\Core\Domain\Timeline\FeedMarkerRepository;
 use AlohaSocial\Core\Domain\Timeline\FeedPreferenceRepository;
 use AlohaSocial\Core\Domain\Timeline\InMemoryFeedMarkerRepository;
+use AlohaSocial\Core\Domain\Preference\InMemoryUserPreferenceRepository;
+use AlohaSocial\Core\Domain\Preference\PdoUserPreferenceRepository;
+use AlohaSocial\Core\Domain\Preference\UserPreferenceRepository;
 use AlohaSocial\Core\Domain\Timeline\InMemoryFeedPreferenceRepository;
 use AlohaSocial\Core\Domain\Timeline\LocalFollowHomeTimelineRepository;
 use AlohaSocial\Core\Domain\Timeline\PdoAccountListRepository;
@@ -582,6 +591,7 @@ use AlohaSocial\Core\Service\Mastodon\MastodonApiConfig;
 use AlohaSocial\Core\Service\FeedAnchorProbe;
 use AlohaSocial\Core\Service\FeedMarkerService;
 use AlohaSocial\Core\Service\FeedPreferenceService;
+use AlohaSocial\Core\Service\UserPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\Recommendation\DefaultRecommendationRanker;
 use AlohaSocial\Core\Service\Recommendation\LiveRecommendationCandidates;
@@ -777,6 +787,7 @@ final readonly class Application
 		?ConversationMarkerRepository $conversationMarkers = null,
 		?FeedMarkerRepository $feedMarkers = null,
 		?FeedPreferenceRepository $feedPreferences = null,
+		?UserPreferenceRepository $userPreferences = null,
 		?TranslationProvider $translationProvider = null,
 		?PostDeliveryRepository $postDeliveries = null,
 		?LinkCardRepository $linkCardRepository = null,
@@ -884,6 +895,7 @@ final readonly class Application
 			conversationMarkers: $conversationMarkers ?? new InMemoryConversationMarkerRepository(),
 			feedMarkers: $feedMarkers ?? new InMemoryFeedMarkerRepository(),
 			feedPreferences: $feedPreferences ?? new InMemoryFeedPreferenceRepository(),
+			userPreferences: $userPreferences ?? new InMemoryUserPreferenceRepository(),
 			notificationRelationships: $notificationRelationships,
 			notificationSenderAge: $notificationSenderAge,
 			notificationEventSink: $notificationEventSink,
@@ -1065,6 +1077,7 @@ final readonly class Application
 		?ConversationMarkerRepository $conversationMarkers = null,
 		?FeedMarkerRepository $feedMarkers = null,
 		?FeedPreferenceRepository $feedPreferences = null,
+		?UserPreferenceRepository $userPreferences = null,
 		?TranslationProvider $translationProvider = null,
 		?PostDeliveryRepository $postDeliveries = null,
 		?LinkCardRepository $linkCardRepository = null,
@@ -1129,6 +1142,7 @@ final readonly class Application
 			conversationMarkers: $conversationMarkers ?? new PdoConversationMarkerRepository($database),
 			feedMarkers: $feedMarkers ?? new PdoFeedMarkerRepository($database),
 			feedPreferences: $feedPreferences ?? new PdoFeedPreferenceRepository($database),
+			userPreferences: $userPreferences ?? new PdoUserPreferenceRepository($database),
 			notificationRelationships: $notificationRelationships,
 			notificationSenderAge: $notificationSenderAge,
 			notificationEventSink: $notificationEventSink,
@@ -1244,6 +1258,7 @@ final readonly class Application
 		ConversationMarkerRepository $conversationMarkers,
 		FeedMarkerRepository $feedMarkers,
 		FeedPreferenceRepository $feedPreferences,
+		UserPreferenceRepository $userPreferences,
 		?NotificationRelationshipReader $notificationRelationships,
 		?NotificationSenderAge $notificationSenderAge,
 		?NotificationEventSink $notificationEventSink,
@@ -1816,6 +1831,7 @@ final readonly class Application
 			$transactions,
 		);
 		$feedPreferenceService = new FeedPreferenceService($feedPreferences, $clock);
+		$userPreferenceService = new UserPreferenceService($userPreferences, $config, $clock);
 		$translationService = new TranslationService($postService, $translationProvider);
 		// Remote actor lookup and media fetching require the bounded client and
 		// the host resolver. An unbounded HTTP client is never used for these.
@@ -2067,7 +2083,7 @@ final readonly class Application
 			->with(HealthHandler::class, static fn (): HealthHandler => new HealthHandler())
 			->with(PdsXrpcHandler::class, static fn (): PdsXrpcHandler => new PdsXrpcHandler($pds))
 			->with(InstanceHandler::class, static fn (): InstanceHandler => new InstanceHandler($instance))
-			->with(CreatePostHandler::class, static fn (): CreatePostHandler => new CreatePostHandler($postService, $mediaService))
+			->with(CreatePostHandler::class, static fn (): CreatePostHandler => new CreatePostHandler($postService, $mediaService, $userPreferenceService))
 			->with(SubmitReportHandler::class, static fn (): SubmitReportHandler => new SubmitReportHandler($moderationService))
 			->with(ShowPostHandler::class, static fn (): ShowPostHandler => new ShowPostHandler($postService, $mediaService, $reactionService, $filterService, $activities))
 			->with(FiltersHandler::class, static fn (): FiltersHandler => new FiltersHandler($filterService))
@@ -2167,6 +2183,12 @@ final readonly class Application
 			->with(HomeTimelineHandler::class, static fn (): HomeTimelineHandler => new HomeTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService, $feedMarkerService, $conversationGrouping, $timelinePageBudget))
 			->with(GetFeedPreferencesHandler::class, static fn (): GetFeedPreferencesHandler => new GetFeedPreferencesHandler($feedPreferenceService))
 			->with(UpdateFeedPreferencesHandler::class, static fn (): UpdateFeedPreferencesHandler => new UpdateFeedPreferencesHandler($feedPreferenceService))
+			->with(GetPreferencesHandler::class, static fn (): GetPreferencesHandler => new GetPreferencesHandler($userPreferenceService))
+			->with(UpdatePreferencesHandler::class, static fn (): UpdatePreferencesHandler => new UpdatePreferencesHandler($userPreferenceService))
+			->with(GetAiContentHandler::class, static fn (): GetAiContentHandler => new GetAiContentHandler($userPreferenceService))
+			->with(UpdateAiContentHandler::class, static fn (): UpdateAiContentHandler => new UpdateAiContentHandler($userPreferenceService))
+			->with(GetCountsHandler::class, static fn (): GetCountsHandler => new GetCountsHandler($userPreferenceService))
+			->with(UpdateCountsHandler::class, static fn (): UpdateCountsHandler => new UpdateCountsHandler($userPreferenceService))
 			->with(DirectTimelineHandler::class, static fn (): DirectTimelineHandler => new DirectTimelineHandler($timelines, $mediaService, $filterService, $conversationService))
 			->with(MarkConversationReadHandler::class, static fn (): MarkConversationReadHandler => new MarkConversationReadHandler($conversationService))
 			->with(DismissConversationHandler::class, static fn (): DismissConversationHandler => new DismissConversationHandler($conversationService))

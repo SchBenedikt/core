@@ -47,6 +47,7 @@ use AlohaSocial\Core\Domain\Post\PollSchema;
 use AlohaSocial\Core\Domain\Post\PostPinSchema;
 use AlohaSocial\Core\Domain\Post\PostSchema;
 use AlohaSocial\Core\Domain\Post\QuoteGrantSchema;
+use AlohaSocial\Core\Domain\Preference\UserPreferenceSchema;
 use AlohaSocial\Core\Domain\Recommendation\RecommendationSchema;
 use AlohaSocial\Core\Domain\Scheduling\ScheduledPostSchema;
 use AlohaSocial\Core\Domain\Search\SearchIndexSchema;
@@ -134,6 +135,8 @@ final class AccountDataServiceTest extends TestCase
 		self::assertSame(['story-a'], array_column($archive['data']['social_story_view'], 'story_id'));
 		self::assertSame(['list-alice'], array_column($archive['data']['social_account_list'], 'id'));
 		self::assertSame(['feed-marker-alice'], array_column($archive['data'][FeedMarkerSchema::TABLE], 'id'));
+		self::assertSame(['alice'], array_column($archive['data'][UserPreferenceSchema::TABLE], 'user_id'));
+		self::assertSame('hide_all', $archive['data'][UserPreferenceSchema::TABLE][0]['media_choice']);
 		self::assertSame(
 			['suggestion-bob'],
 			array_column($archive['data'][DismissedSuggestionSchema::TABLE], 'target_id'),
@@ -214,6 +217,7 @@ final class AccountDataServiceTest extends TestCase
 		self::assertSame(['list-bob'], array_column($this->rows(AccountListSchema::TABLE), 'id'));
 		self::assertSame([], $this->rows(AccountListSchema::MEMBER_TABLE));
 		self::assertSame(['feed-marker-bob'], array_column($this->rows(FeedMarkerSchema::TABLE), 'id'));
+		self::assertSame(['bob'], array_column($this->rows(UserPreferenceSchema::TABLE), 'user_id'));
 		self::assertSame(['notif-bob'], array_column($this->rows(NotificationSchema::TABLE), 'id'));
 		self::assertSame(['q-b'], array_column($this->rows(QuoteGrantSchema::TABLE), 'id'));
 		self::assertSame(['move-b'], array_column($this->rows(AccountMoveSchema::TABLE), 'event_id'));
@@ -579,6 +583,7 @@ final class AccountDataServiceTest extends TestCase
 		MuteSchema::create($this->database);
 		AccountListSchema::create($this->database);
 		FeedMarkerSchema::create($this->database);
+		UserPreferenceSchema::create($this->database);
 		FollowedHashtagSchema::create($this->database);
 		DismissedSuggestionSchema::create($this->database);
 		AtprotoPublicationSchema::create($this->database);
@@ -910,6 +915,16 @@ final class AccountDataServiceTest extends TestCase
 				'anchor_post_id' => 'post-' . $user,
 				'anchor_at' => '2026-11-16T10:40:30Z',
 				'updated_at' => '2026-11-16T10:40:30Z',
+			]);
+			$this->insert(UserPreferenceSchema::TABLE, [
+				'user_id' => $user,
+				'posting_visibility' => 'followers',
+				'posting_language' => 'de',
+				'posting_sensitive' => 1,
+				'media_choice' => 'hide_all',
+				'hide_ai' => 1,
+				'hide_counts' => 0,
+				'updated_at' => '2026-11-16T10:42:00Z',
 			]);
 			$this->insert(ReportSchema::TABLE, [
 				'id' => 'report-' . $user,
