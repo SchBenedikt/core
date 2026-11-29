@@ -7,7 +7,8 @@ and versioned under `/api/v1` except the liveness probe, the protocol
 endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
-defaults to `/api/mastodon/v1`). There are 260 routes in total; 61 use the
+defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
+`/api/mastodon/v2`). There are 261 routes in total; 61 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -229,6 +230,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `mastodon.accounts.following` | `GET` | `/api/mastodon/v1/accounts/{id}/following` | no | 60 / 60 s |
 | `mastodon.accounts.verify_credentials` | `GET` | `/api/mastodon/v1/accounts/verify_credentials` | yes, `read:accounts` | 60 / 60 s |
 | `mastodon.notifications.list` | `GET` | `/api/mastodon/v1/notifications` | yes, `read:notifications` | 60 / 60 s |
+| `mastodon.notifications.grouped` | `GET` | `/api/mastodon/v2/notifications` | yes, `read:notifications` | 60 / 60 s |
 | `mastodon.notifications.unread_count` | `GET` | `/api/mastodon/v1/notifications/unread_count` | yes, `read:notifications` | 60 / 60 s |
 | `mastodon.notifications.dismiss` | `POST` | `/api/mastodon/v1/notifications/{id}/dismiss` | yes, `write:notifications` | 30 / 900 s |
 | `mastodon.notifications.clear` | `POST` | `/api/mastodon/v1/notifications/clear` | yes, `write:notifications` | 30 / 900 s |

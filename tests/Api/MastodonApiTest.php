@@ -1630,6 +1630,106 @@ final class MastodonApiTest extends TestCase
 		self::assertSame(422, $combined->status);
 	}
 
+	public function testGroupedNotificationsGroupFavouritesAndFollowsInTheV2Shape(): void
+	{
+		$app = $this->app(actors: ['alice', 'bob', 'carol', 'dave']);
+		$status = $this->createStatus($app, ['status' => 'grouped target'], userId: 'alice')->decodedBody();
+		$this->favourite($app, $status['id'], 'favourite', userId: 'bob');
+		$this->favourite($app, $status['id'], 'favourite', userId: 'carol');
+		$this->followAccount($app, 'alice', userId: 'dave');
+
+		// The v2 namespace replaces the trailing version segment of the
+		// configured prefix rather than nesting under it.
+		$v2Prefix = substr(MastodonApiConfig::DEFAULT_PREFIX, 0, -1) . '2';
+		$response = $app->handle(new Request(
+			method: 'GET',
+			path: $v2Prefix . '/notifications',
+			userId: 'alice',
+			scopes: ['read:notifications'],
+		));
+
+		self::assertSame(200, $response->status);
+		$body = $response->decodedBody();
+		self::assertArrayHasKey('accounts', $body);
+		self::assertArrayHasKey('partial_accounts', $body);
+		self::assertArrayHasKey('statuses', $body);
+		self::assertArrayHasKey('notification_groups', $body);
+
+		$groups = $body['notification_groups'];
+		self::assertCount(2, $groups);
+
+		$favourites = null;
+		$follows = null;
+		foreach ($groups as $group) {
+			if ($group['type'] === 'favourite') {
+				$favourites = $group;
+			} else {
+				$follows = $group;
+			}
+		}
+		self::assertNotNull($favourites);
+		self::assertNotNull($follows);
+
+		self::assertSame(2, $favourites['notifications_count']);
+		self::assertSame($status['id'], $favourites['status_id']);
+		self::assertCount(2, $favourites['sample_account_ids']);
+		self::assertStringStartsWith('favourite-' . $status['id'] . '-', $favourites['group_key']);
+		self::assertSame($favourites['page_max_id'], $favourites['most_recent_notification_id']);
+
+		self::assertSame(1, $follows['notifications_count']);
+		self::assertSame('follow', $follows['type']);
+		self::assertArrayNotHasKey('status_id', $follows);
+		self::assertStringStartsWith('follow-', $follows['group_key']);
+
+		self::assertCount(1, $body['statuses']);
+		self::assertSame($status['id'], $body['statuses'][0]['id']);
+
+		$accountIds = array_column($body['accounts'], 'id');
+		sort($accountIds);
+		self::assertSame(['bob', 'carol', 'dave'], $accountIds);
+		self::assertSame([], $body['partial_accounts']);
+
+		$partial = $app->handle(new Request(
+			method: 'GET',
+			path: $v2Prefix . '/notifications',
+			query: ['expand_accounts' => 'partial_avatars'],
+			userId: 'alice',
+			scopes: ['read:notifications'],
+		));
+		self::assertSame(200, $partial->status);
+		$partialBody = $partial->decodedBody();
+		// partial_avatars keeps the newest group's first actor in `accounts`
+		// and moves the rest into `partial_accounts`.
+		self::assertNotEmpty($partialBody['accounts']);
+		self::assertNotEmpty($partialBody['partial_accounts']);
+		$partialKeys = array_keys($partialBody['accounts'][0]);
+		sort($partialKeys);
+		self::assertSame(
+			['acct', 'avatar', 'avatar_description', 'avatar_static', 'bot', 'id', 'locked', 'url'],
+			$partialKeys,
+		);
+	}
+
+	public function testGroupedNotificationsRequireAuthAndScope(): void
+	{
+		$app = $this->app(actors: ['alice', 'bob']);
+		$anonymous = $app->handle(new Request(
+			method: 'GET',
+			path: '/api/mastodon/v2/notifications',
+			userId: null,
+			scopes: [],
+		));
+		self::assertSame(401, $anonymous->status);
+
+		$wrongScope = $app->handle(new Request(
+			method: 'GET',
+			path: '/api/mastodon/v2/notifications',
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+		self::assertSame(403, $wrongScope->status);
+	}
+
 	public function testFavouriteRequiresAuthAndWriteFavouritesScope(): void
 	{
 		$favourites = new InMemoryFavouriteRepository();

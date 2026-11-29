@@ -23,7 +23,7 @@ final class RoutesTest extends TestCase
 	{
 		$manifest = Routes::manifest();
 
-		self::assertCount(260, $manifest->routes());
+		self::assertCount(261, $manifest->routes());
 		self::assertNotNull($manifest->find('recommendations.get'));
 		self::assertNotNull($manifest->find('recommendations.preferences.get'));
 		self::assertNotNull($manifest->find('recommendations.preferences.update'));
@@ -116,7 +116,14 @@ final class RoutesTest extends TestCase
 			}
 
 			if (str_starts_with($route->name, 'mastodon.')) {
-				self::assertStringStartsWith(MastodonApiConfig::DEFAULT_PREFIX . '/', $route->path);
+				// v1 routes live under the configured prefix; the grouped
+				// notifications endpoint is the single v2 namespace sibling.
+				$v2Prefix = substr(MastodonApiConfig::DEFAULT_PREFIX, 0, -1) . '2';
+				self::assertTrue(
+					str_starts_with($route->path, MastodonApiConfig::DEFAULT_PREFIX . '/')
+					|| str_starts_with($route->path, $v2Prefix . '/'),
+					'The route ' . $route->name . ' escapes the Mastodon API prefixes.',
+				);
 
 				continue;
 			}
@@ -280,7 +287,7 @@ final class RoutesTest extends TestCase
 
 		self::assertSame(RouteManifest::VERSION, $decoded['version']);
 		self::assertSame('alohasocial/core', $decoded['generated_by']);
-		self::assertCount(260, $decoded['routes']);
+		self::assertCount(261, $decoded['routes']);
 		self::assertSame('/api/v1/posts', $decoded['routes'][2]['path']);
 	}
 
@@ -290,6 +297,6 @@ final class RoutesTest extends TestCase
 		// handler nobody registered; this test is the regression guard for it.
 		$app = Application::inMemory();
 
-		self::assertCount(260, $app->routes->routes());
+		self::assertCount(261, $app->routes->routes());
 	}
 }

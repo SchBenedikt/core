@@ -1707,8 +1707,146 @@ final class MastodonService
 		array $types = [],
 		array $excludeTypes = [],
 	): array {
+		return array_map(
+			fn (Notification $notification): array => $this->presentNotification($notification, $userId),
+			$this->fetchNotifications($userId, $limit, $maxId, $sinceId, $minId, $types, $excludeTypes),
+		);
+	}
+
+	/**
+	 * Mastodon API v2 grouped notifications over a single page.
+	 *
+	 * Groups are derived from stored rows rather than a persisted group key:
+	 * favourite/reblog notifications group by target post and twelve-hour
+	 * bucket, follows group together per bucket, everything else stays
+	 * ungrouped. Counts and sample accounts cover only the fetched page, so a
+	 * group spanning a page boundary reports a lower bound.
+	 *
+	 * @return array{accounts: array<int, array<string, mixed>>, partial_accounts: array<int, array<string, mixed>>, statuses: array<int, array<string, mixed>>, notification_groups: array<int, array<string, mixed>>}
+	 */
+	public function groupedNotifications(
+		string $userId,
+		int $limit,
+		?string $maxId,
+		?string $sinceId,
+		?string $minId,
+		array $types = [],
+		array $excludeTypes = [],
+		string $expandAccounts = 'all',
+		?string &$oldestNotificationId = null,
+	): array {
 		$this->requireEnabled();
 		$this->requireLocalAccount($userId);
+
+		$notifications = $this->fetchNotifications(
+			$userId,
+			$limit,
+			$maxId,
+			$sinceId,
+			$minId,
+			$types,
+			$excludeTypes,
+		);
+		$oldestNotificationId = $notifications === [] ? null : $notifications[array_key_last($notifications)]->id;
+
+		$envelope = [
+			'accounts' => [],
+			'partial_accounts' => [],
+			'statuses' => [],
+			'notification_groups' => [],
+		];
+		if ($notifications === []) {
+			return $envelope;
+		}
+
+		$groups = [];
+		foreach ($notifications as $notification) {
+			$groups[$this->notificationGroupKey($notification)][] = $notification;
+		}
+
+		$statusEntities = [];
+		$sampleActorIds = [];
+		foreach ($groups as $key => $members) {
+			$newest = $members[0];
+			$sampleIds = [];
+			foreach ($members as $member) {
+				if (in_array($member->actorId, $sampleIds, true)) {
+					continue;
+				}
+				$sampleIds[] = $member->actorId;
+				if (count($sampleIds) >= 8) {
+					break;
+				}
+			}
+			foreach ($sampleIds as $actorId) {
+				$sampleActorIds[$actorId] = true;
+			}
+
+			$group = [
+				'group_key' => $key,
+				'notifications_count' => count($members),
+				'type' => $newest->type->value,
+				'most_recent_notification_id' => $newest->id,
+				'page_min_id' => $members[count($members) - 1]->id,
+				'page_max_id' => $newest->id,
+				'latest_page_notification_at' => $newest->createdAt->format('Y-m-d\TH:i:s.000\Z'),
+				'sample_account_ids' => $sampleIds,
+			];
+			if ($newest->postId !== null
+				&& in_array($newest->type, [NotificationType::Favourite, NotificationType::Reblog, NotificationType::Mention], true)
+			) {
+				$group['status_id'] = $newest->postId;
+				$status = $this->notificationStatusEntity($newest, $userId);
+				if ($status !== null) {
+					$statusEntities[$status['id'] ?? $newest->postId] = $status;
+				}
+			}
+			$envelope['notification_groups'][] = $group;
+		}
+
+		$envelope['statuses'] = array_values($statusEntities);
+
+		if ($expandAccounts === 'partial_avatars') {
+			$primary = [];
+			$secondary = [];
+			foreach ($envelope['notification_groups'] as $group) {
+				$first = $group['sample_account_ids'][0] ?? null;
+				if ($first !== null) {
+					$primary[$first] = true;
+				}
+				foreach (array_slice($group['sample_account_ids'], 1) as $actorId) {
+					$secondary[$actorId] = true;
+				}
+			}
+			foreach (array_keys($primary) as $actorId) {
+				$envelope['accounts'][] = $this->partialAccount($this->presenter->actorAccount($actorId));
+			}
+			foreach (array_keys($secondary) as $actorId) {
+				if (!isset($primary[$actorId])) {
+					$envelope['partial_accounts'][] = $this->partialAccount($this->presenter->actorAccount($actorId));
+				}
+			}
+		} else {
+			foreach (array_keys($sampleActorIds) as $actorId) {
+				$envelope['accounts'][] = $this->presenter->actorAccount($actorId);
+			}
+		}
+
+		return $envelope;
+	}
+
+	/**
+	 * @return array<int, Notification>
+	 */
+	private function fetchNotifications(
+		string $userId,
+		int $limit,
+		?string $maxId,
+		?string $sinceId,
+		?string $minId,
+		array $types,
+		array $excludeTypes,
+	): array {
 		$service = $this->requireNotifications();
 		try {
 			[$before, $beforeId, $after, $afterId] = $this->notificationCursor(
@@ -1731,7 +1869,7 @@ final class MastodonService
 		}
 
 		try {
-			$notifications = $service->listFor(
+			return $service->listFor(
 				$userId,
 				$this->clamp($limit),
 				$before,
@@ -1749,13 +1887,40 @@ final class MastodonService
 				'Notification storage is not available.',
 			);
 		}
+	}
 
-		$result = [];
-		foreach ($notifications as $notification) {
-			$result[] = $this->presentNotification($notification, $userId);
+	private function notificationGroupKey(Notification $notification): string
+	{
+		$type = $notification->type;
+		$bucket = intdiv($notification->createdAt->getTimestamp(), 12 * 3600);
+		if (($type === NotificationType::Favourite || $type === NotificationType::Reblog)
+			&& $notification->postId !== null
+		) {
+			return $type->value . '-' . $notification->postId . '-' . $bucket;
+		}
+		if ($type === NotificationType::Follow) {
+			return 'follow-' . $bucket;
 		}
 
-		return $result;
+		return 'ungrouped-' . $notification->id;
+	}
+
+	/**
+	 * @param array<string, mixed> $account
+	 * @return array<string, mixed>
+	 */
+	private function partialAccount(array $account): array
+	{
+		return [
+			'id' => $account['id'] ?? '',
+			'acct' => $account['acct'] ?? '',
+			'locked' => $account['locked'] ?? false,
+			'bot' => $account['bot'] ?? false,
+			'url' => $account['url'] ?? '',
+			'avatar' => $account['avatar'] ?? '',
+			'avatar_static' => $account['avatar_static'] ?? ($account['avatar'] ?? ''),
+			'avatar_description' => $account['avatar_description'] ?? null,
+		];
 	}
 
 	/**
@@ -1797,6 +1962,20 @@ final class MastodonService
 	/** @return array<string, mixed> */
 	private function presentNotification(Notification $notification, string $userId): array
 	{
+		return $this->presenter->notification(
+			$notification,
+			$this->notificationStatus($notification, $userId),
+		);
+	}
+
+	/**
+	 * The status projection attached to a notification, or null when the
+	 * target is gone or not visible to the recipient.
+	 *
+	 * @return Post|array<string, mixed>|null
+	 */
+	private function notificationStatus(Notification $notification, string $userId): Post|array|null
+	{
 		$status = $notification->postId === null
 			? null
 			: $this->posts->find($notification->postId);
@@ -1822,7 +2001,25 @@ final class MastodonService
 			}
 		}
 
-		return $this->presenter->notification($notification, $status);
+		return $status;
+	}
+
+	/**
+	 * The presented status entity for the grouped-notifications envelope.
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	private function notificationStatusEntity(Notification $notification, string $userId): ?array
+	{
+		$status = $this->notificationStatus($notification, $userId);
+		if (is_array($status)) {
+			return $status;
+		}
+		if ($status === null) {
+			return null;
+		}
+
+		return $this->presenter->status($status, $userId);
 	}
 
 	/**
