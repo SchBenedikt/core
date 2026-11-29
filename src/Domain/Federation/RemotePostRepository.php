@@ -189,6 +189,32 @@ interface RemotePostRepository
 	public function boostsForObject(string $objectId): array;
 
 	/**
+	 * Live boost rows naming one object, newest first.
+	 *
+	 * Same observed set as {@see boostsForObject()}, paged for a
+	 * collection: ordered by publication time then actor id so a
+	 * {@see TimelineCursor} continues without repeating or skipping an
+	 * account. At most one row per actor is returned — a retransmitted
+	 * Announce under a fresh activity id is the same member, and only its
+	 * newest row survives.
+	 *
+	 * @return list<RemotePost>
+	 */
+	public function boostsForObjectPage(string $objectId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array;
+
+	/**
+	 * Live remote posts quoting one object, newest first.
+	 *
+	 * Boost rows are excluded: a boost of a quote is not itself a quote.
+	 * At most one row per quoted post survives, matching
+	 * {@see findPostByObjectId()}'s live-row choice. The caller applies
+	 * the per-viewer audience rule to every row.
+	 *
+	 * @return list<RemotePost>
+	 */
+	public function quotesForObject(string $objectId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array;
+
+	/**
 	 * Live boost rows per object id, counted in one bounded read.
 	 *
 	 * Same observed set as {@see boostsForObject()}, aggregated for status

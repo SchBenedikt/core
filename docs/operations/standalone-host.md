@@ -22,9 +22,10 @@ Protocol linking flow and a phase plan with acceptance checks — is in
    `AtprotoInboundSchema`, `JobSchema`, `AccountDeletionSchema`, `ActivityLogSchema`) from the migration step.
    A fresh database uses the schema `create()` methods. An existing database
    uses `JobSchema::upgrade($connection)`,
-   `AccountDeletionSchema::upgrade($connection)` and
-   `PostSchema::upgradeLinks($connection)`; all are idempotent, preserve
-   pending jobs and add the tombstone/subject/link schema in place.
+   `AccountDeletionSchema::upgrade($connection)`,
+   `PostSchema::upgradeLinks($connection)` and
+   `RemotePostSchema::upgradeQuoteIndex($connection)`; all are idempotent, preserve
+   pending jobs and add the tombstone/subject/link/quote-index schema in place.
    `AtprotoInboundSchema` is only needed when an `AtprotoEventSource` is wired.
    `social_poll`/`social_poll_option` are needed whenever status reads or
    writes are exposed through the Mastodon compatibility surface, because

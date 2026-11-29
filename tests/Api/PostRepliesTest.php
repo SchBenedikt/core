@@ -13,10 +13,9 @@ use AlohaSocial\Core\Application;
 use AlohaSocial\Core\Domain\Federation\InMemoryActorDirectory;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
-use AlohaSocial\Core\Platform\Clock\FrozenClock;
 use AlohaSocial\Core\Platform\Config\ArrayConfig;
 use AlohaSocial\Core\Service\InstanceInfo;
-use AlohaSocial\Core\Support\Time;
+use AlohaSocial\Core\Tests\Support\MutableClock;
 use PHPUnit\Framework\TestCase;
 
 use function array_column;
@@ -36,10 +35,13 @@ final class PostRepliesTest extends TestCase
 {
 	private Application $app;
 
+	private MutableClock $clock;
+
 	protected function setUp(): void
 	{
+		$this->clock = new MutableClock('2026-11-11T10:00:00Z');
 		$this->app = Application::inMemory(
-			clock: new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
+			clock: $this->clock,
 			config: new ArrayConfig([
 				InstanceInfo::CONFIG_APP => ['instance.url' => 'https://social.example'],
 			]),
@@ -108,6 +110,45 @@ final class PostRepliesTest extends TestCase
 	public function testAnUnknownPostAnswersNotFound(): void
 	{
 		self::assertSame(404, $this->replies('alice', 'no-such-post')->status);
+	}
+
+	public function testRepliesPageWithAStableCursor(): void
+	{
+		$parentId = $this->createPostId($this->createPost('bob', 'parent', 'public'));
+		$this->clock->advance(60);
+		$this->createPost('alice', 'reply one', 'public', $parentId);
+		$this->clock->advance(60);
+		$this->createPost('carol', 'reply two', 'public', $parentId);
+		$this->clock->advance(60);
+		$this->createPost('bob', 'reply three', 'public', $parentId);
+
+		$first = $this->app->handle(new Request(
+			'GET',
+			'/api/v1/posts/' . $parentId . '/replies',
+			['limit' => '2'],
+			userId: 'alice',
+		));
+		self::assertSame(200, $first->status);
+		$body = $first->decodedBody();
+		self::assertTrue($body['has_more']);
+		self::assertSame(['reply three', 'reply two'], array_column($body['replies'], 'content'));
+		self::assertNotNull($body['next_before']);
+		self::assertNotNull($body['next_before_id']);
+
+		$second = $this->app->handle(new Request(
+			'GET',
+			'/api/v1/posts/' . $parentId . '/replies',
+			[
+				'limit' => '2',
+				'before' => (string) $body['next_before'],
+				'before_id' => (string) $body['next_before_id'],
+			],
+			userId: 'alice',
+		));
+		self::assertSame(200, $second->status);
+		$next = $second->decodedBody();
+		self::assertFalse($next['has_more']);
+		self::assertSame(['reply one'], array_column($next['replies'], 'content'));
 	}
 
 	private function replies(string $userId, string $postId): Response
