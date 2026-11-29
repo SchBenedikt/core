@@ -42,8 +42,11 @@ use function json_encode;
 use function mb_strlen;
 use function parse_url;
 use function preg_match;
+use function str_ends_with;
+use function str_starts_with;
 use function strip_tags;
 use function strtolower;
+use function substr;
 use function trim;
 
 /**
@@ -606,8 +609,8 @@ final class RemotePostFactory
 		}
 
 		$type = RemoteObjectType::fromActivityType($object['type'] ?? null) ?? $base?->objectType ?? RemoteObjectType::Note;
-		$metadata = $this->updateMetadata($object, $type, $base?->metadata);
 		$newContent = $content ?? $base?->content ?? '';
+		$metadata = $this->updateMetadata($object, $type, $base?->metadata, $newContent);
 
 		// Like a Create, a revision must leave something to render: a media-only
 		// or typed object may have no body, but content and metadata cannot
@@ -648,10 +651,10 @@ final class RemotePostFactory
 	private function revisionPayload(array $object): ?array
 	{
 		$fields = [
-			'id', 'type', 'attributedTo', 'content', 'summary', 'name',
+			'id', 'type', 'attributedTo', 'content', 'contentMap', 'summary', 'name',
 			'startTime', 'endTime', 'location', 'externalParticipationUrl',
 			'eventStatus', 'duration', 'icon', 'image', 'url', 'updated',
-			'attachments', 'attachment',
+			'attachments', 'attachment', 'tag', 'emoji',
 		];
 
 		$payload = [];
@@ -661,7 +664,7 @@ final class RemotePostFactory
 			}
 		}
 
-		foreach (['attachments', 'attachment'] as $field) {
+		foreach (['attachments', 'attachment', 'tag'] as $field) {
 			if (isset($payload[$field]) && is_array($payload[$field]) && count($payload[$field]) > 32) {
 				$payload[$field] = array_slice($payload[$field], 0, 32);
 			}
@@ -894,11 +897,17 @@ final class RemotePostFactory
 	 * and is replaced — including cleared — once the revision carries the
 	 * field. An Event is replaced as a unit when any schedule field appears;
 	 * media merges per component so an edit can retitle a Video without
-	 * re-sending its sources.
+	 * re-sending its sources. `$content` is the body the revision leaves
+	 * behind, which the language claim is verified against.
 	 *
 	 * @param array<string, mixed> $object
 	 */
-	private function updateMetadata(array $object, RemoteObjectType $type, ?RemoteObjectMetadata $base): ?RemoteObjectMetadata
+	private function updateMetadata(
+		array $object,
+		RemoteObjectType $type,
+		?RemoteObjectMetadata $base,
+		string $content,
+	): ?RemoteObjectMetadata
 	{
 		$title = array_key_exists('name', $object) ? $this->title($object) : $base?->title;
 
@@ -935,11 +944,27 @@ final class RemotePostFactory
 
 		$media = $type->isMedia() ? $this->updateMedia($object, $base?->media) : null;
 
-		if ($title === null && $event === null && $media === null) {
+		// The language claim is verified against the content the revision
+		// leaves behind: new text without a matching contentMap proves
+		// nothing, so a stale claim is cleared rather than kept.
+		$language = $base?->language;
+		if (array_key_exists('contentMap', $object)
+			|| (array_key_exists('content', $object) && $object['content'] !== null)
+		) {
+			$language = $this->contentLanguage($object, $content);
+		}
+
+		$emojis = array_key_exists('tag', $object) || array_key_exists('emoji', $object)
+			? $this->emojiCatalog($object)
+			: ($base?->emojis ?? []);
+
+		if ($title === null && $event === null && $media === null
+			&& $language === null && $emojis === []
+		) {
 			return null;
 		}
 
-		return new RemoteObjectMetadata($title, $event, $media);
+		return new RemoteObjectMetadata($title, $event, $media, $language, $emojis);
 	}
 
 	/**
@@ -977,12 +1002,165 @@ final class RemotePostFactory
 		$title = $this->title($object);
 		$event = $type === RemoteObjectType::Event ? $this->event($object, $title) : null;
 		$media = $type->isMedia() ? $this->media($object) : null;
+		$language = $this->contentLanguage($object);
+		$emojis = $this->emojiCatalog($object);
 
-		if ($title === null && $event === null && $media === null) {
+		if ($title === null && $event === null && $media === null
+			&& $language === null && $emojis === []
+		) {
 			return null;
 		}
 
-		return new RemoteObjectMetadata($title, $event, $media);
+		return new RemoteObjectMetadata($title, $event, $media, $language, $emojis);
+	}
+
+	/**
+	 * The language the stored content provably is, or null.
+	 *
+	 * ActivityStreams software that translates posts (Misskey, Pleroma,
+	 * GoToSocial) sends `contentMap`: a language-tag → HTML map beside the
+	 * default `content`. The language is only reported when the stored body
+	 * is byte-identical to exactly one tagged translation — an unmatched or
+	 * ambiguous map proves nothing, so the result stays null rather than
+	 * guessing from the actor's instance or the text itself.
+	 *
+	 * @param array<string, mixed> $object
+	 */
+	private function contentLanguage(array $object, ?string $storedContent = null): ?string
+	{
+		$map = $object['contentMap'] ?? null;
+		if (!is_array($map)) {
+			return null;
+		}
+
+		$content = $storedContent ?? $object['content'] ?? null;
+		if (!is_string($content)) {
+			return null;
+		}
+
+		$language = null;
+		$scanned = 0;
+		foreach ($map as $tag => $text) {
+			if (++$scanned > 64) {
+				break;
+			}
+
+			if (!is_string($tag) || !is_string($text) || $text !== $content) {
+				continue;
+			}
+
+			if (mb_strlen($tag) > RemoteObjectMetadata::MAX_LANGUAGE_LENGTH
+				|| preg_match('/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/D', $tag) !== 1
+			) {
+				continue;
+			}
+
+			if ($language !== null && $language !== $tag) {
+				// Two different languages claim the identical stored text.
+				return null;
+			}
+
+			$language = $tag;
+		}
+
+		return $language;
+	}
+
+	/**
+	 * The custom emoji the object itself declares, verified at ingest.
+	 *
+	 * Two carriers exist: ActivityStreams `Emoji` entries in `tag` (Mastodon,
+	 * Pixelfed, PeerTube) and Misskey's `emoji` map of shortcode → icon URL.
+	 * An entry only survives with an absolute https icon — the same rule
+	 * emoji reactions already enforce — so a peer cannot mint emoji pointing
+	 * at arbitrary or credentialed URLs. Shortcodes are stored without the
+	 * surrounding colons, the shape Mastodon clients expect.
+	 *
+	 * @param array<string, mixed> $object
+	 *
+	 * @return list<array{shortcode: string, url: string}>
+	 */
+	private function emojiCatalog(array $object): array
+	{
+		$emojis = [];
+		$seen = [];
+
+		$add = function (mixed $name, mixed $icon) use (&$emojis, &$seen): void {
+			if (!is_string($name)) {
+				return;
+			}
+
+			$shortcode = $this->emojiShortcode($name);
+			if ($shortcode === null || isset($seen[$shortcode])
+				|| count($emojis) >= RemoteObjectMetadata::MAX_EMOJIS
+			) {
+				return;
+			}
+
+			$url = RemoteEmoji::iconUrl($icon);
+			if ($url === null) {
+				return;
+			}
+
+			$seen[$shortcode] = true;
+			$emojis[] = ['shortcode' => $shortcode, 'url' => $url];
+		};
+
+		$tags = $object['tag'] ?? null;
+		if (is_array($tags)) {
+			// The scan is bounded: a post realistically carries a handful of
+			// tags, and emoji past the cap are simply not stored.
+			$scanned = 0;
+			foreach ($tags as $tag) {
+				if (++$scanned > 256) {
+					break;
+				}
+
+				if (!is_array($tag) || ($tag['type'] ?? null) !== 'Emoji') {
+					continue;
+				}
+
+				$add($tag['name'] ?? null, $tag['icon'] ?? null);
+			}
+		}
+
+		$map = $object['emoji'] ?? null;
+		if (is_array($map)) {
+			$scanned = 0;
+			foreach ($map as $name => $icon) {
+				if (++$scanned > 256) {
+					break;
+				}
+
+				$add($name, $icon);
+			}
+		}
+
+		return $emojis;
+	}
+
+	/**
+	 * The stored form of an emoji name: `:code:` and `code@host.tld` both
+	 * normalize to `code` / `code@host.tld`, the shortcode shape the Mastodon
+	 * API reports. Anything outside the bounded charset is not an emoji name.
+	 */
+	private function emojiShortcode(string $name): ?string
+	{
+		$name = trim($name);
+		if (str_starts_with($name, ':')) {
+			$name = substr($name, 1);
+		}
+		if (str_ends_with($name, ':')) {
+			$name = substr($name, 0, -1);
+		}
+
+		if ($name === '' || mb_strlen($name) > RemoteObjectMetadata::MAX_SHORTCODE_LENGTH
+			|| preg_match('/^[A-Za-z0-9_+.-]{1,50}(?:@[A-Za-z0-9._-]+)?$/D', $name) !== 1
+		) {
+			return null;
+		}
+
+		return $name;
 	}
 
 	/**

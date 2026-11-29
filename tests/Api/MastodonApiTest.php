@@ -27,6 +27,7 @@ use AlohaSocial\Core\Domain\Federation\InMemoryBlockRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
 use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
 use AlohaSocial\Core\Domain\Federation\RemoteEventMetadata;
+use AlohaSocial\Core\Domain\Federation\RemoteMediaMetadata;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectMetadata;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
 use AlohaSocial\Core\Domain\Federation\RemotePlaceMetadata;
@@ -762,6 +763,119 @@ final class MastodonApiTest extends TestCase
 		self::assertNull($response->decodedBody()['card']);
 		self::assertSame([], $response->decodedBody()['mentions']);
 		self::assertSame([], $response->decodedBody()['emojis']);
+	}
+
+	public function testARemoteStatusProjectsStoredEmojiLanguageAndMediaSources(): void
+	{
+		$actorId = 'https://remote.example/users/bob';
+		$following = new InMemoryFollowingRepository();
+		$following->insert(new FollowedActor(
+			id: 'follow-alice-bob',
+			localUserId: 'alice',
+			actorId: $actorId,
+			inboxUrl: 'https://remote.example/users/bob/inbox',
+			followedAt: $this->clock->now(),
+			state: FollowState::Accepted,
+		));
+		$remotePosts = new InMemoryRemotePostRepository();
+		$objectId = 'https://remote.example/videos/clip-1';
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/clip-1',
+			objectId: $objectId,
+			actorId: $actorId,
+			kind: RemotePostKind::Post,
+			content: '',
+			contentWarning: null,
+			publishedAt: $this->clock->now(),
+			objectAuthorId: $actorId,
+			objectType: RemoteObjectType::Video,
+			metadata: new RemoteObjectMetadata(
+				language: 'en',
+				emojis: [
+					['shortcode' => 'peertube', 'url' => 'https://cdn.example/peertube.png'],
+				],
+				media: new RemoteMediaMetadata(
+					durationSeconds: 90,
+					thumbnailUrl: 'https://cdn.example/thumb.jpg',
+					sources: [
+						'video/mp4' => 'https://cdn.example/clip.mp4',
+						'video/webm' => 'https://cdn.example/clip.webm',
+					],
+				),
+			),
+			audience: Visibility::Public,
+		));
+		$app = $this->app(
+			actors: ['alice'],
+			followingRepository: $following,
+			remotePostRepository: $remotePosts,
+		);
+
+		$response = $app->handle(new Request(
+			method: 'GET',
+			path: MastodonApiConfig::DEFAULT_PREFIX . '/statuses/' . rawurlencode($objectId),
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+
+		self::assertSame(200, $response->status, (string) json_encode($response->decodedBody()));
+		$status = $response->decodedBody();
+		self::assertSame('en', $status['language']);
+		self::assertSame([
+			[
+				'category' => null,
+				'shortcode' => 'peertube',
+				'static_url' => 'https://cdn.example/peertube.png',
+				'url' => 'https://cdn.example/peertube.png',
+				'visible_in_picker' => true,
+			],
+		], $status['emojis']);
+		self::assertCount(1, $status['media_attachments']);
+		$attachment = $status['media_attachments'][0];
+		self::assertSame('video', $attachment['type']);
+		self::assertSame('https://cdn.example/clip.mp4', $attachment['url']);
+		self::assertSame('https://cdn.example/thumb.jpg', $attachment['preview_url']);
+		self::assertSame($objectId, $attachment['remote_url']);
+		self::assertSame(90, $attachment['meta']['original']['duration']);
+	}
+
+	public function testALocalStatusCountsStoredRemoteAnnouncesAsBoosts(): void
+	{
+		$remotePosts = new InMemoryRemotePostRepository();
+		$app = $this->app(actors: ['alice'], remotePostRepository: $remotePosts);
+		$local = $this->createStatus($app, ['status' => 'boost me'])->decodedBody();
+
+		// A remote actor's Announce of our post is stored under the post's
+		// canonical object id; it is a real boost the count must include.
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/announce-1',
+			objectId: 'https://social.example/api/v1/posts/' . $local['id'],
+			actorId: 'https://remote.example/users/carol',
+			kind: RemotePostKind::Boost,
+			content: '',
+			contentWarning: null,
+			publishedAt: $this->clock->now(),
+			audience: Visibility::Public,
+		));
+
+		$single = $app->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/statuses/' . $local['id'],
+		));
+		self::assertSame(200, $single->status);
+		self::assertSame(1, $single->decodedBody()['reblogs_count']);
+
+		$batch = $app->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/accounts/alice/statuses',
+		));
+		self::assertSame(200, $batch->status);
+		$statuses = array_values(array_filter(
+			$batch->decodedBody(),
+			static fn (array $status): bool => $status['id'] === $local['id'],
+		));
+		self::assertCount(1, $statuses);
+		self::assertSame(1, $statuses[0]['reblogs_count']);
 	}
 
 	public function testARemoteStatusReportsTheViewersMuteOfItsAuthor(): void

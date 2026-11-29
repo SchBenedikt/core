@@ -8,6 +8,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Per-peer video serialization:** a video-only post is now delivered to each
+  inbox in the representation its peer understands. A bounded NodeInfo
+  capability cache (`social_peer_capability`, refreshed off the publish path
+  by `PeerCapabilityRefresher`) marks PeerTube hosts, which receive an
+  ActivityStreams `Video` object, while Pixelfed and unclassified peers keep
+  the `Note` with a media attachment; missing or stale capability falls back
+  to the `social/federation.publish_video_objects` config default. The
+  object and activity ids are identical in both shapes, each delivery job
+  carries its final signed-over body, and a post that cannot satisfy the
+  strict `Video` requirements stays a `Note`. Refs #200.
 - **Mastodon v2 search semantics:** `GET {mastodon.prefix}/search` now accepts
   `account_id` to scope the `statuses` collection to one author (intersected
   with `following=true` when both are given), hides statuses by blocked or
@@ -68,6 +78,15 @@ All notable changes to this project are documented here. The format follows
   stored ActivityPub markup, Event objects expose their participation card,
   and the home timeline hydrates a page of remote statuses in one batched
   read. Part of #161.
+- Remote statuses now project the metadata the ingest pipeline verifies and
+  stores: custom emoji declared as ActivityStreams `Emoji` tags or
+  Misskey-style emoji maps (https icons only) appear in `emojis`, a
+  `contentMap` whose stored body matches exactly one translation reports
+  its language tag, and stored Video/Audio media metadata produces a
+  `media_attachments` entry with the declared source, thumbnail and
+  duration. Local statuses count stored remote Announce rows in
+  `reblogs_count`, matching what the rebloggers endpoint already lists.
+  Part of #161.
 - Remote-post interaction counts on the neutral API now report the observed
   outbound likes, boosts and emoji reactions across all local accounts
   instead of echoing the requesting viewer's own 0/1 state; the viewer's

@@ -49,6 +49,7 @@ use AlohaSocial\Core\Platform\Events\StreamAudience;
 use AlohaSocial\Core\Platform\Events\StreamEventDraft;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
 use AlohaSocial\Core\Service\Atproto\AtprotoPublishService;
+use AlohaSocial\Core\Service\Federation\PeerRepresentation;
 use AlohaSocial\Core\Service\Federation\RemotePostAccess;
 use AlohaSocial\Core\Service\LinkCard\LinkCardService;
 use AlohaSocial\Core\Service\LocalRelationshipService;
@@ -122,6 +123,7 @@ final class PostService
 		private readonly ?PostDeliveryRepository $deliveries = null,
 		private readonly ?DirectMessagePolicy $directMessagePolicy = null,
 		private readonly ?LinkCardService $linkCards = null,
+		private readonly ?PeerRepresentation $peerRepresentation = null,
 	) {
 	}
 
@@ -220,7 +222,7 @@ final class PostService
 			$this->recordMentions($post, $parent, $mentionTargets);
 			$this->enqueueDelivery(
 				$post,
-				fn (): array => $this->activities->createNote($post),
+				fn (bool $asVideo): array => $this->activities->createNote($post, $asVideo),
 				$mentionTargets,
 			);
 			$this->linkCards?->schedule($post);
@@ -665,7 +667,7 @@ final class PostService
 			$this->linkCards?->removeForPost($postId);
 			$this->atproto?->scheduleDelete($post);
 
-			$this->enqueueDelivery($post, fn (): array => $this->activities->deleteNote($post, $deletedAt));
+			$this->enqueueDelivery($post, fn (bool $asVideo): array => $this->activities->deleteNote($post, $deletedAt));
 		});
 
 		$this->searchIndexer?->removePost($postId, $post->authorId);
@@ -810,7 +812,7 @@ final class PostService
 			if ($deliver) {
 				$this->enqueueDelivery(
 					$edited,
-					fn (): array => $this->activities->updateNote($edited, $editedAt),
+					fn (bool $asVideo): array => $this->activities->updateNote($edited, $editedAt, $asVideo),
 					$mentionTargets,
 				);
 			}
@@ -1410,7 +1412,7 @@ final class PostService
 	}
 
 	/**
-	 * @param Closure(): array<string, mixed> $buildActivity
+	 * @param Closure(bool $asVideo): array<string, mixed> $buildActivity
 	 */
 	/**
 	 * @param list<MentionTarget> $mentionTargets
@@ -1453,10 +1455,26 @@ final class PostService
 			return;
 		}
 
-		$activity = $this->withMentionTags($buildActivity(), $mentionTargets);
+		// The canonical document is built once; a `Video` variant is built at
+		// most once more, only when some inbox's cached peer capability asks
+		// for it. Each job carries its final signed-over body, so a queue
+		// retry or a later cache change never alters what was promised.
+		$canonical = $this->withMentionTags($buildActivity(false), $mentionTargets);
+		$video = null;
 		$keyId = $this->activities->keyId($post->authorId);
 
 		foreach ($inboxes as $inbox) {
+			$asVideo = $this->peerRepresentation?->publishesVideoObjects($inbox) ?? false;
+
+			if ($asVideo && $video === null) {
+				$candidate = $this->withMentionTags($buildActivity(true), $mentionTargets);
+				// A post that cannot make a valid Video still produced the
+				// Note; there is nothing to vary, so reuse the canonical body.
+				$video = ($candidate['object']['type'] ?? null) === 'Video' ? $candidate : false;
+			}
+
+			$activity = $asVideo && is_array($video) ? $video : $canonical;
+
 			$job = $this->queue->push(JobType::FEDERATION_DELIVER, [
 				'inbox' => $inbox,
 				'activity' => $activity,

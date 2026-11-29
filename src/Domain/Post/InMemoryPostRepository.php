@@ -373,6 +373,25 @@ final class InMemoryPostRepository implements PostRepository, PostSearchReposito
 		return $links;
 	}
 
+	public function publicPostsSince(DateTimeImmutable $since, int $limit): array
+	{
+		$posts = array_values(array_filter(
+			$this->posts,
+			static fn (Post $post): bool => !$post->isDeleted()
+				&& !$post->isArchived()
+				&& $post->visibility->mayListPublicly()
+				&& $post->publishedAt >= $since,
+		));
+
+		usort($posts, static function (Post $a, Post $b): int {
+			$byTime = $b->publishedAt <=> $a->publishedAt;
+
+			return $byTime !== 0 ? $byTime : strcmp($b->id, $a->id);
+		});
+
+		return array_slice($posts, 0, max(1, $limit));
+	}
+
 	public function authorTimeline(
 		string $userId,
 		int $limit,

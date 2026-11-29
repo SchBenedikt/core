@@ -41,6 +41,7 @@ use AlohaSocial\Core\Api\CreateScheduledPostHandler;
 use AlohaSocial\Core\Api\CreateStoryHandler;
 use AlohaSocial\Core\Api\CreateStoryReactionHandler;
 use AlohaSocial\Core\Api\CreateStoryReplyHandler;
+use AlohaSocial\Core\Api\CustomEmojisHandler;
 use AlohaSocial\Core\Api\DeleteStoryHandler;
 use AlohaSocial\Core\Api\RecordStoryViewHandler;
 use AlohaSocial\Core\Api\ShowStoryHandler;
@@ -59,6 +60,7 @@ use AlohaSocial\Core\Api\DeleteAccountDataHandler;
 use AlohaSocial\Core\Api\DeleteRecommendationDataHandler;
 use AlohaSocial\Core\Api\ExportAccountDataHandler;
 use AlohaSocial\Core\Api\ExportRecommendationDataHandler;
+use AlohaSocial\Core\Api\FederatedTrendingHandler;
 use AlohaSocial\Core\Api\GetFeedPreferencesHandler;
 use AlohaSocial\Core\Api\GetRecommendationPreferencesHandler;
 use AlohaSocial\Core\Api\GetRecommendationsHandler;
@@ -109,6 +111,7 @@ use AlohaSocial\Core\Api\NotificationRequestsHandler;
 use AlohaSocial\Core\Api\NotificationUnreadCountHandler;
 use AlohaSocial\Core\Api\NotificationsHandler;
 use AlohaSocial\Core\Api\UnmuteConversationHandler;
+use AlohaSocial\Core\Api\AtprotoFeedHandler;
 use AlohaSocial\Core\Api\OutboxHandler;
 use AlohaSocial\Core\Api\PublicTimelineHandler;
 use AlohaSocial\Core\Api\PublishAtprotoHandler;
@@ -121,6 +124,7 @@ use AlohaSocial\Core\Api\ShowRemotePostHandler;
 use AlohaSocial\Core\Api\ShowAtprotoPublicationHandler;
 use AlohaSocial\Core\Api\ShowLocalAccountHandler;
 use AlohaSocial\Core\Api\UpdatePostHandler;
+use AlohaSocial\Core\Api\ShowEmojiHandler;
 use AlohaSocial\Core\Api\ShowMediaHandler;
 use AlohaSocial\Core\Api\ShowPostHandler;
 use AlohaSocial\Core\Api\PostDeliveryHandler;
@@ -161,6 +165,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonClearNotificationsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonConversationsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonConversationUnreadCountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonCreateListHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonCustomEmojisHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonCreateStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDeleteConversationHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDeleteListHandler;
@@ -489,6 +494,60 @@ final class Routes
 				summary: 'Read the stored AT Protocol publication of one of the signed-in account\'s posts.',
 			),
 			new Route(
+				name: 'atproto.feeds.list',
+				method: 'GET',
+				path: $base . '/atproto/feeds',
+				handler: AtprotoFeedHandler::class,
+				requiresAuth: true,
+				rateLimit: '120/60',
+				summary: 'List the signed-in user\'s saved AT Protocol feed subscriptions.',
+			),
+			new Route(
+				name: 'atproto.feeds.subscribe',
+				method: 'POST',
+				path: $base . '/atproto/feeds',
+				handler: AtprotoFeedHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				summary: 'Save an app.bsky.feed.generator subscription for the linked AT identity.',
+			),
+			new Route(
+				name: 'atproto.feeds.unsubscribe',
+				method: 'DELETE',
+				path: $base . '/atproto/feeds',
+				handler: AtprotoFeedHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				summary: 'Stop keeping an AT Protocol feed subscription.',
+			),
+			new Route(
+				name: 'atproto.feeds.suggested',
+				method: 'GET',
+				path: $base . '/atproto/feeds/suggested',
+				handler: AtprotoFeedHandler::class,
+				requiresAuth: true,
+				rateLimit: '120/60',
+				summary: 'List the feed generators the AppView suggests to the linked AT identity.',
+			),
+			new Route(
+				name: 'atproto.feeds.timeline',
+				method: 'GET',
+				path: $base . '/atproto/feeds/timeline',
+				handler: AtprotoFeedHandler::class,
+				requiresAuth: true,
+				rateLimit: '120/60',
+				summary: 'Read one bounded, cursor-paginated page of an AT Protocol feed generator.',
+			),
+			new Route(
+				name: 'atproto.feedGenerators.get',
+				method: 'GET',
+				path: $base . '/atproto/feed-generators',
+				handler: AtprotoFeedHandler::class,
+				requiresAuth: true,
+				rateLimit: '120/60',
+				summary: 'Resolve one app.bsky.feed.generator record through the AppView.',
+			),
+			new Route(
 				name: 'threads.get',
 				method: 'GET',
 				path: $base . '/remote-posts/{id}/thread',
@@ -749,6 +808,24 @@ final class Routes
 				summary: 'Fetch an uploaded image, or its thumbnail with ?variant=thumbnail.',
 			),
 			new Route(
+				name: 'emoji.catalog',
+				method: 'GET',
+				path: $base . '/custom_emojis',
+				handler: CustomEmojisHandler::class,
+				requiresAuth: false,
+				rateLimit: '120/60',
+				summary: 'Instance emoji catalog entries visible in pickers.',
+			),
+			new Route(
+				name: 'emoji.image',
+				method: 'GET',
+				path: $base . '/emoji/{shortcode}',
+				handler: ShowEmojiHandler::class,
+				requiresAuth: false,
+				rateLimit: '240/60',
+				summary: 'Stable public image URL of one catalog emoji by shortcode.',
+			),
+			new Route(
 				name: 'timelines.public',
 				method: 'GET',
 				path: $base . '/timelines/public',
@@ -808,6 +885,15 @@ final class Routes
 				requiresAuth: false,
 				rateLimit: '60/60',
 				summary: 'Links most attached to public posts over a bounded time window.',
+			),
+			new Route(
+				name: 'trends.federated',
+				method: 'GET',
+				path: $base . '/trends/federated',
+				handler: FederatedTrendingHandler::class,
+				requiresAuth: false,
+				rateLimit: '60/60',
+				summary: 'Domain-weighted hashtag, link and account trends over stored local and remote public posts.',
 			),
 			new Route(
 				name: 'directory',
@@ -1534,6 +1620,24 @@ final class Routes
 				requiresAuth: false,
 				rateLimit: '120/60',
 				summary: 'Mastodon-compatible instance description with configured metadata and local stats.',
+			),
+			new Route(
+				name: 'mastodon.custom_emojis',
+				method: 'GET',
+				path: $mastodon . '/custom_emojis',
+				handler: MastodonCustomEmojisHandler::class,
+				requiresAuth: false,
+				rateLimit: '120/60',
+				summary: 'Mastodon-compatible custom emoji list with picker visibility flags.',
+			),
+			new Route(
+				name: 'mastodon.instance.custom_emojis',
+				method: 'GET',
+				path: $mastodon . '/instance/custom_emojis',
+				handler: MastodonCustomEmojisHandler::class,
+				requiresAuth: false,
+				rateLimit: '120/60',
+				summary: 'Alias of custom_emojis at the instance path Mastodon clients poll.',
 			),
 			new Route(
 				name: 'mastodon.media.upload',

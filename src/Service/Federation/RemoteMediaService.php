@@ -10,7 +10,10 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Service\Federation;
 
 use AlohaSocial\Core\Domain\Federation\RemoteAttachment;
+use AlohaSocial\Core\Domain\Federation\RemoteEmojiRepository;
+use AlohaSocial\Core\Domain\Federation\RemoteEmojiTag;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
+use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Jobs\JobQueue;
@@ -19,6 +22,7 @@ use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\ValidationException;
 use Psr\Log\LoggerInterface;
 
+use function array_filter;
 use function array_key_exists;
 use function array_unique;
 use function array_values;
@@ -31,6 +35,7 @@ use function is_string;
 use function mb_substr;
 use function parse_url;
 use function str_contains;
+use function str_starts_with;
 use function strrpos;
 use function strtolower;
 use function substr;
@@ -69,6 +74,7 @@ final class RemoteMediaService
 		private readonly RemotePostRepository $remotePosts,
 		private readonly LoggerInterface $logger,
 		private readonly JobQueue $queue,
+		private readonly ?RemoteEmojiRepository $emojis = null,
 	) {
 	}
 
@@ -87,12 +93,42 @@ final class RemoteMediaService
 	 */
 	public function schedule(RemotePost $post, mixed $object): void
 	{
+		// The advertised set is stored with the revision so a queued import
+		// can tell which URLs the newest applied revision still carries: a
+		// job queued by an older revision must not re-link media a later
+		// edit removed. A revision without an attachments field leaves the
+		// stored set untouched, which keeps earlier candidates valid. This
+		// bookkeeping is not fetching, so it also runs while remote media
+		// is disabled.
+		$advertised = $this->advertisedUrls($object);
+		if ($advertised !== null) {
+			$this->remotePosts->setMediaUrls($post->activityId, $advertised);
+		}
+
 		if (!$this->fetcher->enabled()) {
 			return;
 		}
 
+		// Emoji tag metadata is stored with the revision, like the advertised
+		// media set above: it is bookkeeping, not fetching, so it is safe
+		// inside the write transaction. Icon bytes stay the queued job's
+		// work — {@see importEmojiIcons()} fills them in afterwards.
+		$emojiPending = $this->storeEmojiTags($post, $object);
+
 		$candidates = $this->candidates($post, $object);
-		if ($candidates === []) {
+		if ($candidates === [] && !$emojiPending && $post->kind === RemotePostKind::Boost) {
+			// A boost mirrors the original's stored links rather than the
+			// announcer's embedded copy, so an announce that carries no
+			// attachments of its own still needs the mirror pass when the
+			// original already shows media. While the original has none, its
+			// own import mirrors onto the boost instead.
+			$original = $this->remotePosts->findPostByObjectId($post->objectId);
+			if ($original === null
+				|| ($this->remotePosts->attachmentIdsFor([$original->activityId])[$original->activityId] ?? []) === []
+			) {
+				return;
+			}
+		} elseif ($candidates === [] && !$emojiPending) {
 			return;
 		}
 
@@ -124,7 +160,108 @@ final class RemoteMediaService
 			return;
 		}
 
+		$this->storeEmojiTags($post, $object);
+		$this->importEmojiIcons($post);
 		$this->importCandidates($post, $this->candidates($post, $object));
+	}
+
+	/**
+	 * Reconciles the stored attachment links with one applied revision.
+	 *
+	 * Runs synchronously inside the revision's transaction: a remote edit
+	 * that drops an attachment unlinks it here, before any queued import can
+	 * observe the change, and live boosts of the same object mirror the
+	 * reconciled set exactly like they mirror content. Alt text carried by
+	 * the protocol updates the already-imported attachment; media not yet
+	 * fetched stays the queued import's job.
+	 *
+	 * Removal is deliberately conservative: only attachments whose recorded
+	 * source URL is absent from the revision's advertised set are dropped,
+	 * and a row still linked by another post or boost is kept — the blob is
+	 * discarded only once nothing references it.
+	 *
+	 * @param mixed $object the revision's embedded object; a revision
+	 *                      without an attachments field changes nothing
+	 */
+	public function reconcile(RemotePost $post, mixed $object): void
+	{
+		$advertised = $this->advertisedUrls($object);
+		if ($advertised === null || $post->deletedAt !== null) {
+			return;
+		}
+
+		$activityId = $post->activityId;
+		$currentIds = $this->remotePosts->attachmentIdsFor([$activityId])[$activityId] ?? [];
+
+		$kept = [];
+		$removed = [];
+		foreach ($currentIds as $attachmentId) {
+			$attachment = $this->media->find($attachmentId);
+			if ($attachment === null) {
+				// A dangling link row is dropped with the rest.
+				continue;
+			}
+
+			if ($attachment->sourceUrl !== null && !in_array($attachment->sourceUrl, $advertised, true)) {
+				$removed[] = $attachment;
+
+				continue;
+			}
+
+			$kept[] = $attachmentId;
+		}
+
+		// Candidates resolve media an earlier import already stored; the
+		// queued job still owns fetching what is missing.
+		foreach ($this->candidates($post, $object) as $candidate) {
+			$existing = $this->media->findBySourceUrl($candidate->url);
+			if ($existing === null) {
+				continue;
+			}
+
+			if ($candidate->altText !== null && $existing->altText !== $candidate->altText) {
+				try {
+					$this->media->updateAltText($existing, $candidate->altText);
+				} catch (\Throwable $exception) {
+					$this->logger->warning('A remote attachment alt text could not be updated.', [
+						'activity_id' => $activityId,
+						'attachment_id' => $existing->id,
+						'reason' => 'remote_media_alt_text_failed',
+						'error' => $exception->getMessage(),
+					]);
+				}
+			}
+
+			if (!in_array($existing->id, $kept, true) && count($kept) < self::MAX_ATTACHMENTS) {
+				$kept[] = $existing->id;
+			}
+		}
+
+		if ($kept !== $currentIds) {
+			$this->remotePosts->linkAttachments($activityId, $kept);
+		}
+
+		// Boost rows snapshot the announced object, so their attachment
+		// links mirror the original's reconciled set — the same rule the
+		// content snapshot already follows.
+		foreach ($this->remotePosts->boostsForObject($post->objectId) as $boost) {
+			$this->mirrorAttachmentLinks($boost->activityId, $kept);
+		}
+
+		foreach ($removed as $attachment) {
+			try {
+				if (!$this->media->isAttachedToPost($attachment)) {
+					$this->media->discard($attachment);
+				}
+			} catch (\Throwable $exception) {
+				$this->logger->warning('A removed remote attachment could not be cleaned up.', [
+					'activity_id' => $activityId,
+					'attachment_id' => $attachment->id,
+					'reason' => 'remote_media_cleanup_failed',
+					'error' => $exception->getMessage(),
+				]);
+			}
+		}
 	}
 
 	/**
@@ -144,7 +281,38 @@ final class RemoteMediaService
 	 */
 	public function importCandidates(RemotePost $post, array $candidates): void
 	{
-		if (!$this->fetcher->enabled() || $candidates === []) {
+		if (!$this->fetcher->enabled()) {
+			return;
+		}
+
+		if ($post->kind === RemotePostKind::Boost) {
+			// A boost snapshots the announced object: its media links mirror
+			// the original post's stored set, never the announcer's embedded
+			// copy, which may be stale. Without a stored original — a boost
+			// of a local post — the candidates below import as before.
+			$original = $this->remotePosts->findPostByObjectId($post->objectId);
+			if ($original !== null) {
+				$originalIds = $this->remotePosts->attachmentIdsFor([$original->activityId])[$original->activityId] ?? [];
+				$this->mirrorAttachmentLinks($post->activityId, $originalIds);
+
+				return;
+			}
+		}
+
+		// Only URLs the newest applied revision still advertises may be
+		// linked: a job queued by an older revision converges on the stored
+		// set instead of re-adding media a later edit removed. Activities
+		// whose revision never carried an attachments field have no stored
+		// set and stay additive.
+		$advertised = $this->remotePosts->mediaUrlsFor([$post->activityId])[$post->activityId] ?? null;
+		if ($advertised !== null) {
+			$candidates = array_values(array_filter(
+				$candidates,
+				static fn (RemoteAttachment $candidate): bool => in_array($candidate->url, $advertised, true),
+			));
+		}
+
+		if ($candidates === []) {
 			return;
 		}
 
@@ -209,9 +377,12 @@ final class RemoteMediaService
 			return;
 		}
 
+		$linked = null;
 		try {
-			$this->remotePosts->linkAttachments($post->activityId, array_values(array_unique($linkedIds)));
+			$linked = array_values(array_unique($linkedIds));
+			$this->remotePosts->linkAttachments($post->activityId, $linked);
 		} catch (\Throwable $exception) {
+			$linked = null;
 			$this->logger->error('Remote post attachments could not be linked.', [
 				'activity_id' => $post->activityId,
 				'reason' => 'remote_media_link_failed',
@@ -221,6 +392,13 @@ final class RemoteMediaService
 			// Only media created by this attempt is removed. An already
 			// existing local copy is kept for the next delivery to reuse.
 			$this->discardCreated($post, $created);
+		}
+
+		// Boost rows snapshot the announced object, so a successful import
+		// on the original mirrors onto every live wrapper of the same
+		// object — the same rule the content snapshot already follows.
+		if ($linked !== null && $post->kind === RemotePostKind::Post) {
+			$this->mirrorToBoosts($post, $linked);
 		}
 
 		if ($retryable !== null) {
@@ -245,6 +423,336 @@ final class RemoteMediaService
 				]);
 			}
 		}
+	}
+
+	/**
+	 * Every media URL one object still advertises, or null when it does not
+	 * carry a usable attachments field at all. A revision without the field
+	 * keeps the stored links untouched; a present field — even an empty
+	 * list — is authoritative for what the post still shows.
+	 *
+	 * Unlike {@see candidates()} this keeps every advertised URL, including
+	 * entries the importer would skip, so a still-advertised attachment is
+	 * never unlinked for being unimportable.
+	 *
+	 * @return list<string>|null
+	 */
+	private function advertisedUrls(mixed $object): ?array
+	{
+		if (!is_array($object)) {
+			return null;
+		}
+
+		// Peers disagree on the field name; the plural wins when both are
+		// present, matching {@see candidates()}.
+		$raw = null;
+		$present = false;
+		foreach (['attachments', 'attachment'] as $field) {
+			if (array_key_exists($field, $object)) {
+				$present = true;
+				$raw = $object[$field];
+				break;
+			}
+		}
+
+		if (!$present || !is_array($raw)) {
+			return null;
+		}
+
+		// A single attachment object is a list of one.
+		if ($raw !== [] && !array_is_list($raw)) {
+			$raw = [$raw];
+		}
+
+		$urls = [];
+		foreach ($raw as $entry) {
+			if (count($urls) >= self::MAX_INSPECTED_ATTACHMENTS) {
+				break;
+			}
+
+			$url = is_string($entry)
+				? trim($entry)
+				: (is_array($entry) ? $this->firstUrl($entry['url'] ?? null) : null);
+
+			if ($url !== null && $url !== '' && !in_array($url, $urls, true)) {
+				$urls[] = $url;
+			}
+		}
+
+		return $urls;
+	}
+
+	/**
+	 * Points one activity's attachment links at the given set when they
+	 * differ. Failures are logged, not thrown: mirrored links are derived
+	 * data the next revision or import converges again.
+	 *
+	 * @param list<string> $attachmentIds
+	 */
+	private function mirrorAttachmentLinks(string $activityId, array $attachmentIds): void
+	{
+		$attachmentIds = array_values(array_unique($attachmentIds));
+		if (($this->remotePosts->attachmentIdsFor([$activityId])[$activityId] ?? []) === $attachmentIds) {
+			return;
+		}
+
+		try {
+			$this->remotePosts->linkAttachments($activityId, $attachmentIds);
+		} catch (\Throwable $exception) {
+			$this->logger->error('Remote post attachments could not be mirrored.', [
+				'activity_id' => $activityId,
+				'reason' => 'remote_media_link_failed',
+				'error' => $exception->getMessage(),
+			]);
+		}
+	}
+
+	/**
+	 * Mirrors a post's attachment links onto every live boost of the same
+	 * object, like the content snapshot refresh does for revisions.
+	 *
+	 * @param list<string> $attachmentIds
+	 */
+	private function mirrorToBoosts(RemotePost $post, array $attachmentIds): void
+	{
+		foreach ($this->remotePosts->boostsForObject($post->objectId) as $boost) {
+			$this->mirrorAttachmentLinks($boost->activityId, $attachmentIds);
+		}
+	}
+
+	/**
+	 * Stores the `Emoji` tags one object advertises, resolving icon
+	 * attachments that already exist locally. Fetching missing icons is
+	 * deferred to {@see importEmojiIcons()} so this stays safe inside the
+	 * write transaction.
+	 *
+	 * Like the advertised media set, the tag list belongs to the applied
+	 * revision: an object carrying a `tag` field replaces the stored set —
+	 * a revision that drops every Emoji tag clears it — while an object
+	 * without the field leaves earlier tags untouched.
+	 *
+	 * @param mixed $object the embedded ActivityPub object
+	 *
+	 * @return bool whether a stored tag still waits for its icon import
+	 */
+	private function storeEmojiTags(RemotePost $post, mixed $object): bool
+	{
+		if ($this->emojis === null || !is_array($object) || !array_key_exists('tag', $object)) {
+			return false;
+		}
+
+		$stored = [];
+		$pending = false;
+		foreach ($this->emojiTagCandidates($post, $object) as $position => $candidate) {
+			$attachmentId = null;
+			try {
+				$attachmentId = $this->media->findBySourceUrl($candidate['icon_url'])?->id;
+			} catch (\Throwable) {
+				// A failed lookup only means the icon is not linked yet; the
+				// queued import resolves it again outside the transaction.
+			}
+
+			if ($attachmentId === null) {
+				$pending = true;
+			}
+
+			try {
+				$stored[] = new RemoteEmojiTag(
+					name: $candidate['name'],
+					host: $candidate['host'],
+					iconUrl: $candidate['icon_url'],
+					attachmentId: $attachmentId,
+					position: $position,
+				);
+			} catch (\Throwable) {
+				// A candidate that passed parsing cannot fail construction;
+				// skipping it keeps one bad row from losing the rest.
+				continue;
+			}
+		}
+
+		try {
+			$this->emojis->replaceForActivity($post->activityId, $stored);
+		} catch (\Throwable $exception) {
+			$this->logger->error('Remote post emoji tags could not be stored.', [
+				'activity_id' => $post->activityId,
+				'reason' => 'remote_emoji_link_failed',
+				'error' => $exception->getMessage(),
+			]);
+		}
+
+		return $pending;
+	}
+
+	/**
+	 * Fetches the icons stored emoji tags still miss and links them.
+	 *
+	 * Runs from the media job, outside the write transaction: the tag rows
+	 * were stored by {@see storeEmojiTags()} and only their icon bytes are
+	 * fetched here. Tags are re-read at run time, so a job queued by an
+	 * older revision converges on the newest stored set instead of
+	 * resurrecting removed shortcodes.
+	 */
+	public function importEmojiIcons(RemotePost $post): void
+	{
+		if ($this->emojis === null) {
+			return;
+		}
+
+		$tags = $this->emojis->forActivity($post->activityId);
+		if ($tags === []) {
+			return;
+		}
+
+		$changed = false;
+		foreach ($tags as $index => $tag) {
+			if ($tag->attachmentId !== null) {
+				continue;
+			}
+
+			$attachmentId = null;
+			try {
+				$existing = $this->media->findBySourceUrl($tag->iconUrl);
+				if ($existing !== null) {
+					$attachmentId = $existing->id;
+				} else {
+					$result = $this->fetcher->fetch($tag->iconUrl);
+					$attachment = $this->media->upload(
+						$post->actorId,
+						$result->body,
+						trim($tag->name, ':'),
+						$result->contentType,
+						$tag->iconUrl,
+					);
+					$attachmentId = $attachment->id;
+				}
+			} catch (RemoteMediaException $exception) {
+				$this->skip($post, $tag->iconUrl, $exception->reason, $exception->getMessage());
+			} catch (ValidationException $exception) {
+				$this->skip($post, $tag->iconUrl, 'remote_media_invalid_image', $exception->getMessage());
+			} catch (\Throwable $exception) {
+				$this->skip($post, $tag->iconUrl, 'remote_media_import_failed', $exception->getMessage());
+			}
+
+			if ($attachmentId === null) {
+				continue;
+			}
+
+			$tags[$index] = new RemoteEmojiTag(
+				name: $tag->name,
+				host: $tag->host,
+				iconUrl: $tag->iconUrl,
+				attachmentId: $attachmentId,
+				position: $tag->position,
+			);
+			$changed = true;
+		}
+
+		if (!$changed) {
+			return;
+		}
+
+		try {
+			$this->emojis->replaceForActivity($post->activityId, $tags);
+		} catch (\Throwable $exception) {
+			$this->logger->error('Remote post emoji tags could not be stored.', [
+				'activity_id' => $post->activityId,
+				'reason' => 'remote_emoji_link_failed',
+				'error' => $exception->getMessage(),
+			]);
+		}
+	}
+
+	/**
+	 * The verified `Emoji` tags of an object, in document order.
+	 *
+	 * A tag is only a candidate when its name normalizes to the bounded
+	 * shortcode form and its icon is an absolute https URL; anything else is
+	 * unverified remote input and is skipped, not stored.
+	 *
+	 * @param array<string, mixed> $object
+	 *
+	 * @return list<array{name: string, host: string, icon_url: string, alt: string}>
+	 */
+	private function emojiTagCandidates(RemotePost $post, array $object): array
+	{
+		$rawTags = $object['tag'] ?? null;
+		if (!is_array($rawTags)) {
+			return [];
+		}
+
+		$candidates = [];
+		$seen = [];
+		$inspected = 0;
+
+		foreach ($rawTags as $raw) {
+			++$inspected;
+			if ($inspected > self::MAX_INSPECTED_ATTACHMENTS) {
+				break;
+			}
+
+			if (!is_array($raw)) {
+				continue;
+			}
+
+			$type = $raw['type'] ?? null;
+			if (is_string($type)) {
+				$type = strtolower(trim($type));
+				if (str_contains($type, '#')) {
+					$type = substr($type, strrpos($type, '#') + 1);
+				} elseif (str_contains($type, '/')) {
+					$type = substr($type, (int) strrpos($type, '/') + 1);
+				}
+			}
+
+			if ($type !== 'emoji') {
+				continue;
+			}
+
+			$name = $raw['name'] ?? null;
+			if (!is_string($name)) {
+				continue;
+			}
+
+			$name = trim($name);
+			if (!str_starts_with($name, ':')) {
+				$name = ':' . $name . ':';
+			}
+
+			if (!RemoteEmoji::isShortcode($name) || isset($seen[$name])) {
+				continue;
+			}
+
+			$icon = $raw['icon'] ?? null;
+			$url = is_array($icon) ? ($icon['url'] ?? null) : null;
+			if (!is_string($url) || !RemoteEmoji::isSafeIconUrl($url)) {
+				$this->skip($post, null, 'remote_media_invalid_url', 'An emoji tag icon is not a safe https URL.');
+
+				continue;
+			}
+
+			$host = RemoteEmojiTag::hostSuffix($name);
+			if ($host === null) {
+				$host = (string) (parse_url($url, PHP_URL_HOST) ?? '');
+			}
+			if ($host === '') {
+				continue;
+			}
+
+			if (count($candidates) >= RemoteEmojiRepository::MAX_TAGS_PER_ACTIVITY) {
+				break;
+			}
+
+			$seen[$name] = true;
+			$candidates[] = [
+				'name' => $name,
+				'host' => strtolower($host),
+				'icon_url' => $url,
+				'alt' => trim($name, ':'),
+			];
+		}
+
+		return $candidates;
 	}
 
 	/**

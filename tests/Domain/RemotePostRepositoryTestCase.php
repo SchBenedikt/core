@@ -95,6 +95,10 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 					),
 				),
 				media: new RemoteMediaMetadata(durationSeconds: 90, sources: ['video/mp4' => 'https://cdn.example/v.mp4']),
+				language: 'en',
+				emojis: [
+					['shortcode' => 'gancio', 'url' => 'https://cdn.example/gancio.png'],
+				],
 			),
 		));
 
@@ -112,6 +116,11 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 		self::assertSame('2026-12-01T18:00:00Z', Time::format($found->metadata->event->startsAt));
 		self::assertSame(90, $found->metadata?->media?->durationSeconds);
 		self::assertSame(['video/mp4' => 'https://cdn.example/v.mp4'], $found->metadata?->media?->sources);
+		self::assertSame('en', $found->metadata?->language);
+		self::assertSame(
+			[['shortcode' => 'gancio', 'url' => 'https://cdn.example/gancio.png']],
+			$found->metadata?->emojis,
+		);
 	}
 
 	public function testAPostWithoutMetadataStaysANote(): void
@@ -305,6 +314,33 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 		$repository->linkAttachments('post-1', ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11']);
 	}
 
+	public function testMediaUrlsAreReplacedPerActivityAndUnknownOnesStayAbsent(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->remote('post-1', 'note-1', 'bob', '2026-11-11T10:00:00Z'));
+		$repository->insert($this->remote('post-2', 'note-2', 'bob', '2026-11-11T10:01:00Z'));
+
+		// A revision that never carried an attachments field has no stored
+		// set: the import stays additive instead of filtering everything.
+		self::assertSame([], $repository->mediaUrlsFor(['post-1', 'missing']));
+
+		$repository->setMediaUrls('post-1', [
+			'https://media.example/one.png',
+			'https://media.example/two.png',
+		]);
+
+		self::assertSame(
+			['post-1' => ['https://media.example/one.png', 'https://media.example/two.png']],
+			$repository->mediaUrlsFor(['post-1', 'post-2', 'missing']),
+		);
+
+		// An emptied field is authoritative: it stores an empty set, which
+		// filters every queued candidate out.
+		$repository->setMediaUrls('post-1', []);
+
+		self::assertSame(['post-1' => []], $repository->mediaUrlsFor(['post-1']));
+	}
+
 	public function testPostsForAttachmentReturnsLinkedPostsIncludingDeletedRows(): void
 	{
 		$repository = $this->repository();
@@ -380,6 +416,36 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 		self::assertNull($found['activity-1']->deletedAt);
 		self::assertNotNull($found['activity-2']->deletedAt);
 		self::assertSame([], $repository->findByActivityIds([]));
+	}
+
+	public function testPublicPostsSinceIsWindowedPublicOnlyAndDeterministic(): void
+	{
+		$repository = $this->repository();
+		$public = Visibility::Public;
+		$repository->insert($this->remote('a1', 'o1', 'bob', '2026-11-11T10:00:00Z', audience: $public));
+		$repository->insert($this->remote('a2', 'o2', 'bob', '2026-11-11T10:00:00Z', audience: $public));
+		$repository->insert($this->remote('a3', 'o3', 'bob', '2026-11-11T10:01:00Z', audience: $public));
+		$repository->insert($this->remote('a4', 'o4', 'bob', '2026-11-11T10:02:00Z', audience: Visibility::Followers));
+		$repository->insert($this->remote('a5', 'o5', 'bob', '2026-11-11T10:03:00Z'));
+		$repository->insert($this->remote('a6', 'o6', 'bob', '2026-11-10T09:00:00Z', audience: $public));
+		$repository->insert($this->remote('a7', 'o7', 'bob', '2026-11-11T10:04:00Z', kind: RemotePostKind::Boost, audience: $public));
+		$repository->insert($this->remote('a8', 'o8', 'bob', '2026-11-11T10:05:00Z', audience: $public));
+		$repository->softDeleteByActivityId('a8', 'bob', Time::parse('2026-11-11T11:00:00Z'));
+
+		$since = Time::parse('2026-11-11T00:00:00Z');
+		$posts = $repository->publicPostsSince($since, 10);
+
+		// Newest first, activity id descending on a timestamp tie; followers,
+		// unknown, boosted, deleted and out-of-window rows never appear.
+		self::assertSame(['a3', 'a2', 'a1'], array_map(
+			static fn (RemotePost $post): string => $post->activityId,
+			$posts,
+		));
+		self::assertSame(['a3'], array_map(
+			static fn (RemotePost $post): string => $post->activityId,
+			$repository->publicPostsSince($since, 1),
+		));
+		self::assertSame([], $repository->publicPostsSince(Time::parse('2026-11-12T00:00:00Z'), 10));
 	}
 
 	public function testUpdatePostContentCanChangeTheAudience(): void

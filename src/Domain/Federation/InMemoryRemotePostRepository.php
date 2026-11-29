@@ -34,6 +34,11 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 	 */
 	private array $attachments = [];
 
+	/**
+	 * @var array<string, list<string>>
+	 */
+	private array $mediaUrls = [];
+
 	public function insert(RemotePost $post): void
 	{
 		if (isset($this->posts[$post->activityId])) {
@@ -266,6 +271,25 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		return array_slice($posts, 0, max(1, $limit));
 	}
 
+	public function publicPostsSince(DateTimeImmutable $since, int $limit): array
+	{
+		$posts = array_values(array_filter(
+			$this->posts,
+			static fn (RemotePost $post): bool => $post->deletedAt === null
+				&& $post->kind === RemotePostKind::Post
+				&& $post->audience === Visibility::Public
+				&& $post->publishedAt >= $since,
+		));
+
+		usort($posts, static function (RemotePost $a, RemotePost $b): int {
+			$byTime = $b->publishedAt <=> $a->publishedAt;
+
+			return $byTime !== 0 ? $byTime : strcmp($b->activityId, $a->activityId);
+		});
+
+		return array_slice($posts, 0, max(1, $limit));
+	}
+
 	public function linkAttachments(string $activityId, array $attachmentIds): void
 	{
 		$attachmentIds = array_values(array_unique($attachmentIds));
@@ -339,6 +363,28 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		foreach (array_unique($activityIds) as $activityId) {
 			if (isset($this->attachments[$activityId])) {
 				$result[$activityId] = $this->attachments[$activityId];
+			}
+		}
+
+		return $result;
+	}
+
+	public function setMediaUrls(string $activityId, array $mediaUrls): void
+	{
+		$mediaUrls = array_values(array_unique(array_filter(
+			$mediaUrls,
+			static fn (mixed $url): bool => is_string($url) && $url !== '',
+		)));
+
+		$this->mediaUrls[$activityId] = $mediaUrls;
+	}
+
+	public function mediaUrlsFor(array $activityIds): array
+	{
+		$result = [];
+		foreach (array_unique($activityIds) as $activityId) {
+			if (array_key_exists($activityId, $this->mediaUrls)) {
+				$result[$activityId] = $this->mediaUrls[$activityId];
 			}
 		}
 

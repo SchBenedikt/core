@@ -29,7 +29,9 @@ final class RemotePostSchema
 	 * Columns an existing installation has to add.
 	 *
 	 * `updated_at` records the last applied `Update`; a null value is a post
-	 * that has only ever been seen in its created form.
+	 * that has only ever been seen in its created form. `media_urls` records
+	 * the attachment URLs the newest applied revision advertises, so a queued
+	 * media import can tell which candidates that revision still carries.
 	 *
 	 * @return list<string>
 	 */
@@ -42,6 +44,7 @@ final class RemotePostSchema
 			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN quoted_object_id VARCHAR(512) NULL',
 			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN in_reply_to_id VARCHAR(512) NULL',
 			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN audience VARCHAR(16) NULL',
+			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN media_urls TEXT NULL',
 		];
 	}
 
@@ -57,6 +60,22 @@ final class RemotePostSchema
 			self::TABLE,
 			self::TABLE . '_quote',
 			'quoted_object_id, published_at',
+		);
+	}
+
+	/**
+	 * Adds the publication-time index the bounded trend scan orders by.
+	 *
+	 * Idempotent through the catalogue helpers, so a host may call it from the
+	 * same migration step on every deploy.
+	 */
+	public static function upgradeTrendIndex(Connection $connection): void
+	{
+		SchemaUpgrade::createIndexIfMissing(
+			$connection,
+			self::TABLE,
+			self::TABLE . '_published',
+			'published_at',
 		);
 	}
 
@@ -81,7 +100,8 @@ final class RemotePostSchema
 			. ' content_warning VARCHAR(255) NULL,'
 			. ' published_at VARCHAR(20) NOT NULL,'
 			. ' updated_at VARCHAR(20) NULL,'
-			. ' deleted_at VARCHAR(20) NULL'
+			. ' deleted_at VARCHAR(20) NULL,'
+			. ' media_urls TEXT NULL'
 			. ')',
 			'CREATE INDEX ' . self::TABLE . '_timeline ON ' . self::TABLE
 			. ' (actor_id, published_at)',
@@ -89,6 +109,8 @@ final class RemotePostSchema
 			. ' (object_id, kind)',
 			'CREATE INDEX ' . self::TABLE . '_quote ON ' . self::TABLE
 			. ' (quoted_object_id, published_at)',
+			'CREATE INDEX ' . self::TABLE . '_published ON ' . self::TABLE
+			. ' (published_at)',
 			'CREATE TABLE ' . self::ATTACHMENT_TABLE . ' ('
 			. ' activity_id VARCHAR(512) NOT NULL,'
 			. ' attachment_id VARCHAR(64) NOT NULL,'

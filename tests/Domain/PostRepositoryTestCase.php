@@ -735,6 +735,29 @@ abstract class PostRepositoryTestCase extends TestCase
 		self::assertSame([], $repository->trendingLinks(Time::parse('2026-11-12T00:00:00Z'), 10, 0));
 	}
 
+	public function testPublicPostsSinceIsWindowedPublicAndDeterministic(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->post('s1', 'alice', Visibility::Public, '2026-11-11T10:00:00Z'));
+		$repository->insert($this->post('s2', 'bob', Visibility::Public, '2026-11-11T10:00:00Z'));
+		$repository->insert($this->post('s3', 'carol', Visibility::Public, '2026-11-11T10:01:00Z'));
+		$repository->insert($this->post('s4', 'dave', Visibility::Unlisted, '2026-11-11T10:02:00Z'));
+		$repository->insert($this->post('s5', 'erin', Visibility::Followers, '2026-11-11T10:03:00Z'));
+		$repository->insert($this->post('s6', 'fred', Visibility::Public, '2026-11-10T09:00:00Z'));
+		$repository->insert($this->post('s7', 'gina', Visibility::Public, '2026-11-11T10:04:00Z'));
+		$repository->softDelete('s7', Time::parse('2026-11-11T11:00:00Z'));
+		$repository->archive('s3', Time::parse('2026-11-11T11:30:00Z'));
+
+		$since = Time::parse('2026-11-11T00:00:00Z');
+		$posts = $repository->publicPostsSince($since, 10);
+
+		// Same-second posts order by id descending; unlisted, followers-only,
+		// archived, deleted and out-of-window rows never appear.
+		self::assertSame(['s2', 's1'], array_column($posts, 'id'));
+		self::assertSame(['s2'], array_column($repository->publicPostsSince($since, 1), 'id'));
+		self::assertSame([], $repository->publicPostsSince(Time::parse('2026-11-12T00:00:00Z'), 10));
+	}
+
 	public function testFollowedHashtagTimelineMatchesAnyTagOnceAndUsesTheSharedCursor(): void
 	{
 		$repository = $this->repository();

@@ -8,7 +8,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 299 routes in total; 71 use the
+`/api/mastodon/v2`). There are 311 routes in total; 73 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -22,6 +22,8 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `instance.get` | `GET` | `/api/v1/instance` | no | — |
 | `media.upload` | `POST` | `/api/v1/media` | yes | 20 / 900 s |
 | `media.get` | `GET` | `/api/v1/media/{id}` | no | 240 / 60 s |
+| `emoji.catalog` | `GET` | `/api/v1/custom_emojis` | no | 120 / 60 s |
+| `emoji.image` | `GET` | `/api/v1/emoji/{shortcode}` | no | 240 / 60 s |
 | `posts.create` | `POST` | `/api/v1/posts` | yes | 30 / 900 s |
 | `posts.archived` | `GET` | `/api/v1/posts/archived` | yes | 120 / 60 s |
 | `posts.archive` | `POST` | `/api/v1/posts/{id}/archive` | yes | 60 / 900 s |
@@ -51,6 +53,12 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `posts.unboost` | `DELETE` | `/api/v1/posts/{id}/boost` | yes | 60 / 900 s |
 | `atproto.publish` | `POST` | `/api/v1/posts/{id}/atproto` | yes | 10 / 900 s |
 | `atproto.publication` | `GET` | `/api/v1/posts/{id}/atproto` | yes | 120 / 60 s |
+| `atproto.feeds.list` | `GET` | `/api/v1/atproto/feeds` | yes | 120 / 60 s |
+| `atproto.feeds.subscribe` | `POST` | `/api/v1/atproto/feeds` | yes | 30 / 900 s |
+| `atproto.feeds.unsubscribe` | `DELETE` | `/api/v1/atproto/feeds` | yes | 30 / 900 s |
+| `atproto.feeds.suggested` | `GET` | `/api/v1/atproto/feeds/suggested` | yes | 120 / 60 s |
+| `atproto.feeds.timeline` | `GET` | `/api/v1/atproto/feeds/timeline` | yes | 120 / 60 s |
+| `atproto.feedGenerators.get` | `GET` | `/api/v1/atproto/feed-generators` | yes | 120 / 60 s |
 | `threads.get` | `GET` | `/api/v1/remote-posts/{id}/thread` | yes | 60 / 60 s |
 | `remote-posts.get` | `GET` | `/api/v1/remote-posts/{id}` | yes | 120 / 60 s |
 | `remote-posts.likes` | `GET` | `/api/v1/remote-posts/{id}/likes` | yes | 120 / 60 s |
@@ -151,6 +159,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `search` | `GET` | `/api/v1/search` | no; an optional token applies the viewer's blocks and mutes | 60 / 60 s |
 | `trends` | `GET` | `/api/v1/trends` | no | 60 / 60 s |
 | `trends.links` | `GET` | `/api/v1/trends/links` | no | 60 / 60 s |
+| `trends.federated` | `GET` | `/api/v1/trends/federated` | no | 60 / 60 s |
 | `directory` | `GET` | `/api/v1/directory` | no | 60 / 60 s |
 | `suggestions` | `GET` | `/api/v1/suggestions` | yes | 60 / 60 s |
 | `suggestions.dismiss` | `DELETE` | `/api/v1/suggestions/{id}` | yes | 120 / 900 s |
@@ -193,6 +202,8 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `xrpc.sync.getBlob` | `GET` | `/xrpc/com.atproto.sync.getBlob` | no | 120 / 60 s |
 | `xrpc.sync.listBlobs` | `GET` | `/xrpc/com.atproto.sync.listBlobs` | no | 120 / 60 s |
 | `mastodon.instance` | `GET` | `/api/mastodon/v1/instance` | no | 120 / 60 s |
+| `mastodon.custom_emojis` | `GET` | `/api/mastodon/v1/custom_emojis` | no | 120 / 60 s |
+| `mastodon.instance.custom_emojis` | `GET` | `/api/mastodon/v1/instance/custom_emojis` | no | 120 / 60 s |
 | `mastodon.instance.translation_languages` | `GET` | `/api/mastodon/v1/instance/translation_languages` | no | 120 / 60 s |
 | `mastodon.media.upload` | `POST` | `/api/mastodon/v1/media` | yes, `write:media` | 20 / 900 s |
 | `mastodon.media.update` | `PUT` | `/api/mastodon/v1/media/{id}` | yes, `write:media` | 30 / 900 s |
@@ -277,6 +288,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `compat.mastodon.statuses.favouriters` | `GET` | `/api/v1/statuses/{id}/favourited_by` | no | 60 / 60 s |
 | `compat.mastodon.statuses.translate` | `POST` | `/api/v1/statuses/{id}/translate` | yes | 30 / 60 s |
 | `compat.mastodon.instance.translation_languages` | `GET` | `/api/v1/instance/translation_languages` | no | 120 / 60 s |
+| `compat.mastodon.instance.custom_emojis` | `GET` | `/api/v1/instance/custom_emojis` | no | 120 / 60 s |
 | `compat.mastodon.statuses.create` | `POST` | `/api/v1/statuses` | yes, `write:statuses` | 30 / 900 s |
 | `compat.mastodon.statuses.update` | `PUT` | `/api/v1/statuses/{id}` | yes, `write:statuses` | 30 / 900 s |
 | `compat.mastodon.statuses.delete` | `DELETE` | `/api/v1/statuses/{id}` | yes, `write:statuses` | 30 / 900 s |
@@ -1208,6 +1220,7 @@ thread. These are local dismiss semantics, distinct from deleting a post.
 GET /api/v1/search?q=hello&type=statuses&limit=20&cursor=…
 GET /api/v1/trends?limit=20&window=604800
 GET /api/v1/trends/links?limit=20&offset=0&window=604800
+GET /api/v1/trends/federated?kind=hashtags&limit=20&offset=0&window=604800&lang=en&q=fediverse
 ```
 
 Search reads the bounded discovery index, never the post or actor tables.
@@ -1229,6 +1242,25 @@ policy disallows are dropped from the list. `offset` pages the ranking.
 The Mastodon `GET /api/v1/search?type=hashtags` projection uses the same
 records; its `history` array stays empty because the core does not claim
 per-day account counts it does not store.
+
+`trends/federated` ranks hashtags, links or accounts over a bounded scan of
+live public posts — local posts and stored remote posts together — instead of
+the discovery index. `kind` is `hashtags` (default), `links` or `accounts`;
+`window` is capped at 30 days like `trends`. Only public, undeleted,
+unsensitised posts contribute: content-warning posts are excluded and counted,
+unlisted/followers-only remote audiences fail closed, boosts never count as
+posts, and remote objects are deduplicated by object id. Scores weight each
+author domain by its distinct actors (capped per domain) so a spam burst from
+one account or domain cannot dominate. The response reports its scope —
+`{kind, window_seconds, generated_at, scope: {sources, local_posts_scanned,
+remote_posts_scanned, scan_limit_per_source, truncated, content_warnings_excluded,
+weighting}, sample: {posts, sufficient}, trends: [...]}` — so callers can see
+when the sample is thin; `sample.sufficient` requires at least 10 posts.
+Viewer blocks, mutes, hidden domains and the moderation policy hide actors and
+domains; `lang` filters by BCP 47 primary subtag and `q` narrows entries by
+substring. Deleted and restricted content disappears on the next read because
+live tables are scanned, not a cache. Ranking weights and refresh scheduling
+are host-side concerns; the core performs no synchronous network fan-out.
 
 ## Directory and suggestions
 
