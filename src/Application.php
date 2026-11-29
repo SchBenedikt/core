@@ -2108,7 +2108,7 @@ final readonly class Application
 			$config,
 			$recommendationCandidates ?? new InMemoryRecommendationCandidateSource(),
 			$recommendationRepository ?? new InMemoryRecommendationRepository(),
-			new StoredRecommendationEligibility($blockRepository, $muteRepository, $moderationPolicy, $clock, $hiddenDomainRepository),
+			new StoredRecommendationEligibility($blockRepository, $muteRepository, $moderationPolicy, $clock, $hiddenDomainRepository, $userPreferenceService, $aiContentService),
 			new DefaultRecommendationRanker(),
 			$clock,
 			$ids,
@@ -2560,7 +2560,7 @@ final readonly class Application
 			->with(UnreactFromRemotePostHandler::class, static fn (): UnreactFromRemotePostHandler => new UnreactFromRemotePostHandler($reactionService))
 			->with(UpdatePostHandler::class, static fn (): UpdatePostHandler => new UpdatePostHandler($postService, $mediaService, $aiContentService))
 			->with(PostHistoryHandler::class, static fn (): PostHistoryHandler => new PostHistoryHandler($postService, $mediaService))
-			->with(PostRepliesHandler::class, static fn (): PostRepliesHandler => new PostRepliesHandler($postService, $mediaService, $filterService, $aiContentService))
+			->with(PostRepliesHandler::class, static fn (): PostRepliesHandler => new PostRepliesHandler($postService, $mediaService, $filterService, $aiContentService, $feedPreferenceService, $reactionService))
 			->with(PostEngagementHandler::class, static fn (): PostEngagementHandler => new PostEngagementHandler($postEngagement))
 			->with(RemotePostEngagementHandler::class, static fn (): RemotePostEngagementHandler => new RemotePostEngagementHandler($postEngagement))
 			->with(PostEngagementCollectionsHandler::class, static fn (): PostEngagementCollectionsHandler => new PostEngagementCollectionsHandler($postEngagementCollections))

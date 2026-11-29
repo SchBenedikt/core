@@ -49,7 +49,7 @@ final class PostRepliesTest extends TestCase
 		);
 	}
 
-	public function testRepliesAreReturnedNewestFirstForAVisibleParent(): void
+	public function testRepliesAreReturnedForAVisibleParent(): void
 	{
 		$parentId = $this->createPostId($this->createPost('bob', 'parent', 'public'));
 		$this->createPost('alice', 'first reply', 'public', $parentId);
@@ -132,6 +132,9 @@ final class PostRepliesTest extends TestCase
 
 	public function testRepliesPageWithAStableCursor(): void
 	{
+		// The chronological cursor belongs to the newest-first order; the
+		// stored default is oldest, so opt into it explicitly.
+		$this->patchPreferences('alice', ['thread_sort' => 'newest']);
 		$parentId = $this->createPostId($this->createPost('bob', 'parent', 'public'));
 		$this->clock->advance(60);
 		$this->createPost('alice', 'reply one', 'public', $parentId);
@@ -167,6 +170,88 @@ final class PostRepliesTest extends TestCase
 		$next = $second->decodedBody();
 		self::assertFalse($next['has_more']);
 		self::assertSame(['reply one'], array_column($next['replies'], 'content'));
+	}
+
+	public function testTheStoredThreadSortOrdersReplies(): void
+	{
+		$parentId = $this->createPostId($this->createPost('bob', 'parent', 'public'));
+		$this->clock->advance(60);
+		$this->createPost('alice', 'first reply', 'public', $parentId);
+		$this->clock->advance(60);
+		$this->createPost('carol', 'second reply', 'public', $parentId);
+		$this->clock->advance(60);
+		$this->createPost('bob', 'third reply', 'public', $parentId);
+
+		// The stored default is oldest-first.
+		$default = $this->replies('alice', $parentId);
+		self::assertSame(200, $default->status);
+		self::assertSame(
+			['first reply', 'second reply', 'third reply'],
+			array_column($default->decodedBody()['replies'], 'content'),
+		);
+
+		$this->patchPreferences('alice', ['thread_sort' => 'newest']);
+		$newest = $this->replies('alice', $parentId);
+		self::assertSame(
+			['third reply', 'second reply', 'first reply'],
+			array_column($newest->decodedBody()['replies'], 'content'),
+		);
+
+		// hotness has no ranking signal and falls back to oldest.
+		$this->patchPreferences('alice', ['thread_sort' => 'hotness']);
+		$hotness = $this->replies('alice', $parentId);
+		self::assertSame(
+			['first reply', 'second reply', 'third reply'],
+			array_column($hotness->decodedBody()['replies'], 'content'),
+		);
+	}
+
+	public function testASortedThreadPagesByOffsetCursor(): void
+	{
+		$this->patchPreferences('alice', ['thread_sort' => 'oldest']);
+		$parentId = $this->createPostId($this->createPost('bob', 'parent', 'public'));
+		$this->clock->advance(60);
+		$this->createPost('alice', 'reply one', 'public', $parentId);
+		$this->clock->advance(60);
+		$this->createPost('carol', 'reply two', 'public', $parentId);
+		$this->clock->advance(60);
+		$this->createPost('bob', 'reply three', 'public', $parentId);
+
+		$first = $this->app->handle(new Request(
+			'GET',
+			'/api/v1/posts/' . $parentId . '/replies',
+			['limit' => '2'],
+			userId: 'alice',
+		));
+		self::assertSame(200, $first->status);
+		$body = $first->decodedBody();
+		self::assertTrue($body['has_more']);
+		self::assertSame(['reply one', 'reply two'], array_column($body['replies'], 'content'));
+		self::assertNull($body['next_before']);
+		self::assertSame('2', $body['next_before_id']);
+
+		$second = $this->app->handle(new Request(
+			'GET',
+			'/api/v1/posts/' . $parentId . '/replies',
+			['limit' => '2', 'before_id' => '2'],
+			userId: 'alice',
+		));
+		self::assertSame(200, $second->status);
+		$next = $second->decodedBody();
+		self::assertFalse($next['has_more']);
+		self::assertSame(['reply three'], array_column($next['replies'], 'content'));
+	}
+
+	private function patchPreferences(string $userId, array $body): void
+	{
+		$response = $this->app->handle(new Request(
+			'PATCH',
+			'/api/v1/feed/preferences',
+			headers: ['Content-Type' => 'application/json'],
+			body: json_encode($body, JSON_THROW_ON_ERROR),
+			userId: $userId,
+		));
+		self::assertSame(200, $response->status, (string) json_encode($response->decodedBody()));
 	}
 
 	private function replies(string $userId, string $postId): Response

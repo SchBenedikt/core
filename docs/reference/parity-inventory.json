@@ -6,7 +6,7 @@
             "repository": "SchBenedikt/core",
             "package_version": "0.8.0",
             "method": "derived: Routes::manifest() and the CapabilityManifest of Application::inMemory() at generation time",
-            "route_manifest_sha256": "e8fc05dd933639fcfb22ac87a0b4f30d3a6856c80d1a8c9c3281da5af97f3f14",
+            "route_manifest_sha256": "46c7e12ed6e9e811fd4dc1b997827844710e6faff27e7f21d2acbdd198723713",
             "capability_manifest_sha256": "5bf1bb6543b15af75400bcb9f0d027df30cc2f5585c2cac69235f9194d3b95c0"
         },
         "nextcloud": {
@@ -758,7 +758,7 @@
                         "requires_auth": false,
                         "rate_limit": null,
                         "required_scopes": [],
-                        "summary": "Direct replies to a post the reader may see, newest first; a hidden parent or member answers 404 or is skipped."
+                        "summary": "Direct replies to a post the reader may see in the reader's thread order; a hidden parent or member answers 404 or is skipped."
                     },
                     {
                         "name": "posts.likes",

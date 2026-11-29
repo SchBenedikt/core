@@ -793,7 +793,12 @@ GET /api/mastodon/v1/statuses/{id}/favourited_by
 Every collection pages newest first with `limit` (default 20, max 40) plus a
 stable `before`/`before_id` cursor; `has_more`, `next_before` and
 `next_before_id` describe the continuation, and a malformed cursor answers
-`400 invalid_cursor`. The parent must be visible to the reader — a hidden or
+`400 invalid_cursor`. The replies collection instead follows the reader's
+stored `thread_sort` feed preference (`oldest` by default; `newest`,
+`most-likes` and `random` are the other orders, `hotness` falls back to
+`oldest`): non-chronological orders page by an offset carried in
+`before_id` while `next_before` stays `null`. The parent must be visible to
+the reader — a hidden or
 restricted post answers `404` like the detail read — and quote members pass
 the same per-viewer check as replies, so a collection never confirms what the
 reader could not open.
@@ -1049,7 +1054,7 @@ All six routes persist one row per reader in `social_user_preference`
 data. `PATCH /api/v1/feed/preferences` additionally accepts `thread_sort`
 (`oldest` default, `newest`, `most-likes`, `random`, `hotness` — the last
 currently falls back to `oldest`), persisted as the `thread_sort` column of
-`social_feed_preference`.
+`social_feed_preference` and applied by `GET /api/v1/posts/{id}/replies`.
 
 ### Followed hashtags
 
