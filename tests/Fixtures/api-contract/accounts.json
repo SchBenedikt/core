@@ -1,0 +1,518 @@
+{
+    "scenario": "accounts",
+    "exchanges": [
+        {
+            "name": "accounts.verify_credentials",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/accounts/verify_credentials",
+                "user": "alice",
+                "scopes": [
+                    "read:accounts"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "id": "alice",
+                    "username": "alice",
+                    "acct": "alice",
+                    "display_name": "alice",
+                    "locked": false,
+                    "bot": false,
+                    "discoverable": true,
+                    "group": false,
+                    "created_at": "1970-01-01T00:00:00.000Z",
+                    "note": "<p></p>",
+                    "url": "https://social.example/@alice",
+                    "avatar": "",
+                    "avatar_static": "",
+                    "header": "",
+                    "header_static": "",
+                    "followers_count": 0,
+                    "following_count": 0,
+                    "statuses_count": 0,
+                    "last_status_at": null,
+                    "noindex": false,
+                    "emojis": [],
+                    "fields": []
+                }
+            }
+        },
+        {
+            "name": "accounts.show.anonymous",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/accounts/bob"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "account": {
+                        "id": "bob",
+                        "handle": "bob",
+                        "display_name": "bob",
+                        "url": "https://social.example/@bob",
+                        "followers_count": 0,
+                        "following_count": 0,
+                        "relationship": null
+                    }
+                }
+            }
+        },
+        {
+            "name": "accounts.show.viewer",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/accounts/bob",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "account": {
+                        "id": "bob",
+                        "handle": "bob",
+                        "display_name": "bob",
+                        "url": "https://social.example/@bob",
+                        "followers_count": 0,
+                        "following_count": 0,
+                        "relationship": {
+                            "following": false,
+                            "followed_by": false,
+                            "blocking": false,
+                            "muting": false
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "accounts.show.self",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/accounts/alice",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "account": {
+                        "id": "alice",
+                        "handle": "alice",
+                        "display_name": "alice",
+                        "url": "https://social.example/@alice",
+                        "followers_count": 0,
+                        "following_count": 0,
+                        "relationship": {
+                            "following": false,
+                            "followed_by": false,
+                            "blocking": false,
+                            "muting": false
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "accounts.show.unknown",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/accounts/ghost"
+            },
+            "response": {
+                "status": 404,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "error": {
+                        "code": "not_found",
+                        "message": "Account not found."
+                    }
+                }
+            }
+        },
+        {
+            "name": "accounts.statuses",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/accounts/bob/statuses",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "posts": [],
+                    "next_before": null
+                }
+            }
+        },
+        {
+            "name": "accounts.followers",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/accounts/bob/followers"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": []
+            }
+        },
+        {
+            "name": "accounts.following",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/accounts/alice/following",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": []
+            }
+        },
+        {
+            "name": "accounts.relationships",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/accounts/relationships",
+                "query": {
+                    "id": [
+                        "bob",
+                        "carol"
+                    ]
+                },
+                "user": "alice",
+                "scopes": [
+                    "read:follows"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": [
+                    {
+                        "id": "bob",
+                        "following": false,
+                        "showing_reblogs": true,
+                        "notifying": false,
+                        "languages": [],
+                        "followed_by": false,
+                        "blocking": false,
+                        "blocked_by": false,
+                        "muting": false,
+                        "muting_notifications": false,
+                        "requested": false,
+                        "domain_blocking": false,
+                        "endorsed": false,
+                        "note": ""
+                    },
+                    {
+                        "id": "carol",
+                        "following": false,
+                        "showing_reblogs": true,
+                        "notifying": false,
+                        "languages": [],
+                        "followed_by": false,
+                        "blocking": false,
+                        "blocked_by": false,
+                        "muting": false,
+                        "muting_notifications": false,
+                        "requested": false,
+                        "domain_blocking": false,
+                        "endorsed": false,
+                        "note": ""
+                    }
+                ]
+            }
+        },
+        {
+            "name": "accounts.lookup",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/accounts/lookup",
+                "query": {
+                    "acct": "bob"
+                },
+                "user": "alice",
+                "scopes": [
+                    "read:accounts"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "id": "bob",
+                    "username": "bob",
+                    "acct": "bob",
+                    "display_name": "bob",
+                    "locked": false,
+                    "bot": false,
+                    "discoverable": true,
+                    "group": false,
+                    "created_at": "1970-01-01T00:00:00.000Z",
+                    "note": "<p></p>",
+                    "url": "https://social.example/@bob",
+                    "avatar": "",
+                    "avatar_static": "",
+                    "header": "",
+                    "header_static": "",
+                    "followers_count": 0,
+                    "following_count": 0,
+                    "statuses_count": 0,
+                    "last_status_at": null,
+                    "noindex": false,
+                    "emojis": [],
+                    "fields": []
+                }
+            }
+        },
+        {
+            "name": "accounts.follow",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/accounts/bob/follow",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "relationship": {
+                        "following": true,
+                        "followed_by": false,
+                        "blocking": false,
+                        "muting": false
+                    }
+                }
+            }
+        },
+        {
+            "name": "accounts.follow.repeat",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/accounts/bob/follow",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "relationship": {
+                        "following": true,
+                        "followed_by": false,
+                        "blocking": false,
+                        "muting": false
+                    }
+                }
+            }
+        },
+        {
+            "name": "accounts.show.after_follow",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/accounts/bob",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "account": {
+                        "id": "bob",
+                        "handle": "bob",
+                        "display_name": "bob",
+                        "url": "https://social.example/@bob",
+                        "followers_count": 1,
+                        "following_count": 0,
+                        "relationship": {
+                            "following": true,
+                            "followed_by": false,
+                            "blocking": false,
+                            "muting": false
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "accounts.followers.after",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/accounts/bob/followers"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Link": "<https://social.example/api/v1/accounts/bob/followers?limit=40&max_id=alice>; rel=\"next\""
+                },
+                "body": [
+                    {
+                        "id": "alice",
+                        "username": "alice",
+                        "acct": "alice",
+                        "display_name": "alice",
+                        "locked": false,
+                        "bot": false,
+                        "discoverable": true,
+                        "group": false,
+                        "created_at": "1970-01-01T00:00:00.000Z",
+                        "note": "<p></p>",
+                        "url": "https://social.example/@alice",
+                        "avatar": "",
+                        "avatar_static": "",
+                        "header": "",
+                        "header_static": "",
+                        "followers_count": 0,
+                        "following_count": 1,
+                        "statuses_count": 0,
+                        "last_status_at": null,
+                        "noindex": false,
+                        "emojis": [],
+                        "fields": []
+                    }
+                ]
+            }
+        },
+        {
+            "name": "accounts.follow.self",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/accounts/alice/follow",
+                "user": "alice"
+            },
+            "response": {
+                "status": 422,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "error": {
+                        "code": "validation_failed",
+                        "message": "The request is not valid.",
+                        "fields": {
+                            "id": "An account cannot follow itself."
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "accounts.follow.unknown",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/accounts/ghost/follow",
+                "user": "alice"
+            },
+            "response": {
+                "status": 404,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "error": {
+                        "code": "not_found",
+                        "message": "Account not found."
+                    }
+                }
+            }
+        },
+        {
+            "name": "accounts.follow.anonymous",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/accounts/bob/follow"
+            },
+            "response": {
+                "status": 401,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "WWW-Authenticate": "Bearer"
+                },
+                "body": {
+                    "error": {
+                        "code": "authentication_required",
+                        "message": "Authentication is required."
+                    }
+                }
+            }
+        },
+        {
+            "name": "accounts.unfollow",
+            "request": {
+                "method": "DELETE",
+                "path": "/api/v1/accounts/bob/follow",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "relationship": {
+                        "following": false,
+                        "followed_by": false,
+                        "blocking": false,
+                        "muting": false
+                    }
+                }
+            }
+        },
+        {
+            "name": "accounts.unfollow.repeat",
+            "request": {
+                "method": "DELETE",
+                "path": "/api/v1/accounts/bob/follow",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "relationship": {
+                        "following": false,
+                        "followed_by": false,
+                        "blocking": false,
+                        "muting": false
+                    }
+                }
+            }
+        }
+    ]
+}

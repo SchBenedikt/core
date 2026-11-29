@@ -1,0 +1,600 @@
+{
+    "scenario": "timelines",
+    "exchanges": [
+        {
+            "name": "posts.seed.bob_public",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/posts",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "content": "bob says #hello",
+                    "visibility": "public"
+                },
+                "user": "bob"
+            },
+            "response": {
+                "status": 201,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Location": "/api/v1/posts/{{bob_post}}"
+                },
+                "body": {
+                    "post": {
+                        "id": "{{bob_post}}",
+                        "author_id": "bob",
+                        "content": "bob says #hello",
+                        "content_warning": null,
+                        "language": null,
+                        "visibility": "public",
+                        "published_at": "2026-11-11T10:00:00Z",
+                        "edited_at": null,
+                        "revision": 1,
+                        "deleted_at": null,
+                        "poll": null,
+                        "in_reply_to_id": null,
+                        "remote_parent_object_id": null,
+                        "remote_parent_author_id": null,
+                        "quoted_object_id": null,
+                        "quote_state": null,
+                        "quote_authorization_id": null,
+                        "quote_request_id": null,
+                        "archived_at": null,
+                        "recipient_ids": []
+                    }
+                }
+            }
+        },
+        {
+            "name": "posts.seed.alice_unlisted",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/posts",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "content": "alice unlisted #hello",
+                    "visibility": "unlisted"
+                },
+                "user": "alice"
+            },
+            "response": {
+                "status": 201,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Location": "/api/v1/posts/{{alice_post}}"
+                },
+                "body": {
+                    "post": {
+                        "id": "{{alice_post}}",
+                        "author_id": "alice",
+                        "content": "alice unlisted #hello",
+                        "content_warning": null,
+                        "language": null,
+                        "visibility": "unlisted",
+                        "published_at": "2026-11-11T10:00:01Z",
+                        "edited_at": null,
+                        "revision": 1,
+                        "deleted_at": null,
+                        "poll": null,
+                        "in_reply_to_id": null,
+                        "remote_parent_object_id": null,
+                        "remote_parent_author_id": null,
+                        "quoted_object_id": null,
+                        "quote_state": null,
+                        "quote_authorization_id": null,
+                        "quote_request_id": null,
+                        "archived_at": null,
+                        "recipient_ids": []
+                    }
+                }
+            }
+        },
+        {
+            "name": "posts.seed.alice_followers",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/posts",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "content": "alice followers #secret",
+                    "visibility": "followers"
+                },
+                "user": "alice"
+            },
+            "response": {
+                "status": 201,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Location": "/api/v1/posts/{{alice_followers_post}}"
+                },
+                "body": {
+                    "post": {
+                        "id": "{{alice_followers_post}}",
+                        "author_id": "alice",
+                        "content": "alice followers #secret",
+                        "content_warning": null,
+                        "language": null,
+                        "visibility": "followers",
+                        "published_at": "2026-11-11T10:00:02Z",
+                        "edited_at": null,
+                        "revision": 1,
+                        "deleted_at": null,
+                        "poll": null,
+                        "in_reply_to_id": null,
+                        "remote_parent_object_id": null,
+                        "remote_parent_author_id": null,
+                        "quoted_object_id": null,
+                        "quote_state": null,
+                        "quote_authorization_id": null,
+                        "quote_request_id": null,
+                        "archived_at": null,
+                        "recipient_ids": []
+                    }
+                }
+            }
+        },
+        {
+            "name": "posts.seed.bob_direct",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/posts",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "content": "bob to alice",
+                    "visibility": "direct",
+                    "recipient_ids": [
+                        "alice"
+                    ]
+                },
+                "user": "bob"
+            },
+            "response": {
+                "status": 201,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Location": "/api/v1/posts/{{bob_direct_post}}"
+                },
+                "body": {
+                    "post": {
+                        "id": "{{bob_direct_post}}",
+                        "author_id": "bob",
+                        "content": "bob to alice",
+                        "content_warning": null,
+                        "language": null,
+                        "visibility": "direct",
+                        "published_at": "2026-11-11T10:00:03Z",
+                        "edited_at": null,
+                        "revision": 1,
+                        "deleted_at": null,
+                        "poll": null,
+                        "in_reply_to_id": null,
+                        "remote_parent_object_id": null,
+                        "remote_parent_author_id": null,
+                        "quoted_object_id": null,
+                        "quote_state": null,
+                        "quote_authorization_id": null,
+                        "quote_request_id": null,
+                        "archived_at": null,
+                        "recipient_ids": [
+                            "alice"
+                        ]
+                    }
+                }
+            }
+        },
+        {
+            "name": "accounts.follow",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/accounts/bob/follow",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "relationship": {
+                        "following": true,
+                        "followed_by": false,
+                        "blocking": false,
+                        "muting": false
+                    }
+                }
+            }
+        },
+        {
+            "name": "timelines.home.anonymous",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/timelines/home"
+            },
+            "response": {
+                "status": 401,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "WWW-Authenticate": "Bearer"
+                },
+                "body": {
+                    "error": {
+                        "code": "authentication_required",
+                        "message": "Authentication is required."
+                    }
+                }
+            }
+        },
+        {
+            "name": "timelines.home.alice",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/timelines/home",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "posts": [
+                        {
+                            "id": "{{bob_direct_post}}",
+                            "author_id": "bob",
+                            "object_id": "{{bob_direct_post}}",
+                            "object_author_id": "bob",
+                            "content": "bob to alice",
+                            "content_warning": null,
+                            "visibility": "direct",
+                            "published_at": "2026-11-11T10:00:03Z",
+                            "kind": "post",
+                            "boosted_by": null,
+                            "in_reply_to_id": null
+                        },
+                        {
+                            "id": "{{alice_followers_post}}",
+                            "author_id": "alice",
+                            "object_id": "{{alice_followers_post}}",
+                            "object_author_id": "alice",
+                            "content": "alice followers #secret",
+                            "content_warning": null,
+                            "visibility": "followers",
+                            "published_at": "2026-11-11T10:00:02Z",
+                            "kind": "post",
+                            "boosted_by": null,
+                            "in_reply_to_id": null
+                        },
+                        {
+                            "id": "{{alice_post}}",
+                            "author_id": "alice",
+                            "object_id": "{{alice_post}}",
+                            "object_author_id": "alice",
+                            "content": "alice unlisted #hello",
+                            "content_warning": null,
+                            "visibility": "unlisted",
+                            "published_at": "2026-11-11T10:00:01Z",
+                            "kind": "post",
+                            "boosted_by": null,
+                            "in_reply_to_id": null
+                        },
+                        {
+                            "id": "{{bob_post}}",
+                            "author_id": "bob",
+                            "object_id": "{{bob_post}}",
+                            "object_author_id": "bob",
+                            "content": "bob says #hello",
+                            "content_warning": null,
+                            "visibility": "public",
+                            "published_at": "2026-11-11T10:00:00Z",
+                            "kind": "post",
+                            "boosted_by": null,
+                            "in_reply_to_id": null
+                        }
+                    ],
+                    "has_more": false,
+                    "next_before": null,
+                    "next_before_id": null,
+                    "read_boundary": null
+                }
+            }
+        },
+        {
+            "name": "timelines.home.bob",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/timelines/home",
+                "user": "bob"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "posts": [
+                        {
+                            "id": "{{bob_direct_post}}",
+                            "author_id": "bob",
+                            "object_id": "{{bob_direct_post}}",
+                            "object_author_id": "bob",
+                            "content": "bob to alice",
+                            "content_warning": null,
+                            "visibility": "direct",
+                            "published_at": "2026-11-11T10:00:03Z",
+                            "kind": "post",
+                            "boosted_by": null,
+                            "in_reply_to_id": null
+                        },
+                        {
+                            "id": "{{bob_post}}",
+                            "author_id": "bob",
+                            "object_id": "{{bob_post}}",
+                            "object_author_id": "bob",
+                            "content": "bob says #hello",
+                            "content_warning": null,
+                            "visibility": "public",
+                            "published_at": "2026-11-11T10:00:00Z",
+                            "kind": "post",
+                            "boosted_by": null,
+                            "in_reply_to_id": null
+                        }
+                    ],
+                    "has_more": false,
+                    "next_before": null,
+                    "next_before_id": null,
+                    "read_boundary": null
+                }
+            }
+        },
+        {
+            "name": "timelines.public.anonymous",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/timelines/public"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "read_boundary": null,
+                    "posts": [
+                        {
+                            "id": "{{bob_post}}",
+                            "author_id": "bob",
+                            "content": "bob says #hello",
+                            "content_warning": null,
+                            "language": null,
+                            "visibility": "public",
+                            "published_at": "2026-11-11T10:00:00Z",
+                            "edited_at": null,
+                            "revision": 1,
+                            "deleted_at": null,
+                            "poll": null,
+                            "in_reply_to_id": null,
+                            "remote_parent_object_id": null,
+                            "remote_parent_author_id": null,
+                            "quoted_object_id": null,
+                            "quote_state": null,
+                            "quote_authorization_id": null,
+                            "quote_request_id": null,
+                            "archived_at": null,
+                            "recipient_ids": []
+                        }
+                    ],
+                    "has_more": false,
+                    "next_before": null,
+                    "next_before_id": null
+                }
+            }
+        },
+        {
+            "name": "timelines.public.limit",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/timelines/public",
+                "query": {
+                    "limit": "1"
+                }
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "read_boundary": null,
+                    "posts": [
+                        {
+                            "id": "{{bob_post}}",
+                            "author_id": "bob",
+                            "content": "bob says #hello",
+                            "content_warning": null,
+                            "language": null,
+                            "visibility": "public",
+                            "published_at": "2026-11-11T10:00:00Z",
+                            "edited_at": null,
+                            "revision": 1,
+                            "deleted_at": null,
+                            "poll": null,
+                            "in_reply_to_id": null,
+                            "remote_parent_object_id": null,
+                            "remote_parent_author_id": null,
+                            "quoted_object_id": null,
+                            "quote_state": null,
+                            "quote_authorization_id": null,
+                            "quote_request_id": null,
+                            "archived_at": null,
+                            "recipient_ids": []
+                        }
+                    ],
+                    "has_more": false,
+                    "next_before": null,
+                    "next_before_id": null
+                }
+            }
+        },
+        {
+            "name": "timelines.tag",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/timelines/tag/hello"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "tag": "hello",
+                    "read_boundary": null,
+                    "posts": [
+                        {
+                            "id": "{{bob_post}}",
+                            "author_id": "bob",
+                            "content": "bob says #hello",
+                            "content_warning": null,
+                            "language": null,
+                            "visibility": "public",
+                            "published_at": "2026-11-11T10:00:00Z",
+                            "edited_at": null,
+                            "revision": 1,
+                            "deleted_at": null,
+                            "poll": null,
+                            "in_reply_to_id": null,
+                            "remote_parent_object_id": null,
+                            "remote_parent_author_id": null,
+                            "quoted_object_id": null,
+                            "quote_state": null,
+                            "quote_authorization_id": null,
+                            "quote_request_id": null,
+                            "archived_at": null,
+                            "recipient_ids": []
+                        }
+                    ],
+                    "has_more": false,
+                    "next_before": null,
+                    "next_before_id": null
+                }
+            }
+        },
+        {
+            "name": "timelines.tag.unknown",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/timelines/tag/nosuchtag"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "tag": "nosuchtag",
+                    "read_boundary": null,
+                    "posts": [],
+                    "has_more": false,
+                    "next_before": null,
+                    "next_before_id": null
+                }
+            }
+        },
+        {
+            "name": "timelines.direct.anonymous",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/timelines/direct"
+            },
+            "response": {
+                "status": 401,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "WWW-Authenticate": "Bearer"
+                },
+                "body": {
+                    "error": {
+                        "code": "authentication_required",
+                        "message": "Authentication is required."
+                    }
+                }
+            }
+        },
+        {
+            "name": "timelines.direct.alice",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/timelines/direct",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "posts": [
+                        {
+                            "id": "{{bob_direct_post}}",
+                            "author_id": "bob",
+                            "content": "bob to alice",
+                            "content_warning": null,
+                            "language": null,
+                            "visibility": "direct",
+                            "published_at": "2026-11-11T10:00:03Z",
+                            "edited_at": null,
+                            "revision": 1,
+                            "deleted_at": null,
+                            "poll": null,
+                            "in_reply_to_id": null,
+                            "remote_parent_object_id": null,
+                            "remote_parent_author_id": null,
+                            "quoted_object_id": null,
+                            "quote_state": null,
+                            "quote_authorization_id": null,
+                            "quote_request_id": null,
+                            "archived_at": null,
+                            "recipient_ids": [
+                                "alice"
+                            ],
+                            "conversation_id": "{{bob_direct_post}}",
+                            "unread": true,
+                            "dismissed": false
+                        }
+                    ],
+                    "has_more": false,
+                    "next_before": "2026-11-11T10:00:03Z",
+                    "next_before_id": "{{bob_direct_post}}"
+                }
+            }
+        },
+        {
+            "name": "timelines.direct.carol",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/timelines/direct",
+                "user": "carol"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "posts": [],
+                    "has_more": false,
+                    "next_before": null,
+                    "next_before_id": null
+                }
+            }
+        }
+    ]
+}

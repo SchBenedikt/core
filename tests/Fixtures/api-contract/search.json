@@ -1,0 +1,336 @@
+{
+    "scenario": "search",
+    "exchanges": [
+        {
+            "name": "posts.seed",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/posts",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "content": "searchable #federation post",
+                    "visibility": "public"
+                },
+                "user": "alice"
+            },
+            "response": {
+                "status": 201,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Location": "/api/v1/posts/{{post}}"
+                },
+                "body": {
+                    "post": {
+                        "id": "{{post}}",
+                        "author_id": "alice",
+                        "content": "searchable #federation post",
+                        "content_warning": null,
+                        "language": null,
+                        "visibility": "public",
+                        "published_at": "2026-11-11T10:00:00Z",
+                        "edited_at": null,
+                        "revision": 1,
+                        "deleted_at": null,
+                        "poll": null,
+                        "in_reply_to_id": null,
+                        "remote_parent_object_id": null,
+                        "remote_parent_author_id": null,
+                        "quoted_object_id": null,
+                        "quote_state": null,
+                        "quote_authorization_id": null,
+                        "quote_request_id": null,
+                        "archived_at": null,
+                        "recipient_ids": []
+                    }
+                }
+            }
+        },
+        {
+            "name": "search.anonymous",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/search",
+                "query": {
+                    "q": "federation"
+                }
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "query": "federation",
+                    "accounts": [],
+                    "statuses": [
+                        {
+                            "id": "post:{{post}}",
+                            "type": "statuses",
+                            "source": "local",
+                            "author_id": "alice",
+                            "content": "searchable #federation post",
+                            "hashtags": [
+                                "federation"
+                            ],
+                            "aliases": [],
+                            "visibility": "public",
+                            "published_at": "2026-11-11T10:00:00Z",
+                            "cached_at": "2026-11-11T10:00:00Z"
+                        }
+                    ],
+                    "hashtags": [
+                        {
+                            "hashtag": "federation",
+                            "count": 1
+                        }
+                    ],
+                    "next_cursor": null,
+                    "partial": false,
+                    "remote_error": null
+                }
+            }
+        },
+        {
+            "name": "search.accounts",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/search",
+                "query": {
+                    "q": "bob",
+                    "type": "accounts"
+                }
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "query": "bob",
+                    "accounts": [],
+                    "statuses": [],
+                    "hashtags": [],
+                    "next_cursor": null,
+                    "partial": false,
+                    "remote_error": null
+                }
+            }
+        },
+        {
+            "name": "search.tags",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/search",
+                "query": {
+                    "q": "federation",
+                    "type": "hashtags"
+                }
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "query": "federation",
+                    "accounts": [],
+                    "statuses": [],
+                    "hashtags": [
+                        {
+                            "hashtag": "federation",
+                            "count": 1
+                        }
+                    ],
+                    "next_cursor": null,
+                    "partial": false,
+                    "remote_error": null
+                }
+            }
+        },
+        {
+            "name": "search.statuses",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/search",
+                "query": {
+                    "q": "federation",
+                    "type": "statuses"
+                }
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "query": "federation",
+                    "accounts": [],
+                    "statuses": [
+                        {
+                            "id": "post:{{post}}",
+                            "type": "statuses",
+                            "source": "local",
+                            "author_id": "alice",
+                            "content": "searchable #federation post",
+                            "hashtags": [
+                                "federation"
+                            ],
+                            "aliases": [],
+                            "visibility": "public",
+                            "published_at": "2026-11-11T10:00:00Z",
+                            "cached_at": "2026-11-11T10:00:00Z"
+                        }
+                    ],
+                    "hashtags": [],
+                    "next_cursor": null,
+                    "partial": false,
+                    "remote_error": null
+                }
+            }
+        },
+        {
+            "name": "search.bad_type",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/search",
+                "query": {
+                    "q": "x",
+                    "type": "tags"
+                }
+            },
+            "response": {
+                "status": 422,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "error": {
+                        "code": "validation_failed",
+                        "message": "The request is not valid.",
+                        "fields": {
+                            "type": "type must be one of accounts, statuses or hashtags."
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "search.empty",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/search",
+                "query": {
+                    "q": ""
+                }
+            },
+            "response": {
+                "status": 422,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "error": {
+                        "code": "validation_failed",
+                        "message": "The request is not valid.",
+                        "fields": {
+                            "q": "q is required."
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "search.authenticated",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/search",
+                "query": {
+                    "q": "alice"
+                },
+                "user": "bob"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "query": "alice",
+                    "accounts": [],
+                    "statuses": [],
+                    "hashtags": [],
+                    "next_cursor": null,
+                    "partial": false,
+                    "remote_error": null
+                }
+            }
+        },
+        {
+            "name": "trends",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/trends"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "window_seconds": 604800,
+                    "trends": [
+                        {
+                            "hashtag": "federation",
+                            "count": 1
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "name": "trends.tags",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/trends/tags"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": [
+                    {
+                        "name": "federation",
+                        "url": "https://social.example/tags/federation",
+                        "history": [
+                            {
+                                "day": "2026-11-11",
+                                "uses": 1,
+                                "accounts": 1
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "name": "trends.links",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/trends/links"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "window_seconds": 604800,
+                    "links": []
+                }
+            }
+        }
+    ]
+}
