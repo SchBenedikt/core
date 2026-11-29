@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Domain\Federation;
 
 use AlohaSocial\Core\Platform\Db\Connection;
+use AlohaSocial\Core\Platform\Db\SchemaUpgrade;
 
 /**
  * The canonical schema of the remote-post store.
@@ -48,6 +49,22 @@ final class RemotePostSchema
 	}
 
 	/**
+	 * Adds the publication-time index the bounded trend scan orders by.
+	 *
+	 * Idempotent through the catalogue helpers, so a host may call it from the
+	 * same migration step on every deploy.
+	 */
+	public static function upgradeTrendIndex(Connection $connection): void
+	{
+		SchemaUpgrade::createIndexIfMissing(
+			$connection,
+			self::TABLE,
+			self::TABLE . '_published',
+			'published_at',
+		);
+	}
+
+	/**
 	 * @return list<string>
 	 */
 	public static function statements(): array
@@ -75,6 +92,8 @@ final class RemotePostSchema
 			. ' (actor_id, published_at)',
 			'CREATE INDEX ' . self::TABLE . '_object ON ' . self::TABLE
 			. ' (object_id, kind)',
+			'CREATE INDEX ' . self::TABLE . '_published ON ' . self::TABLE
+			. ' (published_at)',
 			'CREATE TABLE ' . self::ATTACHMENT_TABLE . ' ('
 			. ' activity_id VARCHAR(512) NOT NULL,'
 			. ' attachment_id VARCHAR(64) NOT NULL,'

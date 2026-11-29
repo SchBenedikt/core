@@ -20,6 +20,7 @@ use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Domain\Story\Story;
 use AlohaSocial\Core\Exceptions\ConfigurationException;
 use AlohaSocial\Core\Platform\Config\Config;
+use AlohaSocial\Core\Service\EmojiService;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 
@@ -50,6 +51,7 @@ final class ActivityFactory
 	public function __construct(
 		private readonly Config $config,
 		private readonly ?AttachmentPresenter $attachments = null,
+		private readonly ?EmojiService $emojis = null,
 	) {
 	}
 
@@ -494,6 +496,15 @@ final class ActivityFactory
 		$attachments = $this->attachments?->presentActivityAttachments($post) ?? [];
 		if ($attachments !== []) {
 			$note['attachment'] = $attachments;
+		}
+
+		// Custom emoji are advertised as ActivityStreams Emoji tags pointing at
+		// this instance's stable icon URL, so a peer renders the same verified
+		// image instead of guessing at the shortcode. Only catalog emoji are
+		// tagged; an unknown `:shortcode:` stays plain text.
+		$emojiTags = $this->emojis?->activityTags($post->content) ?? [];
+		if ($emojiTags !== []) {
+			$note['tag'] = $emojiTags;
 		}
 
 		return $note;
