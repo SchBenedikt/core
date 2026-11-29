@@ -123,6 +123,28 @@ final class FeedPreferencesTest extends TestCase
 		self::assertSame(['root post'], array_column($overridden->decodedBody()['posts'], 'content'));
 	}
 
+	public function testThreadSortDefaultsToOldestAndPersists(): void
+	{
+		$stored = $this->get('alice')->decodedBody()['preference'];
+		self::assertSame('oldest', $stored['thread_sort']);
+
+		$response = $this->patch('alice', ['thread_sort' => 'newest']);
+		self::assertSame(200, $response->status);
+		self::assertSame('newest', $response->decodedBody()['preference']['thread_sort']);
+		self::assertSame('newest', $this->get('alice')->decodedBody()['preference']['thread_sort']);
+
+		// The other display choices are untouched by a thread-sort update.
+		self::assertTrue($this->get('alice')->decodedBody()['preference']['hide_replies']);
+	}
+
+	public function testAnUnknownThreadSortIsRejected(): void
+	{
+		$response = $this->patch('alice', ['thread_sort' => 'sideways']);
+
+		self::assertSame(422, $response->status);
+		self::assertSame('oldest', $this->get('alice')->decodedBody()['preference']['thread_sort']);
+	}
+
 	public function testTheStoredPreferenceDrivesPublicAndHashtagTimelines(): void
 	{
 		$root = $this->createPost('bob', 'root #topic');
