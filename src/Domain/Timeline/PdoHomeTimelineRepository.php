@@ -133,6 +133,16 @@ final class PdoHomeTimelineRepository implements HomeTimelineRepository
 			. ' WHERE rm.user_id = :remote_mute_user'
 			. ' AND (rm.actor_id = r.actor_id OR rm.actor_id = r.object_author_id)'
 			. ' AND (rm.expires_at IS NULL OR rm.expires_at > :remote_mute_now)'
+			. ')'
+			// Exclusive lists hide their remote members from the owner's home
+			// timeline too, matching the local-member rule in
+			// LocalFollowHomeTimelineRepository: membership on the signing
+			// actor or the object author both suppress the row.
+			. ' AND NOT EXISTS ('
+			. ' SELECT 1 FROM ' . AccountListSchema::MEMBER_TABLE . ' lm'
+			. ' INNER JOIN ' . AccountListSchema::TABLE . ' ls ON ls.id = lm.list_id'
+			. ' WHERE ls.user_id = :list_user AND ls.exclusive = 1'
+			. ' AND (lm.account_id = r.actor_id OR lm.account_id = r.object_author_id)'
 			. ')' . $remoteReplies . $remoteBoosts . $remoteCursor
 			. ') timeline'
 			. ' ORDER BY published_at DESC, item_id DESC'
@@ -148,6 +158,7 @@ final class PdoHomeTimelineRepository implements HomeTimelineRepository
 			'atproto_user' => $localUserId,
 			'remote_mute_user' => $localUserId,
 			'block_user' => $localUserId,
+			'list_user' => $localUserId,
 			'boost_kind' => RemotePostKind::Boost->value,
 			'local_mute_now' => $muteNow,
 			'remote_mute_now' => $muteNow,

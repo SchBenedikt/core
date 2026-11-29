@@ -848,6 +848,7 @@ final readonly class Application
 			$muteRepository,
 			$clock,
 			$boostRepository,
+			$accountListRepository,
 		);
 
 		if ($inboxResolver === null) {
@@ -1438,7 +1439,14 @@ final readonly class Application
 		);
 		$muteService = new MuteService($muteRepository, $clock);
 		$domainHideService = new DomainHideService($hiddenDomainRepository, $clock);
-		$accountListService = new AccountListService($accountListRepository, $clock, $ids);
+		$accountListService = new AccountListService(
+			$accountListRepository,
+			$clock,
+			$ids,
+			$localActors,
+			$followingRepository,
+			$atprotoFollowRepository,
+		);
 		$followedHashtagService = new FollowedHashtagService($followedHashtagRepository, $clock);
 		$remotePostFactory = new RemotePostFactory($clock);
 		$targetGuard = new FederationTargetGuard($hostResolver, $moderationPolicy);
@@ -1862,6 +1870,7 @@ final readonly class Application
 			$conversationService,
 			$reactionRepository,
 			$emojiService,
+			$atprotoFollowRepository,
 		);
 		$blockedActors ??= new NoBlockedActors();
 		$followPolicy ??= new AcceptAllFollows();
