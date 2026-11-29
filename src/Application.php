@@ -1856,6 +1856,7 @@ final readonly class Application
 			events: $eventBroker,
 			interactionDeliveries: $interactionDeliveries,
 			userPreferences: $userPreferenceService,
+			moderation: $moderationPolicy,
 		);
 		$blockService = new BlockService(
 			$blockRepository,
@@ -1878,6 +1879,7 @@ final readonly class Application
 			$inboundBlocks,
 			$followers,
 			new RemotePostAccess($followingRepository, $blockRepository, $inboundBlocks),
+			moderation: $moderationPolicy,
 		);
 		$quotePolicy ??= new AcceptAllQuotes();
 		$quoteService = new QuoteService(
@@ -1891,6 +1893,7 @@ final readonly class Application
 			$blockService,
 			$inboundBlocks,
 			quotePolicy: $quotePolicy,
+			moderation: $moderationPolicy,
 		);
 		$federationDelivery = ($httpClient !== null && $signingKey !== null)
 			? new FederationDeliveryHandler(
@@ -2022,6 +2025,7 @@ final readonly class Application
 			replyPolicies: $replyPolicyService,
 			peerRepresentation: $peerRepresentation,
 			teams: $teamService,
+			moderation: $moderationPolicy,
 		);
 		$postEngagement = new PostEngagementService(
 			$postService,

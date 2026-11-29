@@ -28,6 +28,7 @@ use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\UnknownActorException;
 use AlohaSocial\Core\Domain\Interaction\Reaction;
+use AlohaSocial\Core\Domain\Moderation\ModerationPolicy;
 use AlohaSocial\Core\Domain\Moderation\StoredModerationPolicy;
 use AlohaSocial\Core\Platform\Events\EventBroker;
 use AlohaSocial\Core\Domain\Interaction\ReactionDirection;
@@ -108,6 +109,7 @@ final class ReactionService
 		private readonly ?EventBroker $events = null,
 		private readonly ?InteractionDeliveryRepository $interactionDeliveries = null,
 		private readonly ?UserPreferenceService $userPreferences = null,
+		private readonly ?ModerationPolicy $moderation = null,
 	) {
 	}
 
@@ -1390,8 +1392,11 @@ final class ReactionService
 
 	private function mayDeliverRemoteInteraction(string $userId, string $actorId): bool
 	{
+		// A suspended actor (or a blocked domain) receives nothing; a silenced
+		// one still does — the silence only hides it from local audiences.
 		return $this->blocks->findByActor($userId, $actorId) === null
-			&& $this->inboundBlocks?->isBlocked($userId, $actorId) !== true;
+			&& $this->inboundBlocks?->isBlocked($userId, $actorId) !== true
+			&& $this->moderation?->allowsFederation($actorId) !== false;
 	}
 
 	private function now(): DateTimeImmutable

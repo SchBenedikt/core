@@ -26,6 +26,11 @@ use AlohaSocial\Core\Domain\Federation\RemotePollRepository;
 use AlohaSocial\Core\Domain\Federation\RemotePollVoteRepository;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
+use AlohaSocial\Core\Domain\Moderation\InMemoryModerationActionRepository;
+use AlohaSocial\Core\Domain\Moderation\ModerationAction;
+use AlohaSocial\Core\Domain\Moderation\ModerationActionKind;
+use AlohaSocial\Core\Domain\Moderation\ModerationPolicy;
+use AlohaSocial\Core\Domain\Moderation\StoredModerationPolicy;
 use AlohaSocial\Core\Domain\Post\InMemoryPollVoteRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryPostRepository;
 use AlohaSocial\Core\Domain\Post\Poll;
@@ -89,7 +94,12 @@ final class RemotePollServiceTest extends TestCase
 		$this->following = new InMemoryFollowingRepository();
 		$this->blocks = new InMemoryBlockRepository();
 
-		$this->service = new RemotePollService(
+		$this->service = $this->makeService();
+	}
+
+	private function makeService(?ModerationPolicy $moderation = null): RemotePollService
+	{
+		return new RemotePollService(
 			$this->polls,
 			$this->votes,
 			$this->localVotes,
@@ -106,6 +116,7 @@ final class RemotePollServiceTest extends TestCase
 			$this->inboundBlocks,
 			$this->followers,
 			new RemotePostAccess($this->following, $this->blocks, $this->inboundBlocks),
+			moderation: $moderation,
 		);
 	}
 
@@ -177,6 +188,31 @@ final class RemotePollServiceTest extends TestCase
 		self::assertSame('Pizza', $voteJob->payload['activity']['object']['name']);
 		self::assertSame('https://remote.example/questions/1', $voteJob->payload['activity']['object']['inReplyTo']);
 		self::assertSame('https://remote.example/users/bob/inbox', $voteJob->payload['inbox']);
+	}
+
+	public function testAVoteToASuspendedAuthorIsRecordedButNotDelivered(): void
+	{
+		$this->import($this->question());
+
+		$actions = new InMemoryModerationActionRepository();
+		$actions->insert(new ModerationAction(
+			'm1',
+			ModerationActionKind::SuspendActor,
+			self::ACTOR,
+			null,
+			'admin',
+			null,
+			$this->clock->now(),
+		));
+		$service = $this->makeService(new StoredModerationPolicy($actions));
+
+		$poll = $service->vote('alice', 'https://remote.example/questions/1', [0], $this->clock->now());
+
+		self::assertTrue($poll['voted']);
+		self::assertSame('failed', $poll['delivery']);
+		foreach ($this->queue->pending() as $job) {
+			self::assertNotSame(JobType::FEDERATION_DELIVER, $job->type);
+		}
 	}
 
 	public function testAReceivedBlockPreventsAnOutgoingRemotePollVote(): void

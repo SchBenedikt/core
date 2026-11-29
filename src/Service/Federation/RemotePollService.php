@@ -21,6 +21,7 @@ use AlohaSocial\Core\Domain\Federation\RemotePollVote;
 use AlohaSocial\Core\Domain\Federation\RemotePollVoteRepository;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
+use AlohaSocial\Core\Domain\Moderation\ModerationPolicy;
 use AlohaSocial\Core\Domain\Post\PollVote;
 use AlohaSocial\Core\Domain\Post\PollVoteRepository;
 use AlohaSocial\Core\Domain\Post\Post;
@@ -77,6 +78,7 @@ final class RemotePollService
 		private readonly ?InboundBlockRepository $inboundBlocks = null,
 		private readonly ?FollowerRepository $followers = null,
 		private readonly ?RemotePostAccess $access = null,
+		private readonly ?ModerationPolicy $moderation = null,
 	) {
 	}
 
@@ -416,6 +418,12 @@ final class RemotePollService
 	 */
 	private function queueDeliveries(RemotePoll $poll, string $userId, array $positions, DateTimeImmutable $now): bool
 	{
+		// A suspended author is refused delivery; the local vote is still
+		// recorded and simply reports its delivery as failed.
+		if ($this->moderation?->allowsFederation($poll->actorId) === false) {
+			return false;
+		}
+
 		$inbox = $this->inboxes?->inboxFor($poll->actorId);
 		if ($inbox === null || $this->queue === null) {
 			throw RemotePollException::deliveryUnavailable();

@@ -13,6 +13,7 @@ use AlohaSocial\Core\Domain\Federation\ActorInboxResolver;
 use AlohaSocial\Core\Domain\Federation\InboundBlockRepository;
 use AlohaSocial\Core\Domain\Federation\InboxRejectedException;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
+use AlohaSocial\Core\Domain\Moderation\ModerationPolicy;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\PostRepository;
 use AlohaSocial\Core\Domain\Post\QuoteGrant;
@@ -58,6 +59,7 @@ final class QuoteService
 		private readonly ?BlockService $blocks = null,
 		private readonly ?InboundBlockRepository $inboundBlocks = null,
 		private readonly ?QuotePolicy $quotePolicy = null,
+		private readonly ?ModerationPolicy $moderation = null,
 	) {
 	}
 
@@ -159,6 +161,12 @@ final class QuoteService
 		}
 
 		if ($draft->remoteTargetActorId === null || $this->inboxes === null) {
+			return;
+		}
+
+		// A suspended author is refused delivery, so the quote stays pending
+		// exactly like an unresolvable inbox; a silence still federates.
+		if ($this->moderation?->allowsFederation($draft->remoteTargetActorId) === false) {
 			return;
 		}
 

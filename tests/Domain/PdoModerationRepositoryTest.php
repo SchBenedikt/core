@@ -156,6 +156,30 @@ final class PdoModerationRepositoryTest extends TestCase
 		self::assertTrue($policy->allowsDomain('sub.remote.example'));
 	}
 
+	public function testSilenceHidesLocallyButKeepsFederationWhereSuspendRefuses(): void
+	{
+		$actions = new PdoModerationActionRepository($this->db);
+		$actions->insert($this->action('action-silence', ModerationActionKind::SilenceActor, 'https://remote.example/users/bob'));
+		$actions->insert($this->action('action-suspend', ModerationActionKind::SuspendActor, 'https://remote.example/users/carol'));
+		$actions->insert($this->action('action-domain', ModerationActionKind::BlockDomain, 'blocked.example'));
+
+		$policy = new StoredModerationPolicy($actions);
+
+		// Both actor actions hide content from local audiences…
+		self::assertTrue($actions->isActorRestricted('https://remote.example/users/bob'));
+		self::assertTrue($actions->isActorRestricted('https://remote.example/users/carol'));
+		self::assertFalse($policy->allowsActor('https://remote.example/users/bob'));
+		self::assertFalse($policy->allowsActor('https://remote.example/users/carol'));
+
+		// …but only the suspension (or a blocked domain) refuses federation.
+		self::assertFalse($actions->isActorSuspended('https://remote.example/users/bob'));
+		self::assertTrue($actions->isActorSuspended('https://remote.example/users/carol'));
+		self::assertTrue($policy->allowsFederation('https://remote.example/users/bob'));
+		self::assertFalse($policy->allowsFederation('https://remote.example/users/carol'));
+		self::assertFalse($policy->allowsFederation('https://blocked.example/users/dave'));
+		self::assertTrue($policy->allowsFederation('https://other.example/users/bob'));
+	}
+
 	public function testHeldPostClaimApproveRejectAndRelease(): void
 	{
 		$held = new PdoHeldPostRepository($this->db);
