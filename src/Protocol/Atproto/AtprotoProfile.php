@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Protocol\Atproto;
 
 use InvalidArgumentException;
 
+use function count;
 use function mb_strlen;
 use function trim;
 
@@ -27,11 +28,25 @@ final readonly class AtprotoProfile
 
 	public const MAX_DESCRIPTION = 256;
 
+	/**
+	 * The profile lexicon shows at most ten links, in the order the
+	 * `links` array gives them.
+	 */
+	public const MAX_LINKS = 10;
+
+	/**
+	 * @param list<AtprotoProfileLink> $links ordered profile links; every
+	 *                                        publish writes or replaces the
+	 *                                        matching `app.bsky.actor.link`
+	 *                                        records and pins them on the
+	 *                                        profile record
+	 */
 	public function __construct(
 		public ?string $displayName = null,
 		public ?string $description = null,
 		public ?AtprotoMedia $avatar = null,
 		public ?AtprotoMedia $banner = null,
+		public array $links = [],
 	) {
 		if ($displayName !== null
 			&& ($displayName === '' || trim($displayName) !== $displayName
@@ -51,6 +66,16 @@ final readonly class AtprotoProfile
 		if ($banner !== null && !$banner->isImage()) {
 			throw new InvalidArgumentException('A profile banner must be an image.');
 		}
+
+		if (count($links) > self::MAX_LINKS) {
+			throw new InvalidArgumentException('A profile can show at most ' . self::MAX_LINKS . ' links.');
+		}
+
+		foreach ($links as $link) {
+			if (!$link instanceof AtprotoProfileLink) {
+				throw new InvalidArgumentException('A profile link must be an AtprotoProfileLink.');
+			}
+		}
 	}
 
 	public function isEmpty(): bool
@@ -58,6 +83,7 @@ final readonly class AtprotoProfile
 		return $this->displayName === null
 			&& $this->description === null
 			&& $this->avatar === null
-			&& $this->banner === null;
+			&& $this->banner === null
+			&& $this->links === [];
 	}
 }
