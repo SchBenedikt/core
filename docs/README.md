@@ -21,6 +21,12 @@ one rule this repository has. Everything else goes deeper on one part.
 | [ADR 0012 — host-owned Mastodon event streaming](adr/0012-mastodon-streaming.md) | Durable host event storage, SSE transport, cursors, authorization and stream lifecycle |
 | [E2EE direct-message threat model](security/e2ee-direct-messages-threat-model.md) | Adversaries, security objectives, non-goals, accepted residual risks and implementation gates |
 
+## Requests for comments
+
+| Document | Covers |
+| --- | --- |
+| [RFC 0001 — remote direct messages](rfcs/0001-remote-direct-messages.md) | The design review for issue #19: E2EE semantics on top of the accepted ADRs, conversation/read-model mapping, privacy invariants and the phased plan |
+
 ## Guides
 
 | Guide | Covers |
