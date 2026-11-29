@@ -50,6 +50,7 @@ use AlohaSocial\Core\Domain\Scheduling\ScheduledPostSchema;
 use AlohaSocial\Core\Domain\Search\SearchIndexSchema;
 use AlohaSocial\Core\Domain\Story\StorySchema;
 use AlohaSocial\Core\Domain\Timeline\AccountListSchema;
+use AlohaSocial\Core\Domain\Timeline\FeedMarkerSchema;
 use AlohaSocial\Core\Domain\Timeline\FollowedHashtagSchema;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
 use AlohaSocial\Core\Platform\Config\ArrayConfig;
@@ -130,6 +131,7 @@ final class AccountDataServiceTest extends TestCase
 		self::assertSame(['story-a'], array_column($archive['data']['social_story'], 'id'));
 		self::assertSame(['story-a'], array_column($archive['data']['social_story_view'], 'story_id'));
 		self::assertSame(['list-alice'], array_column($archive['data']['social_account_list'], 'id'));
+		self::assertSame(['feed-marker-alice'], array_column($archive['data'][FeedMarkerSchema::TABLE], 'id'));
 		self::assertSame(['q-a'], array_column($archive['data']['social_quote_grant'], 'id'));
 		self::assertSame(['move-a'], array_column($archive['data']['social_account_move'], 'event_id'));
 		self::assertSame(['coll-alice'], array_column($archive['data']['social_media_collection'], 'id'));
@@ -204,6 +206,7 @@ final class AccountDataServiceTest extends TestCase
 
 		self::assertSame(['list-bob'], array_column($this->rows(AccountListSchema::TABLE), 'id'));
 		self::assertSame([], $this->rows(AccountListSchema::MEMBER_TABLE));
+		self::assertSame(['feed-marker-bob'], array_column($this->rows(FeedMarkerSchema::TABLE), 'id'));
 		self::assertSame(['notif-bob'], array_column($this->rows(NotificationSchema::TABLE), 'id'));
 		self::assertSame(['q-b'], array_column($this->rows(QuoteGrantSchema::TABLE), 'id'));
 		self::assertSame(['move-b'], array_column($this->rows(AccountMoveSchema::TABLE), 'event_id'));
@@ -563,6 +566,7 @@ final class AccountDataServiceTest extends TestCase
 		BlockSchema::create($this->database);
 		MuteSchema::create($this->database);
 		AccountListSchema::create($this->database);
+		FeedMarkerSchema::create($this->database);
 		FollowedHashtagSchema::create($this->database);
 		AtprotoPublicationSchema::create($this->database);
 		AtprotoInteractionSchema::create($this->database);
@@ -884,6 +888,14 @@ final class AccountDataServiceTest extends TestCase
 				'user_id' => $user,
 				'conversation_id' => 'conversation-' . $user,
 				'created_at' => '2026-11-16T10:41:00Z',
+			]);
+			$this->insert(FeedMarkerSchema::TABLE, [
+				'id' => 'feed-marker-' . $user,
+				'user_id' => $user,
+				'feed' => 'home',
+				'anchor_post_id' => 'post-' . $user,
+				'anchor_at' => '2026-11-16T10:40:30Z',
+				'updated_at' => '2026-11-16T10:40:30Z',
 			]);
 			$this->insert(ReportSchema::TABLE, [
 				'id' => 'report-' . $user,

@@ -161,6 +161,31 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 		self::assertNotNull($repository->findByActivityId('post-1'));
 	}
 
+	public function testFindPostsByObjectIdsMatchesTheSingleLookup(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->remote('post-1', 'note-1', 'bob', '2026-11-11T10:00:00Z'));
+		$repository->insert($this->remote('post-2', 'note-2', 'carol', '2026-11-11T10:01:00Z'));
+		$repository->insert($this->remote(
+			'boost-1',
+			'note-3',
+			'carol',
+			'2026-11-11T10:02:00Z',
+			RemotePostKind::Boost,
+		));
+		$repository->insert($this->remote('post-4', 'note-4', 'bob', '2026-11-11T10:03:00Z'));
+		$repository->softDeleteByActivityId('post-4', 'bob', Time::parse('2026-11-11T11:00:00Z'));
+
+		$posts = $repository->findPostsByObjectIds(['note-1', 'note-2', 'note-3', 'note-4', 'note-5', '']);
+
+		self::assertEqualsCanonicalizing(['note-1', 'note-2'], array_keys($posts));
+		self::assertSame('post-1', $posts['note-1']->activityId);
+		self::assertSame('post-2', $posts['note-2']->activityId);
+		self::assertSame($repository->findPostByObjectId('note-1')?->activityId, $posts['note-1']->activityId);
+		self::assertSame($repository->findPostByObjectId('note-2')?->activityId, $posts['note-2']->activityId);
+		self::assertSame([], $repository->findPostsByObjectIds([]));
+	}
+
 	public function testSoftDeleteByActivityIsActorScopedAndIdempotent(): void
 	{
 		$repository = $this->repository();
@@ -384,6 +409,55 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 		$found = $repository->findPostByObjectId('note-1');
 		self::assertNotNull($found);
 		self::assertSame(Visibility::Followers, $found->audience);
+	}
+
+	public function testUpdatePostContentAppliesAndClearsTheTypedRevision(): void
+	{
+		$repository = $this->repository();
+		$repository->insert(new RemotePost(
+			activityId: 'activity-1',
+			objectId: 'note-1',
+			actorId: 'bob',
+			kind: RemotePostKind::Post,
+			content: 'before',
+			contentWarning: null,
+			publishedAt: Time::parse('2026-11-11T10:00:00Z'),
+			objectType: RemoteObjectType::Article,
+			metadata: new RemoteObjectMetadata(title: 'Old title'),
+		));
+
+		$updated = Time::parse('2026-11-11T11:00:00Z');
+		self::assertTrue($repository->updatePostContent(
+			'note-1',
+			'bob',
+			'after',
+			null,
+			$updated,
+			null,
+			RemoteObjectType::Video,
+			new RemoteObjectMetadata(media: new RemoteMediaMetadata(durationSeconds: 30, sources: ['video/mp4' => 'https://cdn.example/v.mp4'])),
+		));
+
+		$found = $repository->findPostByObjectId('note-1');
+		self::assertNotNull($found);
+		self::assertSame(RemoteObjectType::Video, $found->objectType);
+		self::assertSame(30, $found->metadata?->media?->durationSeconds);
+		self::assertNull($found->metadata?->title);
+
+		// A null type keeps the stored one; a null metadata clears it, so an
+		// edit that drops the typed fields does not leave them behind.
+		self::assertTrue($repository->updatePostContent(
+			'note-1',
+			'bob',
+			'after again',
+			null,
+			Time::parse('2026-11-11T12:00:00Z'),
+		));
+
+		$found = $repository->findPostByObjectId('note-1');
+		self::assertNotNull($found);
+		self::assertSame(RemoteObjectType::Video, $found->objectType);
+		self::assertNull($found->metadata);
 	}
 
 	public function testUpdatePostContentRefreshesLiveBoostSnapshots(): void

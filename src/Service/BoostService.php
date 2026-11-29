@@ -41,8 +41,10 @@ use function is_string;
  *
  * Only public and unlisted posts can be boosted: a narrower post is not
  * addressed to the booster's followers, so announcing it would create a new
- * audience. The local row is committed before any delivery job is queued, and
- * a queue or configuration failure never rolls the local action back.
+ * audience. The local row, its stream event and the delivery jobs commit in
+ * one transaction, so a queue failure rolls the whole boost back and the
+ * caller can retry. A follower-inbox lookup or activity-build failure still
+ * only skips the federation fan-out, never the local action.
  */
 final class BoostService
 {
@@ -85,9 +87,13 @@ final class BoostService
 			createdAt: Time::toSecondPrecision($this->clock->now()),
 		);
 
-		$persist = function () use ($boost, $post): void {
+		$delivery = $this->deliveryPlan($boost, false);
+		$persist = function () use ($boost, $post, $delivery): void {
 			$this->boosts->insert($boost);
 			$this->events?->publish($this->streamEventFor($boost, $post, 'status.created'));
+			if ($delivery !== null) {
+				$this->enqueueDeliveries($delivery);
+			}
 		};
 
 		try {
@@ -104,7 +110,6 @@ final class BoostService
 		}
 
 		$this->notifications?->recordReblog($post->authorId, $userId, $post->id);
-		$this->queueActivity($boost, false);
 
 		return new BoostResult($boost, true);
 	}
@@ -123,18 +128,22 @@ final class BoostService
 		} catch (PostNotFoundException) {
 			$post = null;
 		}
+		$delivery = $this->deliveryPlan($boost, true);
 		$removed = false;
-		$this->write(function () use ($userId, $postId, $boost, $post, &$removed): void {
+		$this->write(function () use ($userId, $postId, $boost, $post, $delivery, &$removed): void {
 			$removed = $this->boosts->remove($userId, $postId);
-			if ($removed && $post !== null) {
-				$this->events?->publish($this->streamEventFor($boost, $post, 'status.deleted'));
+			if ($removed) {
+				if ($post !== null) {
+					$this->events?->publish($this->streamEventFor($boost, $post, 'status.deleted'));
+				}
+				if ($delivery !== null) {
+					$this->enqueueDeliveries($delivery);
+				}
 			}
 		});
 		if (!$removed) {
 			return false;
 		}
-
-		$this->queueActivity($boost, true);
 
 		return true;
 	}
@@ -171,10 +180,17 @@ final class BoostService
 		);
 	}
 
-	private function queueActivity(Boost $boost, bool $undo): void
+	/**
+	 * Resolves the follower inboxes and builds the Announce/Undo activity
+	 * before the write transaction opens. Read and configuration failures
+	 * only skip the fan-out; they must not roll the local action back.
+	 *
+	 * @return array{activity: array<string, mixed>, key_id: string, inboxes: list<string>, user_id: string}|null
+	 */
+	private function deliveryPlan(Boost $boost, bool $undo): ?array
 	{
 		if ($this->queue === null || $this->activities === null || $this->inboxes === null) {
-			return;
+			return null;
 		}
 
 		try {
@@ -183,12 +199,11 @@ final class BoostService
 				static fn (mixed $inbox): bool => is_string($inbox) && trim($inbox) !== '',
 			)));
 		} catch (Throwable) {
-			// The boost row is already committed; a failing follower lookup
-			// must not turn the successful local action into a 500.
-			return;
+			// A failing follower lookup must not turn the local action into a 500.
+			return null;
 		}
 		if ($inboxes === []) {
-			return;
+			return null;
 		}
 
 		try {
@@ -197,20 +212,23 @@ final class BoostService
 				: $this->activities->announce($boost);
 			$keyId = $this->activities->keyId($boost->userId);
 		} catch (ConfigurationException) {
-			return;
+			return null;
 		}
 
-		foreach ($inboxes as $inbox) {
-			try {
-				$this->queue->push(JobType::FEDERATION_DELIVER, [
-					'inbox' => $inbox,
-					'activity' => $activity,
-					'key_id' => $keyId,
-				], subject: JobSubject::account($boost->userId));
-			} catch (Throwable) {
-				// The local boost is committed; the host queue can retry from
-				// its own dead-letter handling, but must not fail the request.
-			}
+		return ['activity' => $activity, 'key_id' => $keyId, 'inboxes' => $inboxes, 'user_id' => $boost->userId];
+	}
+
+	/**
+	 * @param array{activity: array<string, mixed>, key_id: string, inboxes: list<string>, user_id: string} $delivery
+	 */
+	private function enqueueDeliveries(array $delivery): void
+	{
+		foreach ($delivery['inboxes'] as $inbox) {
+			$this->queue?->push(JobType::FEDERATION_DELIVER, [
+				'inbox' => $inbox,
+				'activity' => $delivery['activity'],
+				'key_id' => $delivery['key_id'],
+			], subject: JobSubject::account($delivery['user_id']));
 		}
 	}
 }

@@ -43,6 +43,9 @@ use AlohaSocial\Core\Service\Federation\RemoteEmoji;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 
+use function array_filter;
+use function array_unique;
+use function array_values;
 use function in_array;
 use function is_array;
 use function is_string;
@@ -614,44 +617,74 @@ final class ReactionService
 	 */
 	public function remoteInteractionsFor(string $userId, RemotePost $post): array
 	{
+		return $this->remoteInteractionsForObjects($userId, [$post->objectId])[$post->objectId];
+	}
+
+	/**
+	 * The interaction projection of several remote posts for one viewer.
+	 *
+	 * Same contract as {@see remoteInteractionsFor()}, keyed by object id and
+	 * hydrated in a fixed number of repository reads instead of one read set
+	 * per object, so a timeline page does not pay an N+1.
+	 *
+	 * @param list<string> $objectIds
+	 *
+	 * @return array<string, array<string, mixed>> every requested object id
+	 */
+	public function remoteInteractionsForObjects(string $userId, array $objectIds): array
+	{
+		$objectIds = array_values(array_unique(array_filter(
+			$objectIds,
+			static fn (mixed $objectId): bool => is_string($objectId) && $objectId !== '',
+		)));
+		if ($objectIds === []) {
+			return [];
+		}
+
 		$rows = $this->reactions->forSubject(
 			ReactionDirection::Out,
 			$userId,
-			[$post->objectId],
-		)[$post->objectId] ?? [];
+			$objectIds,
+		);
+		$observed = $this->remoteCountsForObjects($objectIds);
+		$emojiCounts = $this->reactions->emojiCountsForObjects(ReactionDirection::Out, $objectIds);
 
-		$favourited = false;
-		$reblogged = false;
-		$viewerEmoji = [];
-		foreach ($rows as $row) {
-			if ($row->kind === ReactionKind::Like) {
-				$favourited = true;
-				continue;
-			}
-			if ($row->kind === ReactionKind::Boost) {
-				$reblogged = true;
-				continue;
+		$result = [];
+		foreach ($objectIds as $objectId) {
+			$favourited = false;
+			$reblogged = false;
+			$viewerEmoji = [];
+			foreach ($rows[$objectId] ?? [] as $row) {
+				if ($row->kind === ReactionKind::Like) {
+					$favourited = true;
+					continue;
+				}
+				if ($row->kind === ReactionKind::Boost) {
+					$reblogged = true;
+					continue;
+				}
+
+				$viewerEmoji[] = $row->emojiKey();
 			}
 
-			$viewerEmoji[] = $row->emojiKey();
+			$emoji = [];
+			foreach ($emojiCounts[$objectId] ?? [] as $value => $total) {
+				$emoji[] = ['emoji' => $value, 'count' => $total];
+			}
+
+			$result[$objectId] = [
+				'favourites_count' => $observed[$objectId]['likes'],
+				'reblogs_count' => $observed[$objectId]['boosts'],
+				'emoji_reactions' => $emoji,
+				'viewer' => [
+					'favourited' => $favourited,
+					'reblogged' => $reblogged,
+					'reactions' => $viewerEmoji,
+				],
+			];
 		}
 
-		$observed = $this->remoteCountsFor($post->objectId);
-		$emoji = [];
-		foreach ($this->reactions->emojiCountsForObjects(ReactionDirection::Out, [$post->objectId])[$post->objectId] ?? [] as $value => $total) {
-			$emoji[] = ['emoji' => $value, 'count' => $total];
-		}
-
-		return [
-			'favourites_count' => $observed['likes'],
-			'reblogs_count' => $observed['boosts'],
-			'emoji_reactions' => $emoji,
-			'viewer' => [
-				'favourited' => $favourited,
-				'reblogged' => $reblogged,
-				'reactions' => $viewerEmoji,
-			],
-		];
+		return $result;
 	}
 
 	/**
@@ -665,18 +698,39 @@ final class ReactionService
 	 */
 	public function remoteCountsFor(string $objectId): array
 	{
-		return [
-			'likes' => $this->reactions->countsForObjects(
-				ReactionDirection::Out,
-				[$objectId],
-				ReactionKind::Like,
-			)[$objectId] ?? 0,
-			'boosts' => $this->reactions->countsForObjects(
-				ReactionDirection::Out,
-				[$objectId],
-				ReactionKind::Boost,
-			)[$objectId] ?? 0,
-		];
+		return $this->remoteCountsForObjects([$objectId])[$objectId];
+	}
+
+	/**
+	 * Observed outbound engagement for several remote objects in one read set.
+	 *
+	 * @param list<string> $objectIds
+	 *
+	 * @return array<string, array{likes: int, boosts: int}> every requested
+	 *         object id, zero when unknown
+	 */
+	public function remoteCountsForObjects(array $objectIds): array
+	{
+		$objectIds = array_values(array_unique(array_filter(
+			$objectIds,
+			static fn (mixed $objectId): bool => is_string($objectId) && $objectId !== '',
+		)));
+		if ($objectIds === []) {
+			return [];
+		}
+
+		$likes = $this->reactions->countsForObjects(ReactionDirection::Out, $objectIds, ReactionKind::Like);
+		$boosts = $this->reactions->countsForObjects(ReactionDirection::Out, $objectIds, ReactionKind::Boost);
+
+		$result = [];
+		foreach ($objectIds as $objectId) {
+			$result[$objectId] = [
+				'likes' => $likes[$objectId] ?? 0,
+				'boosts' => $boosts[$objectId] ?? 0,
+			];
+		}
+
+		return $result;
 	}
 
 	/**

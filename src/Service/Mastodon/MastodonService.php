@@ -23,6 +23,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteActor;
 use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
+use AlohaSocial\Core\Domain\Federation\RemotePostImporter;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\UnknownActorException;
 use AlohaSocial\Core\Domain\Media\Attachment;
@@ -169,6 +170,7 @@ final class MastodonService
 		private readonly ?TranslationService $translation = null,
 		private readonly ?FeedMarkerService $feedMarkers = null,
 		private readonly ?HiddenDomainRepository $hiddenDomains = null,
+		private readonly ?RemotePostImporter $remotePostImporter = null,
 	) {
 	}
 
@@ -282,14 +284,17 @@ final class MastodonService
 			));
 		}
 
-		$statuses = [];
+		// Classify the page first so every cached remote object is projected in
+		// one batched hydration pass; local rows keep their per-item path.
+		$jobs = [];
+		$remoteToProject = [];
 		foreach ($entries as $entry) {
 			if ($entry->isBoost()) {
 				$boost = $this->boosts?->find($entry->id);
 				if ($boost !== null) {
 					$post = $this->posts->find($entry->objectId);
 					if ($post !== null && !$post->isDeleted()) {
-						$statuses[] = $this->presenter->boostStatus($boost, $post, $userId);
+						$jobs[] = ['boost' => [$boost, $post]];
 					}
 					continue;
 				}
@@ -297,7 +302,7 @@ final class MastodonService
 
 			$localPost = $this->posts->find($entry->id);
 			if ($localPost !== null && !$localPost->isDeleted()) {
-				$statuses[] = $this->presenter->status($localPost, $userId);
+				$jobs[] = ['local' => $localPost];
 				continue;
 			}
 
@@ -312,24 +317,49 @@ final class MastodonService
 					continue;
 				}
 
-				$interaction = $this->reactions?->remoteInteractionsFor($userId, $object) ?? [];
-				$original = $this->remoteStatus(
-					$object,
-					$interaction['viewer']['favourited'] ?? false,
-					$interaction['viewer']['reblogged'] ?? false,
-					$userId,
-				);
-				$statuses[] = $this->presenter->remoteBoostStatus($remote, $original);
+				$jobs[] = ['remote_boost' => [$remote, $object]];
+				$remoteToProject[$object->activityId] = $object;
 				continue;
 			}
 
-			$interaction = $this->reactions?->remoteInteractionsFor($userId, $remote) ?? [];
-			$statuses[] = $this->remoteStatus(
-				$remote,
-				$interaction['viewer']['favourited'] ?? false,
-				$interaction['viewer']['reblogged'] ?? false,
-				$userId,
-			);
+			$jobs[] = ['remote' => $remote];
+			$remoteToProject[$remote->activityId] = $remote;
+		}
+
+		$remoteStatuses = $remoteToProject === []
+			? []
+			: $this->presenter->remoteStatuses(array_values($remoteToProject), $userId);
+
+		$statuses = [];
+		foreach ($jobs as $job) {
+			if (isset($job['boost'])) {
+				[$boost, $post] = $job['boost'];
+				$statuses[] = $this->presenter->boostStatus($boost, $post, $userId);
+				continue;
+			}
+
+			if (isset($job['local'])) {
+				$statuses[] = $this->presenter->status($job['local'], $userId);
+				continue;
+			}
+
+			if (isset($job['remote_boost'])) {
+				[$remote, $object] = $job['remote_boost'];
+				$original = $remoteStatuses[$object->activityId] ?? null;
+				if ($original !== null) {
+					$statuses[] = $this->presenter->remoteBoostStatus(
+						$remote,
+						$this->withRemotePoll($original, $object, $userId),
+					);
+				}
+				continue;
+			}
+
+			$remote = $job['remote'];
+			$status = $remoteStatuses[$remote->activityId] ?? null;
+			if ($status !== null) {
+				$statuses[] = $this->withRemotePoll($status, $remote, $userId);
+			}
 		}
 
 		return $statuses;
@@ -2439,11 +2469,16 @@ final class MastodonService
 	}
 
 	/**
-	 * Local-only Mastodon v2 search shape.
+	 * Mastodon v2 search shape.
 	 *
-	 * Only public/unlisted local statuses and local directory accounts are
-	 * searched. Remote resolution, hashtags and full-text ranking are not
-	 * invented; `hashtags` stays empty and `resolve` has no effect upstream.
+	 * Status and account matches come from the host's local search ports;
+	 * `account_id` narrows the status collection to one author, `following`
+	 * narrows both collections to followed local accounts, and `resolve` on a
+	 * first page may fetch one exact remote account handle or import one
+	 * remote status URL through the bounded host ports. The neutral
+	 * {@see SearchService} reads a different index for the core `/search`
+	 * route; this method deliberately stays on the Mastodon ports so a host
+	 * without a search index keeps working.
 	 *
 	 * @return array{accounts: list<array<string, mixed>>, statuses: list<array<string, mixed>>, hashtags: list<never>}
 	 */
@@ -2455,6 +2490,7 @@ final class MastodonService
 		int $offset,
 		bool $following,
 		bool $resolve = false,
+		?string $accountId = null,
 	): array {
 		$this->requireEnabled();
 		$this->requireLocalAccount($userId);
@@ -2482,6 +2518,13 @@ final class MastodonService
 
 		$limit = $this->clamp($limit);
 		$offset = max(0, min(self::MAX_SEARCH_OFFSET, $offset));
+		$accountId = $accountId === null ? null : trim($accountId);
+		if ($accountId === '') {
+			$accountId = null;
+		}
+
+		$hidden = $this->searchHiddenAuthors($userId);
+		$hiddenDomains = $this->hiddenDomains?->domainsFor($userId) ?? [];
 
 		$remoteHandle = $resolve && $offset === 0 && ($type === null || $type === 'accounts')
 			? RemoteHandle::tryFrom($query)
@@ -2510,6 +2553,7 @@ final class MastodonService
 				&& (!$following || $this->followingRepository?->find($userId, $profile->actorId)?->state === FollowState::Accepted)
 				&& $this->blocks?->findByActor($userId, $profile->actorId) === null
 				&& $this->inboundBlocks?->isBlocked($userId, $profile->actorId) !== true
+				&& !DomainHides::actorIsHidden($hiddenDomains, $profile->actorId)
 			) {
 				$resolvedRemoteAccount = $this->presenter->remoteAccount($profile);
 			}
@@ -2518,6 +2562,16 @@ final class MastodonService
 		$resolvedStatus = null;
 		if ($resolve && $offset === 0 && ($type === null || $type === 'statuses')) {
 			$resolvedStatus = $this->resolveStatusUrl($query, $userId);
+			// account_id scopes every returned status, resolved ones included,
+			// and a personally hidden domain never surfaces through resolve.
+			if ($resolvedStatus !== null) {
+				$resolvedAuthor = (string) ($resolvedStatus['account']['id'] ?? '');
+				if (($accountId !== null && $resolvedAuthor !== $accountId)
+					|| DomainHides::actorIsHidden($hiddenDomains, $resolvedAuthor)
+				) {
+					$resolvedStatus = null;
+				}
+			}
 		}
 
 		$allowedAuthors = null;
@@ -2561,7 +2615,10 @@ final class MastodonService
 				? []
 				: array_map(
 					fn (string $accountId): array => $this->presenter->account($accountId),
-					$this->searchActors->search($query, $limit, $offset, $allowedAuthors),
+					array_values(array_filter(
+						$this->searchActors->search($query, $limit, $offset, $allowedAuthors),
+						static fn (string $id): bool => !isset($hidden['blocked'][$id]),
+					)),
 				);
 			$accounts = $resolvedRemoteAccount !== null && $offset === 0
 				? array_slice([$resolvedRemoteAccount, ...$localAccounts], 0, $limit)
@@ -2577,10 +2634,27 @@ final class MastodonService
 				);
 			}
 
-			$posts = $allowedAuthors === []
+			// account_id narrows the status collection to one author; combined
+			// with following=true the author must also be followed.
+			$statusAuthors = $allowedAuthors;
+			if ($accountId !== null) {
+				$statusAuthors = $allowedAuthors === null
+					? [$accountId]
+					: (in_array($accountId, $allowedAuthors, true) ? [$accountId] : []);
+			}
+
+			$posts = $statusAuthors === []
 				? []
-				: $this->searchPosts->search($query, $limit, $offset, $allowedAuthors);
-			$statuses = $this->presenter->statuses($posts, $userId);
+				: $this->searchPosts->search($query, $limit, $offset, $statusAuthors);
+			$posts = array_values(array_filter(
+				$posts,
+				static fn (Post $post): bool => !isset($hidden['blocked'][$post->authorId])
+					&& !isset($hidden['muted'][$post->authorId]),
+			));
+			$statuses = $this->presenter->statuses(
+				$this->withoutHiddenDomains($posts, $userId),
+				$userId,
+			);
 		}
 
 		if ($resolvedStatus !== null) {
@@ -2723,8 +2797,24 @@ final class MastodonService
 	 */
 	private function remoteStatus(RemotePost $post, bool $favourited, bool $reblogged, ?string $viewerId): array
 	{
-		$status = $this->presenter->remoteStatus($post, $favourited, $reblogged, $viewerId);
+		return $this->withRemotePoll(
+			$this->presenter->remoteStatus($post, $favourited, $reblogged, $viewerId),
+			$post,
+			$viewerId,
+		);
+	}
 
+	/**
+	 * Attaches the Question poll a remote status carries, when one is stored
+	 * and readable for the viewer. Shared by the single-status path and the
+	 * batched home-timeline projection.
+	 *
+	 * @param array<string, mixed> $status
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function withRemotePoll(array $status, RemotePost $post, ?string $viewerId): array
+	{
 		if ($post->objectType === RemoteObjectType::Question && $this->remotePolls !== null) {
 			try {
 				$status['poll'] = $this->remoteMastodonPoll(
@@ -3183,6 +3273,7 @@ final class MastodonService
 		}
 
 		foreach ($candidates as $candidate) {
+			$this->importRemoteStatusCandidate($candidate);
 			try {
 				return $this->status($candidate, $userId);
 			} catch (MastodonRequestException) {
@@ -3191,6 +3282,52 @@ final class MastodonService
 		}
 
 		return null;
+	}
+
+	/**
+	 * Best-effort bounded import of a remote status URL before the read rule
+	 * decides. The port is the host's fetch boundary: it may answer from its
+	 * cache or fetch once from the origin, and it alone decides which objects
+	 * are safe to store. A cached object skips the port entirely, and a local
+	 * instance URL is never offered to it. Any failure keeps the object
+	 * unknown, so the read below answers exactly as before.
+	 */
+	private function importRemoteStatusCandidate(string $candidate): void
+	{
+		if ($this->remotePostImporter === null
+			|| !$this->isRemoteObjectTarget($candidate)
+			|| $this->remotePosts?->findPostByObjectId($candidate) !== null
+			|| $this->isLocalInstanceUrl($candidate)
+		) {
+			return;
+		}
+
+		try {
+			$this->remotePostImporter->ensure($candidate);
+		} catch (\Throwable) {
+			// A failed import is an unknown object, not an error page.
+		}
+	}
+
+	private function isLocalInstanceUrl(string $url): bool
+	{
+		$host = parse_url($url, PHP_URL_HOST);
+		$base = parse_url($this->baseUrl(), PHP_URL_HOST);
+
+		return is_string($host)
+			&& is_string($base)
+			&& strtolower($host) === strtolower($base);
+	}
+
+	/**
+	 * @return array{blocked: array<string, true>, muted: array<string, true>}
+	 */
+	private function searchHiddenAuthors(string $userId): array
+	{
+		return [
+			'blocked' => array_fill_keys($this->relationships?->blockedAccountIds($userId) ?? [], true),
+			'muted' => array_fill_keys($this->mutes?->actorIds($userId) ?? [], true),
+		];
 	}
 
 	private function isRemoteObjectTarget(string $targetId): bool

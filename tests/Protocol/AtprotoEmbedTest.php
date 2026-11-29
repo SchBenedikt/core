@@ -61,12 +61,54 @@ final class AtprotoEmbedTest extends TestCase
 		self::assertSame('image 1', $embed['images'][0]['alt']);
 	}
 
-	public function testFiveImagesAreRefusedWithoutUploading(): void
+	public function testUpToTenImagesWithDimensionsBecomeAGalleryEmbed(): void
 	{
 		$uploader = $this->uploader();
 		$media = [];
-		for ($index = 1; $index <= 5; $index++) {
-			$media[] = new AtprotoMedia('image/jpeg', 'jpeg', 'alt');
+		for ($index = 1; $index <= 6; $index++) {
+			$media[] = new AtprotoMedia(
+				'image/jpeg',
+				'jpeg-' . $index,
+				$index === 3 ? '' : 'image ' . $index,
+				800,
+				600,
+			);
+		}
+
+		$embed = (new AtprotoEmbed($uploader))->build($media, $this->account());
+
+		self::assertNotNull($embed);
+		self::assertSame('app.bsky.embed.gallery', $embed['$type']);
+		self::assertCount(6, $embed['items']);
+		self::assertSame(
+			['bafy-1', 'bafy-2', 'bafy-3', 'bafy-4', 'bafy-5', 'bafy-6'],
+			array_map(static fn (array $item): string => $item['image']['ref']['$link'], $embed['items']),
+		);
+		self::assertSame('', $embed['items'][2]['alt'], 'An empty alt text stays a deliberate clear.');
+		self::assertSame(['width' => 800, 'height' => 600], $embed['items'][0]['aspectRatio']);
+		self::assertCount(6, $uploader->uploaded);
+	}
+
+	public function testExactlyTenGalleryImagesAreAccepted(): void
+	{
+		$media = [];
+		for ($index = 1; $index <= AtprotoEmbed::MAX_GALLERY_ITEMS; $index++) {
+			$media[] = new AtprotoMedia('image/png', 'png', 'alt', 10, 10);
+		}
+
+		$embed = (new AtprotoEmbed($this->uploader()))->build($media, $this->account());
+
+		self::assertNotNull($embed);
+		self::assertSame('app.bsky.embed.gallery', $embed['$type']);
+		self::assertCount(AtprotoEmbed::MAX_GALLERY_ITEMS, $embed['items']);
+	}
+
+	public function testElevenImagesAreRefusedWithoutUploading(): void
+	{
+		$uploader = $this->uploader();
+		$media = [];
+		for ($index = 1; $index <= AtprotoEmbed::MAX_GALLERY_ITEMS + 1; $index++) {
+			$media[] = new AtprotoMedia('image/jpeg', 'jpeg', 'alt', 10, 10);
 		}
 
 		$this->expectException(AtprotoEmbedException::class);
@@ -76,6 +118,27 @@ final class AtprotoEmbedTest extends TestCase
 		} catch (AtprotoEmbedException $exception) {
 			self::assertSame(AtprotoEmbedException::TOO_MANY_IMAGES, $exception->reason);
 			self::assertCount(0, $uploader->uploaded);
+
+			throw $exception;
+		}
+	}
+
+	public function testAGalleryImageWithoutDimensionsIsRefusedBeforeUploading(): void
+	{
+		$uploader = $this->uploader();
+		$media = [];
+		for ($index = 1; $index <= 5; $index++) {
+			$media[] = new AtprotoMedia('image/png', 'png-' . $index, 'alt', 800, 600);
+		}
+		$media[2] = new AtprotoMedia('image/png', 'png-3', 'alt');
+
+		$this->expectException(AtprotoEmbedException::class);
+
+		try {
+			(new AtprotoEmbed($uploader))->build($media, $this->account());
+		} catch (AtprotoEmbedException $exception) {
+			self::assertSame(AtprotoEmbedException::ASPECT_RATIO_INVALID, $exception->reason);
+			self::assertCount(0, $uploader->uploaded, 'The gallery lexicon requires an aspect ratio on every item.');
 
 			throw $exception;
 		}

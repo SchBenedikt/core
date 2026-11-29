@@ -17,6 +17,7 @@ use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
+use AlohaSocial\Core\Service\FeedMarkerService;
 use AlohaSocial\Core\Service\FeedPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\InvalidCursorException;
@@ -42,6 +43,7 @@ final class HomeTimelineHandler implements Handler
 		private readonly ?MediaService $media = null,
 		private readonly ?FilterService $filters = null,
 		private readonly ?FeedPreferenceService $feedPreferences = null,
+		private readonly ?FeedMarkerService $feedMarkers = null,
 	) {
 	}
 
@@ -172,6 +174,7 @@ final class HomeTimelineHandler implements Handler
 			'has_more' => $hasMore,
 			'next_before' => $hasMore ? $nextBefore : null,
 			'next_before_id' => $hasMore ? $nextBeforeId : null,
+			'read_boundary' => FeedMarkerBoundary::present($this->feedMarkers, $userId, 'home'),
 		]);
 	}
 }

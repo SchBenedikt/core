@@ -8,6 +8,26 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Mastodon v2 search semantics:** `GET {mastodon.prefix}/search` now accepts
+  `account_id` to scope the `statuses` collection to one author (intersected
+  with `following=true` when both are given), hides statuses by blocked or
+  muted accounts and blocked accounts from the `accounts` collection, and
+  resolves an unknown remote status URL through the bounded
+  `RemotePostImporter` port before applying the same read rule as
+  `GET /statuses/{id}` — public remote objects resolve for any signed-in
+  reader, followers-only objects still require an accepted follow, and
+  blocked actors never leak. Without a configured importer the resolve path
+  stays cache-only. Refs #178.
+- **Feed read boundaries:** the native home, public and tag timeline
+  responses now carry `read_boundary` — the signed-in account's stored read
+  anchor for the matching feed (`home`, `public`, `tag:{tag}`) — so clients
+  can draw the "new since last read" divider without a second request.
+  Fetching a timeline still never marks posts read.
+- **Feed marker hardening:** an account keeps at most 16 distinct feed
+  markers (`FeedMarkerService::MAX_FEEDS_PER_USER`); a marker whose anchor
+  post was deleted recovers with reset semantics instead of pointing at
+  nothing, while anchors the core never stored (notification ids,
+  filtered-out posts) are preserved. Part of #171.
 - **Follow delivery diagnostics and retry:** outgoing follow edges now carry
   their transport state (`waiting`/`sending`/`failing`/`delivered`/
   `abandoned`, attempts and the sanitized last error) separately from the
@@ -33,6 +53,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The Mastodon remote status projection now reports stored data instead of
+  placeholders: reply-parent account ids resolve through the local and
+  remote stores under the viewer's read rule, mentions are derived from the
+  stored ActivityPub markup, Event objects expose their participation card,
+  and the home timeline hydrates a page of remote statuses in one batched
+  read. Part of #161.
 - Remote-post interaction counts on the neutral API now report the observed
   outbound likes, boosts and emoji reactions across all local accounts
   instead of echoing the requesting viewer's own 0/1 state; the viewer's
