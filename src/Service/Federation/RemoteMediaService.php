@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Service\Federation;
 
 use AlohaSocial\Core\Domain\Federation\RemoteAttachment;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
+use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Jobs\JobQueue;
@@ -19,6 +20,7 @@ use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\ValidationException;
 use Psr\Log\LoggerInterface;
 
+use function array_filter;
 use function array_key_exists;
 use function array_unique;
 use function array_values;
@@ -87,12 +89,36 @@ final class RemoteMediaService
 	 */
 	public function schedule(RemotePost $post, mixed $object): void
 	{
+		// The advertised set is stored with the revision so a queued import
+		// can tell which URLs the newest applied revision still carries: a
+		// job queued by an older revision must not re-link media a later
+		// edit removed. A revision without an attachments field leaves the
+		// stored set untouched, which keeps earlier candidates valid. This
+		// bookkeeping is not fetching, so it also runs while remote media
+		// is disabled.
+		$advertised = $this->advertisedUrls($object);
+		if ($advertised !== null) {
+			$this->remotePosts->setMediaUrls($post->activityId, $advertised);
+		}
+
 		if (!$this->fetcher->enabled()) {
 			return;
 		}
 
 		$candidates = $this->candidates($post, $object);
-		if ($candidates === []) {
+		if ($candidates === [] && $post->kind === RemotePostKind::Boost) {
+			// A boost mirrors the original's stored links rather than the
+			// announcer's embedded copy, so an announce that carries no
+			// attachments of its own still needs the mirror pass when the
+			// original already shows media. While the original has none, its
+			// own import mirrors onto the boost instead.
+			$original = $this->remotePosts->findPostByObjectId($post->objectId);
+			if ($original === null
+				|| ($this->remotePosts->attachmentIdsFor([$original->activityId])[$original->activityId] ?? []) === []
+			) {
+				return;
+			}
+		} elseif ($candidates === []) {
 			return;
 		}
 
@@ -128,6 +154,105 @@ final class RemoteMediaService
 	}
 
 	/**
+	 * Reconciles the stored attachment links with one applied revision.
+	 *
+	 * Runs synchronously inside the revision's transaction: a remote edit
+	 * that drops an attachment unlinks it here, before any queued import can
+	 * observe the change, and live boosts of the same object mirror the
+	 * reconciled set exactly like they mirror content. Alt text carried by
+	 * the protocol updates the already-imported attachment; media not yet
+	 * fetched stays the queued import's job.
+	 *
+	 * Removal is deliberately conservative: only attachments whose recorded
+	 * source URL is absent from the revision's advertised set are dropped,
+	 * and a row still linked by another post or boost is kept — the blob is
+	 * discarded only once nothing references it.
+	 *
+	 * @param mixed $object the revision's embedded object; a revision
+	 *                      without an attachments field changes nothing
+	 */
+	public function reconcile(RemotePost $post, mixed $object): void
+	{
+		$advertised = $this->advertisedUrls($object);
+		if ($advertised === null || $post->deletedAt !== null) {
+			return;
+		}
+
+		$activityId = $post->activityId;
+		$currentIds = $this->remotePosts->attachmentIdsFor([$activityId])[$activityId] ?? [];
+
+		$kept = [];
+		$removed = [];
+		foreach ($currentIds as $attachmentId) {
+			$attachment = $this->media->find($attachmentId);
+			if ($attachment === null) {
+				// A dangling link row is dropped with the rest.
+				continue;
+			}
+
+			if ($attachment->sourceUrl !== null && !in_array($attachment->sourceUrl, $advertised, true)) {
+				$removed[] = $attachment;
+
+				continue;
+			}
+
+			$kept[] = $attachmentId;
+		}
+
+		// Candidates resolve media an earlier import already stored; the
+		// queued job still owns fetching what is missing.
+		foreach ($this->candidates($post, $object) as $candidate) {
+			$existing = $this->media->findBySourceUrl($candidate->url);
+			if ($existing === null) {
+				continue;
+			}
+
+			if ($candidate->altText !== null && $existing->altText !== $candidate->altText) {
+				try {
+					$this->media->updateAltText($existing, $candidate->altText);
+				} catch (\Throwable $exception) {
+					$this->logger->warning('A remote attachment alt text could not be updated.', [
+						'activity_id' => $activityId,
+						'attachment_id' => $existing->id,
+						'reason' => 'remote_media_alt_text_failed',
+						'error' => $exception->getMessage(),
+					]);
+				}
+			}
+
+			if (!in_array($existing->id, $kept, true) && count($kept) < self::MAX_ATTACHMENTS) {
+				$kept[] = $existing->id;
+			}
+		}
+
+		if ($kept !== $currentIds) {
+			$this->remotePosts->linkAttachments($activityId, $kept);
+		}
+
+		// Boost rows snapshot the announced object, so their attachment
+		// links mirror the original's reconciled set — the same rule the
+		// content snapshot already follows.
+		foreach ($this->remotePosts->boostsForObject($post->objectId) as $boost) {
+			$this->mirrorAttachmentLinks($boost->activityId, $kept);
+		}
+
+		foreach ($removed as $attachment) {
+			try {
+				if (!$this->media->isAttachedToPost($attachment)) {
+					$this->media->discard($attachment);
+				}
+			} catch (\Throwable $exception) {
+				$this->logger->warning('A removed remote attachment could not be cleaned up.', [
+					'activity_id' => $activityId,
+					'attachment_id' => $attachment->id,
+					'reason' => 'remote_media_cleanup_failed',
+					'error' => $exception->getMessage(),
+				]);
+			}
+		}
+	}
+
+	/**
 	 * Fetches and links one bounded candidate list for a stored post.
 	 *
 	 * Used by the outbox backfill with candidates parsed from the delivered
@@ -144,7 +269,38 @@ final class RemoteMediaService
 	 */
 	public function importCandidates(RemotePost $post, array $candidates): void
 	{
-		if (!$this->fetcher->enabled() || $candidates === []) {
+		if (!$this->fetcher->enabled()) {
+			return;
+		}
+
+		if ($post->kind === RemotePostKind::Boost) {
+			// A boost snapshots the announced object: its media links mirror
+			// the original post's stored set, never the announcer's embedded
+			// copy, which may be stale. Without a stored original — a boost
+			// of a local post — the candidates below import as before.
+			$original = $this->remotePosts->findPostByObjectId($post->objectId);
+			if ($original !== null) {
+				$originalIds = $this->remotePosts->attachmentIdsFor([$original->activityId])[$original->activityId] ?? [];
+				$this->mirrorAttachmentLinks($post->activityId, $originalIds);
+
+				return;
+			}
+		}
+
+		// Only URLs the newest applied revision still advertises may be
+		// linked: a job queued by an older revision converges on the stored
+		// set instead of re-adding media a later edit removed. Activities
+		// whose revision never carried an attachments field have no stored
+		// set and stay additive.
+		$advertised = $this->remotePosts->mediaUrlsFor([$post->activityId])[$post->activityId] ?? null;
+		if ($advertised !== null) {
+			$candidates = array_values(array_filter(
+				$candidates,
+				static fn (RemoteAttachment $candidate): bool => in_array($candidate->url, $advertised, true),
+			));
+		}
+
+		if ($candidates === []) {
 			return;
 		}
 
@@ -209,9 +365,12 @@ final class RemoteMediaService
 			return;
 		}
 
+		$linked = null;
 		try {
-			$this->remotePosts->linkAttachments($post->activityId, array_values(array_unique($linkedIds)));
+			$linked = array_values(array_unique($linkedIds));
+			$this->remotePosts->linkAttachments($post->activityId, $linked);
 		} catch (\Throwable $exception) {
+			$linked = null;
 			$this->logger->error('Remote post attachments could not be linked.', [
 				'activity_id' => $post->activityId,
 				'reason' => 'remote_media_link_failed',
@@ -221,6 +380,13 @@ final class RemoteMediaService
 			// Only media created by this attempt is removed. An already
 			// existing local copy is kept for the next delivery to reuse.
 			$this->discardCreated($post, $created);
+		}
+
+		// Boost rows snapshot the announced object, so a successful import
+		// on the original mirrors onto every live wrapper of the same
+		// object — the same rule the content snapshot already follows.
+		if ($linked !== null && $post->kind === RemotePostKind::Post) {
+			$this->mirrorToBoosts($post, $linked);
 		}
 
 		if ($retryable !== null) {
@@ -244,6 +410,101 @@ final class RemoteMediaService
 					'error' => $cleanupException->getMessage(),
 				]);
 			}
+		}
+	}
+
+	/**
+	 * Every media URL one object still advertises, or null when it does not
+	 * carry a usable attachments field at all. A revision without the field
+	 * keeps the stored links untouched; a present field — even an empty
+	 * list — is authoritative for what the post still shows.
+	 *
+	 * Unlike {@see candidates()} this keeps every advertised URL, including
+	 * entries the importer would skip, so a still-advertised attachment is
+	 * never unlinked for being unimportable.
+	 *
+	 * @return list<string>|null
+	 */
+	private function advertisedUrls(mixed $object): ?array
+	{
+		if (!is_array($object)) {
+			return null;
+		}
+
+		// Peers disagree on the field name; the plural wins when both are
+		// present, matching {@see candidates()}.
+		$raw = null;
+		$present = false;
+		foreach (['attachments', 'attachment'] as $field) {
+			if (array_key_exists($field, $object)) {
+				$present = true;
+				$raw = $object[$field];
+				break;
+			}
+		}
+
+		if (!$present || !is_array($raw)) {
+			return null;
+		}
+
+		// A single attachment object is a list of one.
+		if ($raw !== [] && !array_is_list($raw)) {
+			$raw = [$raw];
+		}
+
+		$urls = [];
+		foreach ($raw as $entry) {
+			if (count($urls) >= self::MAX_INSPECTED_ATTACHMENTS) {
+				break;
+			}
+
+			$url = is_string($entry)
+				? trim($entry)
+				: (is_array($entry) ? $this->firstUrl($entry['url'] ?? null) : null);
+
+			if ($url !== null && $url !== '' && !in_array($url, $urls, true)) {
+				$urls[] = $url;
+			}
+		}
+
+		return $urls;
+	}
+
+	/**
+	 * Points one activity's attachment links at the given set when they
+	 * differ. Failures are logged, not thrown: mirrored links are derived
+	 * data the next revision or import converges again.
+	 *
+	 * @param list<string> $attachmentIds
+	 */
+	private function mirrorAttachmentLinks(string $activityId, array $attachmentIds): void
+	{
+		$attachmentIds = array_values(array_unique($attachmentIds));
+		if (($this->remotePosts->attachmentIdsFor([$activityId])[$activityId] ?? []) === $attachmentIds) {
+			return;
+		}
+
+		try {
+			$this->remotePosts->linkAttachments($activityId, $attachmentIds);
+		} catch (\Throwable $exception) {
+			$this->logger->error('Remote post attachments could not be mirrored.', [
+				'activity_id' => $activityId,
+				'reason' => 'remote_media_link_failed',
+				'error' => $exception->getMessage(),
+			]);
+		}
+	}
+
+	/**
+	 * Mirrors a post's attachment links onto every live boost of the same
+	 * object, like the content snapshot refresh does for revisions.
+	 *
+	 * @param list<string> $attachmentIds
+	 */
+	private function mirrorToBoosts(RemotePost $post, array $attachmentIds): void
+	{
+		foreach ($this->remotePosts->boostsForObject($post->objectId) as $boost) {
+			$this->mirrorAttachmentLinks($boost->activityId, $attachmentIds);
 		}
 	}
 

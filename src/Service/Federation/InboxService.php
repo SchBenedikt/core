@@ -483,10 +483,12 @@ final class InboxService
 				);
 			}
 
-			// An edit can add attachments the Create never carried; the
-			// queued import deduplicates by source URL, so re-running it
-			// is safe. Media an edit removes stays linked until
-			// revision-aware cleanup exists.
+			// An edit can add, change or remove attachments: links are
+			// reconciled with the revision inside this transaction, then the
+			// queued import fetches newly advertised media. The stored
+			// advertised set filters stale jobs, so a queued import from an
+			// older revision cannot resurrect a removed attachment.
+			$this->remoteMedia?->reconcile($post, $object);
 			$this->remoteMedia?->schedule($post, $object);
 
 			if ($this->eventBroker === null) {
@@ -548,20 +550,30 @@ final class InboxService
 				);
 			}
 
-			$this->remotePosts->updatePostContent(
-				$post->objectId,
-				$actor->actorId,
-				$updated->content,
-				$updated->contentWarning,
-				$updated->updatedAt ?? $pending->updatedAt,
-				$updated->audience,
-				$updated->objectType,
-				$updated->metadata,
-			);
+			$apply = function () use ($post, $actor, $updated, $pending): void {
+				$this->remotePosts->updatePostContent(
+					$post->objectId,
+					$actor->actorId,
+					$updated->content,
+					$updated->contentWarning,
+					$updated->updatedAt ?? $pending->updatedAt,
+					$updated->audience,
+					$updated->objectType,
+					$updated->metadata,
+				);
 
-			// Media the early edit advertised is queued like a live Update's;
-			// the import deduplicates by source URL.
-			$this->remoteMedia?->schedule($updated, $pending->revision);
+				// The held revision reconciles its attachments exactly like a
+				// live Update, then queues the fetch for newly advertised
+				// media inside the same transaction.
+				$this->remoteMedia?->reconcile($updated, $pending->revision);
+				$this->remoteMedia?->schedule($updated, $pending->revision);
+			};
+
+			if ($this->transactions === null) {
+				$apply();
+			} else {
+				$this->transactions->transaction($apply);
+			}
 
 			return;
 		}
