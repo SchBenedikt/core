@@ -278,14 +278,17 @@ final class MastodonService
 			));
 		}
 
-		$statuses = [];
+		// Classify the page first so every cached remote object is projected in
+		// one batched hydration pass; local rows keep their per-item path.
+		$jobs = [];
+		$remoteToProject = [];
 		foreach ($entries as $entry) {
 			if ($entry->isBoost()) {
 				$boost = $this->boosts?->find($entry->id);
 				if ($boost !== null) {
 					$post = $this->posts->find($entry->objectId);
 					if ($post !== null && !$post->isDeleted()) {
-						$statuses[] = $this->presenter->boostStatus($boost, $post, $userId);
+						$jobs[] = ['boost' => [$boost, $post]];
 					}
 					continue;
 				}
@@ -293,7 +296,7 @@ final class MastodonService
 
 			$localPost = $this->posts->find($entry->id);
 			if ($localPost !== null && !$localPost->isDeleted()) {
-				$statuses[] = $this->presenter->status($localPost, $userId);
+				$jobs[] = ['local' => $localPost];
 				continue;
 			}
 
@@ -308,24 +311,49 @@ final class MastodonService
 					continue;
 				}
 
-				$interaction = $this->reactions?->remoteInteractionsFor($userId, $object) ?? [];
-				$original = $this->remoteStatus(
-					$object,
-					$interaction['viewer']['favourited'] ?? false,
-					$interaction['viewer']['reblogged'] ?? false,
-					$userId,
-				);
-				$statuses[] = $this->presenter->remoteBoostStatus($remote, $original);
+				$jobs[] = ['remote_boost' => [$remote, $object]];
+				$remoteToProject[$object->activityId] = $object;
 				continue;
 			}
 
-			$interaction = $this->reactions?->remoteInteractionsFor($userId, $remote) ?? [];
-			$statuses[] = $this->remoteStatus(
-				$remote,
-				$interaction['viewer']['favourited'] ?? false,
-				$interaction['viewer']['reblogged'] ?? false,
-				$userId,
-			);
+			$jobs[] = ['remote' => $remote];
+			$remoteToProject[$remote->activityId] = $remote;
+		}
+
+		$remoteStatuses = $remoteToProject === []
+			? []
+			: $this->presenter->remoteStatuses(array_values($remoteToProject), $userId);
+
+		$statuses = [];
+		foreach ($jobs as $job) {
+			if (isset($job['boost'])) {
+				[$boost, $post] = $job['boost'];
+				$statuses[] = $this->presenter->boostStatus($boost, $post, $userId);
+				continue;
+			}
+
+			if (isset($job['local'])) {
+				$statuses[] = $this->presenter->status($job['local'], $userId);
+				continue;
+			}
+
+			if (isset($job['remote_boost'])) {
+				[$remote, $object] = $job['remote_boost'];
+				$original = $remoteStatuses[$object->activityId] ?? null;
+				if ($original !== null) {
+					$statuses[] = $this->presenter->remoteBoostStatus(
+						$remote,
+						$this->withRemotePoll($original, $object, $userId),
+					);
+				}
+				continue;
+			}
+
+			$remote = $job['remote'];
+			$status = $remoteStatuses[$remote->activityId] ?? null;
+			if ($status !== null) {
+				$statuses[] = $this->withRemotePoll($status, $remote, $userId);
+			}
 		}
 
 		return $statuses;
@@ -2719,8 +2747,24 @@ final class MastodonService
 	 */
 	private function remoteStatus(RemotePost $post, bool $favourited, bool $reblogged, ?string $viewerId): array
 	{
-		$status = $this->presenter->remoteStatus($post, $favourited, $reblogged, $viewerId);
+		return $this->withRemotePoll(
+			$this->presenter->remoteStatus($post, $favourited, $reblogged, $viewerId),
+			$post,
+			$viewerId,
+		);
+	}
 
+	/**
+	 * Attaches the Question poll a remote status carries, when one is stored
+	 * and readable for the viewer. Shared by the single-status path and the
+	 * batched home-timeline projection.
+	 *
+	 * @param array<string, mixed> $status
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function withRemotePoll(array $status, RemotePost $post, ?string $viewerId): array
+	{
 		if ($post->objectType === RemoteObjectType::Question && $this->remotePolls !== null) {
 			try {
 				$status['poll'] = $this->remoteMastodonPoll(

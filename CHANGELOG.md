@@ -21,6 +21,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The Mastodon remote status projection now reports stored data instead of
+  placeholders: reply-parent account ids resolve through the local and
+  remote stores under the viewer's read rule, mentions are derived from the
+  stored ActivityPub markup, Event objects expose their participation card,
+  and the home timeline hydrates a page of remote statuses in one batched
+  read. Part of #161.
 - Remote-post interaction counts on the neutral API now report the observed
   outbound likes, boosts and emoji reactions across all local accounts
   instead of echoing the requesting viewer's own 0/1 state; the viewer's
