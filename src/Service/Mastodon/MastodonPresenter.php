@@ -365,9 +365,12 @@ final class MastodonPresenter
 			'language' => null,
 			'uri' => $post->objectId,
 			'url' => $post->objectId,
+			// Remote engagement totals are not tracked; the viewer's own
+			// favourite/reblog lives in the dedicated flags below, so the
+			// counts stay zero rather than echoing viewer state as a total.
 			'replies_count' => 0,
-			'reblogs_count' => $reblogged ? 1 : 0,
-			'favourites_count' => $favourited ? 1 : 0,
+			'reblogs_count' => 0,
+			'favourites_count' => 0,
 			'edited_at' => $post->updatedAt?->format('Y-m-d\\TH:i:s.000\\Z'),
 			'content' => $this->html($post->content),
 			'reblog' => null,
