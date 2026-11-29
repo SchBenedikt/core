@@ -151,6 +151,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonCreateFilterHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDeleteFilterHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDeleteScheduledStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonFiltersHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonGroupedNotificationsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonShowFilterHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateFilterHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonScheduledStatusHandler;
@@ -214,6 +215,11 @@ final class Routes
 	{
 		$base = ApiVersion::BASE_PATH;
 		$mastodon = MastodonApiConfig::normalizePrefix($mastodonPrefix ?? MastodonApiConfig::DEFAULT_PREFIX);
+		// The v2 namespace is a sibling of the configured v1 prefix: a trailing
+		// version segment is swapped, otherwise `/v2` is appended.
+		$mastodonV2 = preg_match('#/v\d+$#', $mastodon) === 1
+			? substr($mastodon, 0, -1) . '2'
+			: $mastodon . '/v2';
 
 		$routes = [
 			new Route(
@@ -1871,6 +1877,16 @@ final class Routes
 				rateLimit: '60/60',
 				requiredScopes: ['read:notifications'],
 				summary: 'Unread notifications for the signed-in local account, newest first.',
+			),
+			new Route(
+				name: 'mastodon.notifications.grouped',
+				method: 'GET',
+				path: $mastodonV2 . '/notifications',
+				handler: MastodonGroupedNotificationsHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/60',
+				requiredScopes: ['read:notifications'],
+				summary: 'Grouped notifications for the signed-in local account in the Mastodon v2 shape.',
 			),
 			new Route(
 				name: 'mastodon.notifications.unread_count',
