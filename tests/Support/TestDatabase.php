@@ -13,6 +13,8 @@ use AlohaSocial\Core\Domain\Account\AccountDeletionSchema;
 use AlohaSocial\Core\Domain\Account\FeaturedTagSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoFeedSubscriptionSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoFollowSchema;
+use AlohaSocial\Core\Domain\Atproto\AtprotoLabelerSchema;
+use AlohaSocial\Core\Domain\Atproto\AtprotoPendingEventSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationSchema;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsMigrationSchema;
 use AlohaSocial\Core\Domain\Collection\MediaCollectionSchema;
@@ -140,6 +142,8 @@ final class TestDatabase
 		ActivityLogSchema::create($database);
 		AtprotoPublicationSchema::create($database);
 		AtprotoFeedSubscriptionSchema::create($database);
+		AtprotoLabelerSchema::create($database);
+		AtprotoPendingEventSchema::create($database);
 		ReportSchema::create($database);
 		ModerationActionSchema::create($database);
 		HeldPostSchema::create($database);

@@ -125,6 +125,7 @@ use AlohaSocial\Core\Api\NotificationUnreadCountHandler;
 use AlohaSocial\Core\Api\NotificationsHandler;
 use AlohaSocial\Core\Api\UnmuteConversationHandler;
 use AlohaSocial\Core\Api\AtprotoFeedHandler;
+use AlohaSocial\Core\Api\AtprotoLabelerHandler;
 use AlohaSocial\Core\Api\AtprotoMigrationHandler;
 use AlohaSocial\Core\Api\OutboxHandler;
 use AlohaSocial\Core\Api\PublicTimelineHandler;
@@ -693,6 +694,60 @@ final class Routes
 				requiresAuth: true,
 				rateLimit: '6/3600',
 				summary: 'Confirm receipt of a verified move-out export package.',
+			),
+			new Route(
+				name: 'atproto.labelers.list',
+				method: 'GET',
+				path: $base . '/atproto/labelers',
+				handler: AtprotoLabelerHandler::class,
+				requiresAuth: true,
+				rateLimit: '120/60',
+				summary: 'List the signed-in user\'s subscribed AT Protocol labelers.',
+			),
+			new Route(
+				name: 'atproto.labelers.subscribe',
+				method: 'POST',
+				path: $base . '/atproto/labelers',
+				handler: AtprotoLabelerHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				summary: 'Subscribe the linked AT identity to one labeler DID.',
+			),
+			new Route(
+				name: 'atproto.labelers.unsubscribe',
+				method: 'DELETE',
+				path: $base . '/atproto/labelers',
+				handler: AtprotoLabelerHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				summary: 'Stop subscribing the linked AT identity to a labeler DID.',
+			),
+			new Route(
+				name: 'atproto.labelPreferences.list',
+				method: 'GET',
+				path: $base . '/atproto/label-preferences',
+				handler: AtprotoLabelerHandler::class,
+				requiresAuth: true,
+				rateLimit: '120/60',
+				summary: 'List the signed-in user\'s hide/warn/ignore preferences for AT Protocol labels.',
+			),
+			new Route(
+				name: 'atproto.labelPreferences.set',
+				method: 'PUT',
+				path: $base . '/atproto/label-preferences',
+				handler: AtprotoLabelerHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				summary: 'Set the hide, warn or ignore action for one AT Protocol label value.',
+			),
+			new Route(
+				name: 'atproto.labelPreferences.remove',
+				method: 'DELETE',
+				path: $base . '/atproto/label-preferences',
+				handler: AtprotoLabelerHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				summary: 'Remove one AT Protocol label preference.',
 			),
 			new Route(
 				name: 'threads.get',

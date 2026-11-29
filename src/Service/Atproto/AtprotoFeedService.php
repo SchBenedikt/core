@@ -16,6 +16,7 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoAccountResolver;
 use AlohaSocial\Core\Domain\Atproto\AtprotoFeedGenerator;
 use AlohaSocial\Core\Domain\Atproto\AtprotoFeedSubscription;
 use AlohaSocial\Core\Domain\Atproto\AtprotoFeedSubscriptionRepository;
+use AlohaSocial\Core\Domain\Atproto\AtprotoLabelAction;
 use AlohaSocial\Core\Domain\Atproto\AtprotoModerationPolicy;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoFeedException;
@@ -45,6 +46,7 @@ final class AtprotoFeedService
 		private readonly AtprotoFeedSubscriptionRepository $subscriptions,
 		private readonly ?AtprotoModerationPolicy $moderation,
 		private readonly Clock $clock,
+		private readonly ?AtprotoLabelerService $labelers = null,
 	) {
 	}
 
@@ -220,6 +222,7 @@ final class AtprotoFeedService
 		$page = $reader->getFeed($account, $feedUri, $limit, $cursor);
 
 		$moderation = $this->moderation ?? new AllowAllAtprotoContent();
+		$labelPolicy = $this->labelers?->viewerPolicy($localUserId, $account->did);
 		$items = [];
 		foreach ($page->items as $item) {
 			if (!$moderation->allowsAuthor($item->authorDid)) {
@@ -234,9 +237,22 @@ final class AtprotoFeedService
 				}
 			}
 
-			if ($allowed) {
-				$items[] = $item;
+			if (!$allowed) {
+				continue;
 			}
+
+			if ($labelPolicy !== null) {
+				$verdict = $labelPolicy->verdict($item->labels, $item->uri, $item->authorDid);
+				if ($verdict->action === AtprotoLabelAction::Hide) {
+					continue;
+				}
+
+				if ($verdict->labels !== []) {
+					$item = $item->withLabelVerdict($verdict);
+				}
+			}
+
+			$items[] = $item;
 		}
 
 		return new AtprotoTimelinePage($items, $page->cursor);

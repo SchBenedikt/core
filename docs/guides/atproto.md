@@ -75,6 +75,24 @@ what a host must provide.
   pages with a durable cursor, sequence/revision ordering, tombstones, account
   revocation, moderation and an offline cached post feed. The `atproto.sync`
   job runs one page; the host owns the transport. See [inbound sync](#inbound-sync).
+- `Domain\Atproto\AtprotoLabelerSubscription` and
+  `AtprotoLabelPreference`, persisted by `AtprotoLabelerRepository`, give each
+  linked AT identity its own labeler allowlist and hide/warn/ignore actions.
+  `Service\Atproto\AtprotoLabelerService` exposes them through the
+  `/api/v1/atproto/labelers` and `/api/v1/atproto/label-preferences` routes, and
+  `AtprotoFeedService` resolves the viewer's `AtprotoViewerLabelPolicy` once per
+  feed page: labels from unsubscribed labelers, expired labels, out-of-scope
+  subjects and negated labels produce no verdict, `hide` drops the item and
+  `warn` attaches the resolved verdict to the timeline item. The host
+  `AtprotoModerationPolicy` remains the instance-wide ingest and read gate —
+  viewer preferences never widen it.
+- `Domain\Atproto\AtprotoProvenanceAware` lets an event source declare its
+  trust tier (`unverified`, `signed_repo` or `appview`). Destructive claims —
+  record tombstones and account takedowns — from an unverified source are
+  queued in `social_atproto_pending_event` instead of applied, and only
+  `AtprotoSyncService::reconcilePending()` acting on an
+  `AtprotoDestructiveVerifier` confirmation applies them. See
+  [provenance and destructive claims](#provenance-and-destructive-claims).
 - `Protocol\Atproto\XrpcAtprotoOAuthClient` starts a flow with a PAR request
   (`response_type=code`, PKCE S256, `dpop_jkt`, client id, redirect URI, scope,
   state and optional `login_hint`), returns the browser authorization URL and
@@ -365,6 +383,50 @@ tombstones keyed by source and URI) and `social_atproto_remote_account`
 in-memory adapter is for tests and tools. No schema is shared with the
 outbound `social_atproto_publication` table.
 
+### Provenance and destructive claims
+
+Not every event source deserves the same trust. `AtprotoEventProvenance` names
+three tiers and `AtprotoProvenanceAware` is the optional interface an
+`AtprotoEventSource` implements to declare one:
+
+- `unverified` — a relay or firehose hint. The payload is attacker-influenceable:
+  anyone can emit a commit or delete frame. Such a source may still create and
+  update cached records (moderation still applies), but it may **not** drive
+  destructive changes.
+- `signed_repo` — events verified against the repository's own signature chain.
+- `appview` — events re-read from an authoritative AppView/PDS view.
+
+`signed_repo` and `appview` are *authoritative*: their delete operations,
+label-denied tombstones and account takedowns apply immediately. An
+`unverified` source fails closed — the same claims are written to
+`social_atproto_pending_event` (via `AtprotoPendingEventRepository`) as a
+`record_delete` or `account_unavailable` claim keyed by `(source, kind,
+subject)`, and the event counts as skipped rather than applied. A source that
+does not implement `AtprotoProvenanceAware` is treated as `unverified`.
+
+`AtprotoSyncService::reconcilePending($limit)` is the bounded pass that drains
+the queue. For each claim it asks the host's `AtprotoDestructiveVerifier`
+(`confirmsRecordDelete` / `confirmsAccountUnavailable`) to re-check the claim
+against an authoritative view; only a confirmed claim is applied — a
+preserving tombstone for a record delete, an account deactivation plus record
+purge for a takedown — and only then is the queue row removed. Unconfirmed
+claims stay pending with their attempt counter bumped, so a bounded pass can
+run repeatedly without ever acting on the hint itself. Without a wired
+verifier every claim is retained.
+
+At ingest, labels also gate destructive paths before provenance is consulted:
+only labels that are in scope for the record or its author and unexpired can
+tombstone a record, and negations stay in that gate so a blocked labeler
+cannot bypass the host policy by sending only a negation. Negation resolution
+for display happens later, in the per-viewer `AtprotoViewerLabelPolicy`.
+
+`AtprotoLabelerSchema` creates `social_atproto_labeler_subscription` and
+`social_atproto_label_preference`; `AtprotoPendingEventSchema` creates
+`social_atproto_pending_event`. `Application::forHost()` accepts
+`atprotoLabelers`, `atprotoPendingEvents` and `atprotoVerifier`; the defaults
+are the PDO repositories and no verifier, which keeps unverified destructive
+hints queued forever rather than applied.
+
 ## Configuration
 
 | App | Key | Default | Meaning |
@@ -411,6 +473,13 @@ $app = Application::forHost(
     atprotoModeration: null,
     // Optional: turns blob CIDs into host-served URLs.
     atprotoBlobs: null,
+    // Optional: per-viewer labeler trust; defaults to the PDO repository.
+    atprotoLabelers: null,
+    // Optional: the destructive-hint queue; defaults to the PDO repository.
+    atprotoPendingEvents: null,
+    // Optional: authoritative re-check for queued destructive hints. Without
+    // one, unverified delete/takedown claims stay pending and are never applied.
+    atprotoVerifier: null,
 );
 ```
 
