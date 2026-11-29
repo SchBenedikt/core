@@ -48,6 +48,7 @@ use AlohaSocial\Core\Domain\Search\SearchIndexSchema;
 use AlohaSocial\Core\Domain\Story\StorySchema;
 use AlohaSocial\Core\Domain\Timeline\AccountListSchema;
 use AlohaSocial\Core\Domain\Timeline\FeedMarkerSchema;
+use AlohaSocial\Core\Domain\Timeline\FeedPreferenceSchema;
 use AlohaSocial\Core\Domain\Timeline\FollowedHashtagSchema;
 use AlohaSocial\Core\Platform\Db\Connection;
 use AlohaSocial\Core\Support\Time;
@@ -278,6 +279,11 @@ final class PdoAccountDataRepository implements AccountDataRepository
 			'delete' => 'user_id = :user',
 			'order' => 'user_id, feed',
 		],
+		FeedPreferenceSchema::TABLE => [
+			'export' => 'user_id = :user',
+			'delete' => 'user_id = :user',
+			'order' => 'user_id',
+		],
 		ReportSchema::TABLE => [
 			'export' => 'reporter_id = :user',
 			'delete' => 'reporter_id = :user',
@@ -375,6 +381,7 @@ final class PdoAccountDataRepository implements AccountDataRepository
 		ConversationMuteSchema::TABLE,
 		ConversationMarkerSchema::TABLE,
 		FeedMarkerSchema::TABLE,
+		FeedPreferenceSchema::TABLE,
 		ReportSchema::TABLE,
 		HeldPostSchema::TABLE,
 		SearchIndexSchema::TABLE,

@@ -17,6 +17,7 @@ use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
+use AlohaSocial\Core\Service\FeedPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\InvalidCursorException;
 use AlohaSocial\Core\Service\MediaService;
@@ -40,6 +41,7 @@ final class HomeTimelineHandler implements Handler
 		private readonly TimelineService $timelines,
 		private readonly ?MediaService $media = null,
 		private readonly ?FilterService $filters = null,
+		private readonly ?FeedPreferenceService $feedPreferences = null,
 	) {
 	}
 
@@ -54,18 +56,19 @@ final class HomeTimelineHandler implements Handler
 		$fetch = min(TimelineService::MAX_LIMIT, $limit * 2);
 		$before = $request->queryParam('before');
 		$beforeId = $request->queryParam('before_id');
-		$hideBoosts = in_array(
-			strtolower((string) $request->queryParam('hide_boosts', 'false')),
-			['1', 'true'],
-			true,
-		);
-		// Replies stay hidden by default (the historical behaviour); a viewer
-		// who wants conversation content opts in with hide_replies=false.
-		$hideReplies = !in_array(
-			strtolower((string) $request->queryParam('hide_replies', 'true')),
-			['0', 'false', 'no'],
-			true,
-		);
+		// Query parameters win over the reader's persisted preference, which
+		// in turn falls back to the historical defaults: replies hidden,
+		// boosts shown. A viewer who wants conversation content opts in with
+		// hide_replies=false or the feed preferences route.
+		$stored = $this->feedPreferences?->preference($userId);
+		$hideBoostsParam = $request->queryParam('hide_boosts');
+		$hideBoosts = $hideBoostsParam === null
+			? ($stored->hideBoosts ?? false)
+			: in_array(strtolower($hideBoostsParam), ['1', 'true'], true);
+		$hideRepliesParam = $request->queryParam('hide_replies');
+		$hideReplies = $hideRepliesParam === null
+			? ($stored->hideReplies ?? true)
+			: !in_array(strtolower($hideRepliesParam), ['0', 'false', 'no'], true);
 		$kept = [];
 		$matches = [];
 		$scanned = 0;
