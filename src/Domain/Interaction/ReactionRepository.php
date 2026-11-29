@@ -79,4 +79,15 @@ interface ReactionRepository
 	 * @return array<string, int> every requested object id, zero when unknown
 	 */
 	public function countsForObjects(ReactionDirection $direction, array $objectIds, ReactionKind $kind): array;
+
+	/**
+	 * Stored emoji reactions of one direction per remote object id, aggregated
+	 * across every subject.
+	 *
+	 * @param list<string> $objectIds
+	 *
+	 * @return array<string, array<string, int>> every requested object id to
+	 *         emoji key to count; an object without emoji reactions maps to []
+	 */
+	public function emojiCountsForObjects(ReactionDirection $direction, array $objectIds): array;
 }

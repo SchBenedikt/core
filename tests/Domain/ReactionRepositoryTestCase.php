@@ -200,6 +200,49 @@ abstract class ReactionRepositoryTestCase extends TestCase
 		self::assertSame([], $repository->countsForObjects(ReactionDirection::Out, [], ReactionKind::Like));
 	}
 
+	public function testEmojiCountsForObjectsAggregatesAcrossSubjectsAndDirections(): void
+	{
+		$repository = $this->repository();
+		foreach ([
+			['alice', '❤', 'out-1'],
+			['bob', '❤', 'out-2'],
+			['carol', '🎉', 'out-3'],
+		] as [$subject, $emoji, $activityId]) {
+			$repository->insert(new Reaction(
+				direction: ReactionDirection::Out,
+				subjectId: $subject,
+				objectId: 'https://remote.example/notes/9',
+				localPostId: null,
+				kind: ReactionKind::Emoji,
+				emoji: $emoji,
+				iconUrl: null,
+				activityId: 'https://social.example/api/v1/reactions/' . $activityId,
+				createdAt: Time::parse('2026-11-11T10:00:00Z'),
+			));
+		}
+		$repository->insert(new Reaction(
+			direction: ReactionDirection::Out,
+			subjectId: 'alice',
+			objectId: 'https://remote.example/notes/9',
+			localPostId: null,
+			kind: ReactionKind::Like,
+			emoji: null,
+			iconUrl: null,
+			activityId: 'https://social.example/api/v1/likes/out-4',
+			createdAt: Time::parse('2026-11-11T10:00:00Z'),
+		));
+		$repository->insert($this->inboundEmoji());
+
+		$counts = $repository->emojiCountsForObjects(
+			ReactionDirection::Out,
+			['https://remote.example/notes/9', 'https://remote.example/notes/10'],
+		);
+
+		self::assertSame(['❤' => 2, '🎉' => 1], $counts['https://remote.example/notes/9']);
+		self::assertSame([], $counts['https://remote.example/notes/10']);
+		self::assertSame([], $repository->emojiCountsForObjects(ReactionDirection::Out, []));
+	}
+
 	private function inboundLike(
 		string $activityId = 'https://remote.example/activities/like-1',
 		string $subject = 'https://remote.example/users/bob',
