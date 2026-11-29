@@ -20,6 +20,7 @@ use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\FollowedHashtagService;
 use AlohaSocial\Core\Service\InvalidCursorException;
 use AlohaSocial\Core\Service\MediaService;
+use AlohaSocial\Core\Service\TimelinePageBudget;
 use AlohaSocial\Core\Service\TimelineService;
 
 use function array_map;
@@ -42,6 +43,7 @@ final class FollowedHashtagTimelineHandler implements Handler
 		private readonly ?MediaService $media = null,
 		?FilterService $filters = null,
 		private readonly ?FeedPreferenceService $feedPreferences = null,
+		private readonly ?TimelinePageBudget $pageBudget = null,
 	) {
 		$this->presenter = $filters === null ? null : new PostFilterPresenter($filters, $media);
 	}
@@ -68,9 +70,9 @@ final class FollowedHashtagTimelineHandler implements Handler
 			$page = PostTimelinePage::collect(
 				$limit,
 				$batchSize,
-				fn (?string $before, ?string $beforeId): array => $this->timelines->followedTags(
+				fn (?string $before, ?string $beforeId, int $count): array => $this->timelines->followedTags(
 					$tags,
-					$batchSize,
+					$count,
 					$before,
 					$beforeId,
 					hideReplies: $hideReplies,
@@ -88,6 +90,7 @@ final class FollowedHashtagTimelineHandler implements Handler
 					),
 				$request->queryParam('before'),
 				$request->queryParam('before_id'),
+				$this->pageBudget?->pageScanLimit ?? PostTimelinePage::SCAN_LIMIT,
 			);
 		} catch (InvalidCursorException $exception) {
 			throw HttpException::badRequest('invalid_cursor', $exception->getMessage());

@@ -217,7 +217,7 @@ credentials gap and remaining steps are in
 composer install
 composer check          # lint, core boundary, attribution, links, PHP tests
 php bin/core-demo       # real HTTP requests through the in-memory assembly
-php bin/export-routes   # the HTTP contract as JSON (297 routes)
+php bin/export-routes   # the HTTP contract as JSON (302 routes)
 php bin/export-openapi  # the same contract as OpenAPI 3.1
 
 cd ui
