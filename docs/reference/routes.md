@@ -9,7 +9,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 374 routes in total; 85 use the
+`/api/mastodon/v2`). There are 375 routes in total; 85 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -176,6 +176,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `following.follow` | `POST` | `/api/v1/following` | yes | 30 / 900 s |
 | `following.unfollow` | `DELETE` | `/api/v1/following/{id}` | yes | 60 / 900 s |
 | `following.retry` | `POST` | `/api/v1/following/{id}/retry` | yes | 30 / 900 s |
+| `federation.deliveries.list` | `GET` | `/api/v1/federation/deliveries` | yes | 120 / 60 s |
 | `federation.deliveries.retry` | `POST` | `/api/v1/federation/deliveries/{id}/retry` | yes | 30 / 900 s |
 | `blocks.list` | `GET` | `/api/v1/blocks` | yes | 120 / 60 s |
 | `blocks.block` | `POST` | `/api/v1/blocks` | yes | 30 / 900 s |
@@ -1559,6 +1560,38 @@ the owner's followers, and withdrawal uses `Delete` with a `Tombstone`. Inbound
 its audience includes `#Public`; `Delete` is matched by object id. Expired rows
 are soft-deleted by the idempotent `story.expire` worker job and local media is
 removed when no post links it.
+
+## Federation deliveries
+
+```http
+GET /api/v1/federation/deliveries?state=waiting&limit=50
+```
+
+`200` with `{"deliveries": […]}`: the signed-in account's recorded outbound
+interaction deliveries — Likes, EmojiReacts, Announces and their Undos —
+most recently touched first. Each entry carries the job `id` (the same id
+`POST /api/v1/federation/deliveries/{id}/retry` takes), the activity `type`,
+`state`, `attempts`, the sanitized `error`, the remote `host`, the `actor`
+and `object` URLs, the stable `activity` id and `created`/`updated`
+timestamps. The state comes from `social_interaction_delivery`, which the
+worker's lifecycle observer advances, so a completed delivery still lists
+and a dead letter stays visible until the seven-day retention prunes it.
+Only the caller's own rows are listed; `state` accepts one of `waiting`,
+`sending`, `failing`, `delivered`, `abandoned`, `dropped` (`422` otherwise)
+and `limit` defaults to 50, capped at 200. Payloads, inbox URLs and
+signatures are never part of the response.
+
+```http
+POST /api/v1/federation/deliveries/{id}/retry
+```
+
+`200` revives one dead-lettered delivery job: the same job row returns to
+the queue with a fresh attempt budget, so its delivery record and stable
+activity id survive and the peer deduplicates a re-send. `404` for an
+unknown id, another account's delivery or a non-delivery job; `409
+delivery_not_retryable` when the owner may not retry it — a follow edge
+that already left pending, for example. See
+[jobs and delivery](../guides/jobs-and-delivery.md).
 
 ## Inbox
 

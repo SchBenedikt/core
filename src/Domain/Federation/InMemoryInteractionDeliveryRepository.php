@@ -11,6 +11,11 @@ namespace AlohaSocial\Core\Domain\Federation;
 
 use DateTimeImmutable;
 
+use function array_slice;
+use function max;
+use function strcmp;
+use function usort;
+
 /**
  * Interaction-delivery storage in memory, for tests and the reference
  * assembly. It keeps the same record-once, dropped-terminal and
@@ -35,6 +40,34 @@ final class InMemoryInteractionDeliveryRepository implements InteractionDelivery
 	public function findByJobId(string $jobId): ?InteractionDelivery
 	{
 		return $this->deliveries[$jobId] ?? null;
+	}
+
+	public function forSubject(string $subjectId, ?InteractionDeliveryState $state, int $limit): array
+	{
+		$matching = [];
+		foreach ($this->deliveries as $delivery) {
+			if ($delivery->subjectId !== $subjectId) {
+				continue;
+			}
+			if ($state !== null && $delivery->state !== $state) {
+				continue;
+			}
+
+			$matching[] = $delivery;
+		}
+
+		usort($matching, static function (InteractionDelivery $a, InteractionDelivery $b): int {
+			$byUpdated = $b->updatedAt <=> $a->updatedAt;
+			if ($byUpdated !== 0) {
+				return $byUpdated;
+			}
+
+			$byCreated = $b->createdAt <=> $a->createdAt;
+
+			return $byCreated !== 0 ? $byCreated : strcmp($a->jobId, $b->jobId);
+		});
+
+		return array_slice($matching, 0, max(1, $limit));
 	}
 
 	public function markSending(string $jobId, int $attempts, DateTimeImmutable $at): void

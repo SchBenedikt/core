@@ -116,6 +116,7 @@ use AlohaSocial\Core\Api\HomeTimelineHandler;
 use AlohaSocial\Core\Api\DirectTimelineHandler;
 use AlohaSocial\Core\Api\InboxHandler;
 use AlohaSocial\Core\Api\InstanceHandler;
+use AlohaSocial\Core\Api\InteractionDeliveriesHandler;
 use AlohaSocial\Core\Api\LikeRemotePostHandler;
 use AlohaSocial\Core\Api\MuteConversationHandler;
 use AlohaSocial\Core\Api\NotificationPolicyHandler;
@@ -1724,6 +1725,15 @@ final class Routes
 				requiresAuth: true,
 				rateLimit: '30/900',
 				summary: 'Queue the same logical Follow again after its delivery was abandoned.',
+			),
+			new Route(
+				name: 'federation.deliveries.list',
+				method: 'GET',
+				path: $base . '/federation/deliveries',
+				handler: InteractionDeliveriesHandler::class,
+				requiresAuth: true,
+				rateLimit: '120/60',
+				summary: 'Where the signed-in account\'s outbound interaction deliveries got to; metadata only, never payloads.',
 			),
 			new Route(
 				name: 'federation.deliveries.retry',
