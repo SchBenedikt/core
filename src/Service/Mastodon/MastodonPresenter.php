@@ -367,11 +367,21 @@ final class MastodonPresenter
 			$attachments[] = $this->mediaAttachment($attachment);
 		}
 
+		// A remote reply to one of our posts carries that post's object IRI;
+		// when it resolves locally the parent account is known exactly.
+		// Anything else stays null rather than guessing at a remote author.
+		$replyParentId = $post->inReplyToId === null
+			? null
+			: $this->activities->postIdFromUrl($post->inReplyToId);
+		$replyParent = $replyParentId === null ? null : $this->posts?->find($replyParentId);
+
 		return [
 			'id' => $post->objectId,
 			'created_at' => $post->publishedAt->format('Y-m-d\\TH:i:s.000\\Z'),
 			'in_reply_to_id' => $post->inReplyToId,
-			'in_reply_to_account_id' => null,
+			'in_reply_to_account_id' => $replyParent !== null && !$replyParent->isDeleted()
+				? $replyParent->authorId
+				: null,
 			'sensitive' => $post->contentWarning !== null,
 			'spoiler_text' => $post->contentWarning ?? '',
 			// The stored audience is authoritative; a post whose audience was
