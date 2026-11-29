@@ -88,7 +88,7 @@ final class InMemoryPdsRepository implements PdsRepository
 		PdsIdentity $identity,
 		PdsKey $signingKey,
 		PdsKey $rotationKey,
-		PdsPlcOperation $operation,
+		?PdsPlcOperation $operation,
 		PdsCommit $commit,
 		array $blocks,
 	): void {
@@ -98,7 +98,12 @@ final class InMemoryPdsRepository implements PdsRepository
 		$this->records[$identity->did] = [];
 		$this->commits[$identity->did] = [$commit];
 		$this->blocks[$identity->did] = $blocks;
-		$this->operations[$identity->did] = [$operation];
+		$this->operations[$identity->did] = $operation === null ? [] : [$operation];
+	}
+
+	public function putPlcOperation(PdsPlcOperation $operation): void
+	{
+		$this->operations[$operation->did][] = $operation;
 	}
 
 	public function rotateIdentity(

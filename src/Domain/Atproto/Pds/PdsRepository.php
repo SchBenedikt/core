@@ -33,15 +33,24 @@ interface PdsRepository
 
 	/**
 	 * @param array<string, string> $blocks CID string to block bytes
+	 *
+	 * The PLC operation is null for an identity provisioned by an account
+	 * move: its DID already exists in the directory, so the rotation-signed
+	 * operation that re-points it arrives later through {@see putPlcOperation}.
 	 */
 	public function createIdentity(
 		PdsIdentity $identity,
 		PdsKey $signingKey,
 		PdsKey $rotationKey,
-		PdsPlcOperation $operation,
+		?PdsPlcOperation $operation,
 		PdsCommit $commit,
 		array $blocks,
 	): void;
+
+	/**
+	 * Store an additional signed PLC operation for a hosted DID, in order.
+	 */
+	public function putPlcOperation(PdsPlcOperation $operation): void;
 
 	/**
 	 * @param list<string> $retiredKeyIds

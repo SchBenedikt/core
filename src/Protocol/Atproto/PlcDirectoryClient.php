@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Protocol\Atproto;
 
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsDirectory;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsPlcOperation;
+use AlohaSocial\Core\Domain\Atproto\Pds\PdsPlcReader;
 use AlohaSocial\Core\Platform\Http\HttpClient;
 use JsonException;
 use RuntimeException;
@@ -23,7 +24,7 @@ use RuntimeException;
  * status but never retries a rejected operation; a retry belongs to the
  * account owner and is exposed as `identity.submitPlcOperation`.
  */
-final readonly class PlcDirectoryClient implements PdsDirectory
+final readonly class PlcDirectoryClient implements PdsDirectory, PdsPlcReader
 {
 	public function __construct(
 		private HttpClient $http,
@@ -59,5 +60,41 @@ final readonly class PlcDirectoryClient implements PdsDirectory
 				'The PLC directory rejected the operation with HTTP ' . $response->status . '.',
 			);
 		}
+	}
+
+	/**
+	 * The DID document the directory currently resolves for a DID.
+	 *
+	 * Used to verify a move-in cutover: after the rotation-signed
+	 * operation is accepted, the document must name this PDS and the new
+	 * signing key before the migration may complete.
+	 */
+	public function document(string $did): ?array
+	{
+		$response = $this->http->request(
+			'GET',
+			rtrim($this->baseUrl, '/') . '/' . rawurlencode($did),
+			['Accept' => 'application/json'],
+			'',
+			$this->timeoutSeconds,
+		);
+
+		if ($response->status === 404) {
+			return null;
+		}
+
+		if (!$response->isSuccessful()) {
+			throw new RuntimeException(
+				'The PLC directory answered HTTP ' . $response->status . ' for ' . $did . '.',
+			);
+		}
+
+		try {
+			$document = json_decode($response->body, true, 512, JSON_THROW_ON_ERROR);
+		} catch (JsonException $e) {
+			throw new RuntimeException('The PLC directory returned an unreadable DID document.', 0, $e);
+		}
+
+		return is_array($document) && !array_is_list($document) ? $document : null;
 	}
 }
