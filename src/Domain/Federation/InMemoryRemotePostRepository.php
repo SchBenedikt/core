@@ -99,6 +99,8 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		?string $contentWarning,
 		DateTimeImmutable $updatedAt,
 		?Visibility $audience = null,
+		?RemoteObjectType $objectType = null,
+		?RemoteObjectMetadata $metadata = null,
 	): bool {
 		foreach ($this->posts as $activityId => $post) {
 			if ($post->kind !== RemotePostKind::Post
@@ -115,8 +117,10 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 				$contentWarning,
 				$updatedAt,
 				$audience ?? $post->audience,
+				$objectType ?? $post->objectType,
+				$metadata,
 			);
-			$this->refreshBoostSnapshots($objectId, $content, $contentWarning);
+			$this->refreshBoostSnapshots($objectId, $content, $contentWarning, $objectType, $metadata);
 
 			return true;
 		}
@@ -125,16 +129,24 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 	}
 
 	/**
-	 * Boost rows snapshot the announced content; an edit of the original
-	 * must reach every live wrapper or timelines keep showing stale text.
+	 * Boost rows snapshot the announced revision; an edit of the original
+	 * must reach every live wrapper or timelines keep showing stale content.
 	 */
-	private function refreshBoostSnapshots(string $objectId, string $content, ?string $contentWarning): void
-	{
+	private function refreshBoostSnapshots(
+		string $objectId,
+		string $content,
+		?string $contentWarning,
+		?RemoteObjectType $objectType,
+		?RemoteObjectMetadata $metadata,
+	): void {
 		foreach ($this->posts as $activityId => $post) {
 			if ($post->kind === RemotePostKind::Boost
 				&& $post->objectId === $objectId
 				&& $post->deletedAt === null
-				&& ($post->content !== $content || $post->contentWarning !== $contentWarning)
+				&& ($post->content !== $content
+					|| $post->contentWarning !== $contentWarning
+					|| ($objectType !== null && $post->objectType !== $objectType)
+					|| $post->metadata != $metadata)
 			) {
 				$this->posts[$activityId] = $this->rebuilt(
 					$post,
@@ -142,6 +154,8 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 					$contentWarning,
 					$post->updatedAt,
 					$post->audience,
+					$objectType ?? $post->objectType,
+					$metadata,
 				);
 			}
 		}
@@ -153,6 +167,8 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		?string $contentWarning,
 		?DateTimeImmutable $updatedAt,
 		?Visibility $audience,
+		RemoteObjectType $objectType,
+		?RemoteObjectMetadata $metadata,
 	): RemotePost {
 		return new RemotePost(
 			activityId: $post->activityId,
@@ -165,8 +181,8 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 			objectAuthorId: $post->objectAuthorId,
 			deletedAt: $post->deletedAt,
 			updatedAt: $updatedAt,
-			objectType: $post->objectType,
-			metadata: $post->metadata,
+			objectType: $objectType,
+			metadata: $metadata,
 			quotedObjectId: $post->quotedObjectId,
 			inReplyToId: $post->inReplyToId,
 			audience: $audience,

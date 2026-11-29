@@ -72,8 +72,12 @@ interface RemotePostRepository
 	 * Applies an author's edit to the stored post for an object.
 	 *
 	 * Only a live `Post` row of that actor is changed; a boost snapshot of the
-	 * same object is a different row and keeps what it announced. The caller
+	 * same object is a different row and keeps what it announced — its content,
+	 * warning, type and metadata mirror the original's new revision. The caller
 	 * has already checked ownership and ordering.
+	 *
+	 * `audience` and `objectType` keep their stored values when null; `metadata`
+	 * is always replaced, so a revision without typed metadata clears it.
 	 *
 	 * @return bool whether a row was updated
 	 */
@@ -84,6 +88,8 @@ interface RemotePostRepository
 		?string $contentWarning,
 		DateTimeImmutable $updatedAt,
 		?Visibility $audience = null,
+		?RemoteObjectType $objectType = null,
+		?RemoteObjectMetadata $metadata = null,
 	): bool;
 
 	/**

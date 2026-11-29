@@ -14,7 +14,12 @@ use AlohaSocial\Core\Platform\Db\Connection;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 
+use function is_array;
+use function is_string;
+use function json_decode;
+use function json_encode;
 use function max;
+use function trim;
 
 /**
  * The early-update buffer in SQL.
@@ -47,8 +52,8 @@ final class PdoPendingRemoteUpdateStore implements PendingRemoteUpdateStore
 
 			$db->execute(
 				'INSERT INTO ' . PendingRemoteUpdateSchema::TABLE
-				. ' (object_id, actor_id, activity_id, content, content_warning, updated_at, received_at, audience)'
-				. ' VALUES (:object_id, :actor_id, :activity_id, :content, :content_warning, :updated_at, :received_at, :audience)',
+				. ' (object_id, actor_id, activity_id, content, content_warning, updated_at, received_at, audience, revision)'
+				. ' VALUES (:object_id, :actor_id, :activity_id, :content, :content_warning, :updated_at, :received_at, :audience, :revision)',
 				[
 					'object_id' => $update->objectId,
 					'actor_id' => $update->actorId,
@@ -58,6 +63,10 @@ final class PdoPendingRemoteUpdateStore implements PendingRemoteUpdateStore
 					'updated_at' => Time::format($update->updatedAt),
 					'received_at' => Time::format($update->receivedAt),
 					'audience' => $update->audience?->value,
+					'revision' => $update->revision === null ? null : (json_encode(
+						$update->revision,
+						JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
+					) ?: null),
 				],
 			);
 
@@ -78,7 +87,7 @@ final class PdoPendingRemoteUpdateStore implements PendingRemoteUpdateStore
 	public function take(string $objectId, string $actorId, DateTimeImmutable $now): ?PendingRemoteUpdate
 	{
 		$row = $this->db->fetchOne(
-			'SELECT object_id, actor_id, activity_id, content, content_warning, updated_at, received_at, audience'
+			'SELECT object_id, actor_id, activity_id, content, content_warning, updated_at, received_at, audience, revision'
 			. ' FROM ' . PendingRemoteUpdateSchema::TABLE . ' WHERE object_id = :object_id',
 			['object_id' => $objectId],
 		);
@@ -112,6 +121,24 @@ final class PdoPendingRemoteUpdateStore implements PendingRemoteUpdateStore
 			updatedAt: Time::parse((string) $row['updated_at']),
 			receivedAt: $receivedAt,
 			audience: ($row['audience'] ?? null) === null ? null : Visibility::tryFrom((string) $row['audience']),
+			revision: $this->revision($row['revision'] ?? null),
 		);
+	}
+
+	/**
+	 * The stored revision object, or null for rows written before revisions
+	 * were kept and for a payload that no longer decodes.
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	private function revision(mixed $value): ?array
+	{
+		if (!is_string($value) || trim($value) === '') {
+			return null;
+		}
+
+		$decoded = json_decode($value, true);
+
+		return is_array($decoded) ? $decoded : null;
 	}
 }

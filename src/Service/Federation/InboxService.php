@@ -477,6 +477,8 @@ final class InboxService
 				$post->contentWarning,
 				$updatedAt,
 				$post->audience,
+				$post->objectType,
+				$post->metadata,
 			);
 
 			$object = $activity['object'] ?? null;
@@ -524,6 +526,49 @@ final class InboxService
 			return;
 		}
 
+		if ($pending->revision !== null) {
+			// The held object carries the full revision — type, title, event
+			// and media — so it merges over the created post exactly like a
+			// late Update would. A widening audience claim is still dropped
+			// while the rest of the edit applies.
+			try {
+				$updated = $this->remotePostFactory->applyRevision(
+					$post,
+					$pending->revision,
+					$pending->updatedAt,
+					$pending->audience,
+				);
+			} catch (InboxRejectedException $exception) {
+				if ($exception->reason !== 'unsupported_audience' || $pending->audience === null) {
+					throw $exception;
+				}
+
+				$updated = $this->remotePostFactory->applyRevision(
+					$post,
+					$pending->revision,
+					$pending->updatedAt,
+					null,
+				);
+			}
+
+			$this->remotePosts->updatePostContent(
+				$post->objectId,
+				$actor->actorId,
+				$updated->content,
+				$updated->contentWarning,
+				$updated->updatedAt ?? $pending->updatedAt,
+				$updated->audience,
+				$updated->objectType,
+				$updated->metadata,
+			);
+
+			// Media the early edit advertised is imported like a live Update's;
+			// the importer deduplicates by source URL.
+			$this->remoteMedia?->import($updated, $pending->revision);
+
+			return;
+		}
+
 		// The held edit's audience claim is checked against the audience the
 		// Create established: a widening claim is dropped while the content
 		// edit still applies, matching what a late Update would do.
@@ -546,6 +591,8 @@ final class InboxService
 			$pending->contentWarning,
 			$pending->updatedAt,
 			$audience,
+			$post->objectType,
+			$post->metadata,
 		);
 	}
 
