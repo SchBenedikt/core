@@ -7,6 +7,9 @@ import type { HostBridge } from './host-bridge.js';
 import { coreRoutes } from './routes.js';
 import type {
 	Account,
+	AtprotoFeedGenerator,
+	AtprotoFeedPage,
+	AtprotoFeedSubscription,
 	CreatePostInput,
 	Notification,
 	NotificationPage,
@@ -241,6 +244,152 @@ export class CoreApi {
 		}
 
 		return data.post as unknown as Post;
+	}
+
+	/**
+	 * Saved feed subscriptions for the linked AT identity. Passing
+	 * `accountDid` scopes the list to that identity; omitting it returns
+	 * every linked identity's feeds so a host can group them.
+	 */
+	async atprotoFeeds(accountDid?: string): Promise<AtprotoFeedSubscription[]> {
+		const data = await this.request<{ feeds?: unknown }>({
+			method: 'GET',
+			path: coreRoutes.atprotoFeeds,
+			...(accountDid === undefined ? {} : { query: { account_did: accountDid } }),
+		});
+
+		if (!isRecord(data) || !Array.isArray(data.feeds)) {
+			throw new UiApiError(502, 'invalid_response', 'The feed list response has no feeds array.');
+		}
+
+		return data.feeds as AtprotoFeedSubscription[];
+	}
+
+	/**
+	 * Saves a generator. The core resolves it on the AppView first, so an
+	 * unknown or non-generator URI fails before anything is stored.
+	 */
+	async subscribeAtprotoFeed(
+		feed: string,
+		options: { pinned?: boolean; accountDid?: string } = {},
+	): Promise<AtprotoFeedSubscription> {
+		if (!feed.startsWith('at://')) {
+			throw new UiApiError(400, 'invalid_feed', 'A feed must be an at:// URI.');
+		}
+
+		const body: Record<string, unknown> = { feed };
+		if (options.pinned !== undefined) {
+			body.pinned = options.pinned;
+		}
+		if (options.accountDid !== undefined && options.accountDid !== '') {
+			body.account_did = options.accountDid;
+		}
+
+		const data = await this.request<{ feed?: unknown }>({
+			method: 'POST',
+			path: coreRoutes.atprotoFeeds,
+			body,
+		});
+
+		if (!isRecord(data) || !isRecord(data.feed)) {
+			throw new UiApiError(502, 'invalid_response', 'The subscribe response has no feed object.');
+		}
+
+		return data.feed as unknown as AtprotoFeedSubscription;
+	}
+
+	async unsubscribeAtprotoFeed(feed: string, accountDid?: string): Promise<void> {
+		if (!feed.startsWith('at://')) {
+			throw new UiApiError(400, 'invalid_feed', 'A feed must be an at:// URI.');
+		}
+
+		const query: Record<string, string> = { uri: feed };
+		if (accountDid !== undefined && accountDid !== '') {
+			query.account_did = accountDid;
+		}
+
+		await this.request<void>({
+			method: 'DELETE',
+			path: coreRoutes.atprotoFeeds,
+			query,
+		});
+	}
+
+	async atprotoSuggestedFeeds(accountDid?: string): Promise<AtprotoFeedGenerator[]> {
+		const data = await this.request<{ feeds?: unknown }>({
+			method: 'GET',
+			path: coreRoutes.atprotoFeedSuggested,
+			...(accountDid === undefined ? {} : { query: { account_did: accountDid } }),
+		});
+
+		if (!isRecord(data) || !Array.isArray(data.feeds)) {
+			throw new UiApiError(502, 'invalid_response', 'The suggested-feeds response has no feeds array.');
+		}
+
+		return data.feeds as AtprotoFeedGenerator[];
+	}
+
+	/**
+	 * One bounded page of a generator. `cursor` is the AppView's own token;
+	 * the UI passes it back unchanged on the next page.
+	 */
+	async atprotoFeedTimeline(
+		feed: string,
+		options: { limit?: number; cursor?: string; accountDid?: string } = {},
+	): Promise<AtprotoFeedPage> {
+		if (!feed.startsWith('at://')) {
+			throw new UiApiError(400, 'invalid_feed', 'A feed must be an at:// URI.');
+		}
+
+		const query: Record<string, string> = { feed };
+		if (options.limit !== undefined) {
+			query.limit = String(Math.min(MAX_TIMELINE_LIMIT, Math.max(1, Math.trunc(options.limit))));
+		}
+		if (options.cursor !== undefined && options.cursor !== '') {
+			query.cursor = options.cursor;
+		}
+		if (options.accountDid !== undefined && options.accountDid !== '') {
+			query.account_did = options.accountDid;
+		}
+
+		const data = await this.request<{ feed?: unknown; cursor?: unknown }>({
+			method: 'GET',
+			path: coreRoutes.atprotoFeedTimeline,
+			query,
+		});
+
+		if (!isRecord(data) || !Array.isArray(data.feed)) {
+			throw new UiApiError(502, 'invalid_response', 'The feed timeline response has no feed array.');
+		}
+
+		return {
+			feed: data.feed as AtprotoFeedPage['feed'],
+			cursor: typeof data.cursor === 'string' ? data.cursor : null,
+		};
+	}
+
+	/** Resolves a generator without subscribing — the preview card. */
+	async atprotoFeedGenerator(feed: string, accountDid?: string): Promise<AtprotoFeedGenerator> {
+		if (!feed.startsWith('at://')) {
+			throw new UiApiError(400, 'invalid_feed', 'A feed must be an at:// URI.');
+		}
+
+		const query: Record<string, string> = { uri: feed };
+		if (accountDid !== undefined && accountDid !== '') {
+			query.account_did = accountDid;
+		}
+
+		const data = await this.request<{ feed?: unknown }>({
+			method: 'GET',
+			path: coreRoutes.atprotoFeedGenerator,
+			query,
+		});
+
+		if (!isRecord(data) || !isRecord(data.feed)) {
+			throw new UiApiError(502, 'invalid_response', 'The generator response has no feed object.');
+		}
+
+		return data.feed as unknown as AtprotoFeedGenerator;
 	}
 
 	private async timeline(path: string, options: PublicTimelineOptions): Promise<Post[]> {

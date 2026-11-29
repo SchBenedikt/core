@@ -20,12 +20,17 @@ use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Domain\Story\Story;
 use AlohaSocial\Core\Exceptions\ConfigurationException;
 use AlohaSocial\Core\Platform\Config\Config;
+use AlohaSocial\Core\Service\EmojiService;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 
 use function hash;
+use function hexdec;
 use function in_array;
 use function is_string;
+use function mb_substr;
+use function sprintf;
+use function strtok;
 use function substr;
 
 /**
@@ -50,6 +55,7 @@ final class ActivityFactory
 	public function __construct(
 		private readonly Config $config,
 		private readonly ?AttachmentPresenter $attachments = null,
+		private readonly ?EmojiService $emojis = null,
 	) {
 	}
 
@@ -369,9 +375,15 @@ final class ActivityFactory
 	}
 
 	/**
+	 * @param bool $asVideo serialize the object as a `Video` for peers that
+	 *                      need that shape; falls back to the `Note` when the
+	 *                      post cannot make a valid one. The object id, the
+	 *                      activity id and the audience are identical either
+	 *                      way, so a peer never sees two objects.
+	 *
 	 * @return array<string, mixed>
 	 */
-	public function createNote(Post $post): array
+	public function createNote(Post $post, bool $asVideo = false): array
 	{
 		$audience = $this->audience($post);
 
@@ -383,7 +395,7 @@ final class ActivityFactory
 			'published' => Time::format($post->publishedAt),
 			'to' => $audience['to'],
 			'cc' => $audience['cc'],
-			'object' => $this->note($post),
+			'object' => $this->note($post, $asVideo),
 		];
 	}
 
@@ -396,7 +408,7 @@ final class ActivityFactory
 	 *
 	 * @return array<string, mixed>
 	 */
-	public function updateNote(Post $post, DateTimeImmutable $at): array
+	public function updateNote(Post $post, DateTimeImmutable $at, bool $asVideo = false): array
 	{
 		$audience = $this->audience($post);
 
@@ -408,7 +420,7 @@ final class ActivityFactory
 			'published' => Time::format($at),
 			'to' => $audience['to'],
 			'cc' => $audience['cc'],
-			'object' => $this->note($post),
+			'object' => $this->note($post, $asVideo),
 		];
 	}
 
@@ -431,7 +443,7 @@ final class ActivityFactory
 	 *
 	 * @return array<string, mixed>
 	 */
-	private function note(Post $post): array
+	private function note(Post $post, bool $asVideo = false): array
 	{
 		$actor = $this->actorId($post->authorId);
 		$noteId = $this->noteId($post);
@@ -496,7 +508,118 @@ final class ActivityFactory
 			$note['attachment'] = $attachments;
 		}
 
+		// Custom emoji are advertised as ActivityStreams Emoji tags pointing at
+		// this instance's stable icon URL, so a peer renders the same verified
+		// image instead of guessing at the shortcode. Only catalog emoji are
+		// tagged; an unknown `:shortcode:` stays plain text.
+		$emojiTags = $this->emojis?->activityTags($post->content) ?? [];
+		if ($emojiTags !== []) {
+			$note['tag'] = $emojiTags;
+		}
+
+		return $asVideo ? $this->videoNote($note, $post) : $note;
+	}
+
+	/**
+	 * The note reshaped as the `Video` object video-first peers publish.
+	 *
+	 * The object keeps the note's id, actor, audience, body and attachment
+	 * list — only the type and the media fields change, so a peer that
+	 * fetched the canonical document and one that got this variant still
+	 * agree on what the post is. `attachment` stays for Mastodon-family
+	 * readers that understand it but not `Video`.
+	 *
+	 * A post that cannot satisfy the strict shape — not exactly one video,
+	 * no playable duration, no poster — stays the `Note` it was: a rejected
+	 * `Video` would hide the post entirely, which is worse than a plain one.
+	 *
+	 * @param array<string, mixed> $note
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function videoNote(array $note, Post $post): array
+	{
+		$video = $this->attachments?->presentActivityVideo($post);
+		if ($video === null) {
+			return $note;
+		}
+
+		$note['type'] = 'Video';
+		// Video-first peers accept markdown or html bodies only; the core
+		// stores plain text, which is valid markdown.
+		$note['mediaType'] = 'text/markdown';
+		$note['name'] = $this->videoName($note, $video['alt']);
+		$note['uuid'] = $this->videoUuid((string) $note['id']);
+		$note['updated'] = Time::format($post->editedAt ?? $post->publishedAt);
+		$note['duration'] = 'PT' . $video['duration_seconds'] . 'S';
+		$note['icon'] = [$video['icon']];
+		$note['url'] = [
+			[
+				'type' => 'Link',
+				'mediaType' => 'text/html',
+				'href' => $note['id'],
+			],
+			[
+				'type' => 'Link',
+				'mediaType' => $video['media_type'],
+				'href' => $video['url'],
+				'width' => $video['width'],
+				'height' => $video['height'],
+				'size' => $video['size'],
+			],
+		];
+		$note['views'] = 0;
+		$note['state'] = 1;
+		$note['waitTranscoding'] = false;
+		$note['downloadEnabled'] = true;
+		$note['isLiveBroadcast'] = false;
+
 		return $note;
+	}
+
+	/**
+	 * What to call the video: the author's first line where they wrote one,
+	 * else the alt text, else a placeholder — `name` is how the video is
+	 * listed and a blank row is worse than a dull one.
+	 *
+	 * @param array<string, mixed> $note
+	 */
+	private function videoName(array $note, ?string $alt): string
+	{
+		$content = is_string($note['content'] ?? null) ? $note['content'] : '';
+		foreach ([$content, $alt] as $candidate) {
+			if (!is_string($candidate)) {
+				continue;
+			}
+
+			$firstLine = trim((string) strtok($candidate, "\n"));
+			if ($firstLine !== '') {
+				return mb_substr($firstLine, 0, 120);
+			}
+		}
+
+		return 'Video';
+	}
+
+	/**
+	 * A UUID derived from the object id, since strict peers refuse a `Video`
+	 * without one and a redelivered video must be the same video. Version 4
+	 * is the only version their validator accepts.
+	 */
+	private function videoUuid(string $objectId): string
+	{
+		$hash = hash('sha1', 'alohasocial:video:' . $objectId);
+
+		return sprintf(
+			'%s-%s-4%s-%x%s-%s',
+			substr($hash, 0, 8),
+			substr($hash, 8, 4),
+			substr($hash, 13, 3),
+			// the variant: one of 8, 9, a or b
+			(hexdec($hash[16]) & 0x3) | 0x8,
+			substr($hash, 17, 3),
+			substr($hash, 20, 12),
+		);
 	}
 
 	/**

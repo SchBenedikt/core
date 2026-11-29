@@ -124,6 +124,26 @@ Unfollow removes the edge and the stale Follow job becomes a no-op. A signed
 `Accept`/`Reject` from the followed actor completes the pending request. See
 the [following collection](following-collection.md).
 
+### Per-peer video serialization
+
+A video-only post is serialized per inbox. Peers whose cached NodeInfo answer
+identifies them as PeerTube receive the object as an ActivityStreams `Video`;
+Pixelfed and unclassified peers receive the usual `Note` with a media
+attachment. The choice reads a bounded cache (`social_peer_capability`, seven
+day freshness, 256 rows) and never fetches on the publish path: each delivery
+job carries its final body, so a queue retry signs exactly what was promised.
+The object id, activity id and audience are identical in both shapes, so a
+peer never sees two objects. Peers whose capability is missing or stale fall
+back to the `social/federation.publish_video_objects` config default, and a
+post that cannot satisfy the strict `Video` shape — not exactly one video, no
+playable duration, no poster — stays a `Note` for every peer.
+
+Refreshing the cache is explicit and off-path: the host schedules
+`$app->peerCapabilityRefresher->refresh($host)` (cron, worker, or after an
+inbox interaction). It is `null` unless the assembly was given a
+`BoundedHttpClient`. A failed fetch still stores a fresh "software unknown"
+row, so a dead peer is not re-asked on every pass.
+
 ## Account moves
 
 A signed `Move` is accepted only when the signing origin actor names the target
@@ -246,8 +266,9 @@ are served next to it; the outbox lists the account's public posts as the same
 
 The local federation path is complete for the features in the roadmap: outbox
 backfill, thread/context fetching, remote media and shared-inbox batching are
-implemented. Scheduling the backfill and the `cleanup` job remain host
-operations; the thread-retention rules themselves are now implemented. The AT Protocol publishing foundation is now in
+implemented. The resumable backfill job (`RemoteBackfillScheduler` +
+`federation.outbox.backfill` with durable checkpoints) and the `cleanup` job's
+schedule remain host operations; the thread-retention rules themselves are now implemented. The AT Protocol publishing foundation is now in
 the core, while account linking/OAuth and the full repository/AppView stack
 remain external. The local Mastodon-compatible subset is implemented under its
 own disabled-by-default prefix; only its remote server remainder is external.

@@ -9,6 +9,12 @@ export type { HostBridge } from './host-bridge.js';
 export type {
 	Account,
 	Attachment,
+	AtprotoFeedGenerator,
+	AtprotoFeedItem,
+	AtprotoFeedItemAuthor,
+	AtprotoFeedLabel,
+	AtprotoFeedPage,
+	AtprotoFeedSubscription,
 	CreatePostInput,
 	Notification,
 	NotificationPage,

@@ -19,7 +19,8 @@ Protocol linking flow and a phase plan with acceptance checks — is in
    `BoostSchema`, `NotificationSchema`, `AttachmentSchema`, `FollowerSchema`,
    `FollowingSchema`, `RemotePostSchema`, `RemoteThreadSchema`, `BlockSchema`, `InboundBlockSchema`,
    `MuteSchema`, `AccountListSchema`, `AtprotoPublicationSchema`,
-   `AtprotoInboundSchema`, `JobSchema`, `AccountDeletionSchema`, `ActivityLogSchema`) from the migration step.
+   `AtprotoInboundSchema`, `JobSchema`, `AccountDeletionSchema`, `ActivityLogSchema`,
+   `RemoteBackfillCheckpointSchema`) from the migration step.
    A fresh database uses the schema `create()` methods. An existing database
    uses `JobSchema::upgrade($connection)`,
    `AccountDeletionSchema::upgrade($connection)`,

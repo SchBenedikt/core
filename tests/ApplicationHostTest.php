@@ -30,12 +30,14 @@ use AlohaSocial\Core\Domain\Federation\PdoActivityLog;
 use AlohaSocial\Core\Domain\Federation\PdoFollowingRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoAccount;
 use AlohaSocial\Core\Domain\Atproto\AtprotoAccountResolver;
+use AlohaSocial\Core\Domain\Atproto\AtprotoFeedSubscriptionSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoFollowSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoInteractionTargetPolicy;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPostProjection;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationSchema;
 use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoAccountResolver;
 use AlohaSocial\Core\Domain\Federation\PdoRemotePostRepository;
+use AlohaSocial\Core\Domain\Federation\PeerCapabilitySchema;
 use AlohaSocial\Core\Domain\Federation\PendingRemoteUpdateSchema;
 use AlohaSocial\Core\Domain\Federation\PostDeliverySchema;
 use AlohaSocial\Core\Domain\Federation\PdoRemoteThreadRepository;
@@ -47,6 +49,8 @@ use AlohaSocial\Core\Domain\Federation\RemotePostSchema;
 use AlohaSocial\Core\Domain\Federation\RemoteThreadPost;
 use AlohaSocial\Core\Domain\Federation\RemoteThreadSchema;
 use AlohaSocial\Core\Domain\LinkCard\LinkCardSchema;
+use AlohaSocial\Core\Domain\Emoji\EmojiSchema;
+use AlohaSocial\Core\Domain\Federation\RemoteEmojiSchema;
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Media\AttachmentSchema;
 use AlohaSocial\Core\Domain\Moderation\HeldPostSchema;
@@ -143,7 +147,7 @@ final class ApplicationHostTest extends TestCase
 		$http = new FakeHttpClient();
 		$app = $this->host($database, $http);
 
-		self::assertCount(299, $app->routes->routes());
+		self::assertCount(311, $app->routes->routes());
 
 		$post = $app->handle(new Request(
 			method: 'POST',
@@ -1451,10 +1455,13 @@ final class ApplicationHostTest extends TestCase
 		AccountMoveSchema::create($database);
 		RemotePostSchema::create($database);
 		PendingRemoteUpdateSchema::create($database);
+		PeerCapabilitySchema::create($database);
 		RemoteObjectTombstoneSchema::create($database);
 		PostDeliverySchema::create($database);
 		RemoteThreadSchema::create($database);
 		LinkCardSchema::create($database);
+		EmojiSchema::create($database);
+		RemoteEmojiSchema::create($database);
 		BlockSchema::create($database);
 	\AlohaSocial\Core\Domain\Federation\InboundBlockSchema::create($database);
 		MuteSchema::create($database);
@@ -1466,6 +1473,7 @@ final class ApplicationHostTest extends TestCase
 		AccountDeletionSchema::create($database);
 		ActivityLogSchema::create($database);
 		AtprotoPublicationSchema::create($database);
+		AtprotoFeedSubscriptionSchema::create($database);
 		ReportSchema::create($database);
 		ModerationActionSchema::create($database);
 		HeldPostSchema::create($database);
