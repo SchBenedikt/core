@@ -511,6 +511,7 @@ use AlohaSocial\Core\Service\Federation\RemoteOutboxBackfill;
 use AlohaSocial\Core\Service\Federation\RemotePollCloseHandler;
 use AlohaSocial\Core\Service\Federation\RemotePollService;
 use AlohaSocial\Core\Service\Federation\PostDeliveryTracker;
+use AlohaSocial\Core\Service\Federation\ReactionInteractionGuard;
 use AlohaSocial\Core\Service\Federation\RemoteEventCalendarService;
 use AlohaSocial\Core\Service\Federation\RemotePostAccess;
 use AlohaSocial\Core\Service\Federation\RemotePostFactory;
@@ -1481,7 +1482,13 @@ final readonly class Application
 			quotePolicy: $quotePolicy,
 		);
 		$federationDelivery = ($httpClient !== null && $signingKey !== null)
-			? new FederationDeliveryHandler($httpClient, $signingKey, $clock, $targetGuard)
+			? new FederationDeliveryHandler(
+				$httpClient,
+				$signingKey,
+				$clock,
+				$targetGuard,
+				new ReactionInteractionGuard($reactionRepository),
+			)
 			: null;
 		$followingService = new FollowingService(
 			$followingRepository,
