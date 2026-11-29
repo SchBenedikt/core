@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Domain\Federation;
 
+use DateTimeImmutable;
+
 /**
  * Storage of the outgoing follow graph.
  *
@@ -48,6 +50,23 @@ interface FollowingRepository
 	 * response after Unfollow changes nothing and returns false.
 	 */
 	public function updateState(string $id, FollowState $expected, FollowState $state): bool;
+
+	/**
+	 * Records the latest transport outcome of the edge's Follow delivery.
+	 *
+	 * This is the worker's write path: it is keyed by the follow id carried
+	 * in the job payload, so a job for an edge that was unfollowed meanwhile
+	 * simply matches no row. `attempts` and `error` follow the same
+	 * keep-on-null rule as the post deliveries: a transition that carries no
+	 * new value must not erase the diagnostic the previous attempt left.
+	 */
+	public function updateDelivery(
+		string $id,
+		FollowDeliveryState $state,
+		?int $attempts,
+		?string $error,
+		DateTimeImmutable $at,
+	): void;
 
 	/**
 	 * Deletes only if the edge belongs to the given local user.
