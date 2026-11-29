@@ -42,7 +42,7 @@ final class PublicTimelineHandler implements Handler
 	public function handle(Request $request): Response
 	{
 		$limit = $request->queryInt('limit', TimelineService::DEFAULT_LIMIT, 1, TimelineService::MAX_LIMIT);
-		$fetchLimit = min(TimelineService::MAX_LIMIT, $limit * 2);
+		$batchSize = min(TimelineService::MAX_LIMIT, $limit * 2);
 
 		$media = $request->queryParam('media');
 		$mediaKind = $media === null ? null : MediaKind::tryFrom($media);
@@ -50,33 +50,39 @@ final class PublicTimelineHandler implements Handler
 			throw HttpException::validationFailed(['media' => 'Use image, video or audio.']);
 		}
 
+		$anonymous = $this->presenter === null || $request->userId === null;
+		$presenter = $this->presenter;
+		$userId = $request->userId;
+		$includeFiltered = FilterRequestParser::includeFiltered($request);
+
 		try {
-			$posts = $this->timelines->public(
-				$fetchLimit,
+			$page = PostTimelinePage::collect(
+				$limit,
+				$batchSize,
+				fn (?string $before, ?string $beforeId): array => $this->timelines->public(
+					$batchSize,
+					$before,
+					$beforeId,
+					hideReplies: $userId !== null,
+					mediaKind: $mediaKind,
+				),
+				$anonymous
+					? fn (array $posts): array => $this->media === null
+						? array_map(static fn ($post): array => $post->toArray(), $posts)
+						: $this->media->presentPosts($posts)
+					: fn (array $posts): array => $presenter->present(
+						(string) $userId,
+						FilterContext::Public,
+						$posts,
+						$includeFiltered,
+					),
 				$request->queryParam('before'),
 				$request->queryParam('before_id'),
-				hideReplies: $request->userId !== null,
-				mediaKind: $mediaKind,
 			);
 		} catch (InvalidCursorException $exception) {
 			throw HttpException::badRequest('invalid_cursor', $exception->getMessage());
 		}
 
-		if ($this->presenter === null || $request->userId === null) {
-			$presented = $this->media === null
-				? array_map(static fn ($post): array => $post->toArray(), $posts)
-				: $this->media->presentPosts($posts);
-
-			return PostTimelinePage::response($posts, $presented, $limit, $fetchLimit);
-		}
-
-		$presented = $this->presenter->present(
-			$request->userId,
-			FilterContext::Public,
-			$posts,
-			FilterRequestParser::includeFiltered($request),
-		);
-
-		return PostTimelinePage::response($posts, $presented, $limit, $fetchLimit);
+		return PostTimelinePage::response($page['source'], $page['presented'], $limit, $page['more']);
 	}
 }

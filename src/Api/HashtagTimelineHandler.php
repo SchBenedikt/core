@@ -45,15 +45,36 @@ final class HashtagTimelineHandler implements Handler
 	{
 		$rawTag = (string) $request->attribute('tag', '');
 		$limit = $request->queryInt('limit', TimelineService::DEFAULT_LIMIT, 1, TimelineService::MAX_LIMIT);
-		$fetchLimit = min(TimelineService::MAX_LIMIT, $limit * 2);
+		$batchSize = min(TimelineService::MAX_LIMIT, $limit * 2);
+
+		$anonymous = $this->presenter === null || $request->userId === null;
+		$presenter = $this->presenter;
+		$userId = $request->userId;
+		$includeFiltered = FilterRequestParser::includeFiltered($request);
 
 		try {
-			$posts = $this->timelines->tag(
-				$rawTag,
-				$fetchLimit,
+			$page = PostTimelinePage::collect(
+				$limit,
+				$batchSize,
+				fn (?string $before, ?string $beforeId): array => $this->timelines->tag(
+					$rawTag,
+					$batchSize,
+					$before,
+					$beforeId,
+					hideReplies: $userId !== null,
+				),
+				$anonymous
+					? fn (array $posts): array => $this->media === null
+						? array_map(static fn (Post $post): array => $post->toArray(), $posts)
+						: $this->media->presentPosts($posts)
+					: fn (array $posts): array => $presenter->present(
+						(string) $userId,
+						FilterContext::Public,
+						$posts,
+						$includeFiltered,
+					),
 				$request->queryParam('before'),
 				$request->queryParam('before_id'),
-				hideReplies: $request->userId !== null,
 			);
 		} catch (InvalidHashtagException $exception) {
 			throw HttpException::badRequest('invalid_tag', $exception->getMessage());
@@ -61,20 +82,7 @@ final class HashtagTimelineHandler implements Handler
 			throw HttpException::badRequest('invalid_cursor', $exception->getMessage());
 		}
 
-		if ($this->presenter === null || $request->userId === null) {
-			$presented = $this->media === null
-				? array_map(static fn (Post $post): array => $post->toArray(), $posts)
-				: $this->media->presentPosts($posts);
-		} else {
-			$presented = $this->presenter->present(
-				$request->userId,
-				FilterContext::Public,
-				$posts,
-				FilterRequestParser::includeFiltered($request),
-			);
-		}
-
-		return PostTimelinePage::response($posts, $presented, $limit, $fetchLimit, [
+		return PostTimelinePage::response($page['source'], $page['presented'], $limit, $page['more'], [
 			'tag' => Hashtags::normalize($rawTag) ?? '',
 		]);
 	}
