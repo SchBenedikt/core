@@ -8,7 +8,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 294 routes in total; 70 use the
+`/api/mastodon/v2`). There are 297 routes in total; 70 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -151,6 +151,9 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `search` | `GET` | `/api/v1/search` | no; an optional token applies the viewer's blocks and mutes | 60 / 60 s |
 | `trends` | `GET` | `/api/v1/trends` | no | 60 / 60 s |
 | `trends.links` | `GET` | `/api/v1/trends/links` | no | 60 / 60 s |
+| `directory` | `GET` | `/api/v1/directory` | no | 60 / 60 s |
+| `suggestions` | `GET` | `/api/v1/suggestions` | yes | 60 / 60 s |
+| `suggestions.dismiss` | `DELETE` | `/api/v1/suggestions/{id}` | yes | 120 / 900 s |
 | `conversations.mute` | `POST` | `/api/v1/conversations/{id}/mute` | yes | 30 / 900 s |
 | `conversations.unmute` | `DELETE` | `/api/v1/conversations/{id}/mute` | yes | 60 / 900 s |
 | `conversations.mute.status` | `GET` | `/api/v1/conversations/{id}/mute` | yes | 120 / 60 s |
@@ -1196,6 +1199,26 @@ policy disallows are dropped from the list. `offset` pages the ranking.
 The Mastodon `GET /api/v1/search?type=hashtags` projection uses the same
 records; its `history` array stays empty because the core does not claim
 per-day account counts it does not store.
+
+## Directory and suggestions
+
+```http
+GET    /api/v1/directory?limit=40&offset=0
+GET    /api/v1/suggestions?limit=40
+DELETE /api/v1/suggestions/{id}
+```
+
+The directory lists local accounts that opted in to discovery, in the order
+the host's `DiscoverableAccountSource` ranks them, as `{accounts, total}`.
+It is public and fails closed to an empty page when the host has no local
+actor directory. `suggestions` is the same pool filtered per reader: the
+reader, their follows, blocks, mutes and dismissed targets are removed, and
+each entry is `{account, reason}` where `reason` is the host-provided
+explanation or null. `DELETE` stores the dismissal permanently for the
+reader — it is idempotent and answers `{dismissed: true}` whether or not
+the account was ever suggested. Dismissals live in
+`social_suggestion_dismissal`, are covered by account export and erasure,
+and suppress only that reader's suggestions, never the directory.
 
 ## For You recommendations
 

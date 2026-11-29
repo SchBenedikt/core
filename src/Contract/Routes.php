@@ -18,7 +18,9 @@ use AlohaSocial\Core\Api\ConversationMuteStatusHandler;
 use AlohaSocial\Core\Api\ConversationsHandler;
 use AlohaSocial\Core\Api\ConversationUnreadCountHandler;
 use AlohaSocial\Core\Api\DeleteConversationHandler;
+use AlohaSocial\Core\Api\DirectoryHandler;
 use AlohaSocial\Core\Api\DismissConversationHandler;
+use AlohaSocial\Core\Api\DismissSuggestionHandler;
 use AlohaSocial\Core\Api\DomainHidesHandler;
 use AlohaSocial\Core\Api\HideDomainHandler;
 use AlohaSocial\Core\Api\MarkConversationReadHandler;
@@ -141,6 +143,7 @@ use AlohaSocial\Core\Api\UnhideDomainHandler;
 use AlohaSocial\Core\Api\UploadMediaHandler;
 use AlohaSocial\Core\Api\UnfollowHandler;
 use AlohaSocial\Core\Api\SearchHandler;
+use AlohaSocial\Core\Api\SuggestionsHandler;
 use AlohaSocial\Core\Api\TrendingLinksHandler;
 use AlohaSocial\Core\Api\TrendsHandler;
 use AlohaSocial\Core\Api\UnfollowLocalAccountHandler;
@@ -806,6 +809,33 @@ final class Routes
 				requiresAuth: false,
 				rateLimit: '60/60',
 				summary: 'Links most attached to public posts over a bounded time window.',
+			),
+			new Route(
+				name: 'directory',
+				method: 'GET',
+				path: $base . '/directory',
+				handler: DirectoryHandler::class,
+				requiresAuth: false,
+				rateLimit: '60/60',
+				summary: 'Local accounts that opted in to discovery, in the host order.',
+			),
+			new Route(
+				name: 'suggestions',
+				method: 'GET',
+				path: $base . '/suggestions',
+				handler: SuggestionsHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/60',
+				summary: 'Accounts to follow for the signed-in reader, minus dismissals.',
+			),
+			new Route(
+				name: 'suggestions.dismiss',
+				method: 'DELETE',
+				path: $base . '/suggestions/{id}',
+				handler: DismissSuggestionHandler::class,
+				requiresAuth: true,
+				rateLimit: '120/900',
+				summary: 'Permanently stop suggesting an account to the signed-in reader.',
 			),
 			new Route(
 				name: 'timelines.followed_tags',

@@ -362,7 +362,12 @@ final class ReactionService
 			$this->write(function () use ($reaction, $inbox, $userId, $post): void {
 				$this->insertOutbound($reaction);
 				if ($inbox !== null) {
-					$this->pushDelivery($userId, $inbox, $this->activities->like($userId, $post->objectId, $reaction->activityId));
+					$this->pushDelivery(
+						$userId,
+						$inbox,
+						$this->activities->like($userId, $post->objectId, $reaction->activityId),
+						$this->interactionGuard($userId, $post->objectId, 'like', null, $reaction->activityId, 'add'),
+					);
 				}
 			});
 		} catch (DatabaseException $exception) {
@@ -416,7 +421,12 @@ final class ReactionService
 			);
 
 			if ($removed && $inbox !== null) {
-				$this->pushDelivery($userId, $inbox, $this->activities->undoLike($userId, $post->objectId, $stored->activityId));
+				$this->pushDelivery(
+					$userId,
+					$inbox,
+					$this->activities->undoLike($userId, $post->objectId, $stored->activityId),
+					$this->interactionGuard($userId, $post->objectId, 'like', null, $stored->activityId, 'undo'),
+				);
 			}
 		});
 
@@ -458,6 +468,7 @@ final class ReactionService
 						$userId,
 						$inbox,
 						$this->activities->announceRemote($userId, $post->objectId, $reaction->activityId),
+						$this->interactionGuard($userId, $post->objectId, 'boost', null, $reaction->activityId, 'add'),
 					);
 				}
 			});
@@ -496,6 +507,7 @@ final class ReactionService
 					$userId,
 					$inbox,
 					$this->activities->undoRemoteAnnounce($userId, $post->objectId, $stored->activityId),
+					$this->interactionGuard($userId, $post->objectId, 'boost', null, $stored->activityId, 'undo'),
 				);
 			}
 		});
@@ -542,6 +554,7 @@ final class ReactionService
 						$userId,
 						$inbox,
 						$this->activities->emojiReact($userId, $post->objectId, $emoji, $reaction->activityId),
+						$this->interactionGuard($userId, $post->objectId, 'emoji', $emoji, $reaction->activityId, 'add'),
 					);
 				}
 			});
@@ -597,6 +610,7 @@ final class ReactionService
 					$userId,
 					$inbox,
 					$this->activities->undoEmojiReact($userId, $post->objectId, $emoji, $stored->activityId),
+					$this->interactionGuard($userId, $post->objectId, 'emoji', $emoji, $stored->activityId, 'undo'),
 				);
 			}
 		});
@@ -608,8 +622,9 @@ final class ReactionService
 	 * The interaction projection of one remote post for one viewer.
 	 *
 	 * A remote post has no trusted total: the core only knows what its local
-	 * accounts sent, so the counts are the observed outbound rows across all
-	 * local accounts — a lower bound, never the peer's reported total. The
+	 * accounts sent plus the remote Announce rows it stored, so the counts
+	 * are the observed engagement across all local accounts and announcing
+	 * remote actors — a lower bound, never the peer's reported total. The
 	 * `viewer` key carries the requesting account's own state separately, so
 	 * a viewer toggle never masquerades as a count.
 	 *
@@ -690,9 +705,10 @@ final class ReactionService
 	/**
 	 * Observed outbound engagement stored for one remote object.
 	 *
-	 * These are counts over local accounts' stored reactions only — the
-	 * remote side's own totals are not tracked, so the numbers are a lower
-	 * bound, never the peer's reported total.
+	 * These are counts over local accounts' stored reactions plus remote
+	 * actors' stored Announce rows — the remote side's own reported totals
+	 * are not tracked, so the numbers are a lower bound, never the peer's
+	 * total.
 	 *
 	 * @return array{likes: int, boosts: int}
 	 */
@@ -721,12 +737,16 @@ final class ReactionService
 
 		$likes = $this->reactions->countsForObjects(ReactionDirection::Out, $objectIds, ReactionKind::Like);
 		$boosts = $this->reactions->countsForObjects(ReactionDirection::Out, $objectIds, ReactionKind::Boost);
+		// A remote actor's Announce of a remote object is stored as a boost
+		// row keyed by the announced object id; it is engagement this
+		// instance observed, disjoint from local accounts' outbound boosts.
+		$announced = $this->remotePosts?->boostCountsForObjects($objectIds) ?? [];
 
 		$result = [];
 		foreach ($objectIds as $objectId) {
 			$result[$objectId] = [
 				'likes' => $likes[$objectId] ?? 0,
-				'boosts' => $boosts[$objectId] ?? 0,
+				'boosts' => ($boosts[$objectId] ?? 0) + ($announced[$objectId] ?? 0),
 			];
 		}
 
@@ -1051,14 +1071,44 @@ final class ReactionService
 
 	/**
 	 * @param array<string, mixed> $activity
+	 * @param array<string, mixed>|null $guard freshness descriptor re-checked at dispatch
 	 */
-	private function pushDelivery(string $userId, string $inbox, array $activity): void
+	private function pushDelivery(string $userId, string $inbox, array $activity, ?array $guard = null): void
 	{
-		$this->queue->push(JobType::FEDERATION_DELIVER, [
+		$payload = [
 			'inbox' => $inbox,
 			'activity' => $activity,
 			'key_id' => $this->activities->keyId($userId),
-		], subject: JobSubject::account($userId));
+		];
+		if ($guard !== null) {
+			$payload['guard'] = $guard;
+		}
+
+		$this->queue->push(JobType::FEDERATION_DELIVER, $payload, subject: JobSubject::account($userId));
+	}
+
+	/**
+	 * The freshness descriptor a delivery job carries so the worker can skip
+	 * it when the interaction it announces has been superseded.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function interactionGuard(
+		string $userId,
+		string $objectId,
+		string $kind,
+		?string $emoji,
+		string $activityId,
+		string $operation,
+	): array {
+		return [
+			'subject_id' => $userId,
+			'object_id' => $objectId,
+			'kind' => $kind,
+			'emoji' => $emoji,
+			'activity_id' => $activityId,
+			'operation' => $operation,
+		];
 	}
 
 	/**

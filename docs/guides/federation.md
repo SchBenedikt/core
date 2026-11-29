@@ -109,8 +109,12 @@ The activity is built **at write time** and stored in the job. An edit between
 queueing and sending must not change what a retry sends. Before signing, the
 worker passes the inbox through `FederationTargetGuard`: only a public http(s)
 target is accepted, and a bounded client pins the addresses that were checked.
-The worker signs each request and treats a non-2xx answer as a retryable
-failure; the queue backs off and eventually dead-letters.
+The worker signs each request and classifies the answer: transport errors,
+408/425/429 (honouring `Retry-After`) and 5xx are retried with jittered
+backoff, while a 3xx or any other 4xx dead-letters at once as
+`delivery_rejected`. Outbound interaction jobs also carry a freshness guard
+re-checked at dispatch, so a superseded Like/Announce/EmojiReact or Undo is
+skipped instead of resurrecting stale state.
 
 A local `Follow`/`Undo` is queued as `federation.follow`. The endpoint stores
 the pending state or removes the edge, and the worker sends the signed activity

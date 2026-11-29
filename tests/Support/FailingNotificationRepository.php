@@ -44,6 +44,7 @@ final class FailingNotificationRepository implements NotificationRepository
 		array $excludeTypes = [],
 		bool $includeRead = false,
 		array $excludeActorIds = [],
+		?string $accountId = null,
 	): array {
 		throw new DatabaseException('The notification table is unavailable.');
 	}

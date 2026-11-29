@@ -12,6 +12,8 @@ namespace AlohaSocial\Core\Api\Mastodon;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
 
+use function trim;
+
 /**
  * `GET {mastodon.v2.prefix}/notifications/unread_count`
  *
@@ -25,12 +27,18 @@ final class MastodonGroupedNotificationUnreadCountHandler extends MastodonHandle
 	{
 		$limit = $request->queryInt('limit', 100, 1, 1000);
 		$groupedTypes = $this->listQuery($request, 'grouped_types');
+		$types = $this->listQuery($request, 'types');
+		$excludeTypes = $this->listQuery($request, 'exclude_types');
+		$accountId = $request->queryParam('account_id');
 
 		return Response::json([
 			'count' => $this->mastodon->groupedNotificationUnreadCount(
 				(string) $request->userId,
 				$limit,
 				$groupedTypes,
+				$types,
+				$excludeTypes,
+				$accountId === null ? null : trim($accountId),
 			),
 		]);
 	}
