@@ -68,6 +68,7 @@ final class HashtagTimelineHandler implements Handler
 					$before,
 					$beforeId,
 					hideReplies: $hideReplies,
+					viewerId: $userId,
 				),
 				$anonymous
 					? fn (array $posts): array => $this->media === null

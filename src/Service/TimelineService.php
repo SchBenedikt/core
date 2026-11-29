@@ -131,17 +131,21 @@ final class TimelineService
 		?string $beforeId = null,
 		bool $hideReplies = false,
 		?MediaKind $mediaKind = null,
+		?string $viewerId = null,
 	): array
 	{
 		$cursor = $this->cursor($before, $beforeId);
 
-		return $this->onlyAllowed($this->posts->publicTimeline(
-			$this->clamp($limit),
-			$cursor instanceof TimelineCursor ? $cursor->publishedAt : $cursor,
-			$cursor instanceof TimelineCursor ? $cursor->id : null,
-			hideReplies: $hideReplies,
-			mediaKind: $mediaKind,
-		));
+		return $this->onlyAllowedForViewer(
+			$this->posts->publicTimeline(
+				$this->clamp($limit),
+				$cursor instanceof TimelineCursor ? $cursor->publishedAt : $cursor,
+				$cursor instanceof TimelineCursor ? $cursor->id : null,
+				hideReplies: $hideReplies,
+				mediaKind: $mediaKind,
+			),
+			$viewerId,
+		);
 	}
 
 	/**
@@ -158,6 +162,7 @@ final class TimelineService
 		?string $before = null,
 		?string $beforeId = null,
 		bool $hideReplies = false,
+		?string $viewerId = null,
 	): array
 	{
 		$normalized = Hashtags::normalize($tag);
@@ -167,13 +172,16 @@ final class TimelineService
 
 		$cursor = $this->cursor($before, $beforeId);
 
-		return $this->onlyAllowed($this->posts->hashtagTimeline(
-			$normalized,
-			$this->clamp($limit),
-			$cursor instanceof TimelineCursor ? $cursor->publishedAt : $cursor,
-			$cursor instanceof TimelineCursor ? $cursor->id : null,
-			$hideReplies,
-		));
+		return $this->onlyAllowedForViewer(
+			$this->posts->hashtagTimeline(
+				$normalized,
+				$this->clamp($limit),
+				$cursor instanceof TimelineCursor ? $cursor->publishedAt : $cursor,
+				$cursor instanceof TimelineCursor ? $cursor->id : null,
+				$hideReplies,
+			),
+			$viewerId,
+		);
 	}
 
 	/**
@@ -194,16 +202,20 @@ final class TimelineService
 		?string $before = null,
 		?string $beforeId = null,
 		bool $hideReplies = false,
+		?string $viewerId = null,
 	): array {
 		$cursor = $this->cursor($before, $beforeId);
 
-		return $this->onlyAllowed($this->posts->followedHashtagTimeline(
-			$hashtags,
-			$this->clamp($limit),
-			$cursor instanceof TimelineCursor ? $cursor->publishedAt : $cursor,
-			$cursor instanceof TimelineCursor ? $cursor->id : null,
-			$hideReplies,
-		));
+		return $this->onlyAllowedForViewer(
+			$this->posts->followedHashtagTimeline(
+				$hashtags,
+				$this->clamp($limit),
+				$cursor instanceof TimelineCursor ? $cursor->publishedAt : $cursor,
+				$cursor instanceof TimelineCursor ? $cursor->id : null,
+				$hideReplies,
+			),
+			$viewerId,
+		);
 	}
 
 	/**
@@ -237,6 +249,33 @@ final class TimelineService
 		return array_values(array_filter(
 			$posts,
 			fn (Post $post): bool => $this->moderation->allowsActor($post->authorId),
+		));
+	}
+
+	/**
+	 * Moderation plus the signed-in reader's personal domain hides. Anonymous
+	 * reads ($viewerId null) skip the hide lookup entirely.
+	 *
+	 * @param list<Post> $posts
+	 *
+	 * @return list<Post>
+	 */
+	private function onlyAllowedForViewer(array $posts, ?string $viewerId): array
+	{
+		$allowed = $this->onlyAllowed($posts);
+		if ($viewerId === null || $this->hiddenDomains === null) {
+			return $allowed;
+		}
+
+		$hidden = array_fill_keys($this->hiddenDomains->domainsFor($viewerId), true);
+		if ($hidden === []) {
+			return $allowed;
+		}
+
+		return array_values(array_filter(
+			$allowed,
+			fn (Post $post): bool => !$this->domainHidden($hidden, $post->authorId)
+				&& ($post->remoteParentAuthorId === null || !$this->domainHidden($hidden, $post->remoteParentAuthorId)),
 		));
 	}
 

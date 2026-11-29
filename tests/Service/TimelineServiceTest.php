@@ -9,7 +9,9 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Tests\Service;
 
+use AlohaSocial\Core\Domain\Federation\HiddenDomain;
 use AlohaSocial\Core\Domain\Federation\InMemoryBlockRepository;
+use AlohaSocial\Core\Domain\Federation\InMemoryHiddenDomainRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryFollowingRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\FollowedActor;
@@ -102,6 +104,39 @@ final class TimelineServiceTest extends TestCase
 		$posts = $this->timelines->public(1, hideReplies: true);
 
 		self::assertSame(['root'], array_map(static fn (Post $post): string => $post->id, $posts));
+	}
+
+	public function testPublicSurfacesHideDomainsOnlyForTheSignedInReader(): void
+	{
+		$hiddenDomains = new InMemoryHiddenDomainRepository();
+		$hiddenDomains->save(new HiddenDomain('bob', 'blocked.example', Time::parse('2026-11-11T09:00:00Z')));
+		$timelines = new TimelineService(
+			$this->repository,
+			new InMemoryHomeTimelineRepository(
+				$this->repository,
+				$this->remotePosts,
+				$this->following,
+				new InMemoryBlockRepository(),
+			),
+			hiddenDomains: $hiddenDomains,
+		);
+		$tagged = static fn (string $id, string $at, string $author): Post => new Post(
+			$id,
+			$author,
+			'hello #news',
+			Visibility::Public,
+			Time::parse($at),
+		);
+		$this->repository->insert($tagged('remote', '2026-11-11T10:03:00Z', 'https://blocked.example/users/carol'));
+		$this->repository->insert($tagged('fine', '2026-11-11T10:02:00Z', 'https://fine.example/users/dave'));
+		$this->repository->insert($tagged('local', '2026-11-11T10:01:00Z', 'alice'));
+
+		$ids = static fn (array $posts): array => array_map(static fn (Post $post): string => $post->id, $posts);
+
+		self::assertSame(['fine', 'local'], $ids($timelines->public(20, viewerId: 'bob')));
+		self::assertSame(['remote', 'fine', 'local'], $ids($timelines->public(20)));
+		self::assertSame(['fine', 'local'], $ids($timelines->tag('news', 20, viewerId: 'bob')));
+		self::assertSame(['fine', 'local'], $ids($timelines->followedTags(['news'], 20, viewerId: 'bob')));
 	}
 
 	public function testCursorIdKeepsTheRestOfTheSecond(): void

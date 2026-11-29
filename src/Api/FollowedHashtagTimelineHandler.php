@@ -74,6 +74,7 @@ final class FollowedHashtagTimelineHandler implements Handler
 					$before,
 					$beforeId,
 					hideReplies: $hideReplies,
+					viewerId: $userId,
 				),
 				$presenter === null
 					? fn (array $posts): array => $this->media === null
