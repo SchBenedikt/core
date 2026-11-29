@@ -11,14 +11,10 @@ namespace AlohaSocial\Core\Protocol\Atproto;
 
 use AlohaSocial\Core\Domain\Atproto\AtprotoLabel;
 use AlohaSocial\Core\Domain\Atproto\AtprotoLabelVerdict;
-use DateTimeImmutable;
-use Exception;
 
 use function is_array;
 use function is_int;
 use function is_string;
-use function preg_match;
-use function trim;
 
 /**
  * One post from an AppView timeline.
@@ -125,11 +121,8 @@ final readonly class AtprotoTimelineItem
 	}
 
 	/**
-	 * Reads the `labels` array of a post view; an entry without a usable
-	 * value or labeler DID is dropped because a label without its labeler
-	 * cannot be judged by the moderation policy. `neg`, `exp` and `uri` map
-	 * to the label's negation, expiry and subject scope; an unparseable
-	 * expiry drops the label because its lifetime cannot be judged.
+	 * Reads the `labels` array of a post view; an entry that cannot be judged
+	 * is dropped because a label without its labeler cannot be moderated.
 	 *
 	 * @return list<AtprotoLabel>
 	 */
@@ -141,67 +134,13 @@ final readonly class AtprotoTimelineItem
 
 		$result = [];
 		foreach ($labels as $label) {
-			if (!is_array($label)) {
-				continue;
-			}
-
-			$value = $label['val'] ?? null;
-			$src = $label['src'] ?? null;
-			if (!is_string($value) || !is_string($src)) {
-				continue;
-			}
-
-			$negated = $label['neg'] ?? false;
-			if (!is_bool($negated)) {
-				continue;
-			}
-
-			$expiresAt = null;
-			$exp = $label['exp'] ?? null;
-			if ($exp !== null) {
-				if (!is_string($exp)) {
-					continue;
-				}
-
-				$expiresAt = self::expiry($exp);
-				if ($expiresAt === null) {
-					continue;
-				}
-			}
-
-			$subject = $label['uri'] ?? null;
-			if ($subject !== null && !is_string($subject)) {
-				continue;
-			}
-
-			try {
-				$result[] = new AtprotoLabel(
-					$value,
-					$src,
-					$negated,
-					is_string($subject) ? $subject : null,
-					$expiresAt,
-				);
-			} catch (\InvalidArgumentException) {
-				continue;
+			$parsed = AtprotoLabel::fromArray($label);
+			if ($parsed !== null) {
+				$result[] = $parsed;
 			}
 		}
 
 		return $result;
-	}
-
-	private static function expiry(string $value): ?DateTimeImmutable
-	{
-		$value = trim($value);
-		if (preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/D', $value) !== 1) {
-			return null;
-		}
-
-		try {
-			return new DateTimeImmutable($value);
-		} catch (Exception) {
-			return null;
-		}
 	}
 
 	/**

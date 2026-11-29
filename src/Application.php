@@ -1770,6 +1770,7 @@ final readonly class Application
 				$atprotoBlobs,
 				$atprotoPendingEvents ?? new InMemoryAtprotoPendingEventRepository(),
 				$atprotoVerifier,
+				$atprotoLabelerService,
 			);
 		$followerService = new FollowerService($followers, $clock, $ids);
 		$followRequestService = $followRequests
