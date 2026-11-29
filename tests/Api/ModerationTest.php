@@ -227,6 +227,32 @@ final class ModerationTest extends TestCase
 		self::assertSame('moderation_blocked', $response->decodedBody()['error']['code']);
 	}
 
+	public function testASilencedActorIsHiddenLocallyButStillFederates(): void
+	{
+		$report = $this->report('alice', 'actor', self::REMOTE_ACTOR, 'spam');
+		$this->app->moderation?->resolve(
+			'alice',
+			$report->decodedBody()['report']['id'],
+			'silence_actor',
+			'needs review',
+		);
+
+		$policy = new StoredModerationPolicy($this->actions);
+		self::assertFalse($policy->allowsActor(self::REMOTE_ACTOR), 'A silence hides the actor from local audiences.');
+		self::assertTrue($policy->allowsFederation(self::REMOTE_ACTOR), 'A silence does not refuse ingest or delivery.');
+
+		// The same signed Flag a suspension refuses is accepted and filed.
+		$response = $this->deliver([
+			'id' => 'https://remote.example/activities/flag-silenced',
+			'type' => 'Flag',
+			'actor' => self::REMOTE_ACTOR,
+			'object' => 'https://remote.example/users/bob',
+			'content' => 'please review',
+		]);
+		self::assertSame(202, $response->status, $response->body);
+		self::assertSame(1, $this->reports->countOpen());
+	}
+
 	public function testASignedFlagFilesOneReportWithBoundedEvidence(): void
 	{
 		$flag = [

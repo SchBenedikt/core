@@ -95,6 +95,11 @@ final class TimelinePageBudgetTest extends TestCase
 				{
 					return false;
 				}
+
+				public function allowsFederation(string $actorId): bool
+				{
+					return false;
+				}
 			},
 			pageBudget: new TimelinePageBudget(200, 200, 50),
 		);

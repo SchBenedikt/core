@@ -124,6 +124,11 @@ final class PdoModerationActionRepository implements ModerationActionRepository
 		return (int) $value > 0;
 	}
 
+	public function isActorSuspended(string $actorId): bool
+	{
+		return $this->findActive(ModerationActionKind::SuspendActor, $actorId) !== null;
+	}
+
 	/**
 	 * @param array<string, mixed> $row
 	 */
