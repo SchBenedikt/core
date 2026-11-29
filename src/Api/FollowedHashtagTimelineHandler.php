@@ -15,6 +15,7 @@ use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
+use AlohaSocial\Core\Service\FeedPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\FollowedHashtagService;
 use AlohaSocial\Core\Service\InvalidCursorException;
@@ -40,6 +41,7 @@ final class FollowedHashtagTimelineHandler implements Handler
 		private readonly TimelineService $timelines,
 		private readonly ?MediaService $media = null,
 		?FilterService $filters = null,
+		private readonly ?FeedPreferenceService $feedPreferences = null,
 	) {
 		$this->presenter = $filters === null ? null : new PostFilterPresenter($filters, $media);
 	}
@@ -57,6 +59,10 @@ final class FollowedHashtagTimelineHandler implements Handler
 
 		$presenter = $this->presenter;
 		$includeFiltered = FilterRequestParser::includeFiltered($request);
+		$hideRepliesParam = $request->queryParam('hide_replies');
+		$hideReplies = $hideRepliesParam !== null
+			? !in_array(strtolower($hideRepliesParam), ['0', 'false', 'no'], true)
+			: ($this->feedPreferences?->preference($userId)->hideReplies ?? true);
 
 		try {
 			$page = PostTimelinePage::collect(
@@ -67,7 +73,7 @@ final class FollowedHashtagTimelineHandler implements Handler
 					$batchSize,
 					$before,
 					$beforeId,
-					hideReplies: true,
+					hideReplies: $hideReplies,
 				),
 				$presenter === null
 					? fn (array $posts): array => $this->media === null
