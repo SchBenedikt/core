@@ -41,6 +41,7 @@ final class InMemoryHomeTimelineRepository implements HomeTimelineRepository
 		private readonly ?MuteRepository $mutes = null,
 		private readonly ?Clock $clock = null,
 		private readonly ?BoostRepository $boosts = null,
+		private readonly ?AccountListRepository $lists = null,
 	) {
 	}
 
@@ -69,6 +70,10 @@ final class InMemoryHomeTimelineRepository implements HomeTimelineRepository
 		}
 
 		$blocked = array_fill_keys($this->blocks->actorIds($localUserId), true);
+		// Exclusive lists hide their remote members from the owner's home
+		// timeline, matching the local-member rule in
+		// LocalFollowHomeTimelineRepository.
+		$exclusive = array_fill_keys($this->lists?->exclusiveActorIds($localUserId) ?? [], true);
 		$boostEntries = $hideBoosts ? [] : ($this->boosts?->timelineForUsers([$localUserId], self::UNBOUNDED, $before) ?? []);
 		foreach ($boostEntries as $boost) {
 			$post = $this->posts->find($boost->postId);
@@ -107,14 +112,17 @@ final class InMemoryHomeTimelineRepository implements HomeTimelineRepository
 			) {
 				continue;
 			}
-			if (isset($blocked[$post->actorId]) || isset($muted[$post->actorId])) {
+			if (isset($blocked[$post->actorId]) || isset($muted[$post->actorId])
+				|| isset($exclusive[$post->actorId])
+			) {
 				continue;
 			}
 
 			// A boost can carry content by somebody other than the booster;
 			// blocking or muting that author must hide the boosted content too.
 			if ($post->objectAuthorId !== null
-				&& (isset($blocked[$post->objectAuthorId]) || isset($muted[$post->objectAuthorId]))
+				&& (isset($blocked[$post->objectAuthorId]) || isset($muted[$post->objectAuthorId])
+					|| isset($exclusive[$post->objectAuthorId]))
 			) {
 				continue;
 			}

@@ -31,7 +31,11 @@ use AlohaSocial\Core\Domain\Post\PdoPostRepository;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\PollSchema;
 use AlohaSocial\Core\Domain\Post\PostSchema;
+use AlohaSocial\Core\Domain\Timeline\AccountList;
+use AlohaSocial\Core\Domain\Timeline\AccountListSchema;
 use AlohaSocial\Core\Domain\Timeline\HomeTimelineRepository;
+use AlohaSocial\Core\Domain\Timeline\ListRepliesPolicy;
+use AlohaSocial\Core\Domain\Timeline\PdoAccountListRepository;
 use AlohaSocial\Core\Domain\Timeline\PdoHomeTimelineRepository;
 use AlohaSocial\Core\Platform\Db\PdoConnection;
 use AlohaSocial\Core\Support\Time;
@@ -70,6 +74,7 @@ final class PdoHomeTimelineRepositoryTest extends HomeTimelineRepositoryTestCase
 		RemotePostSchema::create($connection);
 		BlockSchema::create($connection);
 		MuteSchema::create($connection);
+		AccountListSchema::create($connection);
 
 		$this->posts = new PdoPostRepository($connection);
 		$this->boosts = new PdoBoostRepository($connection);
@@ -101,6 +106,41 @@ final class PdoHomeTimelineRepositoryTest extends HomeTimelineRepositoryTestCase
 		$aliceIds = array_map(static fn ($entry): string => $entry->id, $this->repository()->forUser('alice', 10));
 		$bobIds = array_map(static fn ($entry): string => $entry->id, $this->repository()->forUser('bob', 10));
 		self::assertSame([$uri], $aliceIds);
+		self::assertSame([], $bobIds);
+	}
+
+	public function testAnExclusiveListHidesItsRemoteMembersFromTheOwnersHomeTimeline(): void
+	{
+		$actorId = 'https://remote.example/users/bob';
+		$activityId = 'https://remote.example/activities/exclusive';
+		$this->addRemote(new RemotePost(
+			$activityId,
+			'https://remote.example/notes/exclusive',
+			$actorId,
+			\AlohaSocial\Core\Domain\Federation\RemotePostKind::Post,
+			'Quiet member',
+			null,
+			Time::parse('2026-11-11T10:00:00Z'),
+		));
+		$this->follow('alice', $actorId);
+
+		$now = Time::parse('2026-11-11T09:00:00Z');
+		$lists = new PdoAccountListRepository($this->connection);
+		$lists->insert(new AccountList(
+			id: 'list-exclusive',
+			userId: 'alice',
+			title: 'Quiet',
+			repliesPolicy: ListRepliesPolicy::Followed,
+			exclusive: true,
+			createdAt: $now,
+			updatedAt: $now,
+		));
+		$lists->addMembers('alice', 'list-exclusive', [$actorId], $now);
+
+		$aliceIds = array_map(static fn ($entry): string => $entry->id, $this->repository()->forUser('alice', 10));
+		$bobIds = array_map(static fn ($entry): string => $entry->id, $this->repository()->forUser('bob', 10));
+		self::assertNotContains($activityId, $aliceIds);
+		// Another reader's exclusive list does not hide the actor for them.
 		self::assertSame([], $bobIds);
 	}
 
