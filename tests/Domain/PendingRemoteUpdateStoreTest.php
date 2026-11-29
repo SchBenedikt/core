@@ -14,6 +14,7 @@ use AlohaSocial\Core\Domain\Federation\PdoPendingRemoteUpdateStore;
 use AlohaSocial\Core\Domain\Federation\PendingRemoteUpdate;
 use AlohaSocial\Core\Domain\Federation\PendingRemoteUpdateSchema;
 use AlohaSocial\Core\Domain\Federation\PendingRemoteUpdateStore;
+use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Platform\Db\PdoConnection;
 use AlohaSocial\Core\Support\Time;
 use PDO;
