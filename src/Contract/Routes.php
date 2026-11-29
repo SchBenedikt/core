@@ -106,6 +106,7 @@ use AlohaSocial\Core\Api\PublicTimelineHandler;
 use AlohaSocial\Core\Api\PublishAtprotoHandler;
 use AlohaSocial\Core\Api\ReactToRemotePostHandler;
 use AlohaSocial\Core\Api\RelatedTagsHandler;
+use AlohaSocial\Core\Api\RemoteEventCalendarHandler;
 use AlohaSocial\Core\Api\RemotePollHandler;
 use AlohaSocial\Core\Api\RetryFollowHandler;
 use AlohaSocial\Core\Api\ShowRemotePostHandler;
@@ -462,6 +463,15 @@ final class Routes
 				requiresAuth: true,
 				rateLimit: '120/60',
 				summary: 'Read one stored remote post with the signed-in account\'s reaction state.',
+			),
+			new Route(
+				name: 'remote-posts.calendar',
+				method: 'GET',
+				path: $base . '/remote-posts/{id}/calendar',
+				handler: RemoteEventCalendarHandler::class,
+				requiresAuth: false,
+				rateLimit: '120/60',
+				summary: 'Download a stored remote Event as an iCalendar file; the same audience rule as the detail read applies.',
 			),
 			new Route(
 				name: 'remote-polls.get',

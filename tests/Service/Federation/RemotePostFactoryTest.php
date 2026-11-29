@@ -519,6 +519,52 @@ final class RemotePostFactoryTest extends TestCase
 		}
 	}
 
+	public function testAnAllDayEventKeepsItsCalendarDate(): void
+	{
+		$post = $this->factory->fromCreate(self::ACTOR, $this->create([
+			'id' => 'https://gancio.example/events/fair',
+			'type' => 'Event',
+			'name' => 'Street fair',
+			'startTime' => '2026-06-01',
+			'endTime' => '2026-06-03',
+			'attributedTo' => self::ACTOR,
+		]));
+
+		self::assertTrue($post->metadata?->event?->allDay);
+		self::assertSame('2026-06-01T00:00:00Z', Time::format($post->metadata->event->startsAt));
+		self::assertSame('2026-06-03T00:00:00Z', Time::format($post->metadata->event->endsAt));
+	}
+
+	public function testAnImpossibleCalendarDateIsRefused(): void
+	{
+		$this->expectException(InboxRejectedException::class);
+
+		$this->eventWith(['startTime' => '2026-02-30']);
+	}
+
+	public function testAnUpdateRefreshesEventMetadata(): void
+	{
+		$target = $this->eventWith([]);
+
+		$updated = $this->factory->fromUpdate($target, [
+			'id' => 'https://gancio.example/updates/1',
+			'type' => 'Update',
+			'object' => [
+				'id' => 'https://gancio.example/events/1',
+				'type' => 'Event',
+				'name' => 'Concert',
+				'content' => 'Moved indoors',
+				'startTime' => '2026-12-02T19:00:00Z',
+				'eventStatus' => 'cancelled',
+				'updated' => '2026-11-20T09:00:00Z',
+				'attributedTo' => self::ACTOR,
+			],
+		]);
+
+		self::assertSame('2026-12-02T19:00:00Z', Time::format($updated->metadata?->event?->startsAt));
+		self::assertSame(RemoteEventStatus::Cancelled, $updated->metadata?->event?->status);
+	}
+
 	/**
 	 * @param array<string, mixed> $object
 	 *

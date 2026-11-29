@@ -230,22 +230,32 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		?string $contentWarning,
 		DateTimeImmutable $updatedAt,
 		?Visibility $audience = null,
+		?RemoteObjectMetadata $metadata = null,
+		bool $replaceMetadata = false,
 	): bool {
+		// object_metadata is only rewritten when the caller parsed fresh
+		// metadata for the edit; held updates keep the stored value.
+		$metadataColumn = $replaceMetadata ? ', object_metadata = :object_metadata' : '';
+		$params = [
+			'object_id' => $objectId,
+			'actor_id' => $actorId,
+			'content' => $content,
+			'content_warning' => $contentWarning,
+			'updated_at' => Time::format($updatedAt),
+			'audience' => $audience?->value,
+			'kind' => RemotePostKind::Post->value,
+		];
+		if ($replaceMetadata) {
+			$params['object_metadata'] = $metadata?->toJson();
+		}
+
 		$updated = $this->db->execute(
 			'UPDATE ' . RemotePostSchema::TABLE
 			. ' SET content = :content, content_warning = :content_warning, updated_at = :updated_at,'
-			. ' audience = COALESCE(:audience, audience)'
+			. ' audience = COALESCE(:audience, audience)' . $metadataColumn
 			. ' WHERE object_id = :object_id AND actor_id = :actor_id'
 			. ' AND kind = :kind AND deleted_at IS NULL',
-			[
-				'object_id' => $objectId,
-				'actor_id' => $actorId,
-				'content' => $content,
-				'content_warning' => $contentWarning,
-				'updated_at' => Time::format($updatedAt),
-				'audience' => $audience?->value,
-				'kind' => RemotePostKind::Post->value,
-			],
+			$params,
 		) > 0;
 
 		if ($updated) {

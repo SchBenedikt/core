@@ -477,6 +477,8 @@ final class InboxService
 				$post->contentWarning,
 				$updatedAt,
 				$post->audience,
+				$post->metadata,
+				true,
 			);
 
 			$object = $activity['object'] ?? null;

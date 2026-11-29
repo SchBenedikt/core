@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Tests\Support;
 
+use AlohaSocial\Core\Domain\Federation\RemoteObjectMetadata;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Post\TimelineCursor;
@@ -63,8 +64,19 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 		?string $contentWarning,
 		DateTimeImmutable $updatedAt,
 		?Visibility $audience = null,
+		?RemoteObjectMetadata $metadata = null,
+		bool $replaceMetadata = false,
 	): bool {
-		return $this->inner->updatePostContent($objectId, $actorId, $content, $contentWarning, $updatedAt, $audience);
+		return $this->inner->updatePostContent(
+			$objectId,
+			$actorId,
+			$content,
+			$contentWarning,
+			$updatedAt,
+			$audience,
+			$metadata,
+			$replaceMetadata,
+		);
 	}
 
 	public function softDeleteByActivityId(

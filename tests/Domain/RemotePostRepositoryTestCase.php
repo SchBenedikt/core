@@ -411,6 +411,61 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 		self::assertSame(Visibility::Followers, $found->audience);
 	}
 
+	public function testUpdatePostContentReplacesStoredMetadataOnlyWhenAsked(): void
+	{
+		$repository = $this->repository();
+		$repository->insert(new RemotePost(
+			activityId: 'event-activity',
+			objectId: 'https://gancio.example/events/1',
+			actorId: 'https://gancio.example',
+			kind: RemotePostKind::Post,
+			content: 'doors at 6',
+			contentWarning: null,
+			publishedAt: Time::parse('2026-11-11T10:00:00Z'),
+			objectAuthorId: 'https://gancio.example',
+			objectType: RemoteObjectType::Event,
+			metadata: new RemoteObjectMetadata(
+				event: new RemoteEventMetadata(
+					name: 'Concert',
+					startsAt: Time::parse('2026-12-01T18:00:00Z'),
+				),
+			),
+		));
+
+		// Without the flag the stored metadata survives a content-only edit.
+		self::assertTrue($repository->updatePostContent(
+			'https://gancio.example/events/1',
+			'https://gancio.example',
+			'edited',
+			null,
+			Time::parse('2026-11-11T11:00:00Z'),
+		));
+		$found = $repository->findPostByObjectId('https://gancio.example/events/1');
+		self::assertSame('2026-12-01T18:00:00Z', Time::format($found->metadata->event->startsAt));
+
+		// With it, the re-parsed metadata of the edit replaces the stored one.
+		self::assertTrue($repository->updatePostContent(
+			'https://gancio.example/events/1',
+			'https://gancio.example',
+			'edited again',
+			null,
+			Time::parse('2026-11-11T12:00:00Z'),
+			metadata: new RemoteObjectMetadata(
+				event: new RemoteEventMetadata(
+					name: 'Concert',
+					startsAt: Time::parse('2026-12-02T19:00:00Z'),
+					status: RemoteEventStatus::Cancelled,
+				),
+			),
+			replaceMetadata: true,
+		));
+
+		$found = $repository->findPostByObjectId('https://gancio.example/events/1');
+		self::assertNotNull($found);
+		self::assertSame('2026-12-02T19:00:00Z', Time::format($found->metadata->event->startsAt));
+		self::assertSame(RemoteEventStatus::Cancelled, $found->metadata?->event?->status);
+	}
+
 	public function testUpdatePostContentRefreshesLiveBoostSnapshots(): void
 	{
 		$repository = $this->repository();

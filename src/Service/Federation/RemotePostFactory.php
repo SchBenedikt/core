@@ -369,6 +369,15 @@ final class RemotePostFactory
 			);
 		}
 
+		// An Update carries the whole object again, so typed metadata is
+		// re-parsed like a Create: a moved startTime or a cancelled
+		// eventStatus must reach the stored row, or exports keep serving
+		// the superseded schedule. The object passed updatedObject's checks,
+		// so it is the same array validated there.
+		$object = $activity['object'];
+		assert(is_array($object));
+		$metadata = $this->metadata($object, $target->objectType);
+
 		return new RemotePost(
 			activityId: $target->activityId,
 			objectId: $target->objectId,
@@ -381,7 +390,7 @@ final class RemotePostFactory
 			deletedAt: $target->deletedAt,
 			updatedAt: $updated['updatedAt'],
 			objectType: $target->objectType,
-			metadata: $target->metadata,
+			metadata: $metadata,
 			quotedObjectId: $target->quotedObjectId,
 			inReplyToId: $target->inReplyToId,
 			audience: $this->resolveUpdateAudience(
@@ -782,26 +791,36 @@ final class RemotePostFactory
 			throw new InboxRejectedException('invalid_activity', 'An event needs a name.');
 		}
 
-		$startsAt = $this->eventTime($object['startTime'] ?? null);
+		$startsAt = $this->eventTimestamp($object['startTime'] ?? null);
 		if ($startsAt === null) {
 			throw new InboxRejectedException('invalid_activity', 'An event needs a valid startTime.');
 		}
 
+		$endsAt = $this->eventTimestamp($object['endTime'] ?? null);
+
 		try {
 			return new RemoteEventMetadata(
 				name: $name,
-				startsAt: $startsAt,
-				endsAt: $this->eventTime($object['endTime'] ?? null),
+				startsAt: $startsAt[0],
+				endsAt: $endsAt[0] ?? null,
 				location: $this->location($object['location'] ?? null),
 				participationUrl: $this->url($object['externalParticipationUrl'] ?? null, 'externalParticipationUrl'),
 				status: RemoteEventStatus::fromActivityValue($object['eventStatus'] ?? null),
+				allDay: $startsAt[1] || ($endsAt[1] ?? false),
 			);
 		} catch (\InvalidArgumentException $exception) {
 			throw new InboxRejectedException('invalid_activity', $exception->getMessage());
 		}
 	}
 
-	private function eventTime(mixed $value): ?DateTimeImmutable
+	/**
+	 * An event bound is either an RFC 3339 instant or, for an all-day event,
+	 * a bare calendar date. The flag tells the two apart so exports keep the
+	 * peer's all-day semantics instead of guessing a timezone.
+	 *
+	 * @return array{0: DateTimeImmutable, 1: bool}|null the instant and whether it was a date
+	 */
+	private function eventTimestamp(mixed $value): ?array
 	{
 		if ($value === null) {
 			return null;
@@ -812,12 +831,28 @@ final class RemotePostFactory
 		}
 
 		$value = trim($value);
+		if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) === 1) {
+			try {
+				$day = new DateTimeImmutable($value . 'T00:00:00Z');
+			} catch (Exception) {
+				throw new InboxRejectedException('invalid_activity', 'An event timestamp is invalid.');
+			}
+
+			// DateTimeImmutable rolls impossible dates over (2026-02-30
+			// becomes March 2nd); a calendar date must round-trip exactly.
+			if ($day->format('Y-m-d') !== $value) {
+				throw new InboxRejectedException('invalid_activity', 'An event timestamp is invalid.');
+			}
+
+			return [Time::toSecondPrecision($day), true];
+		}
+
 		if (preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/D', $value) !== 1) {
 			throw new InboxRejectedException('invalid_activity', 'An event timestamp is not RFC 3339.');
 		}
 
 		try {
-			return Time::toSecondPrecision(new DateTimeImmutable($value));
+			return [Time::toSecondPrecision(new DateTimeImmutable($value)), false];
 		} catch (Exception) {
 			throw new InboxRejectedException('invalid_activity', 'An event timestamp is invalid.');
 		}

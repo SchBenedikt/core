@@ -75,6 +75,13 @@ interface RemotePostRepository
 	 * same object is a different row and keeps what it announced. The caller
 	 * has already checked ownership and ordering.
 	 *
+	 * `$metadata`/`$replaceMetadata` carry the re-parsed typed metadata of the
+	 * edited object: an Update replaces the whole object, so a moved event
+	 * start or a cancelled status must overwrite what the Create stored.
+	 * Passing `replaceMetadata: true` with a null metadata clears the column;
+	 * leaving the flag off keeps the stored value (used by held edits that
+	 * never parsed metadata).
+	 *
 	 * @return bool whether a row was updated
 	 */
 	public function updatePostContent(
@@ -84,6 +91,8 @@ interface RemotePostRepository
 		?string $contentWarning,
 		DateTimeImmutable $updatedAt,
 		?Visibility $audience = null,
+		?RemoteObjectMetadata $metadata = null,
+		bool $replaceMetadata = false,
 	): bool;
 
 	/**
