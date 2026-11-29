@@ -291,6 +291,38 @@ final class InMemoryPostRepository implements PostRepository, PostSearchReposito
 		);
 	}
 
+	public function relatedHashtags(string $hashtag, int $limit): array
+	{
+		$counts = [];
+		foreach ($this->posts as $post) {
+			if ($post->isDeleted() || $post->isArchived() || !$post->visibility->mayListPublicly()) {
+				continue;
+			}
+			$tags = array_values(array_unique(Hashtags::extract($post->content)));
+			if (!in_array($hashtag, $tags, true)) {
+				continue;
+			}
+			foreach ($tags as $other) {
+				if ($other !== $hashtag) {
+					$counts[$other] = ($counts[$other] ?? 0) + 1;
+				}
+			}
+		}
+
+		$ordered = array_keys($counts);
+		usort(
+			$ordered,
+			static fn (string $a, string $b): int => ($counts[$b] <=> $counts[$a]) ?: strcmp($a, $b),
+		);
+
+		$related = [];
+		foreach (array_slice($ordered, 0, max(1, $limit)) as $other) {
+			$related[$other] = $counts[$other];
+		}
+
+		return $related;
+	}
+
 	public function authorTimeline(
 		string $userId,
 		int $limit,

@@ -105,6 +105,7 @@ use AlohaSocial\Core\Api\OutboxHandler;
 use AlohaSocial\Core\Api\PublicTimelineHandler;
 use AlohaSocial\Core\Api\PublishAtprotoHandler;
 use AlohaSocial\Core\Api\ReactToRemotePostHandler;
+use AlohaSocial\Core\Api\RelatedTagsHandler;
 use AlohaSocial\Core\Api\RemotePollHandler;
 use AlohaSocial\Core\Api\ShowRemotePostHandler;
 use AlohaSocial\Core\Api\ShowAtprotoPublicationHandler;
@@ -682,6 +683,15 @@ final class Routes
 				handler: HashtagTimelineHandler::class,
 				requiresAuth: false,
 				summary: 'Public posts carrying a hashtag, newest first.',
+			),
+			new Route(
+				name: 'tags.related',
+				method: 'GET',
+				path: $base . '/tags/{tag}/related',
+				handler: RelatedTagsHandler::class,
+				requiresAuth: false,
+				rateLimit: '60/60',
+				summary: 'Hashtags co-occurring with a tag on public posts, most shared first.',
 			),
 			new Route(
 				name: 'search',
