@@ -425,6 +425,38 @@ final class PostService
 	}
 
 	/**
+	 * Direct replies the viewer may read, newest first.
+	 *
+	 * The parent must be visible to the viewer, and every reply passes the
+	 * same check, so a restricted member never confirms its existence. The
+	 * repository scan is bounded and overfetches so replies the viewer
+	 * cannot see do not silently shorten the page; there is no continuation
+	 * cursor yet, callers get the newest page only.
+	 *
+	 * @return list<Post>
+	 */
+	public function replies(string $postId, int $limit, ?string $viewerId): array
+	{
+		$this->getVisible($postId, $viewerId);
+
+		$scan = min(200, $limit * 4);
+		$visible = [];
+		foreach ($this->posts->repliesTo($postId, $scan) as $reply) {
+			try {
+				$visible[] = $this->getVisible($reply->id, $viewerId);
+			} catch (PostNotFoundException) {
+				continue;
+			}
+
+			if (count($visible) >= $limit) {
+				break;
+			}
+		}
+
+		return $visible;
+	}
+
+	/**
 	 * The editable source of one of the viewer's own posts.
 	 *
 	 * Mastodon clients refuse to offer their edit button without this route,

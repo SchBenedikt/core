@@ -112,6 +112,7 @@ use AlohaSocial\Core\Api\ShowMediaHandler;
 use AlohaSocial\Core\Api\ShowPostHandler;
 use AlohaSocial\Core\Api\PostDeliveryHandler;
 use AlohaSocial\Core\Api\PostHistoryHandler;
+use AlohaSocial\Core\Api\PostRepliesHandler;
 use AlohaSocial\Core\Api\PostSourceHandler;
 use AlohaSocial\Core\Api\SubmitReportHandler;
 use AlohaSocial\Core\Api\StartAccountMoveHandler;
@@ -399,6 +400,14 @@ final class Routes
 				handler: PostDeliveryHandler::class,
 				requiresAuth: false,
 				summary: 'Where the deliveries of one of the viewer\'s own posts got to; anybody else gets a 404.',
+			),
+			new Route(
+				name: 'posts.replies',
+				method: 'GET',
+				path: $base . '/posts/{id}/replies',
+				handler: PostRepliesHandler::class,
+				requiresAuth: false,
+				summary: 'Direct replies to a post the reader may see, newest first; a hidden parent or member answers 404 or is skipped.',
 			),
 			new Route(
 				name: 'atproto.publish',

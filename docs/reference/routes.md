@@ -7,7 +7,7 @@ and versioned under `/api/v1` except the liveness probe, the protocol
 endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
-defaults to `/api/mastodon/v1`). There are 256 routes in total; 61 use the
+defaults to `/api/mastodon/v1`). There are 257 routes in total; 61 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -40,6 +40,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `posts.history` | `GET` | `/api/v1/posts/{id}/history` | no | — |
 | `posts.source` | `GET` | `/api/v1/posts/{id}/source` | no | — |
 | `posts.delivery` | `GET` | `/api/v1/posts/{id}/delivery` | no | — |
+| `posts.replies` | `GET` | `/api/v1/posts/{id}/replies` | no | — |
 | `quote-authorizations.get` | `GET` | `/api/v1/quote-authorizations/{id}` | no | 120 / 60 s |
 | `quote-authorizations.revoke` | `DELETE` | `/api/v1/quote-authorizations/{id}` | yes | 30 / 900 s |
 | `posts.boost` | `POST` | `/api/v1/posts/{id}/boost` | yes | 30 / 900 s |
