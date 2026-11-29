@@ -294,6 +294,52 @@ final class MastodonApiTest extends TestCase
 		self::assertSame('image', $status['media_attachments'][0]['type']);
 	}
 
+	public function testARemoteReplyToALocalPostNamesTheParentAccount(): void
+	{
+		$actorId = 'https://remote.example/users/bob';
+		$following = new InMemoryFollowingRepository();
+		$following->insert(new FollowedActor(
+			id: 'follow-alice-bob',
+			localUserId: 'alice',
+			actorId: $actorId,
+			inboxUrl: 'https://remote.example/users/bob/inbox',
+			followedAt: $this->clock->now(),
+			state: FollowState::Accepted,
+		));
+		$remotePosts = new InMemoryRemotePostRepository();
+		$app = $this->app(
+			actors: ['alice', 'bob'],
+			followingRepository: $following,
+			remotePostRepository: $remotePosts,
+		);
+		$parent = $this->createStatus($app, ['status' => 'local parent'], userId: 'bob')->decodedBody();
+
+		$objectId = 'https://remote.example/notes/reply-1';
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/reply-1',
+			objectId: $objectId,
+			actorId: $actorId,
+			kind: RemotePostKind::Post,
+			content: 'a remote reply',
+			contentWarning: null,
+			publishedAt: $this->clock->now(),
+			objectAuthorId: $actorId,
+			inReplyToId: 'https://social.example/api/v1/posts/' . $parent['id'],
+		));
+
+		// The signed-in home feed hides remote replies, so read the status
+		// directly — the same projection the timeline would use.
+		$response = $app->handle(new Request(
+			method: 'GET',
+			path: MastodonApiConfig::DEFAULT_PREFIX . '/statuses/' . rawurlencode($objectId),
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+
+		self::assertSame(200, $response->status, (string) json_encode($response->decodedBody()));
+		self::assertSame('bob', $response->decodedBody()['in_reply_to_account_id']);
+	}
+
 	public function testTheSurfaceIsDisabledByDefaultAndWithTheFlagOff(): void
 	{
 		$app = $this->app(enabled: false);
