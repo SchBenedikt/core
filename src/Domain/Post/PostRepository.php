@@ -146,6 +146,20 @@ interface PostRepository
 	): array;
 
 	/**
+	 * Hashtags co-occurring with one tag on publicly listable posts, most
+	 * shared first with the hashtag ascending on a tie.
+	 *
+	 * The corpus rule matches {@see hashtagTimeline()}: only live public
+	 * posts count, so related tags can never surface an unlisted,
+	 * followers-only or direct post. The requested tag is never a result.
+	 *
+	 * @param string $hashtag already normalized by the caller
+	 *
+	 * @return array<string, int> hashtag => number of distinct posts, ordered
+	 */
+	public function relatedHashtags(string $hashtag, int $limit): array;
+
+	/**
 	 * Live posts of one author, with the same id-aware cursor as
 	 * {@see publicTimeline()}.
 	 *

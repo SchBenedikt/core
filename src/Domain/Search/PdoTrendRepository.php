@@ -15,12 +15,16 @@ use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use PDOException;
 
+use function array_keys;
 use function array_map;
+use function array_slice;
 use function max;
 use function mb_strtolower;
 use function min;
 use function str_replace;
+use function strcmp;
 use function trim;
+use function usort;
 
 /**
  * SQL trend rows. The primary key makes recording idempotent; updating a
@@ -102,5 +106,54 @@ final class PdoTrendRepository implements TrendRepository
 			static fn (array $row): Trend => new Trend((string) $row['hashtag'], (int) $row['uses']),
 			$rows,
 		);
+	}
+
+	public function daily(DateTimeImmutable $since, int $limit): array
+	{
+		$limit = max(1, min(100, $limit));
+
+		try {
+			$rows = $this->db->fetchAll(
+				'SELECT t.hashtag, SUBSTR(t.published_at, 1, 10) AS day,'
+				. ' COUNT(*) AS uses, COUNT(DISTINCT s.author_id) AS accounts'
+				. ' FROM ' . TrendSchema::TABLE . ' t'
+				. ' INNER JOIN ' . SearchIndexSchema::TABLE . ' s ON s.id = t.entry_id'
+				. ' WHERE t.published_at >= :since AND s.visibility = :visibility'
+				. ' GROUP BY t.hashtag, day',
+				[
+					'since' => Time::format($since),
+					'visibility' => 'public',
+				],
+			);
+		} catch (PDOException $exception) {
+			throw new DatabaseException('The trends could not be queried.', 0, $exception);
+		}
+
+		$totals = [];
+		$days = [];
+		foreach ($rows as $row) {
+			$hashtag = (string) $row['hashtag'];
+			$totals[$hashtag] = ($totals[$hashtag] ?? 0) + (int) $row['uses'];
+			$days[$hashtag][] = [
+				'day' => (string) $row['day'],
+				'uses' => (int) $row['uses'],
+				'accounts' => (int) $row['accounts'],
+			];
+		}
+
+		$hashtags = array_keys($totals);
+		usort(
+			$hashtags,
+			static fn (string $a, string $b): int => ($totals[$b] <=> $totals[$a]) ?: strcmp($a, $b),
+		);
+
+		$result = [];
+		foreach (array_slice($hashtags, 0, $limit) as $hashtag) {
+			$history = $days[$hashtag];
+			usort($history, static fn (array $a, array $b): int => strcmp($a['day'], $b['day']));
+			$result[] = ['hashtag' => $hashtag, 'days' => $history];
+		}
+
+		return $result;
 	}
 }

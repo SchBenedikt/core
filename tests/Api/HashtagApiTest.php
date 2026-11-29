@@ -124,6 +124,36 @@ final class HashtagApiTest extends TestCase
 		self::assertNull($third['next_before']);
 	}
 
+	public function testRelatedTagsRankPublicCooccurrencesOnly(): void
+	{
+		$this->post('#devops #php');
+		$this->post('#devops #rust', 'public', 'bob');
+		$this->post('#devops #php', 'public', 'bob');
+		$this->post('#devops #secret', 'unlisted', 'bob');
+		$this->post('#devops #hidden', 'followers', 'bob');
+
+		$response = $this->app->handle(new Request('GET', '/api/v1/tags/devops/related'));
+
+		self::assertSame(200, $response->status);
+		self::assertSame(
+			[
+				['hashtag' => 'php', 'count' => 2],
+				['hashtag' => 'rust', 'count' => 1],
+			],
+			$response->decodedBody()['related'],
+		);
+
+		$limited = $this->app->handle(new Request('GET', '/api/v1/tags/devops/related', ['limit' => '1']));
+		self::assertSame([['hashtag' => 'php', 'count' => 2]], $limited->decodedBody()['related']);
+
+		$unknown = $this->app->handle(new Request('GET', '/api/v1/tags/missing/related'));
+		self::assertSame(200, $unknown->status);
+		self::assertSame([], $unknown->decodedBody()['related']);
+
+		$invalid = $this->app->handle(new Request('GET', '/api/v1/tags/not%20a%20tag/related'));
+		self::assertSame(400, $invalid->status);
+	}
+
 	private function post(
 		string $content,
 		string $visibility = 'public',

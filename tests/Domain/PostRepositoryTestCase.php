@@ -609,6 +609,29 @@ abstract class PostRepositoryTestCase extends TestCase
 		self::assertSame([], $repository->hashtagTimeline('missing', 10));
 	}
 
+	public function testRelatedHashtagsCountOnlyPublicLiveCooccurrences(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->post('a1', 'alice', Visibility::Public, '2026-11-11T10:00:00Z', content: '#devops #php #php'));
+		$repository->insert($this->post('a2', 'bob', Visibility::Public, '2026-11-11T10:01:00Z', content: '#devops #rust'));
+		$repository->insert($this->post('a3', 'carol', Visibility::Public, '2026-11-11T10:02:00Z', content: '#devops #php'));
+		$repository->insert($this->post('a4', 'dave', Visibility::Unlisted, '2026-11-11T10:03:00Z', content: '#devops #secret'));
+		$repository->insert($this->post('a5', 'erin', Visibility::Followers, '2026-11-11T10:04:00Z', content: '#devops #hidden'));
+		$repository->insert($this->post('a6', 'frank', Visibility::Public, '2026-11-11T10:05:00Z', content: '#devops'));
+		$repository->insert($this->post('a7', 'grace', Visibility::Public, '2026-11-11T10:06:00Z', content: '#php #devops #go'));
+		$repository->softDelete('a7', Time::parse('2026-11-11T11:00:00Z'));
+
+		self::assertSame(
+			['php' => 2, 'rust' => 1],
+			$repository->relatedHashtags('devops', 10),
+		);
+		// The requested tag never appears; #go only co-occurs on the deleted
+		// post and must not leak.
+		self::assertSame(['devops' => 2], $repository->relatedHashtags('php', 10));
+		self::assertSame(['php' => 2], $repository->relatedHashtags('devops', 1));
+		self::assertSame([], $repository->relatedHashtags('missing', 10));
+	}
+
 	public function testFollowedHashtagTimelineMatchesAnyTagOnceAndUsesTheSharedCursor(): void
 	{
 		$repository = $this->repository();
