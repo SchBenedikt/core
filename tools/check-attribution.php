@@ -229,6 +229,36 @@ if ($commitCount === 0) {
 	exit(2);
 }
 
+// tools/attribution-baseline.txt lists full commit hashes whose historical
+// violations predate the guard and cannot be removed without rewriting
+// published history. Baseline entries exempt that commit only; any new
+// violation still fails the check.
+$baseline = [];
+$baselineFile = $root . '/tools/attribution-baseline.txt';
+if (is_file($baselineFile)) {
+	foreach (file($baselineFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
+		$line = trim($line);
+		if ($line === '' || str_starts_with($line, '#')) {
+			continue;
+		}
+		$baseline[strtolower($line)] = true;
+	}
+}
+
+$baselined = 0;
+if ($baseline !== []) {
+	$violations = array_values(array_filter(
+		$violations,
+		static function (array $violation) use ($baseline, &$baselined): bool {
+			if (isset($baseline[strtolower($violation['commit'])])) {
+				$baselined++;
+				return false;
+			}
+			return true;
+		},
+	));
+}
+
 if ($violations !== []) {
 	fwrite(STDERR, 'attribution guard failed: ' . count($violations) . " match(es).\n");
 
@@ -254,4 +284,8 @@ if ($violations !== []) {
 	exit(1);
 }
 
-echo 'attribution ok: ' . $commitCount . " commit(s) checked\n";
+echo 'attribution ok: ' . $commitCount . " commit(s) checked";
+if ($baselined > 0) {
+	echo " ({$baselined} baselined historical violation(s))";
+}
+echo "\n";

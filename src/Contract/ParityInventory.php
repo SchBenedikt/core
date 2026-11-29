@@ -173,7 +173,7 @@ final class ParityInventory
 				'Local account lookup, profile statuses, follow/unfollow by handle '
 					. 'and account moves between instances.',
 				'core',
-				['accounts'],
+				['accounts', 'teams'],
 				['account_moves'],
 				self::STATUS_EQUIVALENT,
 				'mixed',
@@ -240,7 +240,7 @@ final class ParityInventory
 				'Local posts with media, edits and revision history, boosts, '
 					. 'archives, quote authorization and post engagement reads.',
 				'core',
-				['posts', 'quote-authorizations'],
+				['posts', 'quote-authorizations', 'compose'],
 				['posts', 'boosts'],
 				self::STATUS_EQUIVALENT,
 				'mixed',
