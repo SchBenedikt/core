@@ -316,6 +316,24 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		return $result;
 	}
 
+	public function replyCountsForObjects(array $objectIds): array
+	{
+		$counts = array_fill_keys(array_values(array_unique($objectIds)), 0);
+		foreach ($this->posts as $post) {
+			if ($post->kind !== RemotePostKind::Post
+				|| $post->deletedAt !== null
+				|| $post->inReplyToId === null
+				|| !array_key_exists($post->inReplyToId, $counts)
+			) {
+				continue;
+			}
+
+			$counts[$post->inReplyToId]++;
+		}
+
+		return $counts;
+	}
+
 	private function deleted(RemotePost $post, DateTimeImmutable $deletedAt): RemotePost
 	{
 		return new RemotePost(

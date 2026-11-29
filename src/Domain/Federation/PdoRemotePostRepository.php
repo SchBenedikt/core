@@ -441,6 +441,37 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		return $result;
 	}
 
+	public function replyCountsForObjects(array $objectIds): array
+	{
+		$objectIds = array_values(array_unique($objectIds));
+		$counts = array_fill_keys($objectIds, 0);
+		if ($objectIds === []) {
+			return $counts;
+		}
+
+		$placeholders = [];
+		$parameters = ['kind' => RemotePostKind::Post->value];
+		foreach ($objectIds as $index => $objectId) {
+			$name = 'object_' . $index;
+			$placeholders[] = ':' . $name;
+			$parameters[$name] = $objectId;
+		}
+
+		$rows = $this->db->fetchAll(
+			'SELECT in_reply_to_id, COUNT(*) AS total FROM ' . RemotePostSchema::TABLE
+			. ' WHERE deleted_at IS NULL AND kind = :kind'
+			. ' AND in_reply_to_id IN (' . implode(', ', $placeholders) . ')'
+			. ' GROUP BY in_reply_to_id',
+			$parameters,
+		);
+
+		foreach ($rows as $row) {
+			$counts[(string) $row['in_reply_to_id']] = (int) $row['total'];
+		}
+
+		return $counts;
+	}
+
 	/**
 	 * @param array<string, mixed> $row
 	 */
