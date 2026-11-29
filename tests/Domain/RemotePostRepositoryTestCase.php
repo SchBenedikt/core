@@ -19,6 +19,7 @@ use AlohaSocial\Core\Domain\Federation\RemotePlaceMetadata;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
+use AlohaSocial\Core\Domain\Post\TimelineCursor;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Support\Time;
@@ -670,6 +671,103 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 
 		self::assertSame(['note-1' => 2, 'note-2' => 1, 'missing' => 0], $counts);
 		self::assertSame([], $repository->boostCountsForObjects([]));
+	}
+
+	public function testBoostsForObjectPageDeduplicatesActorsAndPagesWithACursor(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->remote(
+			'announce-1',
+			'note-1',
+			'bob',
+			'2026-11-11T10:01:00Z',
+			RemotePostKind::Boost,
+		));
+		$repository->insert($this->remote(
+			'announce-2',
+			'note-1',
+			'carol',
+			'2026-11-11T10:02:00Z',
+			RemotePostKind::Boost,
+		));
+		// A retransmission by the same actor under a fresh activity id is the
+		// same member; only its newest row survives.
+		$repository->insert($this->remote(
+			'announce-1-retry',
+			'note-1',
+			'bob',
+			'2026-11-11T10:05:00Z',
+			RemotePostKind::Boost,
+		));
+		$repository->insert($this->remote(
+			'announce-3',
+			'note-1',
+			'dave',
+			'2026-11-11T10:03:00Z',
+			RemotePostKind::Boost,
+		));
+		$repository->insert($this->remote('post-9', 'note-9', 'erin', '2026-11-11T10:04:00Z'));
+
+		$page = $repository->boostsForObjectPage('note-1', 2);
+		self::assertSame(['announce-1-retry', 'announce-3'], array_column($page, 'activityId'));
+
+		$next = $repository->boostsForObjectPage(
+			'note-1',
+			2,
+			new TimelineCursor(Time::parse('2026-11-11T10:03:00Z'), 'dave'),
+		);
+		self::assertSame(['announce-2'], array_column($next, 'activityId'));
+		self::assertSame([], $repository->boostsForObjectPage('missing', 2));
+	}
+
+	public function testQuotesForObjectListsLiveQuotesNewestFirstWithACursor(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->quote('quote-1', 'quote-post-1', 'alice', '2026-11-11T10:01:00Z'));
+		$repository->insert($this->quote('quote-2', 'quote-post-2', 'bob', '2026-11-11T10:02:00Z'));
+		// A second live row of the same quoted post loses to the newest.
+		$repository->insert($this->quote('quote-2-retry', 'quote-post-2', 'bob', '2026-11-11T10:04:00Z'));
+		$repository->insert($this->quote('quote-3', 'quote-post-3', 'carol', '2026-11-11T10:03:00Z'));
+		// A quote of a different object is not a member of this collection.
+		$repository->insert($this->quote('quote-other', 'quote-post-4', 'erin', '2026-11-11T10:06:00Z', 'note-9'));
+		$repository->insert($this->remote(
+			'boost-of-quote',
+			'quote-post-1',
+			'dave',
+			'2026-11-11T10:05:00Z',
+			RemotePostKind::Boost,
+		));
+
+		$page = $repository->quotesForObject('note-1', 2);
+		self::assertSame(['quote-2-retry', 'quote-3'], array_column($page, 'activityId'));
+
+		$next = $repository->quotesForObject(
+			'note-1',
+			2,
+			new TimelineCursor(Time::parse('2026-11-11T10:03:00Z'), 'quote-post-3'),
+		);
+		self::assertSame(['quote-1'], array_column($next, 'activityId'));
+		self::assertSame([], $repository->quotesForObject('missing', 2));
+	}
+
+	private function quote(
+		string $activityId,
+		string $objectId,
+		string $actorId,
+		string $publishedAt,
+		string $quotedObjectId = 'note-1',
+	): RemotePost {
+		return new RemotePost(
+			$activityId,
+			$objectId,
+			$actorId,
+			RemotePostKind::Post,
+			'a quote',
+			null,
+			Time::parse($publishedAt),
+			$actorId,
+			quotedObjectId: $quotedObjectId,
+		);
 	}
 
 	private function reply(string $activityId, string $objectId, string $actorId, string $inReplyToId): RemotePost

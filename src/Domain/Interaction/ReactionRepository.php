@@ -9,6 +9,9 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Domain\Interaction;
 
+use DateTimeImmutable;
+use AlohaSocial\Core\Domain\Post\TimelineCursor;
+
 /**
  * Storage of federated reactions in both directions.
  *
@@ -90,4 +93,31 @@ interface ReactionRepository
 	 *         emoji key to count; an object without emoji reactions maps to []
 	 */
 	public function emojiCountsForObjects(ReactionDirection $direction, array $objectIds): array;
+
+	/**
+	 * Inbound Like rows of one local post, newest first.
+	 *
+	 * The member identity is the reacting actor id; ordering by creation
+	 * time then subject id lets a {@see TimelineCursor} continue a
+	 * collection page without repeating or skipping an account.
+	 *
+	 * @return list<Reaction>
+	 */
+	public function likesForPost(string $localPostId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array;
+
+	/**
+	 * Stored reactions of one direction, object and kind, newest first.
+	 *
+	 * The member identity is the subject id; this is the observed
+	 * engagement membership of a remote object, not a peer-reported list.
+	 *
+	 * @return list<Reaction>
+	 */
+	public function forObject(
+		ReactionDirection $direction,
+		string $objectId,
+		ReactionKind $kind,
+		int $limit,
+		DateTimeImmutable|TimelineCursor|null $before = null,
+	): array;
 }

@@ -26,6 +26,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostImporter;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
+use AlohaSocial\Core\Domain\Interaction\ReactionRepository;
 use AlohaSocial\Core\Domain\Federation\UnknownActorException;
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Moderation\DomainHides;
@@ -175,6 +176,7 @@ final class MastodonService
 		private readonly ?HiddenDomainRepository $hiddenDomains = null,
 		private readonly ?RemotePostImporter $remotePostImporter = null,
 		private readonly ?ConversationService $conversations = null,
+		private readonly ?ReactionRepository $reactionStore = null,
 	) {
 	}
 
@@ -755,6 +757,48 @@ final class MastodonService
 		}
 
 		return array_slice(array_values($accounts), 0, $this->clamp($limit));
+	}
+
+	/**
+	 * `GET /statuses/{id}/favourited_by`: the accounts that liked a visible
+	 * local status — local favourites plus remote actors whose stored inbound
+	 * Like names this post. Newest first, deduplicated by account and capped
+	 * like every bounded collection; only observed engagement is listed.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	public function statusFavouriters(string $postId, ?string $viewerId, int $limit): array
+	{
+		$this->requireEnabled();
+		$post = $this->visiblePost($postId, $viewerId);
+		$cap = $this->clamp($limit);
+
+		$entries = [];
+		foreach ($this->favourites?->forPost($post->id, $cap) ?? [] as $favourite) {
+			$entries[] = [
+				'account' => $this->presenter->account($favourite->userId),
+				'at' => $favourite->createdAt,
+			];
+		}
+
+		foreach ($this->reactionStore?->likesForPost($post->id, $cap) ?? [] as $reaction) {
+			$entries[] = [
+				'account' => $this->presenter->actorAccount($reaction->subjectId),
+				'at' => $reaction->createdAt,
+			];
+		}
+
+		usort($entries, static fn (array $a, array $b): int => $b['at'] <=> $a['at']);
+
+		$accounts = [];
+		foreach ($entries as $entry) {
+			$id = (string) $entry['account']['id'];
+			if (!isset($accounts[$id])) {
+				$accounts[$id] = $entry['account'];
+			}
+		}
+
+		return array_slice(array_values($accounts), 0, $cap);
 	}
 
 	/**

@@ -380,6 +380,84 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		return $result;
 	}
 
+	public function boostsForObjectPage(string $objectId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
+	{
+		// One member per actor: the newest live boost row wins, matching the
+		// SQL adapter's NOT EXISTS dedupe on (published_at, activity_id).
+		$latest = [];
+		foreach ($this->posts as $post) {
+			if ($post->kind !== RemotePostKind::Boost
+				|| $post->objectId !== $objectId
+				|| $post->deletedAt !== null
+			) {
+				continue;
+			}
+
+			$current = $latest[$post->actorId] ?? null;
+			if ($current === null
+				|| $post->publishedAt > $current->publishedAt
+				|| ($post->publishedAt == $current->publishedAt && strcmp($post->activityId, $current->activityId) > 0)
+			) {
+				$latest[$post->actorId] = $post;
+			}
+		}
+
+		$boosts = array_values(array_filter(
+			$latest,
+			static fn (RemotePost $post): bool => $before === null || ($before instanceof TimelineCursor
+				? ($post->publishedAt < $before->publishedAt
+					|| ($post->publishedAt == $before->publishedAt && strcmp($post->actorId, $before->id) < 0))
+				: $post->publishedAt < $before),
+		));
+
+		usort(
+			$boosts,
+			static fn (RemotePost $a, RemotePost $b): int => $b->publishedAt <=> $a->publishedAt
+				?: strcmp($b->actorId, $a->actorId),
+		);
+
+		return array_slice($boosts, 0, max(1, $limit));
+	}
+
+	public function quotesForObject(string $objectId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
+	{
+		// One member per quoted post: the newest live row of an object id
+		// wins, matching findPostByObjectId() and the SQL adapter's dedupe.
+		$latest = [];
+		foreach ($this->posts as $post) {
+			if ($post->kind !== RemotePostKind::Post
+				|| $post->quotedObjectId !== $objectId
+				|| $post->deletedAt !== null
+			) {
+				continue;
+			}
+
+			$current = $latest[$post->objectId] ?? null;
+			if ($current === null
+				|| $post->publishedAt > $current->publishedAt
+				|| ($post->publishedAt == $current->publishedAt && strcmp($post->activityId, $current->activityId) > 0)
+			) {
+				$latest[$post->objectId] = $post;
+			}
+		}
+
+		$quotes = array_values(array_filter(
+			$latest,
+			static fn (RemotePost $post): bool => $before === null || ($before instanceof TimelineCursor
+				? ($post->publishedAt < $before->publishedAt
+					|| ($post->publishedAt == $before->publishedAt && strcmp($post->objectId, $before->id) < 0))
+				: $post->publishedAt < $before),
+		));
+
+		usort(
+			$quotes,
+			static fn (RemotePost $a, RemotePost $b): int => $b->publishedAt <=> $a->publishedAt
+				?: strcmp($b->objectId, $a->objectId),
+		);
+
+		return array_slice($quotes, 0, max(1, $limit));
+	}
+
 	public function boostCountsForObjects(array $objectIds): array
 	{
 		$counts = array_fill_keys(array_values(array_unique($objectIds)), 0);

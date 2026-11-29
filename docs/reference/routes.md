@@ -8,7 +8,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 291 routes in total; 70 use the
+`/api/mastodon/v2`). There are 299 routes in total; 71 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -42,6 +42,9 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `posts.source` | `GET` | `/api/v1/posts/{id}/source` | no | — |
 | `posts.delivery` | `GET` | `/api/v1/posts/{id}/delivery` | no | — |
 | `posts.replies` | `GET` | `/api/v1/posts/{id}/replies` | no | — |
+| `posts.likes` | `GET` | `/api/v1/posts/{id}/likes` | no | — |
+| `posts.boosts` | `GET` | `/api/v1/posts/{id}/boosts` | no | — |
+| `posts.quotes` | `GET` | `/api/v1/posts/{id}/quotes` | no | — |
 | `quote-authorizations.get` | `GET` | `/api/v1/quote-authorizations/{id}` | no | 120 / 60 s |
 | `quote-authorizations.revoke` | `DELETE` | `/api/v1/quote-authorizations/{id}` | yes | 30 / 900 s |
 | `posts.boost` | `POST` | `/api/v1/posts/{id}/boost` | yes | 30 / 900 s |
@@ -50,6 +53,9 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `atproto.publication` | `GET` | `/api/v1/posts/{id}/atproto` | yes | 120 / 60 s |
 | `threads.get` | `GET` | `/api/v1/remote-posts/{id}/thread` | yes | 60 / 60 s |
 | `remote-posts.get` | `GET` | `/api/v1/remote-posts/{id}` | yes | 120 / 60 s |
+| `remote-posts.likes` | `GET` | `/api/v1/remote-posts/{id}/likes` | yes | 120 / 60 s |
+| `remote-posts.boosts` | `GET` | `/api/v1/remote-posts/{id}/boosts` | yes | 120 / 60 s |
+| `remote-posts.quotes` | `GET` | `/api/v1/remote-posts/{id}/quotes` | yes | 120 / 60 s |
 | `remote-posts.calendar` | `GET` | `/api/v1/remote-posts/{id}/calendar` | no | 120 / 60 s |
 | `remote-polls.get` | `GET` | `/api/v1/remote-polls/{id}` | yes | 120 / 60 s |
 | `remote-polls.vote` | `POST` | `/api/v1/remote-polls/{id}/votes` | yes | 30 / 900 s |
@@ -194,6 +200,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `mastodon.statuses.show` | `GET` | `/api/mastodon/v1/statuses/{id}` | no | 120 / 60 s |
 | `mastodon.statuses.context` | `GET` | `/api/mastodon/v1/statuses/{id}/context` | no | 60 / 60 s |
 | `mastodon.statuses.rebloggers` | `GET` | `/api/mastodon/v1/statuses/{id}/rebloggers` | no | 60 / 60 s |
+| `mastodon.statuses.favouriters` | `GET` | `/api/mastodon/v1/statuses/{id}/favourited_by` | no | 60 / 60 s |
 | `mastodon.statuses.translate` | `POST` | `/api/mastodon/v1/statuses/{id}/translate` | yes | 30 / 60 s |
 | `mastodon.polls.show` | `GET` | `/api/mastodon/v1/polls/{id}` | no | 120 / 60 s |
 | `mastodon.polls.vote` | `POST` | `/api/mastodon/v1/polls/{id}/votes` | yes, `write:statuses` | 30 / 900 s |
@@ -267,6 +274,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `compat.mastodon.statuses.show` | `GET` | `/api/v1/statuses/{id}` | no | 120 / 60 s |
 | `compat.mastodon.statuses.context` | `GET` | `/api/v1/statuses/{id}/context` | no | 60 / 60 s |
 | `compat.mastodon.statuses.rebloggers` | `GET` | `/api/v1/statuses/{id}/rebloggers` | no | 60 / 60 s |
+| `compat.mastodon.statuses.favouriters` | `GET` | `/api/v1/statuses/{id}/favourited_by` | no | 60 / 60 s |
 | `compat.mastodon.statuses.translate` | `POST` | `/api/v1/statuses/{id}/translate` | yes | 30 / 60 s |
 | `compat.mastodon.instance.translation_languages` | `GET` | `/api/v1/instance/translation_languages` | no | 120 / 60 s |
 | `compat.mastodon.statuses.create` | `POST` | `/api/v1/statuses` | yes, `write:statuses` | 30 / 900 s |
@@ -651,6 +659,34 @@ The remote projection counts only this caller's own state, not a remote total: t
 does not fetch a remote count on a read. Inbound reactions on local posts are
 counted in the neutral post detail (`post.interactions`) and in the Mastodon
 `favourites_count`; emoji reactions stay a separate list.
+
+## Per-post engagement collections
+
+```http
+GET /api/v1/posts/{id}/likes|boosts|quotes
+GET /api/v1/remote-posts/{id}/likes|boosts|quotes
+GET /api/v1/posts/{id}/replies
+GET /api/mastodon/v1/statuses/{id}/favourited_by
+```
+
+Every collection pages newest first with `limit` (default 20, max 40) plus a
+stable `before`/`before_id` cursor; `has_more`, `next_before` and
+`next_before_id` describe the continuation, and a malformed cursor answers
+`400 invalid_cursor`. The parent must be visible to the reader — a hidden or
+restricted post answers `404` like the detail read — and quote members pass
+the same per-viewer check as replies, so a collection never confirms what the
+reader could not open.
+
+Likes and boosts answer `{"members": [{"account": …, "at": …}], …}`; quotes
+answer `{"posts": […], …}` in the same post projection as the detail read.
+Local stores merge with observed remote rows: a local post's likes include
+inbound federated reactions and remote actors' stored `Announce` boosts, and a
+remote object's collections include this instance's outbound reactions and
+stored remote quotes. Only **observed** engagement is listed — peer-reported
+totals are never fetched or fabricated, and a remote actor's likes on a remote
+object are not stored anywhere, so they cannot appear. The Mastodon
+`favourited_by` collection is the same observed set in account shape, capped
+like `rebloggers`.
 
 ## Remote event calendar
 
