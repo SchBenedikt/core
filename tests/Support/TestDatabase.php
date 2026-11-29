@@ -51,6 +51,7 @@ use AlohaSocial\Core\Domain\Post\FavouriteSchema;
 use AlohaSocial\Core\Domain\Post\PollSchema;
 use AlohaSocial\Core\Domain\Post\PostPinSchema;
 use AlohaSocial\Core\Domain\Post\PostSchema;
+use AlohaSocial\Core\Domain\Preference\UserPreferenceSchema;
 use AlohaSocial\Core\Domain\Post\QuoteGrantSchema;
 use AlohaSocial\Core\Domain\Recommendation\RecommendationSchema;
 use AlohaSocial\Core\Domain\Scheduling\ScheduledPostSchema;
@@ -76,10 +77,11 @@ use PDO;
  */
 final class TestDatabase
 {
-	public static function create(): PdoConnection
+	public static function create(?PDO $pdo = null): PdoConnection
 	{
-		$database = new PdoConnection(new PDO('sqlite::memory:'));
+		$database = new PdoConnection($pdo ?? new PDO('sqlite::memory:'));
 		PostSchema::create($database);
+		UserPreferenceSchema::create($database);
 		PostPinSchema::create($database);
 		MediaCollectionSchema::create($database);
 		AttachmentSchema::create($database);

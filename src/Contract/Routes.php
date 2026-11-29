@@ -68,10 +68,16 @@ use AlohaSocial\Core\Api\DeleteRecommendationDataHandler;
 use AlohaSocial\Core\Api\ExportAccountDataHandler;
 use AlohaSocial\Core\Api\ExportRecommendationDataHandler;
 use AlohaSocial\Core\Api\FederatedTrendingHandler;
+use AlohaSocial\Core\Api\GetAiContentHandler;
+use AlohaSocial\Core\Api\GetCountsHandler;
 use AlohaSocial\Core\Api\GetFeedPreferencesHandler;
+use AlohaSocial\Core\Api\GetPreferencesHandler;
 use AlohaSocial\Core\Api\GetRecommendationPreferencesHandler;
 use AlohaSocial\Core\Api\GetRecommendationsHandler;
+use AlohaSocial\Core\Api\UpdateAiContentHandler;
+use AlohaSocial\Core\Api\UpdateCountsHandler;
 use AlohaSocial\Core\Api\UpdateFeedPreferencesHandler;
+use AlohaSocial\Core\Api\UpdatePreferencesHandler;
 use AlohaSocial\Core\Api\UpdateRecommendationPreferencesHandler;
 use AlohaSocial\Core\Api\DeleteFilterHandler;
 use AlohaSocial\Core\Api\FiltersHandler;
@@ -1099,6 +1105,54 @@ final class Routes
 				handler: UpdateFeedPreferencesHandler::class,
 				requiresAuth: true,
 				summary: 'Update the signed-in account\'s persisted feed display preferences.',
+			),
+			new Route(
+				name: 'preferences.get',
+				method: 'GET',
+				path: $base . '/preferences',
+				handler: GetPreferencesHandler::class,
+				requiresAuth: true,
+				summary: 'Read the signed-in account\'s posting defaults and reading controls.',
+			),
+			new Route(
+				name: 'preferences.update',
+				method: 'PUT',
+				path: $base . '/preferences',
+				handler: UpdatePreferencesHandler::class,
+				requiresAuth: true,
+				summary: 'Update the signed-in account\'s posting defaults and reading controls.',
+			),
+			new Route(
+				name: 'social.ai_content.get',
+				method: 'GET',
+				path: $base . '/social/ai-content',
+				handler: GetAiContentHandler::class,
+				requiresAuth: true,
+				summary: 'Whether the signed-in account hides posts that carry an AI label.',
+			),
+			new Route(
+				name: 'social.ai_content.update',
+				method: 'PATCH',
+				path: $base . '/social/ai-content',
+				handler: UpdateAiContentHandler::class,
+				requiresAuth: true,
+				summary: 'Turn the signed-in account\'s hide-AI-posts switch on or off.',
+			),
+			new Route(
+				name: 'social.counts.get',
+				method: 'GET',
+				path: $base . '/social/counts',
+				handler: GetCountsHandler::class,
+				requiresAuth: true,
+				summary: 'Whether the signed-in account hides like, boost and follower numbers.',
+			),
+			new Route(
+				name: 'social.counts.update',
+				method: 'PATCH',
+				path: $base . '/social/counts',
+				handler: UpdateCountsHandler::class,
+				requiresAuth: true,
+				summary: 'Turn the signed-in account\'s hide-counts switch on or off.',
 			),
 			new Route(
 				name: 'markers.show',
