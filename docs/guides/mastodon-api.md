@@ -14,6 +14,8 @@ the same row and a write is still validated, stored and delivered by
 Locally implemented (core):
 
 - `GET /instance`
+- `GET /custom_emojis`
+- `GET /instance/custom_emojis`
 - `GET /timelines/public`
 - `GET /timelines/tag/{tag}`
 - `GET /statuses/{id}`
@@ -152,9 +154,12 @@ The remote status projection reports only what the core actually stored:
   projection described below.
 
 Fields the inbound pipeline does not persist stay honest placeholders:
-`language` is null (the origin's language tag is not stored), `emojis` is
-empty (custom emoji are not stored for remote objects) and `bookmarked` is
-false (bookmarks only exist for local posts).
+`language` is null (the origin's language tag is not stored) and `bookmarked`
+is false (bookmarks only exist for local posts). `emojis` carries the remote
+object's stored Emoji tags — kept per activity in `social_remote_emoji` so a
+shortcode collision across origins never cross-resolves — but only entries
+whose icon was imported into local media appear, because emitting the origin
+URL would let a viewer's client contact the origin directly.
 
 Remote poll reads and votes are supported for cached Questions when the local
 account follows the author and the poll has not expired. They use the shared
@@ -272,6 +277,8 @@ issues tokens and does not know a Mastodon OAuth app or client secret.
 | Route | Auth | Required scope | Rate limit |
 | --- | --- | --- | --- |
 | `GET {prefix}/instance` | no | — | 120 / 60 s |
+| `GET {prefix}/custom_emojis` | no | — | 120 / 60 s |
+| `GET {prefix}/instance/custom_emojis` | no | — | 120 / 60 s |
 | `POST {prefix}/media` | yes | `write:media` | 20 / 900 s |
 | `PUT {prefix}/media/{id}` | yes | `write:media` | 30 / 900 s |
 | `DELETE {prefix}/media/{id}` | yes | `write:media` | 30 / 900 s |
@@ -404,8 +411,10 @@ of status objects. `GET /statuses/{id}` returns one object. The mapping is:
   `voters_count` and each option count advance atomically with a local vote.
   `voted` and `own_votes` are viewer-specific; an unauthenticated reader sees
   `false`/`[]`, while an authenticated viewer gets their stored positions.
-  `emojis` is always empty. `expired` is computed from `expires_at` and the
-  clock, so it flips without a scheduled job.
+  `emojis` lists the catalog emoji the status text references (including
+  picker-hidden ones, which still render) and, for remote statuses, the
+  per-activity tags whose icons were imported locally. `expired` is computed
+  from `expires_at` and the clock, so it flips without a scheduled job.
 - `uri`/`url` point at the core post URL; `created_at` is the stored publish
   time.
 

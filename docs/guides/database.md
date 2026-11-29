@@ -65,6 +65,7 @@ Each table's definition lives next to its repository or adapter:
 - `src/Domain/Search/SearchIndexSchema.php` → `social_search_index` (public local and cached remote accounts/posts with source, aliases, hashtags and cache timestamp)
 - `src/Domain/Search/TrendSchema.php` → `social_search_trend` (one hashtag row per indexed record, unique by entry and hashtag, with a time index for bounded trend windows)
 - `src/Domain/Media/AttachmentSchema.php` → `social_attachment` (including nullable `source_url` and its unique index, `media_kind`, `duration_seconds`, `animated` and the optional focal point `focus_x`/`focus_y`)
+- `src/Domain/Emoji/EmojiSchema.php` → `social_emoji` (the host-owned instance catalog: shortcode, optional category, picker-visibility flag and the attachment id of the validated icon; `EmojiSchema::upgrade()` adds the table and its attachment index to an older installation)
 - `src/Domain/Federation/AccountMoveSchema.php` → `social_account_move` (stable Move event id, origin/target actor and inbox, direction/state, and JSON progress lists for idempotent batch resume)
 - `src/Domain/Federation/FollowerSchema.php` → `social_follower` (including nullable `shared_inbox_url`, `is_local`, the `pending`/`accepted` follow state and the original Follow activity JSON kept for Accept/Reject)
 - `src/Domain/Federation/FollowingSchema.php` → `social_following` (outgoing follow state `pending`/`accepted`/`rejected` and the exact Follow activity id used by Accept/Reject)
@@ -73,6 +74,7 @@ Each table's definition lives next to its repository or adapter:
 - `src/Domain/Post/QuoteGrantSchema.php` → `social_quote_grant` (one FEP-044f grant per quoting object, with both object URLs, both actors and the revocable state)
 - `src/Domain/Federation/RemotePollSchema.php` → `social_remote_poll` (peer-owned Question options and counts as JSON) and `social_remote_poll_vote` (one optimistic local vote per viewer, with its queue state)
 - `src/Domain/Federation/RemotePostSchema.php` → `social_remote_post` (including nullable `updated_at`, bounded `object_type` and optional `object_metadata` JSON) and `social_remote_post_attachment`
+- `src/Domain/Federation/RemoteEmojiSchema.php` → `social_remote_emoji` (per-activity Emoji tags with origin-scoped names, validated icon URL and the locally imported attachment id, so a shortcode collision across origins never cross-resolves)
 - `src/Domain/Federation/PendingRemoteUpdateSchema.php` → `social_pending_remote_update` (bounded, expiring queue of `Update` activities whose post has not arrived yet)
 - `src/Domain/Federation/RemoteObjectTombstoneSchema.php` → `social_remote_object_tombstone` (owner-scoped, bounded, expiring record of remote objects an actor deleted, so a late Create, Update, backfill or thread fetch cannot resurrect them)
 - `src/Domain/Federation/PostDeliverySchema.php` → `social_post_delivery` (one row per queued post delivery, keyed by job id and advanced by the worker lifecycle observer, so the author's delivery view survives the queue deleting completed jobs; bounded by a seven-day retention window)
