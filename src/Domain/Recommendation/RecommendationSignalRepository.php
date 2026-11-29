@@ -14,6 +14,14 @@ namespace AlohaSocial\Core\Domain\Recommendation;
  */
 interface RecommendationSignalRepository
 {
+	/**
+	 * A single read returns at most this many rows, newest first. The service
+	 * bounds its own reads well below this; the cap only guards a caller that
+	 * asks for an unbounded page, and every adapter must apply the same one so
+	 * exports and feeds see the same slice.
+	 */
+	public const MAX_LIMIT = 10000;
+
 	public function appendSignal(RecommendationSignal $signal): void;
 
 	/**

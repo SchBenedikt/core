@@ -16,6 +16,7 @@ use AlohaSocial\Core\Domain\Recommendation\RecommendationFeedbackKind;
 use AlohaSocial\Core\Domain\Recommendation\RecommendationItem;
 use AlohaSocial\Core\Domain\Recommendation\RecommendationPreference;
 use AlohaSocial\Core\Domain\Recommendation\RecommendationRanker;
+use AlohaSocial\Core\Domain\Recommendation\RecommendationReason;
 use AlohaSocial\Core\Domain\Recommendation\RecommendationSignalKind;
 use DateTimeImmutable;
 
@@ -58,7 +59,7 @@ final class DefaultRecommendationRanker implements RecommendationRanker
 			foreach ($candidate->hashtags() as $tag) {
 				if (in_array($tag, $preference->interests, true)) {
 					$score += 45;
-					$reasons[] = 'interest:' . $tag;
+					$reasons[] = RecommendationReason::interest($tag);
 				}
 			}
 
@@ -66,11 +67,11 @@ final class DefaultRecommendationRanker implements RecommendationRanker
 			// preference is a reason, and a candidate whose language was never
 			// proven says so instead of vanishing silently.
 			if ($candidate->languages === []) {
-				$reasons[] = 'language:unknown';
+				$reasons[] = RecommendationReason::LANGUAGE_UNKNOWN;
 			} else {
 				foreach ($candidate->languages as $language) {
 					if (in_array($language, $preference->languages, true)) {
-						$reasons[] = 'language:' . $language;
+						$reasons[] = RecommendationReason::language($language);
 					}
 				}
 			}
@@ -79,12 +80,12 @@ final class DefaultRecommendationRanker implements RecommendationRanker
 			$freshness = max(0, 72 - min(72, $ageHours));
 			$score += $freshness;
 			if ($freshness > 0) {
-				$reasons[] = 'fresh';
+				$reasons[] = RecommendationReason::FRESH;
 			}
 
 			if ($candidate->engagement > 0) {
 				$score += min(30, $candidate->engagement);
-				$reasons[] = 'engagement';
+				$reasons[] = RecommendationReason::ENGAGEMENT;
 			}
 
 			foreach ($signalCounts[$candidate->id] ?? [] as $kind) {
@@ -96,25 +97,25 @@ final class DefaultRecommendationRanker implements RecommendationRanker
 					RecommendationSignalKind::Click => 10,
 					RecommendationSignalKind::Impression => 0,
 				};
-				$reasons[] = 'signal:' . $kind->value;
+				$reasons[] = RecommendationReason::signal($kind);
 			}
 
 			$verdict = $feedback[$candidate->id] ?? null;
 			if ($verdict instanceof RecommendationFeedback) {
 				if ($verdict->kind === RecommendationFeedbackKind::More) {
 					$score += 70;
-					$reasons[] = 'feedback:more';
+					$reasons[] = RecommendationReason::FEEDBACK_MORE;
 				} elseif ($verdict->kind === RecommendationFeedbackKind::Less) {
 					$score -= 90;
-					$reasons[] = 'feedback:less';
+					$reasons[] = RecommendationReason::FEEDBACK_LESS;
 				} elseif ($verdict->kind === RecommendationFeedbackKind::Hide) {
 					$score -= 1000;
-					$reasons[] = 'feedback:hide';
+					$reasons[] = RecommendationReason::FEEDBACK_HIDE;
 				}
 			}
 
 			if ($reasons === []) {
-				$reasons[] = 'recency';
+				$reasons[] = RecommendationReason::RECENCY;
 			}
 
 			$items[] = new RecommendationItem(
