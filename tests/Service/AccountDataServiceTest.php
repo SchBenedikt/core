@@ -30,6 +30,7 @@ use AlohaSocial\Core\Domain\Federation\MuteSchema;
 use AlohaSocial\Core\Domain\Federation\RemotePollSchema;
 use AlohaSocial\Core\Domain\Filter\FilterSchema;
 use AlohaSocial\Core\Domain\Interaction\ReactionSchema;
+use AlohaSocial\Core\Domain\LinkCard\LinkCardSchema;
 use AlohaSocial\Core\Domain\Media\AttachmentSchema;
 use AlohaSocial\Core\Domain\Moderation\HeldPostSchema;
 use AlohaSocial\Core\Domain\Moderation\ReportSchema;
@@ -566,6 +567,7 @@ final class AccountDataServiceTest extends TestCase
 		AtprotoPublicationSchema::create($this->database);
 		AtprotoInteractionSchema::create($this->database);
 		AtprotoFollowSchema::create($this->database);
+		LinkCardSchema::create($this->database);
 		ReportSchema::create($this->database);
 		HeldPostSchema::create($this->database);
 		PdsSchema::create($this->database);

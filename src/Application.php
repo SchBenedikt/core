@@ -407,6 +407,9 @@ use AlohaSocial\Core\Api\UpdateCollectionHandler;
 use AlohaSocial\Core\Domain\Collection\InMemoryMediaCollectionRepository;
 use AlohaSocial\Core\Domain\Collection\MediaCollectionRepository;
 use AlohaSocial\Core\Domain\Collection\PdoMediaCollectionRepository;
+use AlohaSocial\Core\Domain\LinkCard\InMemoryLinkCardRepository;
+use AlohaSocial\Core\Domain\LinkCard\LinkCardRepository;
+use AlohaSocial\Core\Domain\LinkCard\PdoLinkCardRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryPostPinRepository;
 use AlohaSocial\Core\Domain\Post\PdoPostPinRepository;
 use AlohaSocial\Core\Domain\Post\PostPinRepository;
@@ -487,6 +490,7 @@ use AlohaSocial\Core\Service\Federation\RemoteFetcher;
 use AlohaSocial\Core\Service\Search\SearchIndexer;
 use AlohaSocial\Core\Service\Search\SearchService;
 use AlohaSocial\Core\Service\Search\WebFingerRemoteActorSearch;
+use AlohaSocial\Core\Service\Federation\LinkPreviewFetcher;
 use AlohaSocial\Core\Service\Federation\RemoteMediaFetcher;
 use AlohaSocial\Core\Service\Federation\RemoteMediaService;
 use AlohaSocial\Core\Service\Federation\RemoteOutboxBackfill;
@@ -536,6 +540,8 @@ use AlohaSocial\Core\Service\Scheduling\ScheduledPostPublishHandler;
 use AlohaSocial\Core\Service\Mastodon\MastodonPresenter;
 use AlohaSocial\Core\Service\Mastodon\MastodonService;
 use AlohaSocial\Core\Service\MediaAccess;
+use AlohaSocial\Core\Service\LinkCard\LinkCardService;
+use AlohaSocial\Core\Service\LinkCard\LinkPreviewJobHandler;
 use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\MuteService;
 use AlohaSocial\Core\Platform\Moderation\AdminAuthorization;
@@ -708,6 +714,7 @@ final readonly class Application
 		?FeedPreferenceRepository $feedPreferences = null,
 		?TranslationProvider $translationProvider = null,
 		?PostDeliveryRepository $postDeliveries = null,
+		?LinkCardRepository $linkCardRepository = null,
 	): self {
 		$clock ??= new SystemClock();
 		$config ??= new ArrayConfig([
@@ -878,6 +885,7 @@ final readonly class Application
 			inboundBlocks: $inboundBlocks,
 			translationProvider: $translationProvider,
 			postDeliveries: $postDeliveries,
+			linkCardRepository: $linkCardRepository,
 		);
 	}
 
@@ -976,6 +984,7 @@ final readonly class Application
 		?FeedPreferenceRepository $feedPreferences = null,
 		?TranslationProvider $translationProvider = null,
 		?PostDeliveryRepository $postDeliveries = null,
+		?LinkCardRepository $linkCardRepository = null,
 	): self {
 		$clock ??= new SystemClock();
 		$pds = PdsConfig::enabled($config)
@@ -1068,6 +1077,7 @@ final readonly class Application
 			storyRepository: new PdoStoryRepository($database),
 			pinRepository: new PdoPostPinRepository($database),
 			mediaCollectionRepository: new PdoMediaCollectionRepository($database),
+			linkCardRepository: $linkCardRepository ?? new PdoLinkCardRepository($database),
 			scheduledPostRepository: $scheduledPostRepository ?? new PdoScheduledPostRepository($database),
 			filterRuleRepository: $filterRuleRepository ?? new PdoFilterRuleRepository($database),
 			remotePollRepository: new PdoRemotePollRepository($database),
@@ -1214,6 +1224,7 @@ final readonly class Application
 		?EventBroker $eventBroker = null,
 		?TranslationProvider $translationProvider = null,
 		?PostDeliveryRepository $postDeliveries = null,
+		?LinkCardRepository $linkCardRepository = null,
 	): self {
 		// A delivery target requires something that can sign and something
 		// that can reach the peer. Failing here beats queueing a job that can
@@ -1228,6 +1239,8 @@ final readonly class Application
 		$inboundBlocks ??= new InMemoryInboundBlockRepository();
 		$pinRepository ??= new InMemoryPostPinRepository();
 		$mediaCollectionRepository ??= new InMemoryMediaCollectionRepository();
+		$linkCardRepository ??= new InMemoryLinkCardRepository();
+		$linkCardService = new LinkCardService($linkCardRepository, $queue, $config);
 		$pinService ??= new PinService($posts, $pinRepository, $clock);
 		$searchIndex ??= new InMemorySearchIndex();
 		$trends ??= new InMemoryTrendRepository();
@@ -1265,6 +1278,7 @@ final readonly class Application
 				probe: $mediaProbe,
 				transcoder: $mediaTranscoder,
 				blobDeletion: $mediaBlobDeletion,
+				linkCards: $linkCardService,
 			);
 		$activities = new ActivityFactory($config, $mediaService);
 		$accountData = $accountDataRepository === null || $blobStore === null
@@ -1278,6 +1292,7 @@ final readonly class Application
 			$clock,
 			$logger,
 			$mediaBlobDeletion,
+			$linkCardRepository,
 		);
 		$notificationRelationships ??= new RepositoryNotificationRelationships(
 			$followers,
@@ -1525,6 +1540,7 @@ final readonly class Application
 			remoteImporter: $remotePostImporter,
 			deliveries: $postDeliveries,
 			directMessagePolicy: $directMessagePolicy,
+			linkCards: $linkCardService,
 		);
 		$mediaCollectionService ??= new MediaCollectionService(
 			$mediaCollectionRepository,
@@ -1635,7 +1651,7 @@ final readonly class Application
 			$config,
 			$posts,
 			$postService,
-			new MastodonPresenter($instance, $activities, $mediaService, $favouriteRepository, $localRelationships, $localActors, $clock, $pollVoteRepository, $posts, $boostRepository, $bookmarkRepository, $muteService, $reactionService, $localProfiles, $pinRepository, $remotePosts, new RemotePostAccess($followingRepository, $blockRepository, $inboundBlocks)),
+			new MastodonPresenter($instance, $activities, $mediaService, $favouriteRepository, $localRelationships, $localActors, $clock, $pollVoteRepository, $posts, $boostRepository, $bookmarkRepository, $muteService, $reactionService, $localProfiles, $pinRepository, $remotePosts, new RemotePostAccess($followingRepository, $blockRepository, $inboundBlocks), $linkCardService),
 			$localActors,
 			$mediaService,
 			$favouriteRepository,
@@ -1680,17 +1696,23 @@ final readonly class Application
 			$moderationPolicy,
 			$hiddenDomainRepository,
 		);
-		$remoteMedia = ($mediaService !== null && $httpClient instanceof BoundedHttpClient)
-			? new RemoteMediaService(
-				new RemoteMediaFetcher(
-					$httpClient,
-					$resolver,
-					$config,
-				),
+		$remoteMediaFetcher = $mediaService !== null && $httpClient instanceof BoundedHttpClient
+			? new RemoteMediaFetcher($httpClient, $resolver, $config)
+			: null;
+		$remoteMedia = $remoteMediaFetcher === null
+			? null
+			: new RemoteMediaService(
+				$remoteMediaFetcher,
 				$mediaService,
 				$remotePosts,
 				$logger,
-			)
+			);
+
+		// Preview documents use the same guarded transport as remote media;
+		// without a bounded client no fetch can ever be safe, so the handler
+		// is wired with a null fetcher and every job is a no-op.
+		$linkPreviewFetcher = $httpClient instanceof BoundedHttpClient
+			? new LinkPreviewFetcher($httpClient, $resolver, $config)
 			: null;
 
 		// Thread context is an explicit, authenticated read operation. It
@@ -2054,7 +2076,16 @@ final readonly class Application
 			->with(JobType::CLEANUP, new CleanupJobHandler($cleanup, $logger))
 			->with(JobType::STORY_EXPIRE, new StoryExpireHandler($storyService, $logger))
 			->with(JobType::POLL_CLOSE, new RemotePollCloseHandler($remotePollService, $clock))
-			->with(JobType::SCHEDULED_POST_PUBLISH, new ScheduledPostPublishHandler($scheduledPostService));
+			->with(JobType::SCHEDULED_POST_PUBLISH, new ScheduledPostPublishHandler($scheduledPostService))
+			->with(JobType::LINK_PREVIEW, new LinkPreviewJobHandler(
+				$posts,
+				$linkCardRepository,
+				$linkPreviewFetcher,
+				$clock,
+				$logger,
+				$remoteMediaFetcher,
+				$mediaService,
+			));
 
 		$routes = Routes::manifest(MastodonApiConfig::prefix($config));
 
