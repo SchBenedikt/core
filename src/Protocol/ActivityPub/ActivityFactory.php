@@ -259,6 +259,38 @@ final class ActivityFactory
 	}
 
 	/**
+	 * The replies collection of one local post, addressed under the author's
+	 * actor URL the way the reference's `/@{username}/{token}/replies` is.
+	 */
+	public function postRepliesId(string $authorId, string $postId): string
+	{
+		return $this->postCollectionId($authorId, $postId, 'replies');
+	}
+
+	/**
+	 * The likes collection of one local post: the observed members, never a
+	 * peer-reported total.
+	 */
+	public function postLikesId(string $authorId, string $postId): string
+	{
+		return $this->postCollectionId($authorId, $postId, 'likes');
+	}
+
+	/**
+	 * The shares collection of one local post: the observed `Announce`
+	 * members under the name ActivityStreams peers already use.
+	 */
+	public function postSharesId(string $authorId, string $postId): string
+	{
+		return $this->postCollectionId($authorId, $postId, 'shares');
+	}
+
+	private function postCollectionId(string $authorId, string $postId, string $kind): string
+	{
+		return $this->actorId($authorId) . '/' . rawurlencode($postId) . '/' . $kind;
+	}
+
+	/**
 	 * The reverse of {@see noteIdFor()}, for activities that name one of our
 	 * posts. A foreign URL, an extra path segment or another base is not ours.
 	 */
@@ -494,6 +526,15 @@ final class ActivityFactory
 		) {
 			$note['cc'][] = $post->remoteParentAuthorId;
 		}
+
+		// Every post advertises its engagement collections so an AP peer can
+		// resolve the same observed membership the REST collections serve.
+		// The links are plain URLs: the collections enforce the visibility
+		// rule themselves, so advertising them on a restricted post leaks
+		// nothing the document did not already say.
+		$note['replies'] = $this->postRepliesId($post->authorId, $post->id);
+		$note['likes'] = $this->postLikesId($post->authorId, $post->id);
+		$note['shares'] = $this->postSharesId($post->authorId, $post->id);
 
 		// Only an accepted quote is advertised. A pending or rejected quote
 		// must not make a peer render an unapproved reference, and the

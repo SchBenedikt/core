@@ -5,10 +5,11 @@ source of truth; `php bin/export-routes` prints it as JSON and
 `php bin/export-openapi` renders the same routes as OpenAPI 3.1. Paths are absolute
 and versioned under `/api/v1` except the liveness probe, the protocol
 endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
-`/@{handle}/collections`, `/.well-known/webfinger`)
+`/@{handle}/collections`, `/@{handle}/{token}/replies|likes|shares`,
+`/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 342 routes in total; 78 use the
+`/api/mastodon/v2`). There are 345 routes in total; 78 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -195,6 +196,9 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `actors.featured` | `GET` | `/@{handle}/featured` | no | 120 / 60 s |
 | `actors.collections` | `GET` | `/@{handle}/collections` | no | 120 / 60 s |
 | `actors.outbox` | `GET` | `/@{handle}/outbox` | no | 120 / 60 s |
+| `actors.post.replies` | `GET` | `/@{handle}/{token}/replies` | no | 120 / 60 s |
+| `actors.post.likes` | `GET` | `/@{handle}/{token}/likes` | no | 120 / 60 s |
+| `actors.post.shares` | `GET` | `/@{handle}/{token}/shares` | no | 120 / 60 s |
 | `webfinger` | `GET` | `/.well-known/webfinger` | no | 120 / 60 s |
 | `xrpc.identity.createDid` | `POST` | `/xrpc/com.atproto.identity.createDid` | yes | 10 / 3600 s |
 | `xrpc.identity.resolveDid` | `GET` | `/xrpc/com.atproto.identity.resolveDid` | no | 120 / 60 s |
@@ -771,6 +775,40 @@ totals are never fetched or fabricated, and a remote actor's likes on a remote
 object are not stored anywhere, so they cannot appear. The Mastodon
 `favourited_by` collection is the same observed set in account shape, capped
 like `rebloggers`.
+
+## Per-post ActivityPub collections
+
+```http
+GET /@{handle}/{token}/replies
+GET /@{handle}/{token}/likes
+GET /@{handle}/{token}/shares
+```
+
+The ActivityPub projection of the per-post engagement collections, addressed
+under the author's actor path like the reference's `/@{username}/{token}/…`
+routes. `{token}` is the post id and `{handle}` must be its author — a post
+that exists under a different actor's path answers the same `404` as a
+missing one. Every local `Note` advertises the three collection URLs in its
+`replies`, `likes` and `shares` link properties, so a peer can resolve the
+membership without guessing paths.
+
+The bare path answers an `OrderedCollection` root (`id`, `type`, `first`,
+and a `summary` stating the observed-only semantics — no `totalItems` is
+claimed because the exact total is not knowable without scanning every
+source). `?limit=` alone answers the first `OrderedCollectionPage`;
+`before`/`before_id` continue it with the same cursor pair the REST
+collections use, and a full page's `next` is the canonical continuation URL.
+There is no `prev`: the cursor only walks forward.
+
+`replies` items are the replies' note ids (newest first, the same set the
+REST replies collection serves — remote replies are not enumerated);
+`likes` and `shares` items are the actors' canonical actor ids, local
+members as `…/@{user}` and remote members as their own actor URL. The
+parent must be visible to the reader — a hidden or restricted post answers
+`404` like the detail read — and every member passes the same check, so an
+anonymous peer sees only public and unlisted content. An unknown handle or
+post is `404 not_found`; a malformed cursor is `400 invalid_cursor`;
+an instance without a configured URL is `503 instance_not_configured`.
 
 ## Remote event calendar
 

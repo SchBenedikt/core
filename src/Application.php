@@ -219,6 +219,7 @@ use AlohaSocial\Core\Api\ShowMediaRenditionHandler;
 use AlohaSocial\Core\Api\ShowMediaRenditionMediaHandler;
 use AlohaSocial\Core\Api\ShowMediaStatusHandler;
 use AlohaSocial\Core\Api\ShowPostHandler;
+use AlohaSocial\Core\Api\PostEngagementCollectionsHandler;
 use AlohaSocial\Core\Api\PostEngagementHandler;
 use AlohaSocial\Core\Api\PostHistoryHandler;
 use AlohaSocial\Core\Api\PostRepliesHandler;
@@ -594,6 +595,7 @@ use AlohaSocial\Core\Service\Federation\RemoteOutboxBackfillJobHandler;
 use AlohaSocial\Core\Service\Federation\RemotePollCloseHandler;
 use AlohaSocial\Core\Service\Federation\RemotePollService;
 use AlohaSocial\Core\Service\Federation\PostDeliveryTracker;
+use AlohaSocial\Core\Service\Federation\PostEngagementCollectionService;
 use AlohaSocial\Core\Service\Federation\ReactionInteractionGuard;
 use AlohaSocial\Core\Service\Federation\RemoteEngagementTotalsRefresher;
 use AlohaSocial\Core\Service\Federation\RemoteEventCalendarService;
@@ -1843,6 +1845,15 @@ final readonly class Application
 			$localRelationships,
 			$mediaService,
 		);
+		// The ActivityPub per-post collections project the same observed
+		// engagement the REST collections serve, under the author's actor
+		// path; they need no signing key, only the configured instance URL.
+		$postEngagementCollections = new PostEngagementCollectionService(
+			$postService,
+			$postEngagement,
+			$activities,
+			$localRelationships,
+		);
 		$photoTagService = new PhotoTagService(
 			$photoTagRepository,
 			$posts,
@@ -2344,6 +2355,7 @@ final readonly class Application
 			->with(PostRepliesHandler::class, static fn (): PostRepliesHandler => new PostRepliesHandler($postService, $mediaService, $filterService))
 			->with(PostEngagementHandler::class, static fn (): PostEngagementHandler => new PostEngagementHandler($postEngagement))
 			->with(RemotePostEngagementHandler::class, static fn (): RemotePostEngagementHandler => new RemotePostEngagementHandler($postEngagement))
+			->with(PostEngagementCollectionsHandler::class, static fn (): PostEngagementCollectionsHandler => new PostEngagementCollectionsHandler($postEngagementCollections))
 			->with(PostSourceHandler::class, static fn (): PostSourceHandler => new PostSourceHandler($postService))
 			->with(PostDeliveryHandler::class, static fn (): PostDeliveryHandler => new PostDeliveryHandler($postService))
 			->with(ScheduledPostsHandler::class, static fn (): ScheduledPostsHandler => new ScheduledPostsHandler($scheduledPostService))

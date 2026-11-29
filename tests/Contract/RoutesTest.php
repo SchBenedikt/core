@@ -23,7 +23,7 @@ final class RoutesTest extends TestCase
 	{
 		$manifest = Routes::manifest();
 
-		self::assertCount(342, $manifest->routes());
+		self::assertCount(345, $manifest->routes());
 		self::assertNotNull($manifest->find('recommendations.get'));
 		self::assertNotNull($manifest->find('recommendations.preferences.get'));
 		self::assertNotNull($manifest->find('recommendations.preferences.update'));
@@ -64,6 +64,9 @@ final class RoutesTest extends TestCase
 		self::assertNotNull($manifest->find('following.follow'));
 		self::assertNotNull($manifest->find('following.unfollow'));
 		self::assertNotNull($manifest->find('actors.outbox'));
+		self::assertNotNull($manifest->find('actors.post.replies'));
+		self::assertNotNull($manifest->find('actors.post.likes'));
+		self::assertNotNull($manifest->find('actors.post.shares'));
 		self::assertNotNull($manifest->find('webfinger'));
 		self::assertNotNull($manifest->find('threads.get'));
 		self::assertNotNull($manifest->find('mastodon.search'));
@@ -111,7 +114,7 @@ final class RoutesTest extends TestCase
 		foreach (Routes::manifest()->routes() as $route) {
 			// The liveness probe and the ActivityPub inbox are protocol
 			// endpoints, not part of the versioned client API.
-			if (in_array($route->name, ['health', 'inbox', 'inbox.shared', 'actors.get', 'actors.followers', 'actors.following', 'actors.featured', 'actors.collections', 'actors.outbox', 'webfinger'], true)) {
+			if (in_array($route->name, ['health', 'inbox', 'inbox.shared', 'actors.get', 'actors.followers', 'actors.following', 'actors.featured', 'actors.collections', 'actors.outbox', 'actors.post.replies', 'actors.post.likes', 'actors.post.shares', 'webfinger'], true)) {
 				continue;
 			}
 
@@ -287,7 +290,7 @@ final class RoutesTest extends TestCase
 
 		self::assertSame(RouteManifest::VERSION, $decoded['version']);
 		self::assertSame('alohasocial/core', $decoded['generated_by']);
-		self::assertCount(342, $decoded['routes']);
+		self::assertCount(345, $decoded['routes']);
 		self::assertSame('/api/v1/capabilities', $decoded['routes'][2]['path']);
 		self::assertSame('/api/v1/posts', $decoded['routes'][3]['path']);
 	}
@@ -298,6 +301,6 @@ final class RoutesTest extends TestCase
 		// handler nobody registered; this test is the regression guard for it.
 		$app = Application::inMemory();
 
-		self::assertCount(342, $app->routes->routes());
+		self::assertCount(345, $app->routes->routes());
 	}
 }

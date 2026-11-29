@@ -149,6 +149,7 @@ use AlohaSocial\Core\Api\RetryMediaProcessingHandler;
 use AlohaSocial\Core\Api\CancelMediaProcessingHandler;
 use AlohaSocial\Core\Api\ShowPostHandler;
 use AlohaSocial\Core\Api\PostDeliveryHandler;
+use AlohaSocial\Core\Api\PostEngagementCollectionsHandler;
 use AlohaSocial\Core\Api\PostEngagementHandler;
 use AlohaSocial\Core\Api\PostHistoryHandler;
 use AlohaSocial\Core\Api\PostRepliesHandler;
@@ -1820,6 +1821,33 @@ final class Routes
 				requiresAuth: false,
 				rateLimit: '120/60',
 				summary: 'OrderedCollection of a local account\'s public posts as Create activities.',
+			),
+			new Route(
+				name: 'actors.post.replies',
+				method: 'GET',
+				path: '/@{handle}/{token}/replies',
+				handler: PostEngagementCollectionsHandler::class,
+				requiresAuth: false,
+				rateLimit: '120/60',
+				summary: 'Cursor-paged OrderedCollection of a local post\'s direct replies as note ids, under the author\'s actor path.',
+			),
+			new Route(
+				name: 'actors.post.likes',
+				method: 'GET',
+				path: '/@{handle}/{token}/likes',
+				handler: PostEngagementCollectionsHandler::class,
+				requiresAuth: false,
+				rateLimit: '120/60',
+				summary: 'Cursor-paged OrderedCollection of the actors observed liking a local post; peer-reported totals are not enumerated.',
+			),
+			new Route(
+				name: 'actors.post.shares',
+				method: 'GET',
+				path: '/@{handle}/{token}/shares',
+				handler: PostEngagementCollectionsHandler::class,
+				requiresAuth: false,
+				rateLimit: '120/60',
+				summary: 'Cursor-paged OrderedCollection of the actors observed sharing a local post through Announce activities.',
 			),
 			new Route(
 				name: 'mastodon.instance',
