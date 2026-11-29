@@ -170,6 +170,7 @@ The object exposes the parts a host needs:
 | `$app->backfill` | Bounded outbox catch-up for a followed actor; `null` without an HTTP client |
 | `$app->backfillScheduler` | Resumable queued outbox backfill (`schedule()` per actor, durable checkpoints, self-continuing `federation.outbox.backfill` jobs); `null` without an HTTP client. Hosts must create `RemoteBackfillCheckpointSchema` and drain `$app->queue` |
 | `$app->media` | Upload/presentation service; `null` when no `BlobStore` was supplied. Remote imports use the same validation and storage when the HTTP client is bounded |
+| `$app->peerCapabilityRefresher` | `PeerCapabilityRefresher` for the peer-capability cache that picks each inbox's video serialization; `null` unless the HTTP client is a `BoundedHttpClient`. Schedule `refresh($host)` off the publish path — see [federation](federation.md#per-peer-video-serialization) |
 | `$app->atproto` | AT Protocol publishing and remote-delete service; present even when disabled, but the route reports `503` until an account resolver and publisher are supplied |
 | `$app->atprotoSync` | Inbound importer, cached feed and status; `null` unless an `AtprotoEventSource` was supplied. It never opens a socket itself |
 | `$app->mastodon` | Mastodon compatibility service, including status creation with an optional poll, media upload/update/delete through the same `$app->media`, local follow/unfollow/relationship reads through `LocalRelationshipService`, private lists and list timelines through `AccountListService`, local notification listing/dismiss/clear/unread state through `NotificationService` and local status/actor search through the optional `PostSearchRepository`/`LocalActorSearch` capabilities; the routes are gated by `social/mastodon.api` and the host must pass token scopes on the request |
@@ -345,12 +346,14 @@ idempotent upgrade methods from the same host migration step:
 
 ```php
 use AlohaSocial\Core\Domain\Account\AccountDeletionSchema;
+use AlohaSocial\Core\Domain\Federation\RemotePostSchema;
 use AlohaSocial\Core\Domain\Post\PostSchema;
 use AlohaSocial\Core\Jobs\JobSchema;
 
 JobSchema::upgrade($connection);
 AccountDeletionSchema::upgrade($connection);
 PostSchema::upgradeLinks($connection);
+RemotePostSchema::upgradeQuoteIndex($connection);
 ```
 
 `JobSchema::upgrade()` adds the nullable `subject_type`/`subject_id` columns and
@@ -360,7 +363,10 @@ state index. `PostSchema::upgradeLinks()` creates `social_post_link` and its
 `(url, post_id)` index for installations that predate the link feeds; it is
 idempotent and does not backfill existing posts — new writes index their links
 either way, and a host that wants the feeds over older content may rebuild the
-rows itself. All three check the database catalogue before changing anything,
+rows itself. `RemotePostSchema::upgradeQuoteIndex()` creates the
+`social_remote_post_quote` index on `(quoted_object_id, published_at)` for the
+per-post quote collections. All four check the database catalogue before
+changing anything,
 so a retried or partially applied migration is safe. Legacy queue rows keep
 `NULL` subject columns; they are not guessed from their JSON payload and are
 listed under `not_attributable` in the account export.

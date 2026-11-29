@@ -49,6 +49,21 @@ final class RemotePostSchema
 	}
 
 	/**
+	 * Adds the quote index to an installation created before quote
+	 * collections. Idempotent through the catalogue helper, so a host may
+	 * call it from the same migration step on every deploy.
+	 */
+	public static function upgradeQuoteIndex(Connection $connection): void
+	{
+		SchemaUpgrade::createIndexIfMissing(
+			$connection,
+			self::TABLE,
+			self::TABLE . '_quote',
+			'quoted_object_id, published_at',
+		);
+	}
+
+	/**
 	 * Adds the publication-time index the bounded trend scan orders by.
 	 *
 	 * Idempotent through the catalogue helpers, so a host may call it from the
@@ -92,6 +107,8 @@ final class RemotePostSchema
 			. ' (actor_id, published_at)',
 			'CREATE INDEX ' . self::TABLE . '_object ON ' . self::TABLE
 			. ' (object_id, kind)',
+			'CREATE INDEX ' . self::TABLE . '_quote ON ' . self::TABLE
+			. ' (quoted_object_id, published_at)',
 			'CREATE INDEX ' . self::TABLE . '_published ON ' . self::TABLE
 			. ' (published_at)',
 			'CREATE TABLE ' . self::ATTACHMENT_TABLE . ' ('
