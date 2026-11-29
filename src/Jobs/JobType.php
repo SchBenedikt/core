@@ -43,6 +43,14 @@ final class JobType
 	public const MEDIA_BLOB_DELETE = 'media.blob.delete';
 
 	/**
+	 * Runs the optional post-upload media pipeline for one video: poster
+	 * frame, adaptive renditions and captions. The payload carries only the
+	 * attachment id; the handler re-reads the row and its processing state
+	 * before touching the stored bytes, so a stale or cancelled job exits.
+	 */
+	public const MEDIA_PROCESS = 'media.process';
+
+	/**
 	 * Continues one bounded batch of an accepted account move. The payload
 	 * carries only the durable event id; progress lives on the move row.
 	 */
