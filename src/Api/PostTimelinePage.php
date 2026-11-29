@@ -132,8 +132,11 @@ final class PostTimelinePage
 	 * @param list<Post|RemotePost> $sourcePosts
 	 * @param list<array<string, mixed>> $presentedPosts
 	 * @param array<string, mixed>       $metadata
+	 * @param string|null                $cursorTag filter fingerprint wrapped
+	 *        into `next_before_id` so a mid-pagination preference change
+	 *        resets the reader instead of mixing filter generations
 	 */
-	public static function response(array $sourcePosts, array $presentedPosts, int $limit, bool $moreAvailable, array $metadata = []): Response
+	public static function response(array $sourcePosts, array $presentedPosts, int $limit, bool $moreAvailable, array $metadata = [], ?string $cursorTag = null): Response
 	{
 		$posts = array_slice($presentedPosts, 0, $limit);
 		$hasMore = count($presentedPosts) > $limit || $moreAvailable;
@@ -153,15 +156,20 @@ final class PostTimelinePage
 			$cursorPost = $sourcePosts[array_key_last($sourcePosts)];
 		}
 
+		$nextId = $cursorPost instanceof Post || $cursorPost instanceof RemotePost
+			? self::key($cursorPost)
+			: null;
+		if ($nextId !== null && $cursorTag !== null) {
+			$nextId = FeedCursorVersion::wrap($nextId, $cursorTag);
+		}
+
 		return Response::json($metadata + [
 			'posts' => $posts,
 			'has_more' => $hasMore,
 			'next_before' => $cursorPost instanceof Post || $cursorPost instanceof RemotePost
 				? Time::format($cursorPost->publishedAt)
 				: null,
-			'next_before_id' => $cursorPost instanceof Post || $cursorPost instanceof RemotePost
-				? self::key($cursorPost)
-				: null,
+			'next_before_id' => $nextId,
 		]);
 	}
 

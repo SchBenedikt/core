@@ -13,7 +13,13 @@ use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use InvalidArgumentException;
 
+use function array_keys;
+use function count;
 use function in_array;
+use function is_string;
+use function preg_match;
+use function strtolower;
+use function trim;
 
 /**
  * One reader's persisted feed display preferences.
@@ -61,9 +67,37 @@ final readonly class FeedPreference
 
 	public const REPLY_MODE_NONE = 'none';
 
+	/**
+	 * The content sources a timeline may show. `local` is this instance's own
+	 * posts and boosts; `remote` is the federated rows already stored from
+	 * ActivityPub and AT Protocol peers. There is no third value: the
+	 * protocol an inbound row arrived on is not reliably recorded, so the
+	 * filter can only promise the local/remote split the storage actually
+	 * carries.
+	 *
+	 * @var list<string>
+	 */
+	public const SOURCES = ['local', 'remote'];
+
+	public const SOURCE_LOCAL = 'local';
+
+	public const SOURCE_REMOTE = 'remote';
+
+	/**
+	 * The most languages one preference may name; a longer list is a client
+	 * bug, not a reading habit.
+	 */
+	public const MAX_LANGUAGES = 32;
+
 	public bool $hideReplies;
 
 	public string $replyMode;
+
+	/** @var list<string> */
+	public array $sources;
+
+	/** @var list<string> normalized lowercase BCP 47 tags; empty means every language */
+	public array $languages;
 
 	public function __construct(
 		public string $userId,
@@ -72,6 +106,8 @@ final readonly class FeedPreference
 		public DateTimeImmutable $updatedAt,
 		public string $threadSort = self::DEFAULT_THREAD_SORT,
 		?string $replyMode = null,
+		array $sources = self::SOURCES,
+		array $languages = [],
 	) {
 		if ($userId === '') {
 			throw new InvalidArgumentException('A feed preference needs a user.');
@@ -91,6 +127,8 @@ final readonly class FeedPreference
 		// only `none` removes them inside the storage queries.
 		$this->replyMode = $mode;
 		$this->hideReplies = $mode === self::REPLY_MODE_NONE;
+		$this->sources = self::normalizeSources($sources);
+		$this->languages = self::normalizeLanguages($languages);
 	}
 
 	public static function defaults(string $userId, DateTimeImmutable $now): self
@@ -104,6 +142,8 @@ final readonly class FeedPreference
 		string $threadSort,
 		DateTimeImmutable $updatedAt,
 		?string $replyMode = null,
+		?array $sources = null,
+		?array $languages = null,
 	): self {
 		return new self(
 			userId: $this->userId,
@@ -112,7 +152,74 @@ final readonly class FeedPreference
 			updatedAt: $updatedAt,
 			threadSort: $threadSort,
 			replyMode: $replyMode ?? $this->replyMode,
+			sources: $sources ?? $this->sources,
+			languages: $languages ?? $this->languages,
 		);
+	}
+
+	/**
+	 * Canonical source list: known values only, deduplicated, in declaration
+	 * order. An empty result is rejected — a reader who hides every source
+	 * has no timeline to configure.
+	 *
+	 * @param list<string> $sources
+	 *
+	 * @return list<string>
+	 */
+	public static function normalizeSources(array $sources): array
+	{
+		$normalized = [];
+		foreach ($sources as $source) {
+			if (!is_string($source) || !in_array($source, self::SOURCES, true)) {
+				throw new InvalidArgumentException('A feed source must be local or remote.');
+			}
+
+			$normalized[$source] = true;
+		}
+
+		$result = [];
+		foreach (self::SOURCES as $source) {
+			if (isset($normalized[$source])) {
+				$result[] = $source;
+			}
+		}
+
+		if ($result === []) {
+			throw new InvalidArgumentException('At least one feed source must stay visible.');
+		}
+
+		return $result;
+	}
+
+	/**
+	 * Canonical language list: lowercase BCP 47 tags, deduplicated. An
+	 * empty list means the reader applies no language filter.
+	 *
+	 * @param list<string> $languages
+	 *
+	 * @return list<string>
+	 */
+	public static function normalizeLanguages(array $languages): array
+	{
+		if (count($languages) > self::MAX_LANGUAGES) {
+			throw new InvalidArgumentException('Too many feed languages.');
+		}
+
+		$normalized = [];
+		foreach ($languages as $language) {
+			if (!is_string($language)) {
+				throw new InvalidArgumentException('A feed language must be a string.');
+			}
+
+			$tag = strtolower(trim($language));
+			if (preg_match('/^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$/D', $tag) !== 1) {
+				throw new InvalidArgumentException('A feed language must be a valid language tag.');
+			}
+
+			$normalized[$tag] = true;
+		}
+
+		return array_keys($normalized);
 	}
 
 	/**
@@ -125,6 +232,8 @@ final readonly class FeedPreference
 			'hide_boosts' => $this->hideBoosts,
 			'thread_sort' => $this->threadSort,
 			'reply_mode' => $this->replyMode,
+			'sources' => $this->sources,
+			'languages' => $this->languages,
 			'updated_at' => Time::format($this->updatedAt),
 		];
 	}

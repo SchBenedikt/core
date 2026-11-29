@@ -18,6 +18,7 @@ use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
 use AlohaSocial\Core\Service\AiContentService;
+use AlohaSocial\Core\Service\FeedDisplayFilter;
 use AlohaSocial\Core\Service\FeedPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\InvalidCursorException;
@@ -62,13 +63,25 @@ final class LinkTimelineHandler implements Handler
 		$presenter = $this->presenter;
 		$userId = $request->userId;
 		$includeFiltered = FilterRequestParser::includeFiltered($request);
-		$replyMode = FeedReplyMode::resolve(
-			$request,
-			$userId === null ? null : $this->feedPreferences?->preference($userId),
-			$userId !== null,
-		);
+		$stored = $userId === null ? null : $this->feedPreferences?->preference($userId);
+		$replyMode = FeedReplyMode::resolve($request, $stored, $userId !== null);
 		$hideReplies = $replyMode === FeedPreference::REPLY_MODE_NONE;
 		$followedReplies = FeedReplyMode::followedSet($replyMode, $userId, $this->replyAudience);
+		$sources = FeedDisplayFilters::sources($request, $stored);
+		$languages = FeedDisplayFilters::languages($request, $stored);
+
+		$cursorTag = FeedCursorVersion::tag([
+			'link',
+			$rawUrl,
+			$replyMode,
+			implode(',', $sources),
+			implode(',', $languages),
+		]);
+		[$before, $beforeId] = FeedCursorVersion::apply(
+			$request->queryParam('before'),
+			$request->queryParam('before_id'),
+			$cursorTag,
+		);
 
 		try {
 			$page = PostTimelinePage::collect(
@@ -86,17 +99,29 @@ final class LinkTimelineHandler implements Handler
 					? fn (array $posts): array => $this->media === null
 					? array_map(
 						fn (Post $post): array => $this->decorate($post->toArray(), $post->content),
-						ReplyAudienceService::visiblePosts($posts, $followedReplies),
+						FeedDisplayFilter::rows(
+							ReplyAudienceService::visiblePosts($posts, $followedReplies),
+							$sources,
+							$languages,
+						),
 					)
-					: $this->media->presentPosts(ReplyAudienceService::visiblePosts($posts, $followedReplies), $userId)
+					: $this->media->presentPosts(FeedDisplayFilter::rows(
+						ReplyAudienceService::visiblePosts($posts, $followedReplies),
+						$sources,
+						$languages,
+					), $userId)
 					: fn (array $posts): array => $presenter->present(
 						(string) $userId,
 						FilterContext::Public,
-						ReplyAudienceService::visiblePosts($posts, $followedReplies),
+						FeedDisplayFilter::rows(
+							ReplyAudienceService::visiblePosts($posts, $followedReplies),
+							$sources,
+							$languages,
+						),
 						$includeFiltered,
 					),
-				$request->queryParam('before'),
-				$request->queryParam('before_id'),
+				$before,
+				$beforeId,
 				$this->pageBudget?->pageScanLimit ?? PostTimelinePage::SCAN_LIMIT,
 			);
 		} catch (InvalidCursorException $exception) {
@@ -105,7 +130,7 @@ final class LinkTimelineHandler implements Handler
 
 		return PostTimelinePage::response($page['source'], $page['presented'], $limit, $page['more'], [
 			'url' => Links::normalize($rawUrl) ?? '',
-		]);
+		], $cursorTag);
 	}
 	/**
 	 * @param array<string, mixed> $row

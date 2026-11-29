@@ -21,6 +21,7 @@ use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
 use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\ConversationGroupingService;
+use AlohaSocial\Core\Service\FeedDisplayFilter;
 use AlohaSocial\Core\Service\FeedMarkerService;
 use AlohaSocial\Core\Service\FeedPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
@@ -70,15 +71,6 @@ final class HomeTimelineHandler implements Handler
 
 		$limit = $request->queryInt('limit', TimelineService::DEFAULT_LIMIT, 1, TimelineService::MAX_LIMIT);
 		$fetch = min(TimelineService::MAX_LIMIT, $limit * 2);
-		$before = $request->queryParam('before');
-		$beforeId = $request->queryParam('before_id');
-		// Query parameters win over the reader's persisted preference, which
-		// in turn falls back to the historical defaults: replies hidden,
-		// boosts shown. A viewer who wants conversation content opts in with
-		// reply_mode=all|followed, the legacy hide_replies flag, or the feed
-		// preferences route. `followed` keeps replies only from accounts the
-		// reader follows; the per-entry check runs inside the scan loop so a
-		// dropped reply still advances the bounded page scan.
 		$stored = $this->feedPreferences?->preference($userId);
 		$hideBoostsParam = $request->queryParam('hide_boosts');
 		$hideBoosts = $hideBoostsParam === null
@@ -91,6 +83,25 @@ final class HomeTimelineHandler implements Handler
 		$grouped = $this->grouping !== null
 			&& $groupedParam !== null
 			&& in_array(strtolower($groupedParam), ['1', 'true', 'yes'], true);
+		// Source and language filters resolve like the reply mode: an explicit
+		// query parameter wins, then the stored preference, then the
+		// show-everything default. They run per entry inside the scan loop, so
+		// a dropped row still advances the bounded page scan.
+		$sources = FeedDisplayFilters::sources($request, $stored);
+		$languages = FeedDisplayFilters::languages($request, $stored);
+		$cursorTag = FeedCursorVersion::tag([
+			'home',
+			$replyMode,
+			$hideBoosts ? '1' : '0',
+			$grouped ? '1' : '0',
+			implode(',', $sources),
+			implode(',', $languages),
+		]);
+		[$before, $beforeId] = FeedCursorVersion::apply(
+			$request->queryParam('before'),
+			$request->queryParam('before_id'),
+			$cursorTag,
+		);
 		if ($grouped) {
 			// Grouping is the reply presentation: replies must be fetched so
 			// they can collapse into their conversation instead of vanishing.
@@ -151,6 +162,10 @@ final class HomeTimelineHandler implements Handler
 						continue;
 					}
 
+					if (!FeedDisplayFilter::entryAllowed($entry, $sources, $languages)) {
+						continue;
+					}
+
 					$match = $this->filters?->matchEntry($userId, FilterContext::Home, $entry);
 					if ($match?->action === FilterAction::Hide) {
 						continue;
@@ -180,6 +195,12 @@ final class HomeTimelineHandler implements Handler
 				$nextBefore = $scanBefore;
 				$nextBeforeId = $scanBeforeId;
 			}
+			if ($hasMore && $nextBeforeId !== null) {
+				// The versioned cursor lets a mid-pagination preference change
+				// reset the reader to the first page instead of silently
+				// mixing two filter generations.
+				$nextBeforeId = FeedCursorVersion::wrap($nextBeforeId, $cursorTag);
+			}
 		} catch (InvalidCursorException $exception) {
 			throw HttpException::badRequest('invalid_cursor', $exception->getMessage());
 		}
@@ -188,7 +209,7 @@ final class HomeTimelineHandler implements Handler
 		$page = array_slice($kept, 0, $limit);
 
 		if ($grouped) {
-			$posts = $this->groupedPosts($page, $userId, $matches, $includeFiltered);
+			$posts = $this->groupedPosts($page, $userId, $matches, $includeFiltered, $sources, $languages);
 		} else {
 			$posts = [];
 			foreach ($this->presentEntries($page, $userId) as $row) {
@@ -214,10 +235,12 @@ final class HomeTimelineHandler implements Handler
 	 *
 	 * @param list<TimelineEntry>                          $page
 	 * @param array<string, FilterMatch>                   $matches
+	 * @param list<string>                                 $sources
+	 * @param list<string>                                 $languages
 	 *
 	 * @return list<array<string, mixed>>
 	 */
-	private function groupedPosts(array $page, string $userId, array $matches, bool $includeFiltered): array
+	private function groupedPosts(array $page, string $userId, array $matches, bool $includeFiltered, array $sources, array $languages): array
 	{
 		$grouping = $this->grouping;
 		if ($grouping === null) {
@@ -231,7 +254,9 @@ final class HomeTimelineHandler implements Handler
 			$conversation = $item['conversation'];
 			if ($conversation instanceof ConversationGroup) {
 				foreach ($conversation->members as $member) {
-					$entries[] = $member;
+					if (FeedDisplayFilter::entryAllowed($member, $sources, $languages)) {
+						$entries[] = $member;
+					}
 				}
 			}
 		}
@@ -246,6 +271,9 @@ final class HomeTimelineHandler implements Handler
 			if ($conversation instanceof ConversationGroup) {
 				$replies = [];
 				foreach ($conversation->members as $member) {
+					if (!FeedDisplayFilter::entryAllowed($member, $sources, $languages)) {
+						continue;
+					}
 					$memberRow = $rows[$member->id] ?? $member->toArray();
 					$replies[] = $this->applyEntryFilters($memberRow, $matches, $includeFiltered);
 				}

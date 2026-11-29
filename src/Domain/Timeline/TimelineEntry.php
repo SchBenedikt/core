@@ -15,6 +15,8 @@ use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use InvalidArgumentException;
 
+use function in_array;
+
 /**
  * One item in the signed-in user's home timeline.
  *
@@ -36,9 +38,15 @@ final readonly class TimelineEntry
 		public ?Visibility $visibility = null,
 		public ?string $boostedBy = null,
 		public ?string $inReplyToId = null,
+		public string $source = 'local',
+		public ?string $language = null,
 	) {
 		if ($id === '' || $authorId === '' || $objectId === '') {
 			throw new InvalidArgumentException('A timeline entry needs an id, an author and an object.');
+		}
+
+		if (!in_array($source, ['local', 'remote'], true)) {
+			throw new InvalidArgumentException('A timeline entry source must be local or remote.');
 		}
 	}
 
@@ -54,6 +62,8 @@ final readonly class TimelineEntry
 			publishedAt: $post->publishedAt,
 			visibility: $post->visibility,
 			inReplyToId: $post->replyParentRef(),
+			source: 'local',
+			language: $post->language,
 		);
 	}
 
@@ -79,6 +89,8 @@ final readonly class TimelineEntry
 			'kind' => $this->isBoost() ? 'boost' : 'post',
 			'boosted_by' => $this->boostedBy,
 			'in_reply_to_id' => $this->inReplyToId,
+			'source' => $this->source,
+			'language' => $this->language,
 		];
 	}
 }

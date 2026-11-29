@@ -13,6 +13,7 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoFollowSchema;
 use AlohaSocial\Core\Domain\Federation\BlockSchema;
 use AlohaSocial\Core\Domain\Federation\FollowingSchema;
 use AlohaSocial\Core\Domain\Federation\MuteSchema;
+use AlohaSocial\Core\Domain\Federation\RemoteObjectMetadata;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Federation\RemotePostSchema;
 use AlohaSocial\Core\Domain\Post\BoostSchema;
@@ -24,6 +25,8 @@ use AlohaSocial\Core\Platform\Clock\SystemClock;
 use AlohaSocial\Core\Platform\Db\Connection;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
+
+use function is_string;
 
 /**
  * The combined home timeline in SQL.
@@ -151,7 +154,8 @@ final class PdoHomeTimelineRepository implements HomeTimelineRepository
 			. ' SELECT b.id AS item_id, b.user_id AS author_id, p.id AS object_id, p.author_id AS object_author_id,'
 			. ' p.content AS content, p.content_warning AS content_warning, b.created_at AS published_at,'
 			. ' p.visibility AS visibility, b.user_id AS boosted_by,'
-			. ' COALESCE(p.in_reply_to_id, p.in_reply_to_remote_object_id) AS in_reply_to_id'
+			. ' COALESCE(p.in_reply_to_id, p.in_reply_to_remote_object_id) AS in_reply_to_id,'
+			. ' p.language AS language, \'local\' AS source, NULL AS object_metadata'
 			. ' FROM ' . BoostSchema::TABLE . ' b JOIN ' . PostSchema::TABLE . ' p ON p.id = b.post_id'
 			. ' WHERE b.user_id = :boost_user AND p.deleted_at IS NULL AND p.archived_at IS NULL'
 			. " AND p.visibility IN ('public', 'unlisted')"
@@ -166,13 +170,15 @@ final class PdoHomeTimelineRepository implements HomeTimelineRepository
 			. ')' . $boostReplies . $localBoostCanonical . $boostCursor;
 
 		$sql = 'SELECT item_id, author_id, object_id, object_author_id, content,'
-			. ' content_warning, published_at, visibility, boosted_by, in_reply_to_id'
+			. ' content_warning, published_at, visibility, boosted_by, in_reply_to_id,'
+			. ' language, source, object_metadata'
 			. ' FROM ('
 			. ' SELECT p.id AS item_id, p.author_id AS author_id, p.id AS object_id,'
 			. ' p.author_id AS object_author_id, p.content AS content,'
 			. ' p.content_warning AS content_warning, p.published_at AS published_at,'
 			. ' p.visibility AS visibility, NULL AS boosted_by,'
-			. ' COALESCE(p.in_reply_to_id, p.in_reply_to_remote_object_id) AS in_reply_to_id'
+			. ' COALESCE(p.in_reply_to_id, p.in_reply_to_remote_object_id) AS in_reply_to_id,'
+			. ' p.language AS language, \'local\' AS source, NULL AS object_metadata'
 			. ' FROM ' . PostSchema::TABLE . ' p'
 			. ' WHERE p.deleted_at IS NULL AND p.archived_at IS NULL AND (p.author_id = :local_user'
 			. ' OR (p.visibility = :local_direct AND EXISTS ('
@@ -191,7 +197,8 @@ final class PdoHomeTimelineRepository implements HomeTimelineRepository
 			. ' r.content_warning AS content_warning, r.published_at AS published_at,'
 			. ' NULL AS visibility,'
 			. ' CASE WHEN r.kind = :boost_kind THEN r.actor_id ELSE NULL END AS boosted_by,'
-			. ' r.in_reply_to_id AS in_reply_to_id'
+			. ' r.in_reply_to_id AS in_reply_to_id,'
+			. ' NULL AS language, \'remote\' AS source, r.object_metadata AS object_metadata'
 			. ' FROM ' . RemotePostSchema::TABLE . ' r'
 			. ' WHERE ('
 			. ' EXISTS (SELECT 1 FROM ' . FollowingSchema::TABLE . ' f'
@@ -340,6 +347,30 @@ final class PdoHomeTimelineRepository implements HomeTimelineRepository
 			visibility: $row['visibility'] === null ? null : Visibility::from((string) $row['visibility']),
 			boostedBy: $row['boosted_by'] === null ? null : (string) $row['boosted_by'],
 			inReplyToId: $row['in_reply_to_id'] === null ? null : (string) $row['in_reply_to_id'],
+			source: (string) $row['source'],
+			language: $this->entryLanguage($row),
 		);
+	}
+
+	/**
+	 * The language a reader-side filter can trust: the local column when the
+	 * row carries one, otherwise the tag proven at ingest inside the remote
+	 * object's stored metadata. Anything unreadable stays null, which a
+	 * language filter treats as unmatched rather than guessing.
+	 *
+	 * @param array<string, mixed> $row
+	 */
+	private function entryLanguage(array $row): ?string
+	{
+		if (is_string($row['language'] ?? null) && $row['language'] !== '') {
+			return $row['language'];
+		}
+
+		$metadata = $row['object_metadata'] ?? null;
+		if (!is_string($metadata) || $metadata === '') {
+			return null;
+		}
+
+		return RemoteObjectMetadata::fromStored($metadata)?->language;
 	}
 }
