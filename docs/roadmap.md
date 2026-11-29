@@ -61,9 +61,9 @@ the host that serves it. See
 
 | Measure | Value |
 | --- | --- |
-| HTTP contract | 318 routes, 73 of them under the Mastodon prefix |
-| Persistence | 55 schema classes, in-memory and PDO adapters behind shared contract tests |
-| Tests | 243 PHP test files (2952 tests, 16020 assertions, 13 deprecations) and 9 UI test files (69 tests) |
+| HTTP contract | 321 routes, 73 of them under the Mastodon prefix |
+| Persistence | 56 schema classes, in-memory and PDO adapters behind shared contract tests |
+| Tests | 243 PHP test files (2988 tests, 16211 assertions, 13 deprecations) and 9 UI test files (69 tests) |
 | Versions | core `0.8.0` / UI `0.8.0` / HostBridge contract `1` / HTTP `v1`; the `0.8.x` pair is enforced by tests ([matrix](guides/host-integration.md#compatibility)) |
 | Release | `0.8.0` is the source release candidate, not tagged yet; the signed-tag GitHub workflow will publish the Composer archive, npm tarball and checksums ([artifacts](operations/release.md)) |
 | Local feature slice | complete for the scope described below |
@@ -161,7 +161,9 @@ owner or an accepted follower, and the authenticated media route applies the
 - **Media** — JPEG/PNG/WebP validation, untouched originals, GD thumbnails,
   authenticated upload, public fetch, post attachments, ActivityStreams
   `attachment` entries on the `Create(Note)` that delivery and the outbox send,
-  and SSRF-safe remote ingestion. See [media](guides/media.md).
+  and SSRF-safe remote ingestion, plus a curated GIF catalog for the
+  composer picker with attribution metadata and copy-on-attach semantics.
+  See [media](guides/media.md).
 - **Operations** — the `cleanup` worker job and `CleanupService` remove
   unreferenced media, read notifications and thread-cache rows after a
   configurable retention. Runs are dry-runnable, per-kind bounded and

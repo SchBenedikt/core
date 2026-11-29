@@ -32,6 +32,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteObjectTombstoneSchema;
 use AlohaSocial\Core\Domain\Federation\RemotePostSchema;
 use AlohaSocial\Core\Domain\Federation\RemoteThreadSchema;
 use AlohaSocial\Core\Domain\Filter\FilterSchema;
+use AlohaSocial\Core\Domain\Gif\GifSchema;
 use AlohaSocial\Core\Domain\Interaction\ReactionSchema;
 use AlohaSocial\Core\Domain\LinkCard\LinkCardSchema;
 use AlohaSocial\Core\Domain\Media\AttachmentSchema;
@@ -114,6 +115,7 @@ final class TestDatabase
 		RemoteThreadSchema::create($database);
 		LinkCardSchema::create($database);
 		EmojiSchema::create($database);
+		GifSchema::create($database);
 		RemoteEmojiSchema::create($database);
 		BlockSchema::create($database);
 		InboundBlockSchema::create($database);
