@@ -238,6 +238,84 @@ final class MastodonApiTest extends TestCase
 		))->status);
 	}
 
+	public function testRemoteStatusCountsStoredRemoteAnnouncesAsObservedBoosts(): void
+	{
+		$actorId = 'https://remote.example/users/bob';
+		$objectId = 'https://remote.example/notes/counts-1';
+		$following = new InMemoryFollowingRepository();
+		$following->insert(new FollowedActor(
+			id: 'follow-alice-bob',
+			localUserId: 'alice',
+			actorId: $actorId,
+			inboxUrl: 'https://remote.example/users/bob/inbox',
+			followedAt: $this->clock->now(),
+			state: FollowState::Accepted,
+		));
+		$remotePosts = new InMemoryRemotePostRepository();
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/counts-1',
+			objectId: $objectId,
+			actorId: $actorId,
+			kind: RemotePostKind::Post,
+			content: 'A remote post with observed engagement',
+			contentWarning: null,
+			publishedAt: $this->clock->now(),
+			objectAuthorId: $actorId,
+		));
+		// Two remote actors announced the object; one announce was later
+		// deleted and must not be counted.
+		foreach (['carol', 'dave'] as $announcer) {
+			$remotePosts->insert(new RemotePost(
+				activityId: 'https://remote.example/activities/announce-' . $announcer,
+				objectId: $objectId,
+				actorId: 'https://' . $announcer . '.example/users/' . $announcer,
+				kind: RemotePostKind::Boost,
+				content: '',
+				contentWarning: null,
+				publishedAt: $this->clock->now(),
+			));
+		}
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/announce-erin',
+			objectId: $objectId,
+			actorId: 'https://erin.example/users/erin',
+			kind: RemotePostKind::Boost,
+			content: '',
+			contentWarning: null,
+			publishedAt: $this->clock->now(),
+		));
+		$remotePosts->softDeleteByActivityId(
+			'https://remote.example/activities/announce-erin',
+			'https://erin.example/users/erin',
+			$this->clock->now(),
+		);
+		$app = $this->app(
+			actors: ['alice'],
+			followingRepository: $following,
+			remotePostRepository: $remotePosts,
+		);
+
+		$shown = $app->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/statuses/' . rawurlencode($objectId),
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+		self::assertSame(200, $shown->status);
+		self::assertSame(2, $shown->decodedBody()['reblogs_count']);
+		self::assertFalse($shown->decodedBody()['reblogged']);
+
+		$timeline = $app->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/timelines/home',
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+		self::assertSame(200, $timeline->status);
+		self::assertSame($objectId, $timeline->decodedBody()[0]['id']);
+		self::assertSame(2, $timeline->decodedBody()[0]['reblogs_count']);
+	}
+
 	public function testStatusesProjectHashtagsDerivedFromTheirContent(): void
 	{
 		$app = $this->app(actors: ['alice']);

@@ -546,6 +546,45 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		return array_map(fn (array $row): RemotePost => $this->hydrate($row), $rows);
 	}
 
+	public function boostCountsForObjects(array $objectIds): array
+	{
+		$objectIds = array_values(array_unique($objectIds));
+		$counts = array_fill_keys($objectIds, 0);
+		if ($objectIds === []) {
+			return $counts;
+		}
+
+		$placeholders = [];
+		$parameters = ['kind' => RemotePostKind::Boost->value];
+		foreach ($objectIds as $index => $objectId) {
+			$name = 'object_' . $index;
+			$placeholders[] = ':' . $name;
+			$parameters[$name] = $objectId;
+		}
+
+		try {
+			$rows = $this->db->fetchAll(
+				'SELECT object_id, COUNT(DISTINCT actor_id) AS total FROM ' . RemotePostSchema::TABLE
+				. ' WHERE deleted_at IS NULL AND kind = :kind'
+				. ' AND object_id IN (' . implode(', ', $placeholders) . ')'
+				. ' GROUP BY object_id',
+				$parameters,
+			);
+		} catch (Throwable $exception) {
+			if ($exception instanceof DatabaseException) {
+				throw $exception;
+			}
+
+			throw new DatabaseException('Remote boost counts for objects could not be read.', 0, $exception);
+		}
+
+		foreach ($rows as $row) {
+			$counts[(string) $row['object_id']] = (int) $row['total'];
+		}
+
+		return $counts;
+	}
+
 	/**
 	 * @param array<string, mixed> $row
 	 */

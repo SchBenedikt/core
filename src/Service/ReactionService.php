@@ -608,8 +608,9 @@ final class ReactionService
 	 * The interaction projection of one remote post for one viewer.
 	 *
 	 * A remote post has no trusted total: the core only knows what its local
-	 * accounts sent, so the counts are the observed outbound rows across all
-	 * local accounts — a lower bound, never the peer's reported total. The
+	 * accounts sent plus the remote Announce rows it stored, so the counts
+	 * are the observed engagement across all local accounts and announcing
+	 * remote actors — a lower bound, never the peer's reported total. The
 	 * `viewer` key carries the requesting account's own state separately, so
 	 * a viewer toggle never masquerades as a count.
 	 *
@@ -690,9 +691,10 @@ final class ReactionService
 	/**
 	 * Observed outbound engagement stored for one remote object.
 	 *
-	 * These are counts over local accounts' stored reactions only — the
-	 * remote side's own totals are not tracked, so the numbers are a lower
-	 * bound, never the peer's reported total.
+	 * These are counts over local accounts' stored reactions plus remote
+	 * actors' stored Announce rows — the remote side's own reported totals
+	 * are not tracked, so the numbers are a lower bound, never the peer's
+	 * total.
 	 *
 	 * @return array{likes: int, boosts: int}
 	 */
@@ -721,12 +723,16 @@ final class ReactionService
 
 		$likes = $this->reactions->countsForObjects(ReactionDirection::Out, $objectIds, ReactionKind::Like);
 		$boosts = $this->reactions->countsForObjects(ReactionDirection::Out, $objectIds, ReactionKind::Boost);
+		// A remote actor's Announce of a remote object is stored as a boost
+		// row keyed by the announced object id; it is engagement this
+		// instance observed, disjoint from local accounts' outbound boosts.
+		$announced = $this->remotePosts?->boostCountsForObjects($objectIds) ?? [];
 
 		$result = [];
 		foreach ($objectIds as $objectId) {
 			$result[$objectId] = [
 				'likes' => $likes[$objectId] ?? 0,
-				'boosts' => $boosts[$objectId] ?? 0,
+				'boosts' => ($boosts[$objectId] ?? 0) + ($announced[$objectId] ?? 0),
 			];
 		}
 

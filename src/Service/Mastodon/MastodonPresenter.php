@@ -446,8 +446,8 @@ final class MastodonPresenter
 
 	/**
 	 * Projects a cached, followed remote post for Mastodon status reads and
-	 * remote favourite actions. Counts are the observed outbound lower
-	 * bound; the local viewer's favourite state is passed in exactly.
+	 * remote favourite actions. Counts are the observed stored-engagement
+	 * lower bound; the local viewer's favourite state is passed in exactly.
 	 *
 	 * @return array<string, mixed>
 	 */
@@ -624,8 +624,9 @@ final class MastodonPresenter
 			'uri' => $post->objectId,
 			'url' => $post->objectId,
 			// replies_count is the observed number of stored remote replies;
-			// favourites/reblogs report the observed outbound reactions. The
-			// viewer's own state lives in the dedicated flags below.
+			// favourites/reblogs report the observed local reactions plus
+			// stored remote Announce rows. The viewer's own state lives in
+			// the dedicated flags below.
 			'replies_count' => $context['reply_counts'][$post->objectId] ?? 0,
 			'reblogs_count' => $engagement['boosts'],
 			'favourites_count' => $engagement['likes'],
