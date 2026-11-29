@@ -632,6 +632,7 @@ GET {mastodon.prefix}/timelines/list/{list_id}
       ├─ AccountListRepository::memberIds      owned list only
       ├─ PostRepository::timelineForAuthors    public/unlisted, viewer-visible followers-only
       ├─ BoostRepository::timelineForUsers     member boosts
+      ├─ RemotePostRepository::timelineForActors  members still followed (AP accepted / ATproto active)
       ├─ MuteService / BlockRepository         viewer filters
       └─ replies_policy                       none / list / followed
 
@@ -643,17 +644,25 @@ GET /api/v1/timelines/home
 
 A list belongs to exactly one local user; every read, update, delete and
 membership query takes the owner id, so a foreign id is `404`. Membership is
-keyed by `(list_id, account_id)` and only accepts known local account ids; it
-is not a follow edge and never federates. The list timeline is a read-time
+keyed by `(list_id, account_id)` and accepts local account ids plus remote
+actor identities — an ActivityPub URL or an AT Protocol DID — without
+conflating them; adding a remote member requires a pending or accepted
+ActivityPub follow or a pending or active AT Protocol follow, validated for
+the whole batch before any write. Membership is not itself a follow edge and
+never federates; the list timeline re-checks the follow on every read, so an
+unfollow removes the remote content while the row stays until explicitly
+removed. The list timeline is a read-time
 merge, not a materialized timeline: member posts and boosts are fetched with
 the same cursor as the public timeline, counted once per entry, then filtered
 for direct visibility, followers-only access, mutes, blocks, replies policy and
 the requested cursor. `replies_policy` is evaluated against the parent author:
 `none` drops every reply, `list` keeps replies to a member, and `followed`
-keeps replies to a followed local account or the viewer. The exclusive flag
-is consulted by the local-follow home decorator for the owner only; it hides
-posts authored by members and boosts authored by them or of their posts while
-leaving the follow graph and the ActivityPub collections unchanged.
+keeps replies to an account the viewer follows — local or remote — or to the
+viewer. The exclusive flag
+is consulted by the home timeline repositories for the owner only; it hides
+posts authored by members and boosts authored by them or of their posts —
+local and remote alike — while leaving the follow graph and the ActivityPub
+collections unchanged.
 
 ## Following an actor
 

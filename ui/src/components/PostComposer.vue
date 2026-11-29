@@ -5,6 +5,7 @@ let composerCounter = 0;
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { UiApiError } from '../api-error.js';
+import { useCapabilities } from '../composables/use-capabilities.js';
 import { useComposer } from '../composables/use-composer.js';
 import { MAX_CONTENT_WARNING_LENGTH, MAX_POST_LENGTH } from '../core-api.js';
 import { useHostBridge } from '../plugin.js';
@@ -21,6 +22,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ created: [post: Post] }>();
 
 const bridge = useHostBridge();
+const capabilities = useCapabilities();
 const { submitting, error, submit, resetError } = useComposer();
 const fieldId = `aloha-composer-${++composerCounter}`;
 
@@ -37,8 +39,23 @@ const contentLength = computed(() => Array.from(content.value).length);
 const warningLength = computed(() => Array.from(contentWarning.value).length);
 const tooLong = computed(() => contentLength.value > MAX_POST_LENGTH);
 const warningTooLong = computed(() => warningLength.value > MAX_CONTENT_WARNING_LENGTH);
+// A loaded manifest is authoritative: when it says posts are off, the form
+// is replaced by the reason instead of offering a dead-end submit. An
+// unknown manifest (old core, failed fetch) leaves the form as it was.
+const postsUnavailable = computed(() => !capabilities.isEnabled('posts'));
+const postsUnavailableExplanation = computed(() => {
+	switch (capabilities.reason('posts')) {
+		case 'disabled':
+			return 'It has been disabled by the instance administrator.';
+		case 'not_configured':
+			return 'It is not configured on this instance.';
+		default:
+			return 'It is currently unavailable.';
+	}
+});
 const canSubmit = computed(() => (
 	signedIn.value === true
+	&& !postsUnavailable.value
 	&& content.value.trim() !== ''
 	&& !tooLong.value
 	&& !warningTooLong.value
@@ -101,6 +118,10 @@ function currentPath(): string {
 
 		<p v-else-if="signedIn === false" class="aloha-composer__status">
 			<a :href="signInUrl">Sign in to post</a>
+		</p>
+
+		<p v-else-if="postsUnavailable" class="aloha-composer__status" role="status">
+			Posting is not available on this instance. {{ postsUnavailableExplanation }}
 		</p>
 
 		<form v-else class="aloha-composer__form" @submit.prevent="onSubmit">

@@ -21,6 +21,7 @@ use AlohaSocial\Core\Domain\Post\PollSchema;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\PostSchema;
 use AlohaSocial\Core\Domain\Post\Visibility;
+use AlohaSocial\Core\Domain\Timeline\AccountListSchema;
 use AlohaSocial\Core\Domain\Timeline\PdoHomeTimelineRepository;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
 use AlohaSocial\Core\Platform\Db\Connection;
@@ -56,6 +57,7 @@ final class TimelinePageBudgetTest extends TestCase
 		RemotePostSchema::create($this->db);
 		BlockSchema::create($this->db);
 		MuteSchema::create($this->db);
+		AccountListSchema::create($this->db);
 
 		$this->timelines = new TimelineService(
 			new PdoPostRepository($this->db),

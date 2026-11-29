@@ -117,6 +117,11 @@ final class CreatePostHandler implements Handler
 			throw HttpException::validationFailed(['quoted_post_id' => 'quoted_post_id must be a string or null.']);
 		}
 
+		$replyPolicy = $body['reply_policy'] ?? null;
+		if ($replyPolicy !== null && !is_string($replyPolicy)) {
+			throw HttpException::validationFailed(['reply_policy' => 'reply_policy must be a string or null.']);
+		}
+
 		$rawVisibility = $body['visibility']
 			?? $preference?->postingVisibility?->value
 			?? Visibility::Public->value;
@@ -145,6 +150,7 @@ final class CreatePostHandler implements Handler
 			inReplyToId: $inReplyToId,
 			quotedPostId: $quotedPostId,
 			language: $language,
+			replyRule: $replyPolicy,
 		);
 
 		try {

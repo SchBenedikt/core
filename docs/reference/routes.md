@@ -8,7 +8,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 327 routes in total; 73 use the
+`/api/mastodon/v2`). There are 328 routes in total; 73 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -20,6 +20,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | --- | --- | --- | --- | --- |
 | `health` | `GET` | `/healthz` | no | — |
 | `instance.get` | `GET` | `/api/v1/instance` | no | — |
+| `capabilities.get` | `GET` | `/api/v1/capabilities` | no | 120 / 60 s |
 | `media.upload` | `POST` | `/api/v1/media` | yes | 20 / 900 s |
 | `media.get` | `GET` | `/api/v1/media/{id}` | no | 240 / 60 s |
 | `media.status` | `GET` | `/api/v1/media/{id}/status` | no | 240 / 60 s |
@@ -1700,11 +1701,15 @@ and unread count. Expired rows are ignored on read. An assembly without a
 (`false` by default). `GET`/`PUT`/`DELETE /lists/{id}` read, partially update
 and delete an owned list; an id owned by another account is `404 not_found`.
 Membership is written through `POST`/`DELETE /lists/{id}/accounts` with one to
-100 `account_ids[]` values, all known local account ids; unknown ids refuse
-the whole write, and repeats are idempotent. `GET /lists/{id}/accounts`
-pages 1–80 local accounts with ownership-checked `max_id`/`since_id`/`min_id`
-and the usual `Link`. `GET /timelines/list/{list_id}` merges member posts and
-boosts with visibility, block and mute filtering. Its `replies_policy`
+100 `account_ids[]` values: local account ids, followed ActivityPub actor URLs
+or followed AT Protocol DIDs. Adding an id the owner cannot place — an unknown
+local account, an unfollowed remote actor — refuses the whole write with
+`404`, while removal needs no follow; repeats are idempotent.
+`GET /lists/{id}/accounts` pages 1–80 members with ownership-checked
+`max_id`/`since_id`/`min_id` and the usual `Link`.
+`GET /timelines/list/{list_id}` merges member posts and boosts — local and,
+while the follow edge is accepted or active, remote — with visibility, block
+and mute filtering. Its `replies_policy`
 controls replies: `none` omits them, `list` keeps replies to members and
 `followed` keeps replies to followed accounts or the viewer. An exclusive
 list hides its members from the local-follow home timeline. An assembly

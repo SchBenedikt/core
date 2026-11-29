@@ -174,6 +174,7 @@ The object exposes the parts a host needs:
 | `$app->atproto` | AT Protocol publishing and remote-delete service; present even when disabled, but the route reports `503` until an account resolver and publisher are supplied |
 | `$app->atprotoSync` | Inbound importer, cached feed and status; `null` unless an `AtprotoEventSource` was supplied. It never opens a socket itself |
 | `$app->mastodon` | Mastodon compatibility service, including status creation with an optional poll, media upload/update/delete through the same `$app->media`, local follow/unfollow/relationship reads through `LocalRelationshipService`, private lists and list timelines through `AccountListService`, local notification listing/dismiss/clear/unread state through `NotificationService` and local status/actor search through the optional `PostSearchRepository`/`LocalActorSearch` capabilities; the routes are gated by `social/mastodon.api` and the host must pass token scopes on the request |
+| `$app->capabilities` | `CapabilityManifest` derived from the services this assembly actually wired; the same manifest is served at `GET /api/v1/capabilities`, which also echoes the viewer's authentication state and token scopes. A host that caches the response must key the cache by its config revision and invalidate it on configuration or role changes |
 
 `queue` and `activityLog` are required on purpose. An in-memory queue loses
 deliveries on restart, and an in-memory replay guard accepts the same activity
@@ -309,7 +310,7 @@ The core owns the schema classes, not the migration mechanism:
 - `FavouriteSchema` → `social_favourite` (per-user post favourites; `(user_id, post_id)` primary key)
 - `BookmarkSchema` → `social_bookmark` (private per-user bookmarks; `(user_id, post_id)` primary key, newest-first cursor index)
 - `MuteSchema` → `social_mute` (private per-user mutes of local accounts or remote actor URLs; `(user_id, actor_id)` primary key, nullable `expires_at`, newest-first cursor index)
-- `AccountListSchema` → `social_account_list` and `social_account_list_member` (private per-user lists and their known-local-account membership; `(list_id, account_id)` primary key)
+- `AccountListSchema` → `social_account_list` and `social_account_list_member` (private per-user lists and their account membership; `(list_id, account_id)` primary key)
 - `FollowedHashtagSchema` → `social_followed_hashtag` (private per-user followed tags; `(user_id, hashtag)` primary key and newest-first cursor index)
 - `DismissedSuggestionSchema` → `social_suggestion_dismissal` (private per-reader dismissed account suggestions; `(user_id, target_id)` primary key)
 - `RecommendationSchema` → `social_recommendation_preference`, `social_recommendation_feedback` and `social_recommendation_signal` (opt-in per-reader interests/consent, explicit feedback and bounded owner-scoped signals; snapshots are a cache and need no table)
@@ -720,6 +721,19 @@ foreach ($expected as $route) {
 
 `php bin/export-routes` produces the same data as JSON for a CI diff. A host
 that forgets a route should fail its build, not discover the gap in production.
+
+### Response contract fixtures
+
+Route parity only proves a route exists. For behavioural parity the core ships
+recorded request/response exchanges for the essential capabilities under
+`tests/Fixtures/api-contract/` (one JSON file per capability area). Each
+exchange pins the method, path, query, headers, body, status, response headers
+and decoded JSON body; identifiers the core generates at runtime are
+normalized to `{{capture}}` tokens and `«gen-N»` placeholders, so a host can
+replay the same logical requests and compare semantics rather than raw
+strings. An intentional contract change regenerates the fixtures with
+`ALOHASOCIAL_CONTRACT_UPDATE=1 vendor/bin/phpunit --filter ApiContractFixtureTest`;
+the scenario definitions live in `tests/Support/ApiContract/Scenarios.php`.
 
 ## Run the worker
 

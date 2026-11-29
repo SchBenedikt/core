@@ -49,6 +49,12 @@ final readonly class RemotePost
 		public ?string $inReplyToId = null,
 		/** The audited audience the origin addressed; null means unknown. */
 		public ?Visibility $audience = null,
+		/**
+		 * The origin's `interactionPolicy.canReply` clause, kept so a local
+		 * account replying to a remote thread honours it. Null means the
+		 * origin stated no policy and the thread stays replyable.
+		 */
+		public ?RemoteReplyPolicy $replyPolicy = null,
 	) {
 		if ($activityId === '' || $objectId === '' || $actorId === '') {
 			throw new InvalidArgumentException('A remote post needs an activity, an object and an actor.');
@@ -93,6 +99,7 @@ final readonly class RemotePost
 			'audience' => $this->audience?->value,
 			'updated_at' => $this->updatedAt === null ? null : Time::format($this->updatedAt),
 			'deleted_at' => $this->deletedAt === null ? null : Time::format($this->deletedAt),
+			'reply_policy' => $this->replyPolicy?->toArray(),
 		];
 	}
 }

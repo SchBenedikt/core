@@ -27,6 +27,7 @@ export const coreRoutes = {
 	notificationDismiss: (id: string): string => `${apiBase}/notifications/${encodeURIComponent(id)}/dismiss`,
 	notificationsClear: `${apiBase}/notifications/clear`,
 	notificationsUnreadCount: `${apiBase}/notifications/unread_count`,
+	capabilities: `${apiBase}/capabilities`,
 	atprotoFeeds: `${apiBase}/atproto/feeds`,
 	atprotoFeedSuggested: `${apiBase}/atproto/feeds/suggested`,
 	atprotoFeedTimeline: `${apiBase}/atproto/feeds/timeline`,

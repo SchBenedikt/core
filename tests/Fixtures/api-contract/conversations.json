@@ -1,0 +1,279 @@
+{
+    "scenario": "conversations",
+    "exchanges": [
+        {
+            "name": "posts.direct",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/posts",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "content": "hey bob",
+                    "visibility": "direct",
+                    "recipient_ids": [
+                        "bob"
+                    ]
+                },
+                "user": "alice"
+            },
+            "response": {
+                "status": 201,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Location": "/api/v1/posts/{{dm}}"
+                },
+                "body": {
+                    "post": {
+                        "id": "{{dm}}",
+                        "author_id": "alice",
+                        "content": "hey bob",
+                        "content_warning": null,
+                        "language": null,
+                        "visibility": "direct",
+                        "published_at": "2026-11-11T10:00:00Z",
+                        "edited_at": null,
+                        "revision": 1,
+                        "deleted_at": null,
+                        "poll": null,
+                        "in_reply_to_id": null,
+                        "remote_parent_object_id": null,
+                        "remote_parent_author_id": null,
+                        "quoted_object_id": null,
+                        "quote_state": null,
+                        "quote_authorization_id": null,
+                        "quote_request_id": null,
+                        "archived_at": null,
+                        "recipient_ids": [
+                            "bob"
+                        ],
+                        "reply_policy": "everyone"
+                    }
+                }
+            }
+        },
+        {
+            "name": "posts.direct.reply",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/posts",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "content": "hey alice",
+                    "visibility": "direct",
+                    "recipient_ids": [
+                        "alice"
+                    ],
+                    "in_reply_to_id": "{{dm}}"
+                },
+                "user": "bob"
+            },
+            "response": {
+                "status": 201,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Location": "/api/v1/posts/«gen-1»"
+                },
+                "body": {
+                    "post": {
+                        "id": "«gen-1»",
+                        "author_id": "bob",
+                        "content": "hey alice",
+                        "content_warning": null,
+                        "language": null,
+                        "visibility": "direct",
+                        "published_at": "2026-11-11T10:00:01Z",
+                        "edited_at": null,
+                        "revision": 1,
+                        "deleted_at": null,
+                        "poll": null,
+                        "in_reply_to_id": "{{dm}}",
+                        "remote_parent_object_id": null,
+                        "remote_parent_author_id": null,
+                        "quoted_object_id": null,
+                        "quote_state": null,
+                        "quote_authorization_id": null,
+                        "quote_request_id": null,
+                        "archived_at": null,
+                        "recipient_ids": [
+                            "alice"
+                        ],
+                        "reply_policy": "everyone"
+                    }
+                }
+            }
+        },
+        {
+            "name": "conversations.anonymous",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/conversations"
+            },
+            "response": {
+                "status": 401,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "WWW-Authenticate": "Bearer"
+                },
+                "body": {
+                    "error": {
+                        "code": "authentication_required",
+                        "message": "Authentication is required."
+                    }
+                }
+            }
+        },
+        {
+            "name": "conversations.alice",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/conversations",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "conversations": [
+                        {
+                            "id": "{{dm}}",
+                            "unread": true,
+                            "muted": false,
+                            "participants": [
+                                "bob"
+                            ],
+                            "e2ee": false,
+                            "last_message": {
+                                "id": "«gen-1»",
+                                "author_id": "bob",
+                                "content": "hey alice",
+                                "content_warning": null,
+                                "language": null,
+                                "visibility": "direct",
+                                "published_at": "2026-11-11T10:00:01Z",
+                                "edited_at": null,
+                                "revision": 1,
+                                "deleted_at": null,
+                                "poll": null,
+                                "in_reply_to_id": "{{dm}}",
+                                "remote_parent_object_id": null,
+                                "remote_parent_author_id": null,
+                                "quoted_object_id": null,
+                                "quote_state": null,
+                                "quote_authorization_id": null,
+                                "quote_request_id": null,
+                                "archived_at": null,
+                                "recipient_ids": [
+                                    "alice"
+                                ],
+                                "reply_policy": "everyone"
+                            },
+                            "last_message_at": "2026-11-11T10:00:01Z"
+                        }
+                    ],
+                    "has_more": false,
+                    "next_before": "2026-11-11T10:00:01Z",
+                    "next_before_id": "«gen-1»"
+                }
+            }
+        },
+        {
+            "name": "conversations.unread_count",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/conversations/unread_count",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "count": 1
+                }
+            }
+        },
+        {
+            "name": "conversations.bob",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/conversations",
+                "user": "bob"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "conversations": [
+                        {
+                            "id": "{{dm}}",
+                            "unread": true,
+                            "muted": false,
+                            "participants": [
+                                "alice"
+                            ],
+                            "e2ee": false,
+                            "last_message": {
+                                "id": "«gen-1»",
+                                "author_id": "bob",
+                                "content": "hey alice",
+                                "content_warning": null,
+                                "language": null,
+                                "visibility": "direct",
+                                "published_at": "2026-11-11T10:00:01Z",
+                                "edited_at": null,
+                                "revision": 1,
+                                "deleted_at": null,
+                                "poll": null,
+                                "in_reply_to_id": "{{dm}}",
+                                "remote_parent_object_id": null,
+                                "remote_parent_author_id": null,
+                                "quoted_object_id": null,
+                                "quote_state": null,
+                                "quote_authorization_id": null,
+                                "quote_request_id": null,
+                                "archived_at": null,
+                                "recipient_ids": [
+                                    "alice"
+                                ],
+                                "reply_policy": "everyone"
+                            },
+                            "last_message_at": "2026-11-11T10:00:01Z"
+                        }
+                    ],
+                    "has_more": false,
+                    "next_before": "2026-11-11T10:00:01Z",
+                    "next_before_id": "«gen-1»"
+                }
+            }
+        },
+        {
+            "name": "conversations.carol",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/conversations",
+                "user": "carol"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "conversations": [],
+                    "has_more": false,
+                    "next_before": null,
+                    "next_before_id": null
+                }
+            }
+        }
+    ]
+}

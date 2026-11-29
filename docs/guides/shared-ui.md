@@ -106,6 +106,16 @@ export interface UiCapabilities {
   that implements a newer contract declares it, and `createAlohaUi()` fails
   fast with an upgrade message instead of calling an unknown surface.
 
+The bridge's `capabilities()` stays a two-boolean hint for the host page; the
+per-feature truth lives in the core. `useCapabilities()` fetches
+`GET /api/v1/capabilities` once per bridge and shares the report between
+components: `isEnabled(feature)` gates an action, `reason(feature)` returns
+the manifest's stable code (`disabled`, `not_configured`, `unavailable`) so a
+disabled control can explain itself, and `reload()` is the invalidation after
+a configuration or role change. While the manifest is unknown — still
+loading, a failed fetch, or a core without the endpoint — `isEnabled()`
+stays permissive so a component never hides a working action.
+
 The host bridge is not a place for business logic. It authenticates and
 transports; the core decides visibility, validation and federation.
 
