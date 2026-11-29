@@ -23,6 +23,7 @@ use AlohaSocial\Core\Jobs\JobSubject;
 use AlohaSocial\Core\Jobs\JobType;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Config\Config;
+use AlohaSocial\Core\Platform\Db\TransactionRunner;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
 use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\ValidationException;
@@ -85,6 +86,7 @@ final class StoryService
 		private readonly ActivityFactory $activities,
 		private readonly Clock $clock,
 		private readonly IdGenerator $ids,
+		private readonly ?TransactionRunner $transactions = null,
 	) {
 	}
 
@@ -149,13 +151,15 @@ final class StoryService
 			$now->modify('+' . $this->ttlHours() . ' hours'),
 			$attachmentId,
 		);
-		$this->stories->insert($story);
-		$this->queueDelivery($story, $this->activities->addStory(
-			$story,
-			$this->storyMediaUrl($story),
-			$attachment->mimeType,
-		));
-		$this->queueExpiry($story);
+		$this->write(function () use ($story, $attachment): void {
+			$this->stories->insert($story);
+			$this->queueDelivery($story, $this->activities->addStory(
+				$story,
+				$this->storyMediaUrl($story),
+				$attachment->mimeType,
+			));
+			$this->queueExpiry($story);
+		});
 
 		return $story;
 	}
@@ -205,8 +209,10 @@ final class StoryService
 
 		if (!$story->isDeleted()) {
 			$now = Time::toSecondPrecision($this->clock->now());
-			$this->stories->softDelete($story->id, $now);
-			$this->queueDelivery($story, $this->activities->deleteStory($story, $now));
+			$this->write(function () use ($story, $now): void {
+				$this->stories->softDelete($story->id, $now);
+				$this->queueDelivery($story, $this->activities->deleteStory($story, $now));
+			});
 		}
 	}
 
@@ -535,6 +541,21 @@ final class StoryService
 			$story->expiresAt,
 			JobSubject::account($story->ownerId),
 		);
+	}
+
+	/**
+	 * Runs the story row and its delivery/expiry jobs in one transaction when
+	 * the host supplied a runner: a queue failure mid-fan-out must not leave
+	 * a story some followers never heard about.
+	 */
+	private function write(callable $work): void
+	{
+		if ($this->transactions === null) {
+			$work();
+			return;
+		}
+
+		$this->transactions->transaction($work);
 	}
 
 	private function storyMediaUrl(Story $story): ?string
