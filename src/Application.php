@@ -582,6 +582,7 @@ use AlohaSocial\Core\Service\Atproto\PdsMigrationService;
 use AlohaSocial\Core\Service\Federation\ActorDocumentService;
 use AlohaSocial\Core\Service\Federation\ActorOutboxService;
 use AlohaSocial\Core\Service\Federation\ActorProfileUpdateService;
+use AlohaSocial\Core\Service\Federation\BoostChainResolver;
 use AlohaSocial\Core\Service\Federation\FederationDeliveryHandler;
 use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Service\Federation\FollowDeliveryTracker;
@@ -2183,6 +2184,8 @@ final readonly class Application
 				$logger,
 				tombstones: $remoteObjectTombstones,
 				clock: $clock,
+				actors: $remoteActors,
+				boostChains: new BoostChainResolver($remotePosts),
 			);
 
 		// The queued backfill resumes from a durable checkpoint per actor, so
@@ -2236,6 +2239,7 @@ final readonly class Application
 				remoteTombstones: $remoteObjectTombstones,
 				replyPolicies: $replyPolicyService,
 				localRelationships: $localRelationships,
+				boostChains: new BoostChainResolver($remotePosts),
 			)
 			: null;
 

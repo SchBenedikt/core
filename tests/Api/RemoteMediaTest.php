@@ -331,7 +331,9 @@ final class RemoteMediaTest extends TestCase
 		self::assertSame(1, $stored->stored);
 		self::assertSame(0, $this->attachments->count());
 		self::assertSame([], $this->blobs->list('media'));
-		self::assertCount(1, $this->http->requests);
+		// The outbox page plus the one actor-document fetch that resolves the
+		// advertised followers collection; no media was requested.
+		self::assertCount(2, $this->http->requests);
 
 		$second = $this->app();
 		self::assertNotNull($second->backfill);

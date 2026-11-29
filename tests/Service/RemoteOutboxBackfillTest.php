@@ -12,8 +12,11 @@ namespace AlohaSocial\Core\Tests\Service;
 use AlohaSocial\Core\Domain\Federation\BlockedActorPolicy;
 use AlohaSocial\Core\Domain\Federation\FollowedActor;
 use AlohaSocial\Core\Domain\Federation\InMemoryFollowingRepository;
+use AlohaSocial\Core\Domain\Federation\InMemoryRemoteActorFetcher;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemoteObjectTombstoneStore;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePostRepository;
+use AlohaSocial\Core\Domain\Federation\RemoteActor;
+use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
 use AlohaSocial\Core\Service\Federation\RemoteBackfillException;
@@ -456,6 +459,55 @@ final class RemoteOutboxBackfillTest extends TestCase
 		self::assertNotNull($post);
 		self::assertSame('https://remote.example/notes/9', $post->objectId);
 		self::assertSame('resolved note', $post->content);
+	}
+
+	public function testAnAdvertisedFollowersCollectionIsHonouredAndAnUnknownOneFailsClosed(): void
+	{
+		$followersUrl = 'https://remote.example/users/bob/followers-list';
+		$activity = $this->create(
+			'https://remote.example/activities/create-f',
+			'https://remote.example/notes/f',
+			'followers only',
+		);
+		$activity['to'] = [$followersUrl];
+
+		$this->queue([
+			'type' => 'OrderedCollectionPage',
+			'orderedItems' => [$activity],
+		]);
+
+		// Without the actor document the non-conventional collection matches
+		// neither Public nor the conventional fallback, so the object is refused.
+		$report = $this->backfill->backfill(self::ACTOR, self::OUTBOX);
+		self::assertSame(0, $report->stored);
+		self::assertSame(1, $report->skipped);
+
+		$service = new RemoteOutboxBackfill(
+			$this->http,
+			$this->posts,
+			new RemotePostFactory(new FrozenClock(Time::parse('2026-11-11T12:00:00Z'))),
+			$this->following,
+			actors: new InMemoryRemoteActorFetcher([
+				self::ACTOR => new RemoteActor(
+					actorId: self::ACTOR,
+					keyId: self::ACTOR . '#main-key',
+					inboxUrl: 'https://remote.example/users/bob/inbox',
+					publicKeyPem: 'pem',
+					followersUrl: $followersUrl,
+				),
+			]),
+		);
+
+		$this->queue([
+			'type' => 'OrderedCollectionPage',
+			'orderedItems' => [$activity],
+		]);
+
+		$report = $service->backfill(self::ACTOR, self::OUTBOX);
+		self::assertSame(1, $report->stored);
+		$post = $this->posts->findByActivityId('https://remote.example/activities/create-f');
+		self::assertNotNull($post);
+		self::assertSame(Visibility::Followers, $post->audience);
 	}
 
 	/**
