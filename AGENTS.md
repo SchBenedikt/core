@@ -97,7 +97,7 @@ policy/request and conversation-mute controls, polls,
 boosts/replies, typed remote Event/Article/Video objects with validated
 metadata, remote Question polling with signed votes, quote posts with FEP-044f
 authorization and revocation, per-reader keyword filters with hide/warn and contexts, a
-disabled-by-default Mastodon compatibility subset (53 routes), the AT Protocol publishing foundation with OAuth refresh, the
+disabled-by-default Mastodon compatibility subset (83 routes), the AT Protocol publishing foundation with OAuth refresh, the
 authorization-code/PAR protocol client and replay-safe inbound relay/Jetstream/AppView sync, author-only post editing with revision
 history and ActivityPub `Update` ingestion/delivery, federated `Like` and
 `EmojiReact` in both directions with identity-keyed reactions, separate counts

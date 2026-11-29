@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Service;
 
+use AlohaSocial\Core\Domain\Account\AccountEndorsementRepository;
+use AlohaSocial\Core\Domain\Account\AccountNoteRepository;
 use AlohaSocial\Core\Domain\Federation\BlockRepository;
 use AlohaSocial\Core\Domain\Federation\FollowerRepository;
 use AlohaSocial\Core\Domain\Federation\LocalActorDirectory;
@@ -51,6 +53,8 @@ final class LocalRelationshipService
 		private readonly ?BlockRepository $blocks = null,
 		private readonly ?NotificationService $notifications = null,
 		private readonly ?MuteService $mutes = null,
+		private readonly ?AccountNoteRepository $accountNotes = null,
+		private readonly ?AccountEndorsementRepository $accountEndorsements = null,
 	) {
 	}
 
@@ -114,8 +118,8 @@ final class LocalRelationshipService
 			'muting_notifications' => $mute?->notifications ?? false,
 			'requested' => false,
 			'domain_blocking' => false,
-			'endorsed' => false,
-			'note' => '',
+			'endorsed' => $this->accountEndorsements?->isEndorsed($viewerId, $targetId) ?? false,
+			'note' => $this->accountNotes?->find($viewerId, $targetId)?->comment ?? '',
 		];
 	}
 

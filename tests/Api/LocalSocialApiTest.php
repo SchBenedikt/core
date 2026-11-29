@@ -64,6 +64,8 @@ final class LocalSocialApiTest extends TestCase
 			'followed_by' => false,
 			'blocking' => false,
 			'muting' => false,
+			'endorsed' => false,
+			'note' => '',
 		], $follow->decodedBody()['relationship']);
 
 		$viewed = $this->app->handle(new Request('GET', '/api/v1/accounts/bob', userId: 'alice'));

@@ -10,6 +10,8 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Tests\Support;
 
 use AlohaSocial\Core\Domain\Account\AccountDeletionSchema;
+use AlohaSocial\Core\Domain\Account\AccountEndorsementSchema;
+use AlohaSocial\Core\Domain\Account\AccountNoteSchema;
 use AlohaSocial\Core\Domain\Account\FeaturedTagSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoFeedSubscriptionSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoFollowSchema;
@@ -139,6 +141,8 @@ final class TestDatabase
 		JobSchema::create($database);
 		AccountDeletionSchema::create($database);
 		FeaturedTagSchema::create($database);
+		AccountNoteSchema::create($database);
+		AccountEndorsementSchema::create($database);
 		ActivityLogSchema::create($database);
 		AtprotoPublicationSchema::create($database);
 		AtprotoFeedSubscriptionSchema::create($database);

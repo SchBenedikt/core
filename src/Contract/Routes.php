@@ -208,10 +208,14 @@ use AlohaSocial\Core\Api\Mastodon\MastodonShowFilterHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateFilterHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonScheduledStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonScheduledStatusesHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonUnpinAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateScheduledStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDeleteStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDismissNotificationHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonAccountFeaturedTagsHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonAccountNoteHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonEndorsementsHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonFamiliarFollowersHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonFeaturedTagsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonFeaturedTagSuggestionsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonFeatureTagHandler;
@@ -229,6 +233,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonMuteAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonMutesHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonNotificationUnreadCountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonNotificationsHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonPinAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonPollHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonPreferencesHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdatePreferencesHandler;
@@ -2140,6 +2145,56 @@ final class Routes
 				requiresAuth: false,
 				rateLimit: '60/60',
 				summary: 'An account\'s featured hashtags with public post counts.',
+			),
+			new Route(
+				name: 'mastodon.accounts.note',
+				method: 'POST',
+				path: $mastodon . '/accounts/{id}/note',
+				handler: MastodonAccountNoteHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				requiredScopes: ['write:accounts'],
+				summary: 'Set or clear the signed-in account\'s private note about another account.',
+			),
+			new Route(
+				name: 'mastodon.accounts.pin',
+				method: 'POST',
+				path: $mastodon . '/accounts/{id}/pin',
+				handler: MastodonPinAccountHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				requiredScopes: ['write:accounts'],
+				summary: 'Feature a followed account on the signed-in account\'s profile.',
+			),
+			new Route(
+				name: 'mastodon.accounts.unpin',
+				method: 'POST',
+				path: $mastodon . '/accounts/{id}/unpin',
+				handler: MastodonUnpinAccountHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				requiredScopes: ['write:accounts'],
+				summary: 'Stop featuring an account; unfeaturing a non-featured account is a no-op.',
+			),
+			new Route(
+				name: 'mastodon.endorsements.list',
+				method: 'GET',
+				path: $mastodon . '/endorsements',
+				handler: MastodonEndorsementsHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/60',
+				requiredScopes: ['read:accounts'],
+				summary: 'The signed-in account\'s featured accounts, newest first.',
+			),
+			new Route(
+				name: 'mastodon.accounts.familiar_followers',
+				method: 'GET',
+				path: $mastodon . '/accounts/familiar_followers',
+				handler: MastodonFamiliarFollowersHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/60',
+				requiredScopes: ['read:accounts'],
+				summary: 'Which of the viewer\'s follows also follow each requested account.',
 			),
 			new Route(
 				name: 'mastodon.timelines.home',

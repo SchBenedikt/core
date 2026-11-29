@@ -215,7 +215,9 @@
                         "following": true,
                         "followed_by": false,
                         "blocking": false,
-                        "muting": false
+                        "muting": false,
+                        "endorsed": false,
+                        "note": ""
                     }
                 }
             }

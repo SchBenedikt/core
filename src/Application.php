@@ -142,7 +142,10 @@ use AlohaSocial\Core\Api\Mastodon\MastodonScheduledStatusesHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateScheduledStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDeleteStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonAccountFeaturedTagsHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonAccountNoteHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDismissNotificationHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonEndorsementsHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonFamiliarFollowersHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonFeaturedTagsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonFeaturedTagSuggestionsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonFeatureTagHandler;
@@ -168,6 +171,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonMuteAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonMutesHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonNotificationUnreadCountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonNotificationsHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonPinAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonPollHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonPreferencesHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdatePreferencesHandler;
@@ -197,6 +201,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonUnmuteAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnreblogStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnbookmarkStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnfeatureTagHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonUnpinAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnfavouriteStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateListHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateMediaHandler;
@@ -249,8 +254,14 @@ use AlohaSocial\Core\Api\UnfollowRemoteActorHandler;
 use AlohaSocial\Core\Api\WebFingerHandler;
 use AlohaSocial\Core\Contract\Routes;
 use AlohaSocial\Core\Domain\Account\AccountDataRepository;
+use AlohaSocial\Core\Domain\Account\AccountEndorsementRepository;
+use AlohaSocial\Core\Domain\Account\AccountNoteRepository;
 use AlohaSocial\Core\Domain\Account\FeaturedTagRepository;
+use AlohaSocial\Core\Domain\Account\InMemoryAccountEndorsementRepository;
+use AlohaSocial\Core\Domain\Account\InMemoryAccountNoteRepository;
 use AlohaSocial\Core\Domain\Account\InMemoryFeaturedTagRepository;
+use AlohaSocial\Core\Domain\Account\PdoAccountEndorsementRepository;
+use AlohaSocial\Core\Domain\Account\PdoAccountNoteRepository;
 use AlohaSocial\Core\Domain\Account\PdoFeaturedTagRepository;
 use AlohaSocial\Core\Domain\Account\PdoAccountDataRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoAccountResolver;
@@ -587,7 +598,10 @@ use AlohaSocial\Core\Service\Account\AccountErasureBlobRetryHandler;
 use AlohaSocial\Core\Service\MediaBlobDeleteHandler;
 use AlohaSocial\Core\Service\MediaBlobDeletion;
 use AlohaSocial\Core\Service\AccountListService;
+use AlohaSocial\Core\Service\AccountNoteService;
 use AlohaSocial\Core\Service\AiContentService;
+use AlohaSocial\Core\Service\EndorsementService;
+use AlohaSocial\Core\Service\FamiliarFollowersService;
 use AlohaSocial\Core\Service\Atproto\AtprotoDeleteHandler;
 use AlohaSocial\Core\Service\Atproto\AtprotoInteractionService;
 use AlohaSocial\Core\Service\Atproto\AtprotoProfileService;
@@ -899,6 +913,8 @@ final readonly class Application
 		?RemoteEngagementTotalsStore $engagementTotals = null,
 		?RemoteBackfillCheckpointStore $remoteBackfillCheckpoints = null,
 		?FeaturedTagRepository $featuredTagRepository = null,
+		?AccountNoteRepository $accountNoteRepository = null,
+		?AccountEndorsementRepository $accountEndorsementRepository = null,
 		?TeamRepository $teamRepository = null,
 		?PhotoTagRepository $photoTagRepository = null,
 	): self {
@@ -951,6 +967,8 @@ final readonly class Application
 		$accountListRepository ??= new InMemoryAccountListRepository();
 		$followedHashtagRepository ??= new InMemoryFollowedHashtagRepository();
 		$featuredTagRepository ??= new InMemoryFeaturedTagRepository();
+		$accountNoteRepository ??= new InMemoryAccountNoteRepository();
+		$accountEndorsementRepository ??= new InMemoryAccountEndorsementRepository();
 		$postRevisions ??= new InMemoryPostRevisionRepository();
 		$pendingRemoteUpdates ??= new InMemoryPendingRemoteUpdateStore();
 		$remoteObjectTombstones ??= new InMemoryRemoteObjectTombstoneStore();
@@ -1028,6 +1046,8 @@ final readonly class Application
 			accountListRepository: $accountListRepository,
 			followedHashtagRepository: $followedHashtagRepository,
 			featuredTagRepository: $featuredTagRepository,
+			accountNoteRepository: $accountNoteRepository,
+			accountEndorsementRepository: $accountEndorsementRepository,
 			postRevisions: $postRevisions,
 			pendingRemoteUpdates: $pendingRemoteUpdates,
 			remoteObjectTombstones: $remoteObjectTombstones,
@@ -1229,6 +1249,8 @@ final readonly class Application
 		?RemoteEngagementTotalsStore $engagementTotals = null,
 		?RemoteBackfillCheckpointStore $remoteBackfillCheckpoints = null,
 		?FeaturedTagRepository $featuredTagRepository = null,
+		?AccountNoteRepository $accountNoteRepository = null,
+		?AccountEndorsementRepository $accountEndorsementRepository = null,
 		?TeamRepository $teamRepository = null,
 		?PhotoTagRepository $photoTagRepository = null,
 		?MediaProcessor $mediaProcessor = null,
@@ -1264,6 +1286,8 @@ final readonly class Application
 		$accountListRepository ??= new PdoAccountListRepository($database);
 		$followedHashtagRepository ??= new PdoFollowedHashtagRepository($database);
 		$featuredTagRepository ??= new PdoFeaturedTagRepository($database);
+		$accountNoteRepository ??= new PdoAccountNoteRepository($database);
+		$accountEndorsementRepository ??= new PdoAccountEndorsementRepository($database);
 		$postRevisions ??= new PdoPostRevisionRepository($database);
 		$pendingRemoteUpdates ??= new PdoPendingRemoteUpdateStore($database);
 		$remoteObjectTombstones ??= new PdoRemoteObjectTombstoneStore($database);
@@ -1315,6 +1339,8 @@ final readonly class Application
 			accountListRepository: $accountListRepository,
 			followedHashtagRepository: $followedHashtagRepository,
 			featuredTagRepository: $featuredTagRepository,
+			accountNoteRepository: $accountNoteRepository,
+			accountEndorsementRepository: $accountEndorsementRepository,
 			postRevisions: $postRevisions,
 			pendingRemoteUpdates: $pendingRemoteUpdates,
 			remoteObjectTombstones: $remoteObjectTombstones,
@@ -1530,6 +1556,8 @@ final readonly class Application
 		?RemoteEngagementTotalsStore $engagementTotals = null,
 		?RemoteBackfillCheckpointStore $remoteBackfillCheckpoints = null,
 		?FeaturedTagRepository $featuredTagRepository = null,
+		?AccountNoteRepository $accountNoteRepository = null,
+		?AccountEndorsementRepository $accountEndorsementRepository = null,
 		?TeamRepository $teamRepository = null,
 		?PhotoTagRepository $photoTagRepository = null,
 	): self {
@@ -1553,6 +1581,8 @@ final readonly class Application
 		$remoteEmojiRepository ??= new InMemoryRemoteEmojiRepository();
 		$remoteBackfillCheckpoints ??= new InMemoryRemoteBackfillCheckpointStore();
 		$featuredTagRepository ??= new InMemoryFeaturedTagRepository();
+		$accountNoteRepository ??= new InMemoryAccountNoteRepository();
+		$accountEndorsementRepository ??= new InMemoryAccountEndorsementRepository();
 		$linkCardService = new LinkCardService($linkCardRepository, $queue, $config);
 		$pinService ??= new PinService($posts, $pinRepository, $clock);
 		$searchIndex ??= new InMemorySearchIndex();
@@ -1671,6 +1701,33 @@ final readonly class Application
 		);
 		$followedHashtagService = new FollowedHashtagService($followedHashtagRepository, $clock);
 		$featuredTagService = new FeaturedTagService($featuredTagRepository, $posts, $clock);
+		$accountNoteService = new AccountNoteService($accountNoteRepository, $clock);
+		$endorsementService = $localActors === null
+			? null
+			: new EndorsementService(
+				$accountEndorsementRepository,
+				$followers,
+				$followingRepository,
+				$localActors,
+				$activities,
+				$clock,
+				$ids,
+				$blockRepository,
+				$inboundBlocks,
+			);
+		$familiarFollowers = $localActors === null
+			? null
+			: new FamiliarFollowersService(
+				$followers,
+				$followingRepository,
+				$localActors,
+				$activities,
+				$clock,
+				$blockRepository,
+				$inboundBlocks,
+				$muteRepository,
+				$localProfiles,
+			);
 		$remotePostFactory = new RemotePostFactory($clock);
 		$targetGuard = new FederationTargetGuard($hostResolver, $moderationPolicy);
 		$actorInboxResolver ??= $httpClient === null ? null : new HttpActorInboxResolver($httpClient, $targetGuard);
@@ -1889,6 +1946,8 @@ final readonly class Application
 				$blockRepository,
 				$notificationService,
 				$muteService,
+				$accountNoteRepository,
+				$accountEndorsementRepository,
 			);
 		$localAccounts = new LocalAccountService(
 			$localRelationships,
@@ -2178,6 +2237,9 @@ final readonly class Application
 			$followedHashtagRepository,
 			$atprotoFollowRepository,
 			$feedPreferences,
+			$accountNoteService,
+			$endorsementService,
+			$familiarFollowers,
 			userPreferences: $userPreferenceService,
 			aiContent: $aiContentService,
 		);
@@ -2627,6 +2689,11 @@ final readonly class Application
 			->with(MastodonUnfeatureTagHandler::class, static fn (): MastodonUnfeatureTagHandler => new MastodonUnfeatureTagHandler($mastodonService))
 			->with(MastodonFeaturedTagSuggestionsHandler::class, static fn (): MastodonFeaturedTagSuggestionsHandler => new MastodonFeaturedTagSuggestionsHandler($mastodonService))
 			->with(MastodonAccountFeaturedTagsHandler::class, static fn (): MastodonAccountFeaturedTagsHandler => new MastodonAccountFeaturedTagsHandler($mastodonService))
+			->with(MastodonAccountNoteHandler::class, static fn (): MastodonAccountNoteHandler => new MastodonAccountNoteHandler($mastodonService))
+			->with(MastodonPinAccountHandler::class, static fn (): MastodonPinAccountHandler => new MastodonPinAccountHandler($mastodonService))
+			->with(MastodonUnpinAccountHandler::class, static fn (): MastodonUnpinAccountHandler => new MastodonUnpinAccountHandler($mastodonService))
+			->with(MastodonEndorsementsHandler::class, static fn (): MastodonEndorsementsHandler => new MastodonEndorsementsHandler($mastodonService))
+			->with(MastodonFamiliarFollowersHandler::class, static fn (): MastodonFamiliarFollowersHandler => new MastodonFamiliarFollowersHandler($mastodonService))
 			->with(MastodonStatusContextHandler::class, static fn (): MastodonStatusContextHandler => new MastodonStatusContextHandler($mastodonService))
 			->with(MastodonStatusRebloggersHandler::class, static fn (): MastodonStatusRebloggersHandler => new MastodonStatusRebloggersHandler($mastodonService))
 			->with(MastodonStatusFavouritersHandler::class, static fn (): MastodonStatusFavouritersHandler => new MastodonStatusFavouritersHandler($mastodonService))

@@ -6,7 +6,7 @@
             "repository": "SchBenedikt/core",
             "package_version": "0.8.0",
             "method": "derived: Routes::manifest() and the CapabilityManifest of Application::inMemory() at generation time",
-            "route_manifest_sha256": "100e3355be57862cb35a0459731f47be2721642e026ec29c96ae57ca08175357",
+            "route_manifest_sha256": "7710e0f487e87f7b77bd7d1867182b9e956d9fe6d5df4845cfcf1f447d853cf7",
             "capability_manifest_sha256": "5bf1bb6543b15af75400bcb9f0d027df30cc2f5585c2cac69235f9194d3b95c0"
         },
         "nextcloud": {
@@ -3528,6 +3528,66 @@
                         "summary": "An account's featured hashtags with public post counts."
                     },
                     {
+                        "name": "mastodon.accounts.note",
+                        "method": "POST",
+                        "path": "/api/mastodon/v1/accounts/{id}/note",
+                        "handler": "AlohaSocial\\Core\\Api\\Mastodon\\MastodonAccountNoteHandler",
+                        "requires_auth": true,
+                        "rate_limit": "30/900",
+                        "required_scopes": [
+                            "write:accounts"
+                        ],
+                        "summary": "Set or clear the signed-in account's private note about another account."
+                    },
+                    {
+                        "name": "mastodon.accounts.pin",
+                        "method": "POST",
+                        "path": "/api/mastodon/v1/accounts/{id}/pin",
+                        "handler": "AlohaSocial\\Core\\Api\\Mastodon\\MastodonPinAccountHandler",
+                        "requires_auth": true,
+                        "rate_limit": "30/900",
+                        "required_scopes": [
+                            "write:accounts"
+                        ],
+                        "summary": "Feature a followed account on the signed-in account's profile."
+                    },
+                    {
+                        "name": "mastodon.accounts.unpin",
+                        "method": "POST",
+                        "path": "/api/mastodon/v1/accounts/{id}/unpin",
+                        "handler": "AlohaSocial\\Core\\Api\\Mastodon\\MastodonUnpinAccountHandler",
+                        "requires_auth": true,
+                        "rate_limit": "30/900",
+                        "required_scopes": [
+                            "write:accounts"
+                        ],
+                        "summary": "Stop featuring an account; unfeaturing a non-featured account is a no-op."
+                    },
+                    {
+                        "name": "mastodon.endorsements.list",
+                        "method": "GET",
+                        "path": "/api/mastodon/v1/endorsements",
+                        "handler": "AlohaSocial\\Core\\Api\\Mastodon\\MastodonEndorsementsHandler",
+                        "requires_auth": true,
+                        "rate_limit": "60/60",
+                        "required_scopes": [
+                            "read:accounts"
+                        ],
+                        "summary": "The signed-in account's featured accounts, newest first."
+                    },
+                    {
+                        "name": "mastodon.accounts.familiar_followers",
+                        "method": "GET",
+                        "path": "/api/mastodon/v1/accounts/familiar_followers",
+                        "handler": "AlohaSocial\\Core\\Api\\Mastodon\\MastodonFamiliarFollowersHandler",
+                        "requires_auth": true,
+                        "rate_limit": "60/60",
+                        "required_scopes": [
+                            "read:accounts"
+                        ],
+                        "summary": "Which of the viewer's follows also follow each requested account."
+                    },
+                    {
                         "name": "mastodon.timelines.home",
                         "method": "GET",
                         "path": "/api/mastodon/v1/timelines/home",
@@ -4456,6 +4516,66 @@
                         "summary": "Nextcloud-compatible alias of mastodon.accounts.featured_tags."
                     },
                     {
+                        "name": "compat.mastodon.accounts.note",
+                        "method": "POST",
+                        "path": "/api/v1/accounts/{id}/note",
+                        "handler": "AlohaSocial\\Core\\Api\\Mastodon\\MastodonAccountNoteHandler",
+                        "requires_auth": true,
+                        "rate_limit": "30/900",
+                        "required_scopes": [
+                            "write:accounts"
+                        ],
+                        "summary": "Nextcloud-compatible alias of mastodon.accounts.note."
+                    },
+                    {
+                        "name": "compat.mastodon.accounts.pin",
+                        "method": "POST",
+                        "path": "/api/v1/accounts/{id}/pin",
+                        "handler": "AlohaSocial\\Core\\Api\\Mastodon\\MastodonPinAccountHandler",
+                        "requires_auth": true,
+                        "rate_limit": "30/900",
+                        "required_scopes": [
+                            "write:accounts"
+                        ],
+                        "summary": "Nextcloud-compatible alias of mastodon.accounts.pin."
+                    },
+                    {
+                        "name": "compat.mastodon.accounts.unpin",
+                        "method": "POST",
+                        "path": "/api/v1/accounts/{id}/unpin",
+                        "handler": "AlohaSocial\\Core\\Api\\Mastodon\\MastodonUnpinAccountHandler",
+                        "requires_auth": true,
+                        "rate_limit": "30/900",
+                        "required_scopes": [
+                            "write:accounts"
+                        ],
+                        "summary": "Nextcloud-compatible alias of mastodon.accounts.unpin."
+                    },
+                    {
+                        "name": "compat.mastodon.endorsements.list",
+                        "method": "GET",
+                        "path": "/api/v1/endorsements",
+                        "handler": "AlohaSocial\\Core\\Api\\Mastodon\\MastodonEndorsementsHandler",
+                        "requires_auth": true,
+                        "rate_limit": "60/60",
+                        "required_scopes": [
+                            "read:accounts"
+                        ],
+                        "summary": "Nextcloud-compatible alias of mastodon.endorsements.list."
+                    },
+                    {
+                        "name": "compat.mastodon.accounts.familiar_followers",
+                        "method": "GET",
+                        "path": "/api/v1/accounts/familiar_followers",
+                        "handler": "AlohaSocial\\Core\\Api\\Mastodon\\MastodonFamiliarFollowersHandler",
+                        "requires_auth": true,
+                        "rate_limit": "60/60",
+                        "required_scopes": [
+                            "read:accounts"
+                        ],
+                        "summary": "Nextcloud-compatible alias of mastodon.accounts.familiar_followers."
+                    },
+                    {
                         "name": "compat.mastodon.statuses.show",
                         "method": "GET",
                         "path": "/api/v1/statuses/{id}",
@@ -4986,7 +5106,7 @@
                         "summary": "Nextcloud-compatible alias of mastodon.accounts.verify_credentials."
                     }
                 ],
-                "route_count": 140,
+                "route_count": 150,
                 "verbs": [
                     "DELETE",
                     "GET",
