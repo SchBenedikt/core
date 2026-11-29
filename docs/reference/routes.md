@@ -8,7 +8,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 277 routes in total; 65 use the
+`/api/mastodon/v2`). There are 278 routes in total; 65 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -50,6 +50,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `atproto.publication` | `GET` | `/api/v1/posts/{id}/atproto` | yes | 120 / 60 s |
 | `threads.get` | `GET` | `/api/v1/remote-posts/{id}/thread` | yes | 60 / 60 s |
 | `remote-posts.get` | `GET` | `/api/v1/remote-posts/{id}` | yes | 120 / 60 s |
+| `remote-posts.calendar` | `GET` | `/api/v1/remote-posts/{id}/calendar` | no | 120 / 60 s |
 | `remote-polls.get` | `GET` | `/api/v1/remote-polls/{id}` | yes | 120 / 60 s |
 | `remote-polls.vote` | `POST` | `/api/v1/remote-polls/{id}/votes` | yes | 30 / 900 s |
 | `remote-posts.like` | `POST` | `/api/v1/remote-posts/{id}/like` | yes | 30 / 900 s |
@@ -637,6 +638,25 @@ The remote projection counts only this caller's own state, not a remote total: t
 does not fetch a remote count on a read. Inbound reactions on local posts are
 counted in the neutral post detail (`post.interactions`) and in the Mastodon
 `favourites_count`; emoji reactions stay a separate list.
+
+## Remote event calendar
+
+```http
+GET /api/v1/remote-posts/{id}/calendar
+```
+
+`{id}` is the stored remote object id, URL-encoded as one path segment. When
+the row is a live remote `Event`, the answer is `200` with
+`Content-Type: text/calendar` and `Content-Disposition: attachment;
+filename="event.ics"`: a single VEVENT whose UID is the object id, whose
+DTSTART/DTEND are UTC instants or `VALUE=DATE` for all-day events, and whose
+STATUS, LOCATION, DESCRIPTION and URL carry only what the peer published —
+the export never implies an RSVP or adds a location. LAST-MODIFIED and
+DTSTAMP track the last applied `Update`, so a moved start or a cancellation
+reaches the download. Public and unlisted events download for guests too;
+followers-only, blocked, deleted and non-Event objects all answer the same
+`404 not_found` as the detail read, and an unwired export answers `503
+calendar_not_configured`.
 
 ## Remote thread/context
 

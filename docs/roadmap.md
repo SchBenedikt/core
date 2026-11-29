@@ -61,7 +61,7 @@ the host that serves it. See
 
 | Measure | Value |
 | --- | --- |
-| HTTP contract | 277 routes, 65 of them under the Mastodon prefix |
+| HTTP contract | 278 routes, 65 of them under the Mastodon prefix |
 | Persistence | 40 schema classes, in-memory and PDO adapters behind shared contract tests |
 | Tests | 239 PHP test files (2065 tests, 11582 assertions, 11 deprecations) and 9 UI test files (69 tests) |
 | Versions | core `0.8.0` / UI `0.8.0` / HostBridge contract `1` / HTTP `v1`; the `0.8.x` pair is enforced by tests ([matrix](guides/host-integration.md#compatibility)) |
@@ -123,11 +123,15 @@ owner or an accepted follower, and the authenticated media route applies the
   and remembered against a replayed `Add` after `Delete`; an idempotent
   `story.expire` job removes the row and its unlinked local media.
 - **Typed remote objects** — `Article`, `Page`, `Event`, `Question`, `Audio`
-  and `Video` are stored with their bounded metadata (title, event schedule,
-  place, participation link, status, duration, thumbnail and keyed sources)
-  for both inbox delivery and outbox backfill. Media-only objects need no
-  body, titles are stripped of HTML, event dates and every URL are validated,
-  and an edit or boost keeps the type and metadata.
+  and `Video` are stored with their bounded metadata (title, event schedule
+  including all-day dates, place, participation link, status, duration,
+  thumbnail and keyed sources) for both inbox delivery and outbox backfill.
+  Media-only objects need no body, titles are stripped of HTML, event dates
+  and every URL are validated, and an edit re-parses the metadata so a moved
+  start or a cancellation reaches the stored row. A stored Event downloads
+  as a portable iCalendar file at `GET /api/v1/remote-posts/{id}/calendar`
+  under the shared remote-read audience rule; it is a copy, never an RSVP,
+  and a host calendar adapter stays host-side.
 - **Reader-side keyword filters** — private `hide`/`warn` rules with contexts,
   whole-word matching, expiry and Unicode-safe matching across post text,
   content warnings, poll options and media descriptions; warnings redact until
