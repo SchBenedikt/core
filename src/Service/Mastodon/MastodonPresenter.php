@@ -395,10 +395,11 @@ final class MastodonPresenter
 			'language' => null,
 			'uri' => $post->objectId,
 			'url' => $post->objectId,
-			// Remote engagement totals are not tracked; the viewer's own
-			// favourite/reblog lives in the dedicated flags below, so the
-			// counts stay zero rather than echoing viewer state as a total.
-			'replies_count' => 0,
+			// replies_count is the observed number of stored remote replies;
+			// engagement totals are not tracked, so they stay zero rather
+			// than echoing viewer state as a total. The viewer's own
+			// favourite/reblog lives in the dedicated flags below.
+			'replies_count' => $this->remotePosts?->replyCountsForObjects([$post->objectId])[$post->objectId] ?? 0,
 			'reblogs_count' => 0,
 			'favourites_count' => 0,
 			'edited_at' => $post->updatedAt?->format('Y-m-d\\TH:i:s.000\\Z'),

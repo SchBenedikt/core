@@ -463,6 +463,48 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 		self::assertNull($other->deletedAt);
 	}
 
+	public function testReplyCountsForObjectsCountsOnlyLivePosts(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->remote('activity-1', 'note-1', 'bob', '2026-11-11T10:00:00Z'));
+		$repository->insert($this->reply('reply-1', 'note-2', 'carol', 'note-1'));
+		$repository->insert($this->reply('reply-2', 'note-3', 'dave', 'note-1'));
+		$repository->insert($this->reply('reply-3', 'note-4', 'erin', 'note-9'));
+		$repository->insert($this->remote(
+			'announce-1',
+			'note-5',
+			'frank',
+			'2026-11-11T10:05:00Z',
+			RemotePostKind::Boost,
+		));
+		$repository->insert($this->reply('reply-deleted', 'note-6', 'gina', 'note-1'));
+		$repository->softDeleteByActivityId(
+			'reply-deleted',
+			'gina',
+			Time::parse('2026-11-11T11:00:00Z'),
+		);
+
+		$counts = $repository->replyCountsForObjects(['note-1', 'note-9', 'missing']);
+
+		self::assertSame(['note-1' => 2, 'note-9' => 1, 'missing' => 0], $counts);
+		self::assertSame([], $repository->replyCountsForObjects([]));
+	}
+
+	private function reply(string $activityId, string $objectId, string $actorId, string $inReplyToId): RemotePost
+	{
+		return new RemotePost(
+			$activityId,
+			$objectId,
+			$actorId,
+			RemotePostKind::Post,
+			'a reply',
+			null,
+			Time::parse('2026-11-11T10:01:00Z'),
+			$actorId,
+			inReplyToId: $inReplyToId,
+		);
+	}
+
 	protected function remote(
 		string $activityId,
 		string $objectId,
