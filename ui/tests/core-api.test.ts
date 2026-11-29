@@ -332,6 +332,20 @@ describe('CoreApi local interactions', () => {
 		});
 	});
 
+	it('sends a reply policy only when one is set', async () => {
+		const bridge = new FakeHostBridge({
+			responses: {
+				'POST /api/v1/posts': { status: 201, body: JSON.stringify({ post: post('new') }) },
+			},
+		});
+
+		await new CoreApi(bridge).createPost({ content: 'Restricted', replyPolicy: 'followers' });
+		await new CoreApi(bridge).createPost({ content: 'Open', replyPolicy: null });
+
+		expect(bridge.calls[0]?.body).toMatchObject({ reply_policy: 'followers' });
+		expect(bridge.calls[1]?.body).not.toHaveProperty('reply_policy');
+	});
+
 	it('rejects an empty or over-limit post before asking the bridge', async () => {
 		const bridge = new FakeHostBridge();
 		const api = new CoreApi(bridge);

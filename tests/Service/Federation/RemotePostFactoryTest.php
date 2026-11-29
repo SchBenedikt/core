@@ -1291,6 +1291,33 @@ final class RemotePostFactoryTest extends TestCase
 		);
 	}
 
+	public function testAGoToSocialCreateFixtureKeepsItsInteractionPolicy(): void
+	{
+		// The captured GoToSocial document carries `interactionPolicy` on the
+		// Note: replies from the author's followers pass automatically, anyone
+		// else needs manual approval.
+		$activity = json_decode(
+			(string) file_get_contents(__DIR__ . '/../../Fixtures/gotosocial-create.json'),
+			true,
+			64,
+			JSON_THROW_ON_ERROR,
+		);
+
+		$post = $this->factory->fromCreate('https://gotosocial.example/users/erin', $activity);
+
+		self::assertSame(RemotePostKind::Post, $post->kind);
+		self::assertSame(Visibility::Public, $post->audience);
+		self::assertNotNull($post->replyPolicy);
+		self::assertSame(
+			['https://gotosocial.example/users/erin/followers'],
+			$post->replyPolicy->automaticApproval,
+		);
+		self::assertSame(
+			['https://gotosocial.example/users/frank'],
+			$post->replyPolicy->manualApproval,
+		);
+	}
+
 	/**
 	 * @param array<string, mixed> $object
 	 *

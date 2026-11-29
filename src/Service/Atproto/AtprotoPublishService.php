@@ -44,6 +44,7 @@ use AlohaSocial\Core\Protocol\Atproto\AtprotoQuoteException;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoReplyBuilder;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoReplyException;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoReplyRef;
+use AlohaSocial\Core\Protocol\Atproto\AtprotoThreadgate;
 use AlohaSocial\Core\Protocol\Atproto\Tid;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
 use AlohaSocial\Core\Service\MediaService;
@@ -217,6 +218,9 @@ final class AtprotoPublishService
 		}
 
 		$deleter->delete($account, $publication->rkey);
+		// The threadgate record shares the post's record key; deleting it is
+		// idempotent, so posts published before gates existed are unaffected.
+		$deleter->delete($account, $publication->rkey, AtprotoThreadgate::COLLECTION);
 		$this->publications->removeForPost($localUserId, $postId, $publication->accountDid);
 	}
 
@@ -299,6 +303,7 @@ final class AtprotoPublishService
 			$rkey = $existing->rkey;
 		}
 		$publisher = $this->publisher;
+		$this->writeGate($post, $account, $rkey, $existing !== null);
 		$record = $this->record($post, $account, $media);
 		$publishedRecord = $publisher instanceof AtprotoRecordPublisher
 			? $publisher->publishRecord($account, $rkey, $record, swapRecord: $existing?->cid)
@@ -355,6 +360,46 @@ final class AtprotoPublishService
 		}
 
 		return $publication;
+	}
+
+	/**
+	 * Keeps the post's threadgate in step with its reply rule.
+	 *
+	 * The gate is written before the post record so a restricted post never
+	 * appears ungated: when the PDS refuses the gate write the whole publish
+	 * fails and a retry is idempotent. A post whose rule is `everyone` needs
+	 * no gate record; an existing gate is removed when a deleter is wired.
+	 * Without a deleter a stale gate can survive a rule widened to `everyone`;
+	 * it only narrows replies, never widens them.
+	 *
+	 * @throws AtprotoPublishFailedException
+	 * @throws AtprotoNotConfiguredException
+	 */
+	private function writeGate(Post $post, AtprotoAccount $account, string $rkey, bool $previouslyPublished): void
+	{
+		$publisher = $this->publisher;
+		if ($publisher === null) {
+			return;
+		}
+
+		$postUri = 'at://' . $account->did . '/' . AtprotoPostRecord::COLLECTION . '/' . $rkey;
+		$gate = AtprotoThreadgate::forPost($post, $postUri);
+		if ($gate !== null) {
+			if ($publisher instanceof AtprotoRecordPublisher) {
+				$publisher->publishRecord($account, $rkey, $gate, collection: AtprotoThreadgate::COLLECTION);
+			} else {
+				$publisher->publish($account, $rkey, $gate, AtprotoThreadgate::COLLECTION);
+			}
+
+			return;
+		}
+
+		// Only an update can have left a gate behind; a first publish of an
+		// `everyone` post never had one, so no delete call is needed.
+		$deleter = $this->deleter;
+		if ($previouslyPublished && $deleter !== null) {
+			$deleter->delete($account, $rkey, AtprotoThreadgate::COLLECTION);
+		}
 	}
 
 	private function isConfigured(): bool

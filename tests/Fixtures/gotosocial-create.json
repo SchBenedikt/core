@@ -1,0 +1,43 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/activitystreams",
+    "https://w3id.org/security/v1",
+    {
+      "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+      "toot": "http://joinmastodon.org/ns#",
+      "featured": { "@id": "toot:featured", "@type": "@id" }
+    }
+  ],
+  "id": "https://gotosocial.example/users/erin/statuses/01J9ZK4Y8Q2M3N5P7R9T1V3X5Z/activity",
+  "type": "Create",
+  "actor": "https://gotosocial.example/users/erin",
+  "published": "2026-11-11T10:07:00Z",
+  "to": ["https://www.w3.org/ns/activitystreams#Public"],
+  "cc": ["https://gotosocial.example/users/erin/followers"],
+  "object": {
+    "id": "https://gotosocial.example/users/erin/statuses/01J9ZK4Y8Q2M3N5P7R9T1V3X5Z",
+    "type": "Note",
+    "attributedTo": "https://gotosocial.example/users/erin",
+    "to": ["https://www.w3.org/ns/activitystreams#Public"],
+    "cc": ["https://gotosocial.example/users/erin/followers"],
+    "published": "2026-11-11T10:07:00Z",
+    "url": "https://gotosocial.example/@erin/01J9ZK4Y8Q2M3N5P7R9T1V3X5Z",
+    "content": "<p>A GoToSocial post whose replies need the author's approval</p>",
+    "contentMap": {
+      "en": "<p>A GoToSocial post whose replies need the author's approval</p>"
+    },
+    "sensitive": false,
+    "interactionPolicy": {
+      "canReply": {
+        "automaticApproval": [
+          "https://gotosocial.example/users/erin/followers"
+        ],
+        "manualApproval": [
+          "https://gotosocial.example/users/frank"
+        ]
+      }
+    },
+    "inReplyTo": null,
+    "tag": []
+  }
+}
