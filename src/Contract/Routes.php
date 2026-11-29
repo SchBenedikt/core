@@ -59,6 +59,7 @@ use AlohaSocial\Core\Api\DeleteAccountDataHandler;
 use AlohaSocial\Core\Api\DeleteRecommendationDataHandler;
 use AlohaSocial\Core\Api\ExportAccountDataHandler;
 use AlohaSocial\Core\Api\ExportRecommendationDataHandler;
+use AlohaSocial\Core\Api\FederatedTrendingHandler;
 use AlohaSocial\Core\Api\GetFeedPreferencesHandler;
 use AlohaSocial\Core\Api\GetRecommendationPreferencesHandler;
 use AlohaSocial\Core\Api\GetRecommendationsHandler;
@@ -754,6 +755,15 @@ final class Routes
 				requiresAuth: false,
 				rateLimit: '60/60',
 				summary: 'Links most attached to public posts over a bounded time window.',
+			),
+			new Route(
+				name: 'trends.federated',
+				method: 'GET',
+				path: $base . '/trends/federated',
+				handler: FederatedTrendingHandler::class,
+				requiresAuth: false,
+				rateLimit: '60/60',
+				summary: 'Domain-weighted hashtag, link and account trends over stored local and remote public posts.',
 			),
 			new Route(
 				name: 'directory',
