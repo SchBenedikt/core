@@ -1769,6 +1769,115 @@ final class MastodonApiTest extends TestCase
 		self::assertSame(401, $anonymous->status);
 	}
 
+	public function testGroupedNotificationShowDismissAndClearByGroupKey(): void
+	{
+		$app = $this->app(actors: ['alice', 'bob', 'carol', 'dave']);
+		$status = $this->createStatus($app, ['status' => 'keyed target'], userId: 'alice')->decodedBody();
+		$this->favourite($app, $status['id'], 'favourite', userId: 'bob');
+		$this->favourite($app, $status['id'], 'favourite', userId: 'carol');
+		$this->followAccount($app, 'alice', userId: 'dave');
+		$this->createStatus($app, ['status' => 'hey @alice'], userId: 'bob');
+
+		$v2Prefix = substr(MastodonApiConfig::DEFAULT_PREFIX, 0, -1) . '2';
+		$index = $app->handle(new Request(
+			method: 'GET',
+			path: $v2Prefix . '/notifications',
+			userId: 'alice',
+			scopes: ['read:notifications'],
+		))->decodedBody();
+
+		$favouriteKey = null;
+		$ungroupedKey = null;
+		foreach ($index['notification_groups'] as $group) {
+			if ($group['type'] === 'favourite') {
+				$favouriteKey = $group['group_key'];
+			} elseif ($group['type'] === 'mention') {
+				$ungroupedKey = $group['group_key'];
+			}
+		}
+		self::assertNotNull($favouriteKey);
+		self::assertNotNull($ungroupedKey);
+		self::assertStringStartsWith('ungrouped-', $ungroupedKey);
+
+		$show = $app->handle(new Request(
+			method: 'GET',
+			path: $v2Prefix . '/notifications/' . rawurlencode($favouriteKey),
+			userId: 'alice',
+			scopes: ['read:notifications'],
+		));
+		self::assertSame(200, $show->status);
+		$shown = $show->decodedBody();
+		self::assertCount(1, $shown['notification_groups']);
+		self::assertSame($favouriteKey, $shown['notification_groups'][0]['group_key']);
+		self::assertSame(2, $shown['notification_groups'][0]['notifications_count']);
+		self::assertCount(1, $shown['statuses']);
+
+		$missing = $app->handle(new Request(
+			method: 'GET',
+			path: $v2Prefix . '/notifications/' . rawurlencode('favourite-missing-1'),
+			userId: 'alice',
+			scopes: ['read:notifications'],
+		));
+		self::assertSame(404, $missing->status);
+
+		// Another account's ungrouped key resolves to nothing.
+		$foreign = $app->handle(new Request(
+			method: 'GET',
+			path: $v2Prefix . '/notifications/' . rawurlencode($ungroupedKey),
+			userId: 'bob',
+			scopes: ['read:notifications'],
+		));
+		self::assertSame(404, $foreign->status);
+
+		$dismiss = $app->handle(new Request(
+			method: 'POST',
+			path: $v2Prefix . '/notifications/' . rawurlencode($favouriteKey) . '/dismiss',
+			userId: 'alice',
+			scopes: ['write:notifications'],
+		));
+		self::assertSame(204, $dismiss->status);
+
+		$afterDismiss = $app->handle(new Request(
+			method: 'GET',
+			path: $v2Prefix . '/notifications/unread_count',
+			userId: 'alice',
+			scopes: ['read:notifications'],
+		))->decodedBody();
+		// The favourite group collapsed away; follow and mention groups stay.
+		self::assertSame(2, $afterDismiss['count']);
+		$dismissedShow = $app->handle(new Request(
+			method: 'GET',
+			path: $v2Prefix . '/notifications/' . rawurlencode($favouriteKey),
+			userId: 'alice',
+			scopes: ['read:notifications'],
+		));
+		self::assertSame(404, $dismissedShow->status);
+
+		// An unknown key dismisses as a successful no-op.
+		$noop = $app->handle(new Request(
+			method: 'POST',
+			path: $v2Prefix . '/notifications/' . rawurlencode('follow-0') . '/dismiss',
+			userId: 'alice',
+			scopes: ['write:notifications'],
+		));
+		self::assertSame(204, $noop->status);
+
+		$clear = $app->handle(new Request(
+			method: 'POST',
+			path: $v2Prefix . '/notifications/clear',
+			userId: 'alice',
+			scopes: ['write:notifications'],
+		));
+		self::assertSame(200, $clear->status);
+		$empty = $app->handle(new Request(
+			method: 'GET',
+			path: $v2Prefix . '/notifications/unread_count',
+			userId: 'alice',
+			scopes: ['read:notifications'],
+		))->decodedBody();
+		self::assertSame(0, $empty['count']);
+	}
+
 	public function testGroupedNotificationsRequireAuthAndScope(): void
 	{
 		$app = $this->app(actors: ['alice', 'bob']);
