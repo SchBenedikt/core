@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Contract;
 
 use AlohaSocial\Core\Api\ActorHandler;
+use AlohaSocial\Core\Api\AttachGifHandler;
 use AlohaSocial\Core\Api\BlockActorHandler;
 use AlohaSocial\Core\Api\BlocksHandler;
 use AlohaSocial\Core\Api\CapabilitiesHandler;
@@ -43,6 +44,7 @@ use AlohaSocial\Core\Api\CreateStoryHandler;
 use AlohaSocial\Core\Api\CreateStoryReactionHandler;
 use AlohaSocial\Core\Api\CreateStoryReplyHandler;
 use AlohaSocial\Core\Api\CustomEmojisHandler;
+use AlohaSocial\Core\Api\GifsHandler;
 use AlohaSocial\Core\Api\DeleteStoryHandler;
 use AlohaSocial\Core\Api\RecordStoryViewHandler;
 use AlohaSocial\Core\Api\ShowStoryHandler;
@@ -126,6 +128,7 @@ use AlohaSocial\Core\Api\ShowAtprotoPublicationHandler;
 use AlohaSocial\Core\Api\ShowLocalAccountHandler;
 use AlohaSocial\Core\Api\UpdatePostHandler;
 use AlohaSocial\Core\Api\ShowEmojiHandler;
+use AlohaSocial\Core\Api\ShowGifHandler;
 use AlohaSocial\Core\Api\ShowMediaHandler;
 use AlohaSocial\Core\Api\ShowMediaStatusHandler;
 use AlohaSocial\Core\Api\ShowMediaPlaylistHandler;
@@ -904,6 +907,33 @@ final class Routes
 				requiresAuth: false,
 				rateLimit: '240/60',
 				summary: 'Stable public image URL of one catalog emoji by shortcode.',
+			),
+			new Route(
+				name: 'gif.catalog',
+				method: 'GET',
+				path: $base . '/gifs',
+				handler: GifsHandler::class,
+				requiresAuth: true,
+				rateLimit: '120/60',
+				summary: 'Curated GIF catalog page for the composer picker.',
+			),
+			new Route(
+				name: 'gif.image',
+				method: 'GET',
+				path: $base . '/gif/{slug}',
+				handler: ShowGifHandler::class,
+				requiresAuth: false,
+				rateLimit: '240/60',
+				summary: 'Stable public image URL of one catalog GIF by slug.',
+			),
+			new Route(
+				name: 'media.from-gif',
+				method: 'POST',
+				path: $base . '/media/from-gif',
+				handler: AttachGifHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				summary: 'Attach a catalog GIF to a post as an independent media copy.',
 			),
 			new Route(
 				name: 'timelines.public',
