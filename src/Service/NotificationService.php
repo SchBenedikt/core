@@ -17,6 +17,7 @@ use AlohaSocial\Core\Domain\Notification\NotificationRepository;
 use AlohaSocial\Core\Domain\Notification\NotificationSender;
 use AlohaSocial\Core\Domain\Notification\NotificationThreadResolver;
 use AlohaSocial\Core\Domain\Notification\NotificationType;
+use AlohaSocial\Core\Domain\Notification\NotificationTypePolicy;
 use AlohaSocial\Core\Exceptions\ConfigurationException;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
@@ -59,6 +60,7 @@ final class NotificationService
 		private readonly ?NotificationEventSink $sink = null,
 		private readonly ?NotificationThreadResolver $threads = null,
 		private readonly ?EventBroker $events = null,
+		private readonly ?NotificationTypePolicy $typePolicy = null,
 	) {
 		$this->logger = $logger ?? new NullLogger();
 	}
@@ -287,6 +289,10 @@ final class NotificationService
 		if ($recipientId === $actorId) {
 			// A self-favourite or self-follow is not an interaction worth a
 			// notification; the services that call this may still store the edge.
+			return;
+		}
+
+		if ($this->typePolicy !== null && !$this->typePolicy->allows($recipientId, $type)) {
 			return;
 		}
 
