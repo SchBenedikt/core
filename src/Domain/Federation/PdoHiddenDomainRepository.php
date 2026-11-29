@@ -128,6 +128,19 @@ final class PdoHiddenDomainRepository implements HiddenDomainRepository
 		));
 	}
 
+	public function userIdsForDomain(string $domain): array
+	{
+		$rows = $this->db->fetchAll(
+			'SELECT user_id FROM ' . HiddenDomainSchema::TABLE . ' WHERE domain = :domain ORDER BY user_id',
+			['domain' => $domain],
+		);
+
+		return array_values(array_map(
+			static fn (array $row): string => (string) $row['user_id'],
+			$rows,
+		));
+	}
+
 	/**
 	 * @param array<string, mixed> $row
 	 */

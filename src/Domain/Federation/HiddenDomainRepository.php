@@ -51,4 +51,14 @@ interface HiddenDomainRepository
 	 * @return list<string>
 	 */
 	public function domainsFor(string $userId): array;
+
+	/**
+	 * Local accounts that hide the given normalized domain.
+	 *
+	 * Used where one event fans out to many recipients and each recipient's
+	 * hide set must be honoured without a per-recipient lookup.
+	 *
+	 * @return list<string>
+	 */
+	public function userIdsForDomain(string $domain): array;
 }

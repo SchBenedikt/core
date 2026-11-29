@@ -12,6 +12,7 @@ namespace AlohaSocial\Core\Service\Mastodon;
 use AlohaSocial\Core\Domain\Federation\LocalActorDirectory;
 use AlohaSocial\Core\Domain\Federation\FollowState;
 use AlohaSocial\Core\Domain\Federation\Follower;
+use AlohaSocial\Core\Domain\Federation\HiddenDomainRepository;
 use AlohaSocial\Core\Domain\Federation\FollowingRepository;
 use AlohaSocial\Core\Domain\Federation\BlockRepository;
 use AlohaSocial\Core\Domain\Federation\InboundBlockRepository;
@@ -25,6 +26,7 @@ use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\UnknownActorException;
 use AlohaSocial\Core\Domain\Media\Attachment;
+use AlohaSocial\Core\Domain\Moderation\DomainHides;
 use AlohaSocial\Core\Domain\Notification\Notification;
 use AlohaSocial\Core\Domain\Notification\NotificationType;
 use AlohaSocial\Core\Domain\Post\Bookmark;
@@ -166,6 +168,7 @@ final class MastodonService
 		private readonly ?FollowRequestService $followRequests = null,
 		private readonly ?TranslationService $translation = null,
 		private readonly ?FeedMarkerService $feedMarkers = null,
+		private readonly ?HiddenDomainRepository $hiddenDomains = null,
 	) {
 	}
 
@@ -188,7 +191,7 @@ final class MastodonService
 	/**
 	 * @return list<array<string, mixed>>
 	 */
-	public function publicTimeline(int $limit, ?string $maxId, ?string $sinceId, ?string $minId): array
+	public function publicTimeline(int $limit, ?string $maxId, ?string $sinceId, ?string $minId, ?string $userId = null): array
 	{
 		$this->requireEnabled();
 		[$before, $beforeId, $after, $afterId] = $this->cursor($maxId, $sinceId ?? $minId);
@@ -201,7 +204,7 @@ final class MastodonService
 			$afterId,
 		);
 
-		return $this->presenter->statuses($posts);
+		return $this->presenter->statuses($this->withoutHiddenDomains($posts, $userId), $userId);
 	}
 
 	/**
@@ -228,6 +231,7 @@ final class MastodonService
 				$this->clamp($limit),
 				$before?->format('Y-m-d\\TH:i:s\\Z'),
 				$beforeId,
+				viewerId: $userId,
 			);
 		} catch (\AlohaSocial\Core\Service\InvalidHashtagException $exception) {
 			throw new MastodonRequestException(422, 'validation_failed', $exception->getMessage());
@@ -3722,6 +3726,34 @@ final class MastodonService
 	private function now(): DateTimeImmutable
 	{
 		return Time::toSecondPrecision(($this->clock ?? new SystemClock())->now());
+	}
+
+	/**
+	 * Drops posts whose author — or a remote parent author — sits on a domain
+	 * the signed-in reader personally hid. Anonymous reads skip the lookup;
+	 * the hide is a display rule, never an authorization change.
+	 *
+	 * @param list<Post> $posts
+	 *
+	 * @return list<Post>
+	 */
+	private function withoutHiddenDomains(array $posts, ?string $userId): array
+	{
+		if ($userId === null || $this->hiddenDomains === null) {
+			return $posts;
+		}
+
+		$hidden = $this->hiddenDomains->domainsFor($userId);
+		if ($hidden === []) {
+			return $posts;
+		}
+
+		return array_values(array_filter(
+			$posts,
+			static fn (Post $post): bool => !DomainHides::actorIsHidden($hidden, $post->authorId)
+				&& ($post->remoteParentAuthorId === null
+					|| !DomainHides::actorIsHidden($hidden, $post->remoteParentAuthorId)),
+		));
 	}
 
 	/**
