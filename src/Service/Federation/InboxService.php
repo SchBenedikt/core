@@ -385,7 +385,7 @@ final class InboxService
 			);
 		}
 
-		$this->persistRemotePostAndStreamEvent($post, $activity, $replacePlaceholder);
+		$this->persistRemotePostAndStreamEvent($post, $activity, $replacePlaceholder, $actor->followersUrl);
 		$this->notifyForLocalReply($post, $actor);
 
 		// Import after the post is durable. The importer isolates every
@@ -450,7 +450,7 @@ final class InboxService
 			return;
 		}
 
-		$this->persistRemotePostUpdateAndStreamEvent($updated, $activity, $actor->actorId);
+		$this->persistRemotePostUpdateAndStreamEvent($updated, $activity, $actor->actorId, $actor->followersUrl);
 
 		// An edit can add attachments the Create never carried; the importer
 		// deduplicates by source URL, so re-running it is safe. Media an
@@ -459,9 +459,9 @@ final class InboxService
 	}
 
 	/** @param array<string, mixed> $activity */
-	private function persistRemotePostUpdateAndStreamEvent(RemotePost $post, array $activity, string $actorId): void
+	private function persistRemotePostUpdateAndStreamEvent(RemotePost $post, array $activity, string $actorId, ?string $followersUrl = null): void
 	{
-		$persist = function () use ($post, $activity, $actorId): void {
+		$persist = function () use ($post, $activity, $actorId, $followersUrl): void {
 			$updatedAt = $post->updatedAt ?? Time::toSecondPrecision($this->clock->now());
 			$this->remotePosts->updatePostContent(
 				$post->objectId,
@@ -490,6 +490,7 @@ final class InboxService
 				$post,
 				$activity,
 				$this->following->localUserIdsForActor($post->actorId),
+				$followersUrl,
 			);
 			if ($draft !== null) {
 				$this->eventBroker->publish($draft);
@@ -937,9 +938,9 @@ final class InboxService
 	}
 
 	/** @param array<string, mixed> $activity */
-	private function persistRemotePostAndStreamEvent(RemotePost $post, array $activity, bool $replace = false): void
+	private function persistRemotePostAndStreamEvent(RemotePost $post, array $activity, bool $replace = false, ?string $followersUrl = null): void
 	{
-		$persist = function () use ($post, $activity, $replace): void {
+		$persist = function () use ($post, $activity, $replace, $followersUrl): void {
 			$this->insertRemotePost($post, $replace);
 			if ($this->eventBroker === null) {
 				return;
@@ -949,6 +950,7 @@ final class InboxService
 				$post,
 				$activity,
 				$this->following->localUserIdsForActor($post->actorId),
+				$followersUrl,
 			);
 			if ($draft !== null) {
 				$this->eventBroker->publish($draft);

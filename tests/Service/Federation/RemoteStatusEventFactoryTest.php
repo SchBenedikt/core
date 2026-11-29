@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Tests\Service\Federation;
 
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
+use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Platform\Events\StreamAudience;
 use AlohaSocial\Core\Service\Federation\RemoteStatusEventFactory;
 use DateTimeImmutable;
@@ -96,6 +97,47 @@ final class RemoteStatusEventFactoryTest extends TestCase
 		));
 	}
 
+	public function testTheVerifiedAudienceWinsOverRawAddresses(): void
+	{
+		// A direct post whose addresses happen to name the followers
+		// collection must stay silent: ingest already classified it.
+		self::assertNull($this->factory->forCreate(
+			$this->post(audience: Visibility::Direct),
+			['object' => ['to' => [self::ACTOR . '/followers']]],
+			['alice'],
+		));
+
+		// A followers-only post addressed through a nonstandard collection
+		// URL still produces an event: the stored audience is authoritative.
+		$event = $this->factory->forCreate(
+			$this->post(audience: Visibility::Followers),
+			['object' => ['to' => ['https://peer.example/people/bob/followers']]],
+			['alice'],
+		);
+
+		self::assertNotNull($event);
+		self::assertSame('status.created', $event->name);
+	}
+
+	public function testLegacyRowsFallBackToTheAdvertisedFollowersUrl(): void
+	{
+		$activity = ['object' => ['to' => ['https://peer.example/people/bob/followers']]];
+
+		// Without the verified URL the nonstandard collection cannot be
+		// recognised and the event is dropped.
+		self::assertNull($this->factory->forCreate($this->post(), $activity, ['alice']));
+
+		$event = $this->factory->forCreate(
+			$this->post(),
+			$activity,
+			['alice'],
+			'https://peer.example/people/bob/followers',
+		);
+
+		self::assertNotNull($event);
+		self::assertSame(StreamAudience::Followers, $event->audience);
+	}
+
 	public function testBoostsAndEventsWithoutLocalFollowersAreNotPublished(): void
 	{
 		self::assertNull($this->factory->forCreate(
@@ -110,7 +152,7 @@ final class RemoteStatusEventFactoryTest extends TestCase
 		));
 	}
 
-	private function post(RemotePostKind $kind = RemotePostKind::Post): RemotePost
+	private function post(RemotePostKind $kind = RemotePostKind::Post, ?Visibility $audience = null): RemotePost
 	{
 		return new RemotePost(
 			activityId: 'https://peer.example/activities/1',
@@ -121,6 +163,7 @@ final class RemoteStatusEventFactoryTest extends TestCase
 			contentWarning: null,
 			publishedAt: new DateTimeImmutable('2026-11-25T00:00:00Z'),
 			objectAuthorId: self::ACTOR,
+			audience: $audience,
 		);
 	}
 }
