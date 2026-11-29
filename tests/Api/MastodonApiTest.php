@@ -340,6 +340,59 @@ final class MastodonApiTest extends TestCase
 		self::assertSame('bob', $response->decodedBody()['in_reply_to_account_id']);
 	}
 
+	public function testARemoteStatusReportsTheViewersMuteOfItsAuthor(): void
+	{
+		$actorId = 'https://remote.example/users/bob';
+		$following = new InMemoryFollowingRepository();
+		$following->insert(new FollowedActor(
+			id: 'follow-alice-bob',
+			localUserId: 'alice',
+			actorId: $actorId,
+			inboxUrl: 'https://remote.example/users/bob/inbox',
+			followedAt: $this->clock->now(),
+			state: FollowState::Accepted,
+		));
+		$remotePosts = new InMemoryRemotePostRepository();
+		$objectId = 'https://remote.example/notes/muted-1';
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/muted-1',
+			objectId: $objectId,
+			actorId: $actorId,
+			kind: RemotePostKind::Post,
+			content: 'from a muted author',
+			contentWarning: null,
+			publishedAt: $this->clock->now(),
+			objectAuthorId: $actorId,
+		));
+		$app = $this->app(
+			actors: ['alice'],
+			followingRepository: $following,
+			remotePostRepository: $remotePosts,
+		);
+		$encodedId = rawurlencode($objectId);
+
+		$before = $app->handle(new Request(
+			method: 'GET',
+			path: MastodonApiConfig::DEFAULT_PREFIX . '/statuses/' . $encodedId,
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+		self::assertSame(200, $before->status, (string) json_encode($before->decodedBody()));
+		self::assertFalse($before->decodedBody()['muted']);
+
+		$mute = $this->muteAccount($app, $actorId);
+		self::assertSame(200, $mute->status, (string) json_encode($mute->decodedBody()));
+
+		$after = $app->handle(new Request(
+			method: 'GET',
+			path: MastodonApiConfig::DEFAULT_PREFIX . '/statuses/' . $encodedId,
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+		self::assertSame(200, $after->status);
+		self::assertTrue($after->decodedBody()['muted']);
+	}
+
 	public function testTheSurfaceIsDisabledByDefaultAndWithTheFlagOff(): void
 	{
 		$app = $this->app(enabled: false);
