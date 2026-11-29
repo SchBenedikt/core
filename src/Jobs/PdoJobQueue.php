@@ -195,10 +195,7 @@ final class PdoJobQueue implements JobQueue
 			return;
 		}
 
-		$delay = min(
-			self::MAX_BACKOFF_SECONDS,
-			self::BASE_BACKOFF_SECONDS * (2 ** ($attempts - 1)),
-		);
+		$delay = JobBackoff::delay($attempts, $error);
 		$availableAt = Time::toSecondPrecision($now->modify('+' . $delay . ' seconds'));
 
 		$this->db->execute(

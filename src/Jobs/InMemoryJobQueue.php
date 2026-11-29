@@ -153,10 +153,7 @@ final class InMemoryJobQueue implements JobQueue
 			return;
 		}
 
-		$delay = min(
-			self::MAX_BACKOFF_SECONDS,
-			self::BASE_BACKOFF_SECONDS * (2 ** ($attempts - 1)),
-		);
+		$delay = JobBackoff::delay($attempts, $error);
 
 		$this->pending[$job->id] = new Job(
 			$job->id,

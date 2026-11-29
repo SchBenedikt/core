@@ -127,11 +127,11 @@ final class InMemoryJobQueueTest extends TestCase
 		self::assertSame(1, $this->queue->pendingCount());
 		self::assertSame(0, $this->queue->deadLetterCount());
 
-		// The first retry waits BASE_BACKOFF_SECONDS.
-		$this->clock->advance(InMemoryJobQueue::BASE_BACKOFF_SECONDS - 1);
+		// The jittered retry lands in the upper half of the backoff window.
+		$this->clock->advance(intdiv(InMemoryJobQueue::BASE_BACKOFF_SECONDS, 2) - 1);
 		self::assertSame([], $this->queue->reserve(10, $this->clock->now()));
 
-		$this->clock->advance(1);
+		$this->clock->advance(InMemoryJobQueue::BASE_BACKOFF_SECONDS);
 		$retried = $this->queue->reserve(10, $this->clock->now());
 
 		self::assertCount(1, $retried);
