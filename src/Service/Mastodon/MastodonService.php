@@ -20,6 +20,7 @@ use AlohaSocial\Core\Domain\Federation\LocalActorSearch;
 use AlohaSocial\Core\Domain\Federation\Mute;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
 use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
+use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\UnknownActorException;
@@ -297,7 +298,7 @@ final class MastodonService
 				}
 
 				$interaction = $this->reactions?->remoteInteractionsFor($userId, $object) ?? [];
-				$original = $this->presenter->remoteStatus(
+				$original = $this->remoteStatus(
 					$object,
 					$interaction['viewer']['favourited'] ?? false,
 					$interaction['viewer']['reblogged'] ?? false,
@@ -308,7 +309,7 @@ final class MastodonService
 			}
 
 			$interaction = $this->reactions?->remoteInteractionsFor($userId, $remote) ?? [];
-			$statuses[] = $this->presenter->remoteStatus(
+			$statuses[] = $this->remoteStatus(
 				$remote,
 				$interaction['viewer']['favourited'] ?? false,
 				$interaction['viewer']['reblogged'] ?? false,
@@ -538,7 +539,7 @@ final class MastodonService
 			$post = $this->remotePost($viewerId, $postId);
 			$interaction = $this->requireReactionService()->remoteInteractionsFor($viewerId, $post);
 
-			return $this->presenter->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged'], $viewerId);
+			return $this->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged'], $viewerId);
 		}
 
 		$boost = $this->boosts?->find($postId);
@@ -681,7 +682,7 @@ final class MastodonService
 				throw $this->mapRemoteReactionException($exception);
 			}
 
-			return $this->presenter->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged'], $userId);
+			return $this->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged'], $userId);
 		}
 
 		$post = $this->visiblePost($postId, $userId);
@@ -714,7 +715,7 @@ final class MastodonService
 				throw $this->mapRemoteReactionException($exception);
 			}
 
-			return $this->presenter->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged'], $userId);
+			return $this->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged'], $userId);
 		}
 
 		$post = $this->visiblePost($postId, $userId);
@@ -1000,7 +1001,7 @@ final class MastodonService
 				throw $this->mapRemoteReactionException($exception);
 			}
 
-			return $this->presenter->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged'], $userId);
+			return $this->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged'], $userId);
 		}
 
 		$post = $this->visiblePost($postId, $userId);
@@ -1045,7 +1046,7 @@ final class MastodonService
 				throw $this->mapRemoteReactionException($exception);
 			}
 
-			return $this->presenter->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged'], $userId);
+			return $this->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged'], $userId);
 		}
 
 		$post = $this->visiblePost($postId, $userId);
@@ -1808,7 +1809,7 @@ final class MastodonService
 				try {
 					$remote = $this->remotePost($userId, $remote->objectId);
 					$interactions = $this->reactions?->remoteInteractionsFor($userId, $remote);
-					$status = $this->presenter->remoteStatus(
+					$status = $this->remoteStatus(
 						$remote,
 						($interactions['viewer']['favourited'] ?? false) === true,
 						($interactions['viewer']['reblogged'] ?? false) === true,
@@ -2151,6 +2152,34 @@ final class MastodonService
 			// expose them through this compatibility endpoint to accepted followers.
 			throw new MastodonRequestException(404, 'not_found', 'Poll not found.');
 		}
+	}
+
+	/**
+	 * The remote status projection plus the poll a Question object carries.
+	 *
+	 * The presenter stays storage-free; the poll lookup lives here because
+	 * `RemotePollService::present` already resolves viewer votes and pending
+	 * local counts. A poll the viewer may not read stays null rather than
+	 * failing the whole status.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function remoteStatus(RemotePost $post, bool $favourited, bool $reblogged, ?string $viewerId): array
+	{
+		$status = $this->presenter->remoteStatus($post, $favourited, $reblogged, $viewerId);
+
+		if ($post->objectType === RemoteObjectType::Question && $this->remotePolls !== null) {
+			try {
+				$status['poll'] = $this->remoteMastodonPoll(
+					$this->remotePolls->present($post->objectId, $viewerId),
+				);
+			} catch (RemotePollException) {
+				// The status itself was already authorized; an unreadable poll
+				// projection stays null instead of leaking or failing the read.
+			}
+		}
+
+		return $status;
 	}
 
 	/** @param array<string, mixed> $poll */

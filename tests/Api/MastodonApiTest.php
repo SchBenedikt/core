@@ -23,6 +23,7 @@ use AlohaSocial\Core\Domain\Federation\BlockRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryBlockRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
 use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
+use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
@@ -3478,6 +3479,69 @@ final class MastodonApiTest extends TestCase
 			userId: 'bob',
 		));
 		self::assertSame($poll, $statusRead->decodedBody()['poll']);
+	}
+
+	public function testARemoteQuestionStatusCarriesItsPoll(): void
+	{
+		$pollId = 'https://remote.example/questions/77';
+		$actorId = 'https://remote.example/users/bob';
+		$polls = new InMemoryRemotePollRepository();
+		$polls->upsert(new RemotePoll(
+			objectId: $pollId,
+			actorId: $actorId,
+			activityId: 'https://remote.example/activities/77',
+			title: 'Pick one',
+			options: [new RemotePollOption('Yes'), new RemotePollOption('No', 2)],
+			multiple: false,
+			endsAt: $this->clock->now()->modify('+1 hour'),
+			closedAt: null,
+			votersCount: 2,
+			updatedAt: $this->clock->now(),
+		));
+		$following = new InMemoryFollowingRepository();
+		$following->insert(new FollowedActor(
+			id: 'follow-remote-bob',
+			localUserId: 'alice',
+			actorId: $actorId,
+			inboxUrl: 'https://remote.example/users/bob/inbox',
+			followedAt: $this->clock->now(),
+			state: FollowState::Accepted,
+		));
+		$remotePosts = new InMemoryRemotePostRepository();
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/77',
+			objectId: $pollId,
+			actorId: $actorId,
+			kind: RemotePostKind::Post,
+			content: 'Pick one',
+			contentWarning: null,
+			publishedAt: $this->clock->now(),
+			objectAuthorId: $actorId,
+			objectType: RemoteObjectType::Question,
+		));
+		$app = $this->app(
+			actors: ['alice'],
+			followingRepository: $following,
+			remotePostRepository: $remotePosts,
+			remotePollRepository: $polls,
+		);
+
+		$timeline = $app->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/timelines/home',
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+		self::assertSame(200, $timeline->status);
+		$status = $timeline->decodedBody()[0];
+		self::assertSame($pollId, $status['id']);
+		self::assertNotNull($status['poll']);
+		self::assertSame($pollId, $status['poll']['id']);
+		self::assertSame(2, $status['poll']['votes_count']);
+		self::assertSame([
+			['title' => 'Yes', 'votes_count' => 0],
+			['title' => 'No', 'votes_count' => 2],
+		], $status['poll']['options']);
 	}
 
 	public function testImportedRemotePollsCanBeReadAndVotedThroughMastodonApi(): void
