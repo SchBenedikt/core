@@ -1415,7 +1415,11 @@ public local posts and cached remote posts and never makes a network request.
 Blocks, mutes, instance moderation, content warnings and the reader's language
 selection are applied before ranking and again to a cached page. The response
 contains `items` with `candidate`, `score`, `reasons` and `algorithm_version`,
-plus `next_cursor`, `snapshot_id`, `expires_at` and `underfilled`. Cursors are
+plus `next_cursor`, `snapshot_id`, `expires_at` and `underfilled`. Reasons use
+a bounded vocabulary: `interest:<tag>`, `fresh`, `engagement`,
+`signal:<kind>`, `feedback:<kind>`, `language:<tag>` or `language:unknown`,
+`recency`, and `diversity:author|domain|protocol|topic` when the diversity
+pass held the item back. Cursors are
 opaque and bound to a 300-second snapshot; an expired or malformed cursor is
 `400 invalid_cursor` rather than a restarted feed.
 

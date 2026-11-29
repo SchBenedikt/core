@@ -17,9 +17,11 @@ use AlohaSocial\Core\Domain\Federation\InMemoryFollowingRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryMuteRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\Mute;
+use AlohaSocial\Core\Domain\Federation\RemoteObjectMetadata;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Moderation\AllowsAllModeration;
+use AlohaSocial\Core\Domain\Moderation\StoredModerationPolicy;
 use AlohaSocial\Core\Domain\Post\InMemoryPostRepository;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\Visibility;
@@ -93,7 +95,7 @@ final class RecommendationServiceTest extends TestCase
 		self::assertSame('local:php', $page->items[0]->candidate->id);
 		self::assertContains('interest:php', $page->items[0]->reasons);
 		self::assertContains('fresh', $page->items[0]->reasons);
-		self::assertSame('for-you-v1', $page->algorithmVersion);
+		self::assertSame('for-you-v2', $page->algorithmVersion);
 	}
 
 	public function testPrivateOwnSensitiveBlockedAndMutedCandidatesNeverEnterTheFeed(): void
@@ -173,6 +175,106 @@ final class RecommendationServiceTest extends TestCase
 		self::assertCount(4, $page->items);
 		self::assertTrue($page->underfilled);
 		self::assertSame('local:a1', $page->items[0]->candidate->id);
+	}
+
+	public function testDiversificationSpreadsDomainsProtocolsAndTopics(): void
+	{
+		// Six remote posts share one domain, one topic and the remote protocol;
+		// without domain/topic/protocol caps they would fill the whole page.
+		$service = $this->service([
+			$this->remoteCandidateOn('remote:https://cluster.example/1', 'https://cluster.example/users/u1', '#php one', $this->ago(10)),
+			$this->remoteCandidateOn('remote:https://cluster.example/2', 'https://cluster.example/users/u2', '#php two', $this->ago(20)),
+			$this->remoteCandidateOn('remote:https://cluster.example/3', 'https://cluster.example/users/u3', '#php three', $this->ago(30)),
+			$this->remoteCandidateOn('remote:https://cluster.example/4', 'https://cluster.example/users/u4', '#php four', $this->ago(40)),
+			$this->remoteCandidateOn('remote:https://other.example/1', 'https://other.example/users/v1', 'gardening', $this->ago(50)),
+			$this->remoteCandidateOn('remote:https://other.example/2', 'https://other.example/users/v2', 'music', $this->ago(60)),
+			$this->candidate('local:a1', 'alice-a', 'local note one', $this->ago(70)),
+			$this->candidate('local:a2', 'alice-b', 'local note two', $this->ago(80)),
+			$this->candidate('local:a3', 'alice-c', 'local note three', $this->ago(90)),
+		]);
+
+		$page = $service->feed(self::ALICE, 20);
+		$items = $page->items;
+
+		// The cluster domain cannot occupy a whole window of eight.
+		$domains = array_map(
+			static fn ($item): string => StoredModerationPolicy::domainOf($item->candidate->authorId) ?? 'local',
+			$items,
+		);
+		$maxCluster = 0;
+		for ($i = 0; $i + 8 <= count($domains); ++$i) {
+			$maxCluster = max($maxCluster, count(array_keys(array_slice($domains, $i, 8), 'cluster.example', true)));
+		}
+		self::assertLessThanOrEqual(3, $maxCluster);
+
+		// Both protocols and several topics are represented, and the reorder
+		// is explained on the items the diversity rules held back.
+		$kinds = array_map(static fn ($item): string => $item->candidate->kind->value, $items);
+		self::assertContains('local', $kinds);
+		self::assertContains('remote', $kinds);
+
+		$reasons = [];
+		foreach ($items as $item) {
+			foreach ($item->reasons as $reason) {
+				if (str_starts_with($reason, 'diversity:')) {
+					$reasons[$reason] = true;
+				}
+			}
+		}
+		self::assertNotEmpty($reasons, 'Diversification must explain itself through item reasons.');
+		self::assertArrayHasKey('diversity:domain', $reasons);
+		self::assertArrayHasKey('diversity:protocol', $reasons);
+		self::assertArrayHasKey('diversity:topic', $reasons);
+	}
+
+	public function testItemsExplainLanguageMatchAndUnknownLanguage(): void
+	{
+		$service = $this->service([
+			$this->candidate('local:de', 'bob', 'hallo', $this->ago(10), languages: ['de']),
+			$this->candidate('local:none', 'carol', 'hello', $this->ago(20)),
+		]);
+
+		$unfiltered = $service->feed(self::ALICE, 10);
+		$byId = [];
+		foreach ($unfiltered->items as $item) {
+			$byId[$item->candidate->id] = $item;
+		}
+		self::assertContains('language:unknown', $byId['local:none']->reasons);
+		self::assertNotContains('language:de', $byId['local:de']->reasons);
+
+		$service->updatePreferences(self::ALICE, ['languages' => ['de']]);
+		$filtered = $service->feed(self::ALICE, 10);
+		self::assertCount(1, $filtered->items);
+		self::assertSame('local:de', $filtered->items[0]->candidate->id);
+		self::assertContains('language:de', $filtered->items[0]->reasons);
+	}
+
+	public function testALiveRemoteCandidateKeepsItsVerifiedLanguageOnRefresh(): void
+	{
+		$remotePosts = new InMemoryRemotePostRepository();
+		$remotePosts->insert(new RemotePost(
+			activityId: 'activity-lang',
+			objectId: 'https://remote.example/notes/activity-lang',
+			actorId: 'https://remote.example/users/carol',
+			kind: RemotePostKind::Post,
+			content: 'hallo welt',
+			contentWarning: null,
+			publishedAt: $this->ago(10),
+			objectAuthorId: 'https://remote.example/users/carol',
+			audience: Visibility::Public,
+			metadata: new RemoteObjectMetadata(language: 'EN'),
+		));
+
+		$refresher = new LiveRecommendationCandidates(
+			new InMemoryPostRepository(),
+			$remotePosts,
+		);
+		$live = $refresher->refresh(self::ALICE, [
+			$this->remoteCandidate('remote:activity-lang', 'hallo welt', $this->ago(10)),
+		], $this->clock->now());
+
+		self::assertArrayHasKey('remote:activity-lang', $live);
+		self::assertSame(['en'], $live['remote:activity-lang']->languages);
 	}
 
 	public function testLanguagePreferenceExcludesUnknownLanguages(): void
@@ -579,6 +681,30 @@ final class RecommendationServiceTest extends TestCase
 			$publishedAt,
 			Visibility::Public,
 			[],
+		);
+	}
+
+	/**
+	 * @param list<string> $languages
+	 */
+	private function remoteCandidateOn(
+		string $id,
+		string $author,
+		string $content,
+		DateTimeImmutable $publishedAt,
+		array $languages = [],
+	): RecommendationCandidate {
+		return new RecommendationCandidate(
+			$id,
+			substr($id, 7),
+			RecommendationCandidateKind::Remote,
+			$author,
+			null,
+			$content,
+			null,
+			$publishedAt,
+			Visibility::Public,
+			$languages,
 		);
 	}
 
