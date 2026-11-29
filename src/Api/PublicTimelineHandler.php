@@ -74,6 +74,7 @@ final class PublicTimelineHandler implements Handler
 					$beforeId,
 					hideReplies: $hideReplies,
 					mediaKind: $mediaKind,
+					viewerId: $userId,
 				),
 				$anonymous
 					? fn (array $posts): array => $this->media === null
