@@ -57,8 +57,7 @@ final class AtprotoPostRecord
 	 *
 	 * @param list<array<string, mixed>> $facets record-ready facet objects; their
 	 *                                           offsets are byte offsets in `$text`
-	 * @param array<string, mixed>|null  $embed  an `app.bsky.embed.images` or
-	 *                                           `app.bsky.embed.video` object
+	 * @param array<string, mixed>|null  $embed  an `app.bsky.embed.*` object
 	 *
 	 * @return array<string, mixed>
 	 */
