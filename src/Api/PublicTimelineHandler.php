@@ -18,6 +18,7 @@ use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
 use AlohaSocial\Core\Service\AiContentService;
+use AlohaSocial\Core\Service\FeedDisplayFilter;
 use AlohaSocial\Core\Service\FeedMarkerService;
 use AlohaSocial\Core\Service\FeedPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
@@ -66,18 +67,19 @@ final class PublicTimelineHandler implements Handler
 		$presenter = $this->presenter;
 		$userId = $request->userId;
 		$includeFiltered = FilterRequestParser::includeFiltered($request);
+		$stored = $userId === null ? null : $this->feedPreferences?->preference($userId);
 		// Signed-in readers get the same reply control as the home timeline:
 		// an explicit query parameter wins, then the stored preference, then
 		// the historical hide. Anonymous reads are unchanged. The `followed`
 		// mode drops replies by authors the reader does not follow inside the
 		// page-fill loop, so pagination still advances past them.
-		$replyMode = FeedReplyMode::resolve(
-			$request,
-			$userId === null ? null : $this->feedPreferences?->preference($userId),
-			$userId !== null,
-		);
+		$replyMode = FeedReplyMode::resolve($request, $stored, $userId !== null);
 		$hideReplies = $replyMode === FeedPreference::REPLY_MODE_NONE;
 		$followedReplies = FeedReplyMode::followedSet($replyMode, $userId, $this->replyAudience);
+		// Source and language filters resolve the same way: query parameter,
+		// then stored preference, then show-everything defaults.
+		$sources = FeedDisplayFilters::sources($request, $stored);
+		$languages = FeedDisplayFilters::languages($request, $stored);
 
 		$scope = TimelineScope::Local;
 		$scopeParam = $request->queryParam('scope');
@@ -87,6 +89,19 @@ final class PublicTimelineHandler implements Handler
 				throw HttpException::validationFailed(['scope' => 'Use local, federated or all.']);
 			}
 		}
+
+		$cursorTag = FeedCursorVersion::tag([
+			$replyMode,
+			$scope->value,
+			$mediaKind?->value ?? '',
+			implode(',', $sources),
+			implode(',', $languages),
+		]);
+		[$before, $beforeId] = FeedCursorVersion::apply(
+			$request->queryParam('before'),
+			$request->queryParam('before_id'),
+			$cursorTag,
+		);
 
 		try {
 			$page = PostTimelinePage::collect(
@@ -104,17 +119,25 @@ final class PublicTimelineHandler implements Handler
 				$anonymous
 					? fn (array $posts): array => PostTimelinePage::presentRows(
 						$this->media,
-						ReplyAudienceService::visiblePosts($posts, $followedReplies),
+						FeedDisplayFilter::rows(
+							ReplyAudienceService::visiblePosts($posts, $followedReplies),
+							$sources,
+							$languages,
+						),
 						$this->aiContent,
 					)
 					: fn (array $posts): array => $presenter->present(
 						(string) $userId,
 						FilterContext::Public,
-						ReplyAudienceService::visiblePosts($posts, $followedReplies),
+						FeedDisplayFilter::rows(
+							ReplyAudienceService::visiblePosts($posts, $followedReplies),
+							$sources,
+							$languages,
+						),
 						$includeFiltered,
 					),
-				$request->queryParam('before'),
-				$request->queryParam('before_id'),
+				$before,
+				$beforeId,
 				$this->pageBudget?->pageScanLimit ?? PostTimelinePage::SCAN_LIMIT,
 			);
 		} catch (InvalidCursorException $exception) {
@@ -123,6 +146,6 @@ final class PublicTimelineHandler implements Handler
 
 		return PostTimelinePage::response($page['source'], $page['presented'], $limit, $page['more'], [
 			'read_boundary' => FeedMarkerBoundary::present($this->feedMarkers, $userId, 'public'),
-		]);
+		], $cursorTag);
 	}
 }

@@ -96,14 +96,21 @@ requires `read:statuses`, supports `limit`, `max_id` and `since_id`, and returns
 a `Link` next-page cursor; `min_id` is not supported on this route.
 
 The home, public and hashtag timelines honor the reader's stored feed
-preferences (`reply_mode`, `hide_boosts`, managed through
-`GET`/`PATCH /api/v1/feed/preferences` on the native API). `reply_mode` is
+preferences (`reply_mode`, `hide_boosts`, `sources` and `languages`, managed
+through `GET`/`PATCH /api/v1/feed/preferences` on the native API).
+`reply_mode` is
 `all`, `followed` or `none` (the default); the legacy `hide_replies` flag is a
-projection of it and stays readable for older clients. A stored preference
+projection of it and stays readable for older clients. `sources` selects
+whether local rows, stored federated rows or both may appear, and `languages`
+keeps only entries whose recorded language matches a listed tag on the
+primary subtag. A stored preference
 applies to the compatibility surface exactly as it does to the native one —
 including hiding a remote boost whose object is a reply — while a reader who
 never saved a preference keeps the historical Mastodon behaviour of showing
-replies and boosts. Preferences are display choices only: visibility, blocks,
+replies and boosts. Because Mastodon cursors are bare status ids they cannot
+carry the native filter-generation version, so a preference change applies
+from the next request without resetting an in-flight pagination. Preferences
+are display choices only: visibility, blocks,
 muting and content warnings are unaffected.
 
 The local routes cover public/unlisted/followers-only text posts, local poll

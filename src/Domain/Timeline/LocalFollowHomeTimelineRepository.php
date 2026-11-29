@@ -162,6 +162,7 @@ final readonly class LocalFollowHomeTimelineRepository implements HomeTimelineRe
 					visibility: $post->visibility,
 					boostedBy: $boost->userId,
 					inReplyToId: $post->replyParentRef(),
+					language: $post->language,
 				);
 				$entryIds[$boost->id] = true;
 				$representedObjects[$post->id] = true;

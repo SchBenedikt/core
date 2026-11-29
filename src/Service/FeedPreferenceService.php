@@ -13,12 +13,17 @@ use AlohaSocial\Core\Domain\Timeline\FeedPreference;
 use AlohaSocial\Core\Domain\Timeline\FeedPreferenceRepository;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Support\Time;
+use InvalidArgumentException;
 
+use function array_is_list;
 use function array_key_exists;
+use function explode;
 use function implode;
 use function in_array;
+use function is_array;
 use function is_bool;
 use function is_string;
+use function trim;
 
 /**
  * Persisted per-reader feed display preferences.
@@ -53,6 +58,8 @@ final class FeedPreferenceService
 		$hideBoosts = $this->boolean($changes, 'hide_boosts', $current->hideBoosts, $errors);
 		$threadSort = $this->threadSort($changes, $current->threadSort, $errors);
 		$replyMode = $this->replyMode($changes, $current, $hideReplies, $errors);
+		$sources = $this->sources($changes, $current->sources, $errors);
+		$languages = $this->languages($changes, $current->languages, $errors);
 
 		if ($errors !== []) {
 			throw new ValidationException($errors);
@@ -64,6 +71,8 @@ final class FeedPreferenceService
 			$threadSort,
 			Time::toSecondPrecision($this->clock->now()),
 			$replyMode,
+			$sources,
+			$languages,
 		);
 		$this->preferences->savePreference($preference);
 
@@ -117,6 +126,84 @@ final class FeedPreferenceService
 		}
 
 		return $current->replyMode;
+	}
+
+	/**
+	 * The content sources a patch leaves visible. Accepts a list or a
+	 * comma-separated string; an absent key keeps the stored selection.
+	 *
+	 * @param array<string, mixed> $changes
+	 * @param list<string>         $current
+	 * @param array<string, string> $errors
+	 *
+	 * @return list<string>
+	 */
+	private function sources(array $changes, array $current, array &$errors): array
+	{
+		if (!array_key_exists('sources', $changes)) {
+			return $current;
+		}
+
+		try {
+			return FeedPreference::normalizeSources($this->stringList($changes['sources']));
+		} catch (InvalidArgumentException) {
+			$errors['sources'] = 'sources must be a non-empty list drawn from '
+				. implode(', ', FeedPreference::SOURCES) . '.';
+
+			return $current;
+		}
+	}
+
+	/**
+	 * The language tags a patch leaves applied. An empty list clears the
+	 * filter; an absent key keeps the stored one.
+	 *
+	 * @param array<string, mixed> $changes
+	 * @param list<string>         $current
+	 * @param array<string, string> $errors
+	 *
+	 * @return list<string>
+	 */
+	private function languages(array $changes, array $current, array &$errors): array
+	{
+		if (!array_key_exists('languages', $changes)) {
+			return $current;
+		}
+
+		try {
+			return FeedPreference::normalizeLanguages($this->stringList($changes['languages']));
+		} catch (InvalidArgumentException) {
+			$errors['languages'] = 'languages must be a list of valid language tags.';
+
+			return $current;
+		}
+	}
+
+	/**
+	 * A JSON list or a comma-separated string as a plain list of strings.
+	 * Anything else yields an empty list, which the field validators then
+	 * judge — a wrong type is a validation error, never a silent default.
+	 *
+	 * @return list<string>
+	 */
+	private function stringList(mixed $value): array
+	{
+		if (is_string($value)) {
+			$parts = explode(',', $value);
+		} elseif (is_array($value) && array_is_list($value)) {
+			$parts = $value;
+		} else {
+			return [];
+		}
+
+		$list = [];
+		foreach ($parts as $part) {
+			if (is_string($part) && trim($part) !== '') {
+				$list[] = $part;
+			}
+		}
+
+		return $list;
 	}
 
 	/**
