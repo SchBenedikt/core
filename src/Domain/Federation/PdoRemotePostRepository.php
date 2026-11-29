@@ -17,6 +17,8 @@ use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use Throwable;
 
+use const JSON_THROW_ON_ERROR;
+
 /**
  * Remote-post storage in SQL.
  *
@@ -370,6 +372,23 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		);
 	}
 
+	public function publicPostsSince(DateTimeImmutable $since, int $limit): array
+	{
+		$rows = $this->db->fetchAll(
+			'SELECT ' . self::COLUMNS . ' FROM ' . RemotePostSchema::TABLE
+			. " WHERE deleted_at IS NULL AND kind = '" . RemotePostKind::Post->value . "'"
+			. " AND audience = '" . Visibility::Public->value . "'"
+			. ' AND published_at >= :since'
+			. ' ORDER BY published_at DESC, activity_id DESC LIMIT ' . max(1, $limit),
+			['since' => Time::format($since)],
+		);
+
+		return array_map(
+			fn (array $row): RemotePost => $this->hydrate($row),
+			$rows,
+		);
+	}
+
 	public function linkAttachments(string $activityId, array $attachmentIds): void
 	{
 		$attachmentIds = array_values(array_unique($attachmentIds));
@@ -487,6 +506,77 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		$result = [];
 		foreach ($rows as $row) {
 			$result[(string) $row['activity_id']][] = (string) $row['attachment_id'];
+		}
+
+		return $result;
+	}
+
+	public function setMediaUrls(string $activityId, array $mediaUrls): void
+	{
+		$mediaUrls = array_values(array_unique(array_filter(
+			$mediaUrls,
+			static fn (mixed $url): bool => is_string($url) && $url !== '',
+		)));
+
+		try {
+			$this->db->execute(
+				'UPDATE ' . RemotePostSchema::TABLE . ' SET media_urls = :media_urls'
+				. ' WHERE activity_id = :activity_id',
+				[
+					'activity_id' => $activityId,
+					'media_urls' => json_encode($mediaUrls, JSON_THROW_ON_ERROR),
+				],
+			);
+		} catch (Throwable $exception) {
+			if ($exception instanceof DatabaseException) {
+				throw $exception;
+			}
+
+			throw new DatabaseException('The remote post media URLs could not be stored.', 0, $exception);
+		}
+	}
+
+	public function mediaUrlsFor(array $activityIds): array
+	{
+		$activityIds = array_values(array_unique($activityIds));
+		if ($activityIds === []) {
+			return [];
+		}
+
+		$placeholders = [];
+		$parameters = [];
+		foreach ($activityIds as $index => $activityId) {
+			$name = 'activity_' . $index;
+			$placeholders[] = ':' . $name;
+			$parameters[$name] = $activityId;
+		}
+
+		try {
+			$rows = $this->db->fetchAll(
+				'SELECT activity_id, media_urls FROM ' . RemotePostSchema::TABLE
+				. ' WHERE activity_id IN (' . implode(', ', $placeholders) . ')'
+				. ' AND media_urls IS NOT NULL',
+				$parameters,
+			);
+		} catch (Throwable $exception) {
+			if ($exception instanceof DatabaseException) {
+				throw $exception;
+			}
+
+			throw new DatabaseException('Remote post media URLs could not be read.', 0, $exception);
+		}
+
+		$result = [];
+		foreach ($rows as $row) {
+			$decoded = json_decode((string) $row['media_urls'], true);
+			if (!is_array($decoded)) {
+				continue;
+			}
+
+			$result[(string) $row['activity_id']] = array_values(array_filter(
+				$decoded,
+				static fn (mixed $url): bool => is_string($url),
+			));
 		}
 
 		return $result;

@@ -67,6 +67,7 @@ use AlohaSocial\Core\Service\AccountListService;
 use AlohaSocial\Core\Service\BoostService;
 use AlohaSocial\Core\Service\CreatePost;
 use AlohaSocial\Core\Service\ConversationService;
+use AlohaSocial\Core\Service\EmojiService;
 use AlohaSocial\Core\Service\FeedMarkerService;
 use AlohaSocial\Core\Service\FollowingBlockedException;
 use AlohaSocial\Core\Service\FollowingNotConfiguredException;
@@ -87,6 +88,7 @@ use AlohaSocial\Core\Service\MuteService;
 use AlohaSocial\Core\Service\PostService;
 use AlohaSocial\Core\Service\ReactionException;
 use AlohaSocial\Core\Service\ReactionService;
+use AlohaSocial\Core\Service\TimelinePageBudget;
 use AlohaSocial\Core\Service\TimelineService;
 use AlohaSocial\Core\Service\Translation\TranslationFailedException;
 use AlohaSocial\Core\Service\Translation\TranslationService;
@@ -175,6 +177,7 @@ final class MastodonService
 		private readonly ?HiddenDomainRepository $hiddenDomains = null,
 		private readonly ?RemotePostImporter $remotePostImporter = null,
 		private readonly ?ConversationService $conversations = null,
+		private readonly ?EmojiService $emojis = null,
 	) {
 	}
 
@@ -274,12 +277,17 @@ final class MastodonService
 			[$after, $afterId] = $this->homeCursor($userId, $sinceId);
 		}
 
-		$entries = $this->homeTimelines->home(
+		// The compatibility timeline gets the same bounded scan as the native
+		// one: a page may come back short when moderation rejects a long run,
+		// and the Link header still lets the client continue from the last
+		// visible status.
+		$entries = $this->homeTimelines->homePage(
 			$userId,
 			$this->clamp($limit),
 			$cursorTime?->format('Y-m-d\\TH:i:s\\Z'),
 			$cursorId,
-		);
+			scanLimit: TimelinePageBudget::fromConfig($this->config)->homeScanLimit,
+		)->entries;
 
 		if ($after !== null && $afterId !== null) {
 			$entries = array_values(array_filter($entries, static fn (TimelineEntry $entry): bool =>
@@ -601,6 +609,22 @@ final class MastodonService
 		}
 
 		return $this->presenter->status($this->visiblePost($postId, $viewerId), $viewerId);
+	}
+
+	/**
+	 * `GET {prefix}/custom_emojis` and `{prefix}/instance/custom_emojis`.
+	 *
+	 * The whole catalog is returned with each entry's `visible_in_picker`
+	 * flag, matching Mastodon's contract: clients filter for their picker
+	 * while rendering follows the shortcode wherever it is written.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	public function customEmojis(): array
+	{
+		$this->requireEnabled();
+
+		return $this->emojis?->catalogEntries() ?? [];
 	}
 
 	/**

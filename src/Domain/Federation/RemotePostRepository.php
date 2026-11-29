@@ -143,6 +143,20 @@ interface RemotePostRepository
 	): array;
 
 	/**
+	 * Newest live posts published at or after `$since`, for bounded trend scans.
+	 *
+	 * Only rows that may be enumerated publicly are returned: boosts are
+	 * excluded (a boost is engagement on another object, not new content),
+	 * deleted rows are excluded, and the stored audience must be `public` —
+	 * followers-only, direct and never-verified (`null`) audiences fail
+	 * closed. Ordering is `published_at` descending with the activity id as
+	 * the deterministic tie-break.
+	 *
+	 * @return list<RemotePost>
+	 */
+	public function publicPostsSince(DateTimeImmutable $since, int $limit): array;
+
+	/**
 	 * Replaces the imported-attachment links for one activity.
 	 *
 	 * Linking is deliberately separate from insert so a post stays available
@@ -163,6 +177,28 @@ interface RemotePostRepository
 	 *                                       in stored order
 	 */
 	public function attachmentIdsFor(array $activityIds): array;
+
+	/**
+	 * Replaces the advertised remote-media URL list of one activity.
+	 *
+	 * The list is what the newest applied revision carried in its attachments
+	 * field; a queued media import filters its candidates against it so a job
+	 * queued by an older revision cannot re-link media a later edit removed.
+	 * An empty list means the revision advertised no usable media URL.
+	 *
+	 * @param list<string> $mediaUrls
+	 */
+	public function setMediaUrls(string $activityId, array $mediaUrls): void;
+
+	/**
+	 * @param list<string> $activityIds
+	 *
+	 * @return array<string, list<string>> advertised media URLs keyed by
+	 *                                       activity id; activities whose
+	 *                                       revision never carried an
+	 *                                       attachments field are absent
+	 */
+	public function mediaUrlsFor(array $activityIds): array;
 
 	/**
 	 * Live direct replies known for each remote object id.

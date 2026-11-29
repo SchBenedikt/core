@@ -168,6 +168,7 @@ The object exposes the parts a host needs:
 | `$app->inbox` | `null` when inbound federation is not configured |
 | `$app->accountMoves` | Receive a signed `Move`, start a local move and continue a batched migration; `null` without a `RemoteActorFetcher` |
 | `$app->backfill` | Bounded outbox catch-up for a followed actor; `null` without an HTTP client |
+| `$app->backfillScheduler` | Resumable queued outbox backfill (`schedule()` per actor, durable checkpoints, self-continuing `federation.outbox.backfill` jobs); `null` without an HTTP client. Hosts must create `RemoteBackfillCheckpointSchema` and drain `$app->queue` |
 | `$app->media` | Upload/presentation service; `null` when no `BlobStore` was supplied. Remote imports use the same validation and storage when the HTTP client is bounded |
 | `$app->peerCapabilityRefresher` | `PeerCapabilityRefresher` for the peer-capability cache that picks each inbox's video serialization; `null` unless the HTTP client is a `BoundedHttpClient`. Schedule `refresh($host)` off the publish path — see [federation](federation.md#per-peer-video-serialization) |
 | `$app->atproto` | AT Protocol publishing and remote-delete service; present even when disabled, but the route reports `503` until an account resolver and publisher are supplied |

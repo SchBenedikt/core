@@ -66,6 +66,13 @@ final class JobType
 	public const REMOTE_MEDIA_IMPORT = 'remote.media.import';
 
 	/**
+	 * Continues one bounded batch of a scheduled remote outbox backfill.
+	 * The payload carries only the actor id; the outbox URL, page cursor,
+	 * item offset and batch limits live on the durable checkpoint row.
+	 */
+	public const FEDERATION_OUTBOX_BACKFILL = 'federation.outbox.backfill';
+
+	/**
 	 * Publishes one due scheduled post. The payload carries the schedule id,
 	 * not a copy of the content, so a reschedule is honoured.
 	 */
