@@ -400,9 +400,12 @@ final class MastodonPresenter
 	}
 
 	/**
-	 * The card of a remote post reuses its signed, already-validated object
-	 * metadata. Nothing is fetched for a remote link: the peer's title is
-	 * the only card data that exists, exactly like the native projection.
+	 * The link-preview card a stored remote object justifies.
+	 *
+	 * An Event's participation URL is a real outbound link the core stored;
+	 * any other typed object may still carry a verified title, which becomes
+	 * a card pointing at the object itself. Nothing is fetched for a remote
+	 * link — only already-validated signed metadata is projected.
 	 *
 	 * @return array<string, mixed>|null
 	 */
@@ -416,6 +419,17 @@ final class MastodonPresenter
 			return null;
 		}
 
+		$event = $post->metadata?->event;
+		$url = $event?->participationUrl;
+		if ($url !== null) {
+			return [
+				'url' => $url,
+				'title' => $event->name,
+				'description' => '',
+				'type' => 'link',
+			];
+		}
+
 		$title = $post->metadata?->title;
 		if ($title === null) {
 			return null;
@@ -426,6 +440,7 @@ final class MastodonPresenter
 			'title' => $title,
 			'description' => null,
 			'image' => null,
+			'type' => 'link',
 		];
 	}
 
@@ -777,30 +792,6 @@ final class MastodonPresenter
 		}
 
 		return false;
-	}
-
-	/**
-	 * The link-preview card a stored remote object justifies.
-	 *
-	 * Only an Event's participation URL is a real outbound link the core
-	 * stored; every other object reports null rather than inventing a card.
-	 *
-	 * @return array<string, mixed>|null
-	 */
-	private function remoteCard(RemotePost $post): ?array
-	{
-		$event = $post->metadata?->event;
-		$url = $event?->participationUrl;
-		if ($url === null) {
-			return null;
-		}
-
-		return [
-			'url' => $url,
-			'title' => $event->name,
-			'description' => '',
-			'type' => 'link',
-		];
 	}
 
 	/**
