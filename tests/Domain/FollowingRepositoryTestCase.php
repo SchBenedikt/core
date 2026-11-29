@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Tests\Domain;
 
+use AlohaSocial\Core\Domain\Federation\FollowDelivery;
+use AlohaSocial\Core\Domain\Federation\FollowDeliveryState;
 use AlohaSocial\Core\Domain\Federation\FollowedActor;
 use AlohaSocial\Core\Domain\Federation\FollowingRepository;
 use AlohaSocial\Core\Domain\Federation\FollowState;
@@ -267,6 +269,53 @@ abstract class FollowingRepositoryTestCase extends TestCase
 		self::assertSame(0, $repository->count('dave'));
 	}
 
+	public function testDeliveryDiagnosticsRoundTripAndKeepOnNull(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->followed(
+			'f1',
+			'alice',
+			'https://remote.example/users/bob',
+			state: FollowState::Pending,
+			delivery: new FollowDelivery(
+				state: FollowDeliveryState::Waiting,
+				attempts: 0,
+				lastError: null,
+				updatedAt: Time::parse('2026-11-11T10:00:00Z'),
+			),
+		));
+
+		$stored = $repository->findById('f1');
+		self::assertNotNull($stored?->delivery);
+		self::assertSame(FollowDeliveryState::Waiting, $stored->delivery->state);
+		self::assertSame(0, $stored->delivery->attempts);
+		self::assertNull($stored->delivery->lastError);
+
+		$at = Time::parse('2026-11-11T10:05:00Z');
+		$repository->updateDelivery('f1', FollowDeliveryState::Failing, 2, 'inbox timeout', $at);
+
+		$failed = $repository->findById('f1');
+		self::assertNotNull($failed?->delivery);
+		self::assertSame(FollowDeliveryState::Failing, $failed->delivery->state);
+		self::assertSame(2, $failed->delivery->attempts);
+		self::assertSame('inbox timeout', $failed->delivery->lastError);
+		self::assertSame('2026-11-11T10:05:00+00:00', $failed->delivery->updatedAt->format(DATE_ATOM));
+
+		// A transition without a new error keeps the recorded reason; one
+		// without an attempt count keeps the last one.
+		$repository->updateDelivery('f1', FollowDeliveryState::Delivered, null, null, Time::parse('2026-11-11T10:06:00Z'));
+
+		$delivered = $repository->findById('f1');
+		self::assertSame(FollowDeliveryState::Delivered, $delivered?->delivery?->state);
+		self::assertSame(2, $delivered->delivery->attempts);
+		self::assertSame('inbox timeout', $delivered->delivery->lastError);
+
+		// An unknown edge and an edge without diagnostics are both no-ops.
+		$repository->updateDelivery('missing', FollowDeliveryState::Abandoned, null, null, $at);
+		$repository->insert($this->followed('plain', 'alice', 'https://plain.example/users/bob'));
+		self::assertNull($repository->findById('plain')?->delivery);
+	}
+
 	protected function followed(
 		string $id,
 		string $localUserId,
@@ -275,6 +324,7 @@ abstract class FollowingRepositoryTestCase extends TestCase
 		?string $inboxUrl = null,
 		FollowState $state = FollowState::Accepted,
 		?string $followActivityId = null,
+		?FollowDelivery $delivery = null,
 	): FollowedActor {
 		return new FollowedActor(
 			$id,
@@ -284,6 +334,7 @@ abstract class FollowingRepositoryTestCase extends TestCase
 			Time::parse($followedAt),
 			$state,
 			$followActivityId,
+			$delivery,
 		);
 	}
 }

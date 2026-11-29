@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Follow delivery diagnostics and retry:** outgoing follow edges now carry
+  their transport state (`waiting`/`sending`/`failing`/`delivered`/
+  `abandoned`, attempts and the sanitized last error) separately from the
+  relationship state, advanced by a worker lifecycle observer. The follow
+  response reports `delivery` and `retryable`, and
+  `POST /api/v1/following/{id}/retry` queues the identical Follow activity
+  again after the queue abandoned it — same activity id, so a Follow that
+  secretly landed is deduplicated and a late Accept/Reject still matches.
+  Existing installations add the four `delivery_*` columns with the
+  idempotent `FollowingSchema::upgrade()`.
+
 ## [0.8.0] - 2026-11-24
 
 ### Added

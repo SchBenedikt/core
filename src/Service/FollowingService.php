@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Service;
 
+use AlohaSocial\Core\Domain\Federation\FollowDelivery;
+use AlohaSocial\Core\Domain\Federation\FollowDeliveryState;
 use AlohaSocial\Core\Domain\Federation\FollowedActor;
 use AlohaSocial\Core\Domain\Federation\FollowingRepository;
 use AlohaSocial\Core\Domain\Federation\FollowState;
@@ -110,14 +112,26 @@ final class FollowingService
 		}
 
 		$id = $this->ids->generate();
+		$now = Time::toSecondPrecision($this->clock->now());
 		$followed = new FollowedActor(
 			id: $id,
 			localUserId: $localUserId,
 			actorId: $actorId,
 			inboxUrl: $inboxUrl,
-			followedAt: Time::toSecondPrecision($this->clock->now()),
+			followedAt: $now,
 			state: FollowState::Pending,
 			followActivityId: $this->activities->followId($id),
+			// The transport state mirrors the enqueue path chosen below: a
+			// queued Follow waits for its first attempt, a synchronous one is
+			// delivered inside the same call or the whole request fails.
+			delivery: new FollowDelivery(
+				state: $this->queue === null
+					? FollowDeliveryState::Delivered
+					: FollowDeliveryState::Waiting,
+				attempts: $this->queue === null ? 1 : 0,
+				lastError: null,
+				updatedAt: $now,
+			),
 		);
 
 		try {
@@ -210,6 +224,103 @@ final class FollowingService
 		});
 
 		return true;
+	}
+
+	/**
+	 * Whether the edge's Follow delivery may be sent again.
+	 *
+	 * Only a pending edge whose transport already gave up — or whose
+	 * delivery was never recorded, as on rows from before diagnostics
+	 * existed — qualifies. A queued, in-flight, auto-retrying or delivered
+	 * Follow must not be duplicated: the peer would see the same activity
+	 * id twice, and a delivered one is already awaiting the remote decision
+	 * that only an Accept or Reject can settle.
+	 */
+	public function isRetryable(FollowedActor $followed): bool
+	{
+		return $followed->state === FollowState::Pending
+			&& ($followed->delivery === null
+				|| $followed->delivery->state === FollowDeliveryState::Abandoned);
+	}
+
+	/**
+	 * Queues the same logical Follow again after its delivery was abandoned.
+	 *
+	 * The rebuilt activity carries the identical id, so a Follow that did
+	 * reach the peer despite the recorded failure is deduplicated there,
+	 * and a late Accept/Reject still matches the stored activity id. The
+	 * edge row is never recreated: a stale job for the previous attempt
+	 * finds the same pending row and delivers the same activity, which is
+	 * exactly the retry semantics the queue already provides.
+	 *
+	 * @return ?FollowingResult null when no such edge belongs to the account
+	 *
+	 * @throws FollowRetryNotAllowedException when the edge cannot be retried
+	 */
+	public function retryFollow(string $localUserId, string $id): ?FollowingResult
+	{
+		$localUserId = trim($localUserId);
+		$id = trim($id);
+
+		$followed = $this->following->findById($id);
+		if ($followed === null || $followed->localUserId !== $localUserId) {
+			return null;
+		}
+
+		if (!$this->isRetryable($followed)) {
+			throw new FollowRetryNotAllowedException(
+				'This follow cannot be retried in its current state.',
+			);
+		}
+
+		if ($this->delivery === null) {
+			throw new FollowingNotConfiguredException();
+		}
+
+		if ($this->queue === null) {
+			// The synchronous path reports its outcome only after the inbox
+			// accepted the activity; a failure leaves the abandoned state in
+			// place so the owner can try again.
+			$this->deliver($localUserId, $followed, $this->activities->followActor($localUserId, $followed));
+			$this->following->updateDelivery(
+				$id,
+				FollowDeliveryState::Delivered,
+				1,
+				null,
+				Time::toSecondPrecision($this->clock->now()),
+			);
+
+			return new FollowingResult($this->following->findById($id) ?? $followed, false);
+		}
+
+		// The retry opens a new delivery cycle before the job exists, so a
+		// worker that reserves it immediately still reports on top of the
+		// waiting state instead of being overwritten by it. A failed push
+		// restores the abandoned state: no job means the edge must stay
+		// retryable.
+		$this->following->updateDelivery(
+			$id,
+			FollowDeliveryState::Waiting,
+			0,
+			null,
+			Time::toSecondPrecision($this->clock->now()),
+		);
+
+		try {
+			$this->enqueueFollow($localUserId, $followed);
+		} catch (Throwable $exception) {
+			$this->following->updateDelivery(
+				$id,
+				FollowDeliveryState::Abandoned,
+				null,
+				null,
+				Time::toSecondPrecision($this->clock->now()),
+			);
+
+			throw $exception;
+		}
+
+		return new FollowingResult($this->following->findById($id) ?? $followed, false);
 	}
 
 	/**
