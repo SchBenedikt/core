@@ -106,6 +106,7 @@ use AlohaSocial\Core\Api\PublicTimelineHandler;
 use AlohaSocial\Core\Api\PublishAtprotoHandler;
 use AlohaSocial\Core\Api\ReactToRemotePostHandler;
 use AlohaSocial\Core\Api\RemotePollHandler;
+use AlohaSocial\Core\Api\RetryFollowHandler;
 use AlohaSocial\Core\Api\ShowRemotePostHandler;
 use AlohaSocial\Core\Api\ShowAtprotoPublicationHandler;
 use AlohaSocial\Core\Api\ShowLocalAccountHandler;
@@ -1092,6 +1093,15 @@ final class Routes
 				requiresAuth: true,
 				rateLimit: '60/900',
 				summary: 'Remove a followed actor and queue a signed Undo to its inbox.',
+			),
+			new Route(
+				name: 'following.retry',
+				method: 'POST',
+				path: $base . '/following/{id}/retry',
+				handler: RetryFollowHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				summary: 'Queue the same logical Follow again after its delivery was abandoned.',
 			),
 			new Route(
 				name: 'accounts.show',

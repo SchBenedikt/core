@@ -12,7 +12,10 @@ namespace AlohaSocial\Core\Domain\Federation;
 use AlohaSocial\Core\Platform\Db\Connection;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Support\Time;
+use DateTimeImmutable;
 use PDOException;
+
+use function is_string;
 
 /**
  * The outgoing follow graph in SQL.
@@ -22,7 +25,8 @@ use PDOException;
  */
 final class PdoFollowingRepository implements FollowingRepository
 {
-	private const COLUMNS = 'id, local_user_id, actor_id, inbox_url, followed_at, state, follow_activity_id';
+	private const COLUMNS = 'id, local_user_id, actor_id, inbox_url, followed_at, state, follow_activity_id,'
+		. ' delivery_state, delivery_attempts, delivery_last_error, delivery_updated_at';
 
 	public function __construct(
 		private readonly Connection $db,
@@ -34,8 +38,10 @@ final class PdoFollowingRepository implements FollowingRepository
 		try {
 			$this->db->execute(
 				'INSERT INTO ' . FollowingSchema::TABLE
-				. ' (id, local_user_id, actor_id, inbox_url, followed_at, state, follow_activity_id)'
-				. ' VALUES (:id, :local_user_id, :actor_id, :inbox_url, :followed_at, :state, :follow_activity_id)',
+				. ' (id, local_user_id, actor_id, inbox_url, followed_at, state, follow_activity_id,'
+				. ' delivery_state, delivery_attempts, delivery_last_error, delivery_updated_at)'
+				. ' VALUES (:id, :local_user_id, :actor_id, :inbox_url, :followed_at, :state, :follow_activity_id,'
+				. ' :delivery_state, :delivery_attempts, :delivery_last_error, :delivery_updated_at)',
 				[
 					'id' => $actor->id,
 					'local_user_id' => $actor->localUserId,
@@ -44,6 +50,12 @@ final class PdoFollowingRepository implements FollowingRepository
 					'followed_at' => Time::format($actor->followedAt),
 					'state' => $actor->state->value,
 					'follow_activity_id' => $actor->followActivityId,
+					'delivery_state' => $actor->delivery?->state->value,
+					'delivery_attempts' => $actor->delivery?->attempts,
+					'delivery_last_error' => $actor->delivery?->lastError,
+					'delivery_updated_at' => $actor->delivery === null
+						? null
+						: Time::format($actor->delivery->updatedAt),
 				],
 			);
 		} catch (PDOException $exception) {
@@ -99,6 +111,30 @@ final class PdoFollowingRepository implements FollowingRepository
 			. ' SET state = :state WHERE id = :id AND state = :expected',
 			['id' => $id, 'state' => $state->value, 'expected' => $expected->value],
 		) > 0;
+	}
+
+	public function updateDelivery(
+		string $id,
+		FollowDeliveryState $state,
+		?int $attempts,
+		?string $error,
+		DateTimeImmutable $at,
+	): void {
+		$this->db->execute(
+			'UPDATE ' . FollowingSchema::TABLE
+			. ' SET delivery_state = :state,'
+			. ' delivery_attempts = COALESCE(:attempts, delivery_attempts),'
+			. ' delivery_last_error = COALESCE(:last_error, delivery_last_error),'
+			. ' delivery_updated_at = :updated_at'
+			. ' WHERE id = :id',
+			[
+				'id' => $id,
+				'state' => $state->value,
+				'attempts' => $attempts,
+				'last_error' => $error,
+				'updated_at' => Time::format($at),
+			],
+		);
 	}
 
 	public function remove(string $localUserId, string $actorId): bool
@@ -202,6 +238,33 @@ final class PdoFollowingRepository implements FollowingRepository
 			followActivityId: $row['follow_activity_id'] === null
 				? null
 				: (string) $row['follow_activity_id'],
+			delivery: $this->hydrateDelivery($row),
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 */
+	private function hydrateDelivery(array $row): ?FollowDelivery
+	{
+		$state = $row['delivery_state'] ?? null;
+		$deliveryState = is_string($state) ? FollowDeliveryState::tryFrom($state) : null;
+		if ($deliveryState === null) {
+			// An unknown stored value is not evidence of a delivery outcome.
+			return null;
+		}
+
+		$updatedAt = $row['delivery_updated_at'] ?? null;
+
+		return new FollowDelivery(
+			state: $deliveryState,
+			attempts: (int) ($row['delivery_attempts'] ?? 0),
+			lastError: is_string($row['delivery_last_error'] ?? null)
+				? (string) $row['delivery_last_error']
+				: null,
+			updatedAt: is_string($updatedAt) && $updatedAt !== ''
+				? Time::parse($updatedAt)
+				: Time::parse((string) $row['followed_at']),
 		);
 	}
 }
