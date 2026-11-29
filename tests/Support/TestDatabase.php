@@ -77,9 +77,9 @@ use PDO;
  */
 final class TestDatabase
 {
-	public static function create(): PdoConnection
+	public static function create(?PDO $pdo = null): PdoConnection
 	{
-		$database = new PdoConnection(new PDO('sqlite::memory:'));
+		$database = new PdoConnection($pdo ?? new PDO('sqlite::memory:'));
 		PostSchema::create($database);
 		UserPreferenceSchema::create($database);
 		PostPinSchema::create($database);
