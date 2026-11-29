@@ -24,6 +24,12 @@ use AlohaSocial\Core\Domain\Post\TimelineCursor;
 interface HomeTimelineRepository
 {
 	/**
+	 * @param list<string> $visibleLocalAuthorIds local accounts whose posts are
+	 *        already guaranteed to appear in this reader's timeline through the
+	 *        followed-author merge, so a boost of their post is always
+	 *        redundant and may be suppressed before the limit is applied.
+	 *        Implementations that cannot see that merge pass an empty list.
+	 *
 	 * @return list<TimelineEntry>
 	 */
 	public function forUser(
@@ -32,5 +38,6 @@ interface HomeTimelineRepository
 		DateTimeImmutable|TimelineCursor|null $before = null,
 		bool $hideReplies = false,
 		bool $hideBoosts = false,
+		array $visibleLocalAuthorIds = [],
 	): array;
 }

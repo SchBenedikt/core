@@ -160,8 +160,12 @@ abstract class HomeTimelineRepositoryTestCase extends TestCase
 	{
 		$this->seed();
 		$publishedAt = Time::parse('2026-11-11T10:05:30Z');
+		// Two boosts of different objects at the same second: the id tie-break
+		// decides their order. (A boost of the reader's own post would be
+		// suppressed canonically — the original always renders instead.)
+		$this->addPost($this->post('other-local-2', 'bob', 'more local content', '2026-11-11T10:03:30Z'));
 		$this->addBoost(new Boost('local-boost-z', 'alice', 'other-local', $publishedAt));
-		$this->addBoost(new Boost('local-boost-a', 'alice', 'own-public', $publishedAt));
+		$this->addBoost(new Boost('local-boost-a', 'alice', 'other-local-2', $publishedAt));
 
 		$firstPage = $this->repository()->forUser('alice', 1);
 		self::assertSame(['local-boost-z'], $this->ids($firstPage));
@@ -364,6 +368,139 @@ abstract class HomeTimelineRepositoryTestCase extends TestCase
 		self::assertContains('carol-own', $this->ids($carol));
 		self::assertContains('remote-post', $this->ids($carol));
 		self::assertNotContains('own-public', $this->ids($carol));
+	}
+
+	public function testACompletePageWalkShowsEachObjectOnceWhenABoostAndItsOriginalAreSplitAcrossPages(): void
+	{
+		$this->seed();
+		$this->follow('alice', self::DAVE);
+		// The original is the oldest entry and the boost the newest, so a
+		// one-row page puts them three pages apart. Canonical dedup must
+		// still suppress the boost: the original wins wherever it lands.
+		$this->addRemote($this->remote(
+			'paged-original', 'note-paged', self::BOB, 'paged content',
+			'2026-11-11T09:00:00Z',
+		));
+		$this->addRemote($this->remote(
+			'paged-boost', 'note-paged', self::BOB, 'paged content',
+			'2026-11-11T10:09:00Z', RemotePostKind::Boost, self::DAVE,
+		));
+
+		$ids = $this->walkAllPages('alice', 1);
+
+		self::assertContains('paged-original', $ids);
+		self::assertNotContains('paged-boost', $ids);
+		self::assertSame($ids, array_values(array_unique($ids)), 'an entry repeated across pages');
+	}
+
+	public function testDuplicateCreatesOfOneObjectRenderOnlyTheNewestAcrossPages(): void
+	{
+		$this->follow('alice', self::BOB);
+		$this->addRemote($this->remote(
+			'duplicate-old', 'note-duplicate', self::BOB, 'created twice',
+			'2026-11-11T10:00:00Z',
+		));
+		$this->addRemote($this->remote(
+			'duplicate-new', 'note-duplicate', self::BOB, 'created twice',
+			'2026-11-11T10:05:00Z',
+		));
+
+		$ids = $this->walkAllPages('alice', 1);
+
+		self::assertContains('duplicate-new', $ids);
+		self::assertNotContains('duplicate-old', $ids);
+	}
+
+	public function testDuplicateCreatesWithIdenticalTimestampsPickTheSameWinnerOnEveryPage(): void
+	{
+		$this->follow('alice', self::BOB);
+		$this->addRemote($this->remote(
+			'duplicate-tie-a', 'note-tie', self::BOB, 'same second',
+			'2026-11-11T10:05:00Z',
+		));
+		$this->addRemote($this->remote(
+			'duplicate-tie-b', 'note-tie', self::BOB, 'same second',
+			'2026-11-11T10:05:00Z',
+		));
+
+		// Timeline order breaks the second tie by descending activity id, so
+		// 'duplicate-tie-b' is canonical no matter where the page boundary falls.
+		$ids = $this->walkAllPages('alice', 1);
+
+		self::assertContains('duplicate-tie-b', $ids);
+		self::assertNotContains('duplicate-tie-a', $ids);
+	}
+
+	public function testOnlyTheNewestBoostOfAnObjectSurvivesPagination(): void
+	{
+		$this->follow('alice', self::DAVE);
+		$this->follow('alice', 'https://remote.example/users/eve');
+		$this->addRemote($this->remote(
+			'boost-newest', 'note-boosts', self::DAVE, 'boosted thrice',
+			'2026-11-11T10:08:00Z', RemotePostKind::Boost, self::DAVE,
+		));
+		$this->addRemote($this->remote(
+			'boost-older', 'note-boosts', 'https://remote.example/users/eve', 'boosted thrice',
+			'2026-11-11T10:02:00Z', RemotePostKind::Boost, self::DAVE,
+		));
+
+		$ids = $this->walkAllPages('alice', 1);
+
+		self::assertContains('boost-newest', $ids);
+		self::assertNotContains('boost-older', $ids);
+	}
+
+	public function testIdenticalContentOnDifferentObjectsIsNeverMerged(): void
+	{
+		$this->follow('alice', self::BOB);
+		$this->follow('alice', self::DAVE);
+		$this->addRemote($this->remote(
+			'object-one', 'note-one', self::BOB, 'exactly the same words',
+			'2026-11-11T10:00:00Z',
+		));
+		$this->addRemote($this->remote(
+			'object-two', 'note-two', self::DAVE, 'exactly the same words',
+			'2026-11-11T10:01:00Z',
+		));
+
+		$ids = $this->walkAllPages('alice', 10);
+
+		// Dedup keys on object identity, never on text: two unrelated objects
+		// that happen to carry identical content both stay in the timeline.
+		self::assertContains('object-one', $ids);
+		self::assertContains('object-two', $ids);
+	}
+
+	/**
+	 * Pages the repository to exhaustion with a fixed page size and returns
+	 * every entry id in the order the pages produced them.
+	 *
+	 * @return list<string>
+	 */
+	private function walkAllPages(string $userId, int $limit): array
+	{
+		$ids = [];
+		$cursor = null;
+		for ($page = 0; $page < 50; ++$page) {
+			$entries = $this->repository()->forUser($userId, $limit, $cursor);
+			if ($entries === []) {
+				break;
+			}
+			foreach ($entries as $entry) {
+				$ids[] = $entry->id;
+			}
+			$last = $entries[array_key_last($entries)];
+			$next = new TimelineCursor($last->publishedAt, $last->id);
+			if ($cursor !== null
+				&& $next->publishedAt == $cursor->publishedAt
+				&& strcmp($next->id, $cursor->id) >= 0
+			) {
+				self::fail('the cursor did not advance between pages');
+			}
+			$cursor = $next;
+		}
+
+		return $ids;
 	}
 
 	private function seed(): void

@@ -56,19 +56,8 @@ final readonly class LocalFollowHomeTimelineRepository implements HomeTimelineRe
 		DateTimeImmutable|TimelineCursor|null $before = null,
 		bool $hideReplies = false,
 		bool $hideBoosts = false,
+		array $visibleLocalAuthorIds = [],
 	): array {
-		$entries = $this->base->forUser($localUserId, $limit, $before, $hideReplies, $hideBoosts);
-		// The base timeline may already include the reader's own boosts (and,
-		// depending on its adapter, posts from local follows). Keep the wrapper
-		// additions idempotent by timeline item ID.
-		$entryIds = array_fill_keys(array_map(
-			static fn (TimelineEntry $entry): string => $entry->id,
-			$entries,
-		), true);
-		$representedObjects = array_fill_keys(array_map(
-			static fn (TimelineEntry $entry): string => $entry->objectId,
-			$entries,
-		), true);
 		$muted = array_fill_keys(
 			$this->mutes?->actorIds($localUserId, ($this->clock ?? new SystemClock())->now()) ?? [],
 			true,
@@ -82,6 +71,29 @@ final readonly class LocalFollowHomeTimelineRepository implements HomeTimelineRe
 				&& !isset($exclusive[$authorId]),
 		));
 
+		// The base repository suppresses boosts whose original is guaranteed
+		// to render: the reader's own posts always do, and the followed local
+		// authors merged below do too. Passing the set down keeps that
+		// suppression ahead of the base LIMIT, so it holds across pages.
+		$entries = $this->base->forUser(
+			$localUserId,
+			$limit,
+			$before,
+			$hideReplies,
+			$hideBoosts,
+			$authors,
+		);
+		// The base timeline may already include the reader's own boosts (and,
+		// depending on its adapter, posts from local follows). Keep the wrapper
+		// additions idempotent by timeline item ID.
+		$entryIds = array_fill_keys(array_map(
+			static fn (TimelineEntry $entry): string => $entry->id,
+			$entries,
+		), true);
+		$representedObjects = array_fill_keys(array_map(
+			static fn (TimelineEntry $entry): string => $entry->objectId,
+			$entries,
+		), true);
 		if ($authors !== []) {
 			foreach ($this->posts->timelineForAuthors($authors, $limit, $before, $hideReplies) as $post) {
 				if (isset($muted[$post->authorId])) {

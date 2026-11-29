@@ -2025,6 +2025,7 @@ final readonly class Application
 			$featuredTagService,
 			$followedHashtagRepository,
 			$atprotoFollowRepository,
+			$feedPreferences,
 		);
 		$blockedActors ??= new NoBlockedActors();
 		$followPolicy ??= new AcceptAllFollows();

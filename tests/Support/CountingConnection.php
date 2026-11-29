@@ -30,6 +30,14 @@ final class CountingConnection implements Connection, TransactionRunner
 
 	public int $rows = 0;
 
+	private int $executes = 0;
+
+	private int $fetchAlls = 0;
+
+	private int $fetchOnes = 0;
+
+	private int $fetchValues = 0;
+
 	/**
 	 * @var list<string>
 	 */
@@ -42,16 +50,41 @@ final class CountingConnection implements Connection, TransactionRunner
 	) {
 	}
 
+	public function executes(): int
+	{
+		return $this->executes;
+	}
+
+	public function fetchAlls(): int
+	{
+		return $this->fetchAlls;
+	}
+
+	public function fetchOnes(): int
+	{
+		return $this->fetchOnes;
+	}
+
+	public function fetchValues(): int
+	{
+		return $this->fetchValues;
+	}
+
 	public function reset(): void
 	{
 		$this->queries = 0;
 		$this->rows = 0;
 		$this->statements = [];
+		$this->executes = 0;
+		$this->fetchAlls = 0;
+		$this->fetchOnes = 0;
+		$this->fetchValues = 0;
 	}
 
 	public function execute(string $sql, array $parameters = []): int
 	{
 		++$this->queries;
+		++$this->executes;
 		$this->record($sql);
 		$affected = $this->inner->execute($sql, $parameters);
 		$this->rows += $affected;
@@ -62,6 +95,7 @@ final class CountingConnection implements Connection, TransactionRunner
 	public function fetchAll(string $sql, array $parameters = []): array
 	{
 		++$this->queries;
+		++$this->fetchAlls;
 		$this->record($sql);
 		$rows = $this->inner->fetchAll($sql, $parameters);
 		$this->rows += count($rows);
@@ -72,6 +106,7 @@ final class CountingConnection implements Connection, TransactionRunner
 	public function fetchOne(string $sql, array $parameters = []): ?array
 	{
 		++$this->queries;
+		++$this->fetchOnes;
 		$this->record($sql);
 		$row = $this->inner->fetchOne($sql, $parameters);
 		$this->rows += $row === null ? 0 : 1;
@@ -82,6 +117,7 @@ final class CountingConnection implements Connection, TransactionRunner
 	public function fetchValue(string $sql, array $parameters = []): mixed
 	{
 		++$this->queries;
+		++$this->fetchValues;
 		$this->record($sql);
 		$value = $this->inner->fetchValue($sql, $parameters);
 		$this->rows += $value === null ? 0 : 1;

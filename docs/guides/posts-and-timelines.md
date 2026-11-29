@@ -171,9 +171,26 @@ actors, plus posts and boosts from followed local actors, minus actors the
 caller blocks. A local boost entry uses the boost id as `id`, the boosted post
 as `object_id`/`object_author_id`, the boost time as `published_at`, and the
 booster as `boosted_by`, so it is one entry rather than a second copy of the
-post. The two halves are filtered, sorted together by
-published time and id, and only then limited, so a cursor cannot skip or
-duplicate an entry at the boundary.
+post. The two halves are filtered, deduplicated by object and sorted together
+by published time and id inside one bounded `SELECT ... LIMIT`, so a cursor
+cannot skip or duplicate an entry at the boundary — including an object whose
+boost and original land on different pages. The dedup rule is canonical and
+page-independent: per `object_id`, a non-boost entry always beats a boost, a
+visible original suppresses every boost of that object, among same-kind
+duplicates the newest create wins (same-second ties break on activity id), and
+among boosts of one object only the newest survives. Identical text on two
+different objects is never merged.
+
+Driver parity: `PdoHomeTimelineRepository` emits the same UNION shape on
+SQLite and PostgreSQL; the canonical-suppression probes are plain correlated
+`NOT EXISTS` subqueries over the `(object_id, kind)` index, with no
+vendor-specific syntax. CI exercises the SQL adapter on `pdo_sqlite`; the
+PostgreSQL run of the same suite is a host-integration concern documented in
+[database](database.md). `tests/Domain/PdoHomeTimelinePaginationTest.php`
+pins the portable properties on every run: one bounded `SELECT` per page on a
+duplicates-heavy fixture (asserted through `CountingConnection`) and a cursor
+walk that stays correct when rows are inserted and deleted between page
+fetches.
 
 Home entries have a common shape:
 
