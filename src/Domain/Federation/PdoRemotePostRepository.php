@@ -372,6 +372,23 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		);
 	}
 
+	public function publicPostsSince(DateTimeImmutable $since, int $limit): array
+	{
+		$rows = $this->db->fetchAll(
+			'SELECT ' . self::COLUMNS . ' FROM ' . RemotePostSchema::TABLE
+			. " WHERE deleted_at IS NULL AND kind = '" . RemotePostKind::Post->value . "'"
+			. " AND audience = '" . Visibility::Public->value . "'"
+			. ' AND published_at >= :since'
+			. ' ORDER BY published_at DESC, activity_id DESC LIMIT ' . max(1, $limit),
+			['since' => Time::format($since)],
+		);
+
+		return array_map(
+			fn (array $row): RemotePost => $this->hydrate($row),
+			$rows,
+		);
+	}
+
 	public function linkAttachments(string $activityId, array $attachmentIds): void
 	{
 		$attachmentIds = array_values(array_unique($attachmentIds));

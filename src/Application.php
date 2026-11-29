@@ -48,6 +48,7 @@ use AlohaSocial\Core\Api\GetRecommendationPreferencesHandler;
 use AlohaSocial\Core\Api\GetRecommendationsHandler;
 use AlohaSocial\Core\Api\UpdateRecommendationPreferencesHandler;
 use AlohaSocial\Core\Api\DeleteFilterHandler;
+use AlohaSocial\Core\Api\FederatedTrendingHandler;
 use AlohaSocial\Core\Api\FiltersHandler;
 use AlohaSocial\Core\Api\DeleteScheduledPostHandler;
 use AlohaSocial\Core\Api\ScheduledPostsHandler;
@@ -555,6 +556,7 @@ use AlohaSocial\Core\Service\Federation\WebFingerService;
 use AlohaSocial\Core\Service\FollowedHashtagService;
 use AlohaSocial\Core\Service\DiscoveryService;
 use AlohaSocial\Core\Service\DomainHideService;
+use AlohaSocial\Core\Service\FederatedTrendingService;
 use AlohaSocial\Core\Service\FollowerService;
 use AlohaSocial\Core\Service\AccountMoveHandler;
 use AlohaSocial\Core\Service\AccountMoveService;
@@ -1839,6 +1841,19 @@ final readonly class Application
 			$hiddenDomainRepository,
 			$posts,
 		);
+		// Federated trends read only stored rows: the bounded scan is the
+		// whole cost, so no cache or job is wired here. Hosts that want a
+		// warmer ranking compose this service behind their own refresh.
+		$federatedTrending = new FederatedTrendingService(
+			$posts,
+			$remotePosts,
+			$clock,
+			$moderationPolicy,
+			$hiddenDomainRepository,
+			$localRelationships,
+			$muteService,
+			$blockRepository,
+		);
 		$remoteMediaFetcher = $mediaService !== null && $httpClient instanceof BoundedHttpClient
 			? new RemoteMediaFetcher($httpClient, $resolver, $config)
 			: null;
@@ -2133,6 +2148,7 @@ final readonly class Application
 			->with(SearchHandler::class, static fn (): SearchHandler => new SearchHandler($searchService))
 			->with(TrendsHandler::class, static fn (): TrendsHandler => new TrendsHandler($searchService))
 			->with(TrendingLinksHandler::class, static fn (): TrendingLinksHandler => new TrendingLinksHandler($searchService))
+			->with(FederatedTrendingHandler::class, static fn (): FederatedTrendingHandler => new FederatedTrendingHandler($federatedTrending))
 			->with(FollowRequestsHandler::class, static fn (): FollowRequestsHandler => new FollowRequestsHandler($followRequestService))
 			->with(AcceptFollowRequestHandler::class, static fn (): AcceptFollowRequestHandler => new AcceptFollowRequestHandler($followRequestService))
 			->with(RejectFollowRequestHandler::class, static fn (): RejectFollowRequestHandler => new RejectFollowRequestHandler($followRequestService))
