@@ -128,7 +128,8 @@
                         "quote_authorization_id": null,
                         "quote_request_id": null,
                         "archived_at": null,
-                        "recipient_ids": []
+                        "recipient_ids": [],
+                        "reply_policy": "everyone"
                     }
                 }
             }
@@ -174,7 +175,8 @@
                         "quote_authorization_id": null,
                         "quote_request_id": null,
                         "archived_at": null,
-                        "recipient_ids": []
+                        "recipient_ids": [],
+                        "reply_policy": "everyone"
                     }
                 }
             }
@@ -220,7 +222,8 @@
                         "quote_authorization_id": null,
                         "quote_request_id": null,
                         "archived_at": null,
-                        "recipient_ids": []
+                        "recipient_ids": [],
+                        "reply_policy": "everyone"
                     }
                 }
             }
@@ -271,7 +274,8 @@
                         "archived_at": null,
                         "recipient_ids": [
                             "bob"
-                        ]
+                        ],
+                        "reply_policy": "everyone"
                     }
                 }
             }
@@ -347,7 +351,8 @@
                         "quote_authorization_id": null,
                         "quote_request_id": null,
                         "archived_at": null,
-                        "recipient_ids": []
+                        "recipient_ids": [],
+                        "reply_policy": "everyone"
                     }
                 }
             }
@@ -393,7 +398,8 @@
                         "quote_authorization_id": "https://social.example/api/v1/quote-authorizations/«gen-1»",
                         "quote_request_id": null,
                         "archived_at": null,
-                        "recipient_ids": []
+                        "recipient_ids": [],
+                        "reply_policy": "everyone"
                     }
                 }
             }
@@ -461,6 +467,7 @@
                         "quote_request_id": null,
                         "archived_at": null,
                         "recipient_ids": [],
+                        "reply_policy": "everyone",
                         "interactions": {
                             "favourites_count": 0,
                             "emoji_reactions": [],
@@ -506,6 +513,7 @@
                         "quote_request_id": null,
                         "archived_at": null,
                         "recipient_ids": [],
+                        "reply_policy": "everyone",
                         "interactions": {
                             "favourites_count": 0,
                             "emoji_reactions": [],
@@ -554,6 +562,7 @@
                         "recipient_ids": [
                             "bob"
                         ],
+                        "reply_policy": "everyone",
                         "interactions": {
                             "favourites_count": 0,
                             "emoji_reactions": [],
@@ -639,7 +648,8 @@
                             "quote_authorization_id": null,
                             "quote_request_id": null,
                             "archived_at": null,
-                            "recipient_ids": []
+                            "recipient_ids": [],
+                            "reply_policy": "everyone"
                         }
                     ],
                     "has_more": false,
@@ -784,7 +794,8 @@
                         "quote_authorization_id": null,
                         "quote_request_id": null,
                         "archived_at": null,
-                        "recipient_ids": []
+                        "recipient_ids": [],
+                        "reply_policy": "everyone"
                     }
                 }
             }
@@ -919,7 +930,8 @@
                         "quote_authorization_id": null,
                         "quote_request_id": null,
                         "archived_at": "2026-11-11T10:00:25Z",
-                        "recipient_ids": []
+                        "recipient_ids": [],
+                        "reply_policy": "everyone"
                     }
                 }
             }
@@ -959,7 +971,8 @@
                             "quote_authorization_id": null,
                             "quote_request_id": null,
                             "archived_at": "2026-11-11T10:00:25Z",
-                            "recipient_ids": []
+                            "recipient_ids": [],
+                            "reply_policy": "everyone"
                         }
                     ]
                 }
@@ -999,7 +1012,8 @@
                         "quote_authorization_id": null,
                         "quote_request_id": null,
                         "archived_at": null,
-                        "recipient_ids": []
+                        "recipient_ids": [],
+                        "reply_policy": "everyone"
                     }
                 }
             }

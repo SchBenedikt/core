@@ -49,7 +49,8 @@
                         "in_reply_to_id": null,
                         "audience": "public",
                         "updated_at": null,
-                        "deleted_at": null
+                        "deleted_at": null,
+                        "reply_policy": null
                     },
                     "interaction": {
                         "favourites_count": 0,

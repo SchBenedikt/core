@@ -196,6 +196,10 @@ use AlohaSocial\Core\Api\Mastodon\MastodonScheduledStatusesHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateScheduledStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDeleteStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDismissNotificationHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonAccountFeaturedTagsHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonFeaturedTagsHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonFeaturedTagSuggestionsHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonFeatureTagHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonFavouriteStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonFollowAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonInstanceHandler;
@@ -234,6 +238,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonUnmuteAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnreblogStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnbookmarkStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnfavouriteStatusHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonUnfeatureTagHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateListHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateMediaHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateMarkersHandler;
@@ -1805,6 +1810,55 @@ final class Routes
 				requiresAuth: false,
 				rateLimit: '60/60',
 				summary: 'Top hashtags over a bounded recent window with daily history.',
+			),
+			new Route(
+				name: 'mastodon.featured_tags.list',
+				method: 'GET',
+				path: $mastodon . '/featured_tags',
+				handler: MastodonFeaturedTagsHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/60',
+				requiredScopes: ['read:accounts'],
+				summary: 'The signed-in account\'s featured hashtags with post counts, unpaged.',
+			),
+			new Route(
+				name: 'mastodon.featured_tags.create',
+				method: 'POST',
+				path: $mastodon . '/featured_tags',
+				handler: MastodonFeatureTagHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				requiredScopes: ['write:accounts'],
+				summary: 'Pin a hashtag to the signed-in account\'s profile.',
+			),
+			new Route(
+				name: 'mastodon.featured_tags.delete',
+				method: 'DELETE',
+				path: $mastodon . '/featured_tags/{id}',
+				handler: MastodonUnfeatureTagHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				requiredScopes: ['write:accounts'],
+				summary: 'Unpin a featured hashtag; {id} is the tag name with or without #.',
+			),
+			new Route(
+				name: 'mastodon.featured_tags.suggestions',
+				method: 'GET',
+				path: $mastodon . '/featured_tags/suggestions',
+				handler: MastodonFeaturedTagSuggestionsHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/60',
+				requiredScopes: ['read:accounts'],
+				summary: 'Hashtags the signed-in account posts with most and has not featured.',
+			),
+			new Route(
+				name: 'mastodon.accounts.featured_tags',
+				method: 'GET',
+				path: $mastodon . '/accounts/{id}/featured_tags',
+				handler: MastodonAccountFeaturedTagsHandler::class,
+				requiresAuth: false,
+				rateLimit: '60/60',
+				summary: 'An account\'s featured hashtags with public post counts.',
 			),
 			new Route(
 				name: 'mastodon.timelines.home',
