@@ -45,6 +45,7 @@ change. `fields` appears only when an error belongs to specific input.
 | `notifications_unavailable` | 503 | Notification storage is missing or unreadable (neutral and compatibility routes) |
 | `media_not_configured` | 503 | No `BlobStore` is configured for the media routes |
 | `media_storage_unavailable` | 503 | A validated upload could not be written to the blob store |
+| `invalid_media_state` | 422 | A media processing retry or cancel was asked for in a state that cannot transition (`pending`, `processing`, `ready`, `failed`, `cancelled`) |
 | `delivery_failed` | 502 | A peer inbox answered non-2xx or could not be reached while delivering a local Follow or Undo. A Follow is rolled back; an Undo keeps the edge so the request can be retried |
 | `federation_not_configured` | 503 | A local follow write has no HTTP client or signing key to deliver the Follow/Undo |
 | `thread_not_configured` | 503 | The thread route is present but no bounded HTTP client/service was assembled |
