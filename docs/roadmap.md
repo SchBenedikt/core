@@ -61,9 +61,9 @@ the host that serves it. See
 
 | Measure | Value |
 | --- | --- |
-| HTTP contract | 322 routes, 73 of them under the Mastodon prefix |
-| Persistence | 56 schema classes, in-memory and PDO adapters behind shared contract tests |
-| Tests | 243 PHP test files (2997 tests, 16318 assertions, 13 deprecations) and 11 UI test files (81 tests) |
+| HTTP contract | 332 routes, 78 of them under the Mastodon prefix |
+| Persistence | 57 schema classes, in-memory and PDO adapters behind shared contract tests |
+| Tests | 243 PHP test files (3095 tests, 56478 assertions, 13 deprecations) and 11 UI test files (81 tests) |
 | Versions | core `0.8.0` / UI `0.8.0` / HostBridge contract `1` / HTTP `v1`; the `0.8.x` pair is enforced by tests ([matrix](guides/host-integration.md#compatibility)) |
 | Release | `0.8.0` is the source release candidate, not tagged yet; the signed-tag GitHub workflow will publish the Composer archive, npm tarball and checksums ([artifacts](operations/release.md)) |
 | Local feature slice | complete for the scope described below |
@@ -186,12 +186,12 @@ owner or an accepted follower, and the authenticated media route applies the
   UI, credential storage, PDS selection and the event transport stay with the host. See
   [AT Protocol publishing](guides/atproto.md) and
   [two protocols, one model](guides/dual-protocol.md).
-- **Mastodon compatibility** — 47 local routes behind a configurable,
+- **Mastodon compatibility** — 52 local routes behind a configurable,
   disabled-by-default prefix: instance metadata/statistics, public and list
   timelines, status read/create/delete, reblogs, context, polls, favourites,
   bookmarks, mutes, lists, notifications, local search, media management,
-  account profiles, follower/following lists, locked-account follow requests
-  and verify credentials.
+  account profiles, follower/following lists, featured hashtags, locked-account
+  follow requests and verify credentials.
 - **HTTP contract** — one route manifest, generic kernel, one error shape,
   OpenAPI 3.1 export and stable error codes. See [routes](reference/routes.md).
 - **Persistence and migration** — schema classes for every core table,

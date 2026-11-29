@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Tests\Service;
 
 use AlohaSocial\Core\Domain\Account\AccountDeletionSchema;
+use AlohaSocial\Core\Domain\Account\FeaturedTagSchema;
 use AlohaSocial\Core\Domain\Account\PdoAccountDataRepository;
 use AlohaSocial\Core\Jobs\InMemoryJobQueue;
 use AlohaSocial\Core\Jobs\JobSubject;
@@ -580,6 +581,7 @@ final class AccountDataServiceTest extends TestCase
 		AccountListSchema::create($this->database);
 		FeedMarkerSchema::create($this->database);
 		FollowedHashtagSchema::create($this->database);
+		FeaturedTagSchema::create($this->database);
 		DismissedSuggestionSchema::create($this->database);
 		AtprotoPublicationSchema::create($this->database);
 		AtprotoFeedSubscriptionSchema::create($this->database);

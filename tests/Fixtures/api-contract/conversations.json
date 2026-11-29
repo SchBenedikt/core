@@ -47,7 +47,8 @@
                         "archived_at": null,
                         "recipient_ids": [
                             "bob"
-                        ]
+                        ],
+                        "reply_policy": "everyone"
                     }
                 }
             }
@@ -99,7 +100,8 @@
                         "archived_at": null,
                         "recipient_ids": [
                             "alice"
-                        ]
+                        ],
+                        "reply_policy": "everyone"
                     }
                 }
             }
@@ -168,7 +170,8 @@
                                 "archived_at": null,
                                 "recipient_ids": [
                                     "alice"
-                                ]
+                                ],
+                                "reply_policy": "everyone"
                             },
                             "last_message_at": "2026-11-11T10:00:01Z"
                         }
@@ -240,7 +243,8 @@
                                 "archived_at": null,
                                 "recipient_ids": [
                                     "alice"
-                                ]
+                                ],
+                                "reply_policy": "everyone"
                             },
                             "last_message_at": "2026-11-11T10:00:01Z"
                         }

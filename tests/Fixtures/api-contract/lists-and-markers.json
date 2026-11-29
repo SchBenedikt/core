@@ -42,7 +42,8 @@
                         "quote_authorization_id": null,
                         "quote_request_id": null,
                         "archived_at": null,
-                        "recipient_ids": []
+                        "recipient_ids": [],
+                        "reply_policy": "everyone"
                     }
                 }
             }

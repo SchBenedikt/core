@@ -540,6 +540,71 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 		return $related;
 	}
 
+	public function authorHashtagCounts(string $userId, int $limit): array
+	{
+		$rows = $this->db->fetchAll(
+			'SELECT h.hashtag AS hashtag, COUNT(DISTINCT p.id) AS uses'
+			. ' FROM ' . PostSchema::HASHTAG_TABLE . ' h'
+			. ' INNER JOIN ' . PostSchema::TABLE . ' p ON p.id = h.post_id'
+			. ' WHERE p.author_id = :user_id AND p.deleted_at IS NULL AND p.archived_at IS NULL'
+			. ' AND p.visibility IN (:public, :unlisted)'
+			. ' GROUP BY h.hashtag ORDER BY uses DESC, h.hashtag ASC LIMIT ' . $this->limit($limit),
+			[
+				'user_id' => $userId,
+				'public' => Visibility::Public->value,
+				'unlisted' => Visibility::Unlisted->value,
+			],
+		);
+
+		$counts = [];
+		foreach ($rows as $row) {
+			$counts[(string) $row['hashtag']] = (int) $row['uses'];
+		}
+
+		return $counts;
+	}
+
+	public function authorHashtagStats(string $userId, array $hashtags): array
+	{
+		if ($hashtags === []) {
+			return [];
+		}
+
+		$placeholders = [];
+		$parameters = [
+			'user_id' => $userId,
+			'public' => Visibility::Public->value,
+			'unlisted' => Visibility::Unlisted->value,
+		];
+		foreach (array_values($hashtags) as $index => $hashtag) {
+			$name = 'hashtag_' . $index;
+			$placeholders[] = ':' . $name;
+			$parameters[$name] = $hashtag;
+		}
+
+		$rows = $this->db->fetchAll(
+			'SELECT h.hashtag AS hashtag, COUNT(DISTINCT p.id) AS uses, MAX(p.published_at) AS last'
+			. ' FROM ' . PostSchema::HASHTAG_TABLE . ' h'
+			. ' INNER JOIN ' . PostSchema::TABLE . ' p ON p.id = h.post_id'
+			. ' WHERE p.author_id = :user_id AND p.deleted_at IS NULL AND p.archived_at IS NULL'
+			. ' AND p.visibility IN (:public, :unlisted)'
+			. ' AND h.hashtag IN (' . implode(', ', $placeholders) . ')'
+			. ' GROUP BY h.hashtag',
+			$parameters,
+		);
+
+		$stats = [];
+		foreach ($rows as $row) {
+			$last = $row['last'];
+			$stats[(string) $row['hashtag']] = [
+				'uses' => (int) $row['uses'],
+				'last' => is_string($last) ? Time::parse($last) : null,
+			];
+		}
+
+		return $stats;
+	}
+
 	public function linkTimeline(
 		string $url,
 		int $limit,

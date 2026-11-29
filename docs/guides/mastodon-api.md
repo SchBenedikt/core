@@ -567,6 +567,31 @@ than fetched profiles. The lists need the relationship service; an assembly
 without it answers `503 follows_not_configured`. There is no new table, column
 or migration: the routes read the existing follower/outgoing graphs.
 
+## Featured hashtags
+
+Accounts can pin up to `FeaturedTag::MAX_PER_ACCOUNT` (10) hashtags on their
+public profile. `POST {prefix}/featured_tags` with `{"name": "#DevOps"}`
+normalizes the name (case-insensitive, `#` optional), stores it and answers the
+`Tag` entity; featuring the same tag again is idempotent and returns the
+existing pin. An invalid name is `422 validation_failed`, and a profile that
+already holds ten tags rejects a new one with the same status. The instance
+configuration advertises the limit as `accounts.max_featured_tags`.
+
+`GET {prefix}/featured_tags` lists the caller's pins (`read:accounts`),
+`DELETE {prefix}/featured_tags/{id}` removes one (`write:accounts`) and answers
+`{}`; an absent or foreign tag is `404 not_found`. Tag entities carry
+`statuses_count` and `last_status_at` counted at read time over the account's
+live public and unlisted posts — the same corpus the tag timeline serves.
+`GET {prefix}/featured_tags/suggestions` returns the caller's most-used
+hashtags that are not already featured, capped at ten. The public
+`GET {prefix}/accounts/{id}/featured_tags` lists any local account's pins
+without authentication and marks each tag `following` when the optional
+viewer also follows that hashtag.
+
+Pins live in `social_featured_tag`, created by `FeaturedTagSchema`; post
+counts are derived from the existing `social_post_hashtag`/`social_post`
+tables, so no backfill is needed.
+
 ## Writing and deleting
 
 `POST /statuses` accepts `application/json` or

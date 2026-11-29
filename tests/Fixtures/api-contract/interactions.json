@@ -42,7 +42,8 @@
                         "quote_authorization_id": null,
                         "quote_request_id": null,
                         "archived_at": null,
-                        "recipient_ids": []
+                        "recipient_ids": [],
+                        "reply_policy": "everyone"
                     }
                 }
             }
@@ -414,6 +415,7 @@
                         "quote_request_id": null,
                         "archived_at": null,
                         "recipient_ids": [],
+                        "reply_policy": "everyone",
                         "interactions": {
                             "favourites_count": 0,
                             "emoji_reactions": [],
@@ -1242,7 +1244,8 @@
                                 "quote_authorization_id": null,
                                 "quote_request_id": null,
                                 "archived_at": null,
-                                "recipient_ids": []
+                                "recipient_ids": [],
+                                "reply_policy": "everyone"
                             },
                             "position": 1,
                             "pinned_at": "2026-11-11T10:00:30Z"
