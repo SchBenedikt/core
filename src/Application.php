@@ -559,6 +559,7 @@ use AlohaSocial\Core\Service\Notification\PostNotificationThreadResolver;
 use AlohaSocial\Core\Service\Notification\RepositoryNotificationRelationships;
 use AlohaSocial\Core\Service\NotificationService;
 use AlohaSocial\Core\Service\ReactionService;
+use AlohaSocial\Core\Service\ReplyPolicyService;
 use AlohaSocial\Core\Service\Mastodon\MastodonApiConfig;
 use AlohaSocial\Core\Service\FeedAnchorProbe;
 use AlohaSocial\Core\Service\FeedMarkerService;
@@ -1602,6 +1603,13 @@ final readonly class Application
 			$localAccounts,
 			$clock,
 		);
+		$replyPolicyService = new ReplyPolicyService(
+			$activities,
+			$localRelationships,
+			$followerService,
+			$followingService,
+			$accountListService,
+		);
 		$directMessagePolicy ??= new AcceptAllDirectMessages();
 		$postService = new PostService(
 			$posts,
@@ -1634,6 +1642,7 @@ final readonly class Application
 			deliveries: $postDeliveries,
 			directMessagePolicy: $directMessagePolicy,
 			linkCards: $linkCardService,
+			replyPolicies: $replyPolicyService,
 		);
 		$mediaCollectionService ??= new MediaCollectionService(
 			$mediaCollectionRepository,
@@ -1920,6 +1929,7 @@ final readonly class Application
 				hiddenDomains: $hiddenDomainRepository,
 				remoteImporter: $remotePostImporter,
 				remoteTombstones: $remoteObjectTombstones,
+				replyPolicies: $replyPolicyService,
 			)
 			: null;
 

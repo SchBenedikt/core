@@ -168,6 +168,7 @@ final class HeldPostService
 		$inReplyToId = $draft['in_reply_to_id'] ?? null;
 		$quotedPostId = $draft['quoted_post_id'] ?? null;
 		$language = $draft['language'] ?? null;
+		$replyRule = $draft['reply_rule'] ?? null;
 
 		if (!is_string($content) || !is_string($visibility)) {
 			throw new ValidationException(['content' => 'The held post has no usable content.']);
@@ -189,6 +190,7 @@ final class HeldPostService
 			inReplyToId: is_string($inReplyToId) && $inReplyToId !== '' ? $inReplyToId : null,
 			quotedPostId: is_string($quotedPostId) && $quotedPostId !== '' ? $quotedPostId : null,
 			language: is_string($language) && $language !== '' ? $language : null,
+			replyRule: is_string($replyRule) && $replyRule !== '' ? $replyRule : null,
 		);
 	}
 

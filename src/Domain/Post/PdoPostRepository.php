@@ -17,9 +17,14 @@ use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use PDOException;
 
+use function array_filter;
+use function array_map;
 use function array_values;
 use function implode;
+use function is_array;
 use function is_string;
+use function json_decode;
+use function json_encode;
 
 /**
  * Post storage in SQL.
@@ -33,7 +38,8 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 	private const COLUMNS = 'id, author_id, content, content_warning, visibility, in_reply_to_id,'
 		. ' in_reply_to_remote_object_id, in_reply_to_remote_author,'
 		. ' published_at, edited_at, revision, deleted_at, quoted_object_id, quote_state,'
-		. ' quote_authorization_id, quote_request_id, archived_at, language';
+		. ' quote_authorization_id, quote_request_id, archived_at, language,'
+		. ' reply_rule, reply_grantees, mention_actor_ids';
 
 	public function __construct(
 		private readonly Connection $db,
@@ -48,10 +54,12 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 					'INSERT INTO ' . PostSchema::TABLE
 					. ' (id, author_id, content, content_warning, visibility, in_reply_to_id, in_reply_to_remote_object_id,'
 					. ' in_reply_to_remote_author, published_at, edited_at, revision, deleted_at,'
-					. ' quoted_object_id, quote_state, quote_authorization_id, quote_request_id, archived_at, language)'
+					. ' quoted_object_id, quote_state, quote_authorization_id, quote_request_id, archived_at, language,'
+					. ' reply_rule, reply_grantees, mention_actor_ids)'
 					. ' VALUES (:id, :author_id, :content, :content_warning, :visibility, :in_reply_to_id,'
 					. ' :in_reply_to_remote_object_id, :in_reply_to_remote_author, :published_at, :edited_at, :revision, :deleted_at,'
-					. ' :quoted_object_id, :quote_state, :quote_authorization_id, :quote_request_id, :archived_at, :language)',
+					. ' :quoted_object_id, :quote_state, :quote_authorization_id, :quote_request_id, :archived_at, :language,'
+					. ' :reply_rule, :reply_grantees, :mention_actor_ids)',
 					[
 						'id' => $post->id,
 						'author_id' => $post->authorId,
@@ -71,6 +79,9 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 						'quote_request_id' => $post->quoteRequestId,
 						'archived_at' => $post->archivedAt === null ? null : Time::format($post->archivedAt),
 						'language' => $post->language,
+						'reply_rule' => $post->replyRule,
+						'reply_grantees' => $post->replyGrantees === [] ? null : json_encode($post->replyGrantees),
+						'mention_actor_ids' => $post->mentionActorIds === [] ? null : json_encode($post->mentionActorIds),
 					],
 				);
 
@@ -173,7 +184,8 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 				$this->db->execute(
 					'UPDATE ' . PostSchema::TABLE
 					. ' SET content = :content, content_warning = :content_warning, visibility = :visibility, language = :language,'
-					. ' revision = :revision, edited_at = :edited_at'
+					. ' revision = :revision, edited_at = :edited_at,'
+					. ' reply_rule = :reply_rule, reply_grantees = :reply_grantees, mention_actor_ids = :mention_actor_ids'
 					. ' WHERE id = :id',
 					[
 						'id' => $post->id,
@@ -183,6 +195,9 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 						'language' => $post->language,
 						'revision' => $post->revision,
 						'edited_at' => $post->editedAt === null ? null : Time::format($post->editedAt),
+						'reply_rule' => $post->replyRule,
+						'reply_grantees' => $post->replyGrantees === [] ? null : json_encode($post->replyGrantees),
+						'mention_actor_ids' => $post->mentionActorIds === [] ? null : json_encode($post->mentionActorIds),
 					],
 				);
 
@@ -957,6 +972,28 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 	}
 
 	/**
+	 * Decodes one of the JSON id lists stored next to the post row.
+	 *
+	 * @return list<string>
+	 */
+	private static function idList(mixed $value): array
+	{
+		if (!is_string($value) || $value === '') {
+			return [];
+		}
+
+		$decoded = json_decode($value, true);
+		if (!is_array($decoded)) {
+			return [];
+		}
+
+		return array_values(array_filter(
+			$decoded,
+			static fn (mixed $id): bool => is_string($id) && $id !== '',
+		));
+	}
+
+	/**
 	 * Limits are integers the service already clamped; inlining one is what
 	 * keeps the statement identical on drivers that refuse a bound LIMIT.
 	 */
@@ -1090,6 +1127,9 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 			quoteRequestId: ($row['quote_request_id'] ?? null) === null ? null : (string) $row['quote_request_id'],
 			archivedAt: ($row['archived_at'] ?? null) === null ? null : Time::parse((string) $row['archived_at']),
 			language: ($row['language'] ?? null) === null ? null : (string) $row['language'],
+			replyRule: ReplyRule::fromStored(($row['reply_rule'] ?? null) === null ? null : (string) $row['reply_rule'])->rule,
+			replyGrantees: self::idList($row['reply_grantees'] ?? null),
+			mentionActorIds: self::idList($row['mention_actor_ids'] ?? null),
 		);
 	}
 }
