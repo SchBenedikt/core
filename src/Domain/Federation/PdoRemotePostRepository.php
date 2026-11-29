@@ -230,46 +230,46 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		?string $contentWarning,
 		DateTimeImmutable $updatedAt,
 		?Visibility $audience = null,
+		?RemoteObjectType $objectType = null,
 		?RemoteObjectMetadata $metadata = null,
-		bool $replaceMetadata = false,
 	): bool {
-		// object_metadata is only rewritten when the caller parsed fresh
-		// metadata for the edit; held updates keep the stored value.
-		$metadataColumn = $replaceMetadata ? ', object_metadata = :object_metadata' : '';
-		$params = [
-			'object_id' => $objectId,
-			'actor_id' => $actorId,
-			'content' => $content,
-			'content_warning' => $contentWarning,
-			'updated_at' => Time::format($updatedAt),
-			'audience' => $audience?->value,
-			'kind' => RemotePostKind::Post->value,
-		];
-		if ($replaceMetadata) {
-			$params['object_metadata'] = $metadata?->toJson();
-		}
-
 		$updated = $this->db->execute(
 			'UPDATE ' . RemotePostSchema::TABLE
 			. ' SET content = :content, content_warning = :content_warning, updated_at = :updated_at,'
-			. ' audience = COALESCE(:audience, audience)' . $metadataColumn
+			. ' audience = COALESCE(:audience, audience),'
+			. ' object_type = COALESCE(:object_type, object_type),'
+			. ' object_metadata = :object_metadata'
 			. ' WHERE object_id = :object_id AND actor_id = :actor_id'
 			. ' AND kind = :kind AND deleted_at IS NULL',
-			$params,
+			[
+				'object_id' => $objectId,
+				'actor_id' => $actorId,
+				'content' => $content,
+				'content_warning' => $contentWarning,
+				'updated_at' => Time::format($updatedAt),
+				'audience' => $audience?->value,
+				'object_type' => $objectType?->value,
+				'object_metadata' => $metadata?->toJson(),
+				'kind' => RemotePostKind::Post->value,
+			],
 		) > 0;
 
 		if ($updated) {
 			// Boost rows snapshot the announced content; keep the snapshot
-			// truthful by mirroring the original's new text. Their own
+			// truthful by mirroring the original's new revision. Their own
 			// audience and timestamps belong to the Announce, not the edit.
 			$this->db->execute(
 				'UPDATE ' . RemotePostSchema::TABLE
-				. ' SET content = :content, content_warning = :content_warning'
+				. ' SET content = :content, content_warning = :content_warning,'
+				. ' object_type = COALESCE(:object_type, object_type),'
+				. ' object_metadata = :object_metadata'
 				. ' WHERE object_id = :object_id AND kind = :kind AND deleted_at IS NULL',
 				[
 					'object_id' => $objectId,
 					'content' => $content,
 					'content_warning' => $contentWarning,
+					'object_type' => $objectType?->value,
+					'object_metadata' => $metadata?->toJson(),
 					'kind' => RemotePostKind::Boost->value,
 				],
 			);

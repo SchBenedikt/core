@@ -82,6 +82,109 @@ final class FeedMarkerApiTest extends TestCase
 		self::assertNull($this->get('home', 'alice')->decodedBody()['marker']);
 	}
 
+	public function testTimelinesExposeTheReadBoundaryWithoutMarkingPostsRead(): void
+	{
+		// Alice follows bob so bob's public post reaches her home timeline.
+		$follow = $this->app->handle(new Request(
+			method: 'POST',
+			path: '/api/v1/accounts/bob/follow',
+			userId: 'alice',
+		));
+		self::assertSame(200, $follow->status);
+
+		$created = $this->app->handle(new Request(
+			method: 'POST',
+			path: '/api/v1/posts',
+			headers: ['Content-Type' => 'application/json'],
+			body: json_encode(['content' => 'boundary post'], JSON_THROW_ON_ERROR),
+			userId: 'bob',
+		));
+		self::assertSame(201, $created->status);
+		$postId = (string) $created->decodedBody()['post']['id'];
+
+		// Merely fetching the timeline records nothing.
+		$before = $this->app->handle(new Request('GET', '/api/v1/timelines/home', userId: 'alice'));
+		self::assertSame(200, $before->status);
+		self::assertNull($before->decodedBody()['read_boundary']);
+		self::assertNull($this->get('home', 'alice')->decodedBody()['marker']);
+
+		$this->put('home', 'alice', [
+			'anchor_post_id' => $postId,
+			'anchor_at' => '2026-11-11T09:00:00Z',
+		]);
+
+		$after = $this->app->handle(new Request('GET', '/api/v1/timelines/home', userId: 'alice'));
+		self::assertSame(200, $after->status);
+		$boundary = $after->decodedBody()['read_boundary'];
+		self::assertSame('home', $boundary['feed']);
+		self::assertSame($postId, $boundary['anchor_post_id']);
+		self::assertSame('2026-11-11T09:00:00Z', $boundary['anchor_at']);
+
+		// The public timeline exposes its own feed's boundary; alice has none.
+		$public = $this->app->handle(new Request('GET', '/api/v1/timelines/public', userId: 'alice'));
+		self::assertNull($public->decodedBody()['read_boundary']);
+	}
+
+	public function testMarkerOnADeletedAnchorRecoversToReset(): void
+	{
+		$created = $this->app->handle(new Request(
+			method: 'POST',
+			path: '/api/v1/posts',
+			headers: ['Content-Type' => 'application/json'],
+			body: json_encode(['content' => 'doomed post'], JSON_THROW_ON_ERROR),
+			userId: 'alice',
+		));
+		self::assertSame(201, $created->status);
+		$postId = (string) $created->decodedBody()['post']['id'];
+
+		$this->put('home', 'alice', [
+			'anchor_post_id' => $postId,
+			'anchor_at' => '2026-11-11T09:00:00Z',
+		]);
+		self::assertNotNull($this->get('home', 'alice')->decodedBody()['marker']);
+
+		$deleted = $this->app->handle(new Request(
+			method: 'DELETE',
+			path: '/api/v1/posts/' . rawurlencode($postId),
+			userId: 'alice',
+		));
+		self::assertSame(204, $deleted->status);
+
+		// The marker no longer points at the deleted post: reset semantics.
+		self::assertNull($this->get('home', 'alice')->decodedBody()['marker']);
+	}
+
+	public function testFeedNameCapBoundsMarkersPerAccount(): void
+	{
+		for ($index = 0; $index < 16; ++$index) {
+			$response = $this->put('feed-' . $index, 'alice', [
+				'anchor_post_id' => 'post-' . $index,
+				'anchor_at' => '2026-11-11T09:00:00Z',
+			]);
+			self::assertSame(200, $response->status);
+		}
+
+		$overflow = $this->put('feed-overflow', 'alice', [
+			'anchor_post_id' => 'post-x',
+			'anchor_at' => '2026-11-11T09:00:00Z',
+		]);
+		self::assertSame(422, $overflow->status);
+
+		// An existing feed still advances at the cap, and bob is unaffected.
+		$existing = $this->put('feed-0', 'alice', [
+			'anchor_post_id' => 'post-new',
+			'anchor_at' => '2026-11-11T09:30:00Z',
+		]);
+		self::assertSame(200, $existing->status);
+		self::assertSame('post-new', $existing->decodedBody()['marker']['anchor_post_id']);
+
+		$other = $this->put('feed-overflow', 'bob', [
+			'anchor_post_id' => 'post-b',
+			'anchor_at' => '2026-11-11T09:00:00Z',
+		]);
+		self::assertSame(200, $other->status);
+	}
+
 	public function testMarkersRequireAuthAndValidFeedNames(): void
 	{
 		$anonymous = $this->app->handle(new Request('GET', '/api/v1/markers/home'));

@@ -152,6 +152,67 @@ final class AtprotoPublishTest extends TestCase
 		self::assertCount(0, $app->queue->pending(), 'Unsupported media should not be queued for a permanent refusal.');
 	}
 
+	public function testSixStoredImagesPublishAsAGalleryEmbed(): void
+	{
+		$attachments = new InMemoryAttachmentRepository();
+		$blobs = new InMemoryBlobStore();
+		$attachmentIds = [];
+		for ($index = 1; $index <= 6; $index++) {
+			$id = 'attachment-gallery-' . $index;
+			$attachmentIds[] = $id;
+			$attachments->insert(new Attachment(
+				id: $id,
+				ownerId: self::ALICE,
+				storageKey: 'media/' . $id . '/original.png',
+				thumbnailKey: 'media/' . $id . '/thumbnail.png',
+				mimeType: 'image/png',
+				width: 800,
+				height: 600,
+				byteSize: 3,
+				altText: 'gallery image ' . $index,
+				createdAt: $this->clock->now(),
+				kind: MediaKind::Image,
+			));
+			$blobs->put('media/' . $id . '/original.png', 'png');
+		}
+		$app = Application::inMemory(
+			clock: $this->clock,
+			config: new ArrayConfig([
+				InstanceInfo::CONFIG_APP => ['instance.url' => 'https://social.example', 'atproto.publish' => 'true'],
+			]),
+			httpClient: $this->http,
+			attachmentRepository: $attachments,
+			blobStore: $blobs,
+			atprotoAccounts: new InMemoryAtprotoAccountResolver([self::ALICE => $this->account()]),
+			atprotoPublications: $this->publications,
+		);
+		$post = $app->posts->create(new CreatePost(self::ALICE, 'Gallery post', attachmentIds: $attachmentIds));
+
+		self::assertCount(1, $app->queue->pending(), 'A six-image post fits the gallery embed and should be queued.');
+		for ($index = 1; $index <= 6; $index++) {
+			$this->http->queueResponse(new HttpResponse(200, [], json_encode([
+				'blob' => [
+					'$type' => 'blob',
+					'ref' => ['$link' => 'bafy-gallery-' . $index],
+					'mimeType' => 'image/png',
+					'size' => 3,
+				],
+			], JSON_THROW_ON_ERROR)));
+		}
+		$this->http->queueResponseFactory($this->success());
+
+		self::assertSame(1, $app->worker->runOnce());
+		self::assertCount(7, $this->http->requests);
+
+		$recordRequest = json_decode($this->http->requests[6]['body'], true, 64, JSON_THROW_ON_ERROR);
+		$embed = $recordRequest['record']['embed'];
+		self::assertSame('app.bsky.embed.gallery', $embed['$type']);
+		self::assertCount(6, $embed['items']);
+		self::assertSame('gallery image 1', $embed['items'][0]['alt']);
+		self::assertSame(['width' => 800, 'height' => 600], $embed['items'][0]['aspectRatio']);
+		self::assertNotNull($this->publications->findForPost(self::ALICE, $post->id));
+	}
+
 	public function testATemporaryBlobUploadFailureRetriesTheQueuedPublication(): void
 	{
 		$attachmentId = 'attachment-retry';

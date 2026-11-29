@@ -411,59 +411,53 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 		self::assertSame(Visibility::Followers, $found->audience);
 	}
 
-	public function testUpdatePostContentReplacesStoredMetadataOnlyWhenAsked(): void
+	public function testUpdatePostContentAppliesAndClearsTheTypedRevision(): void
 	{
 		$repository = $this->repository();
 		$repository->insert(new RemotePost(
-			activityId: 'event-activity',
-			objectId: 'https://gancio.example/events/1',
-			actorId: 'https://gancio.example',
+			activityId: 'activity-1',
+			objectId: 'note-1',
+			actorId: 'bob',
 			kind: RemotePostKind::Post,
-			content: 'doors at 6',
+			content: 'before',
 			contentWarning: null,
 			publishedAt: Time::parse('2026-11-11T10:00:00Z'),
-			objectAuthorId: 'https://gancio.example',
-			objectType: RemoteObjectType::Event,
-			metadata: new RemoteObjectMetadata(
-				event: new RemoteEventMetadata(
-					name: 'Concert',
-					startsAt: Time::parse('2026-12-01T18:00:00Z'),
-				),
-			),
+			objectType: RemoteObjectType::Article,
+			metadata: new RemoteObjectMetadata(title: 'Old title'),
 		));
 
-		// Without the flag the stored metadata survives a content-only edit.
+		$updated = Time::parse('2026-11-11T11:00:00Z');
 		self::assertTrue($repository->updatePostContent(
-			'https://gancio.example/events/1',
-			'https://gancio.example',
-			'edited',
+			'note-1',
+			'bob',
+			'after',
 			null,
-			Time::parse('2026-11-11T11:00:00Z'),
+			$updated,
+			null,
+			RemoteObjectType::Video,
+			new RemoteObjectMetadata(media: new RemoteMediaMetadata(durationSeconds: 30, sources: ['video/mp4' => 'https://cdn.example/v.mp4'])),
 		));
-		$found = $repository->findPostByObjectId('https://gancio.example/events/1');
-		self::assertSame('2026-12-01T18:00:00Z', Time::format($found->metadata->event->startsAt));
 
-		// With it, the re-parsed metadata of the edit replaces the stored one.
+		$found = $repository->findPostByObjectId('note-1');
+		self::assertNotNull($found);
+		self::assertSame(RemoteObjectType::Video, $found->objectType);
+		self::assertSame(30, $found->metadata?->media?->durationSeconds);
+		self::assertNull($found->metadata?->title);
+
+		// A null type keeps the stored one; a null metadata clears it, so an
+		// edit that drops the typed fields does not leave them behind.
 		self::assertTrue($repository->updatePostContent(
-			'https://gancio.example/events/1',
-			'https://gancio.example',
-			'edited again',
+			'note-1',
+			'bob',
+			'after again',
 			null,
 			Time::parse('2026-11-11T12:00:00Z'),
-			metadata: new RemoteObjectMetadata(
-				event: new RemoteEventMetadata(
-					name: 'Concert',
-					startsAt: Time::parse('2026-12-02T19:00:00Z'),
-					status: RemoteEventStatus::Cancelled,
-				),
-			),
-			replaceMetadata: true,
 		));
 
-		$found = $repository->findPostByObjectId('https://gancio.example/events/1');
+		$found = $repository->findPostByObjectId('note-1');
 		self::assertNotNull($found);
-		self::assertSame('2026-12-02T19:00:00Z', Time::format($found->metadata->event->startsAt));
-		self::assertSame(RemoteEventStatus::Cancelled, $found->metadata?->event?->status);
+		self::assertSame(RemoteObjectType::Video, $found->objectType);
+		self::assertNull($found->metadata);
 	}
 
 	public function testUpdatePostContentRefreshesLiveBoostSnapshots(): void

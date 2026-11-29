@@ -200,6 +200,41 @@ exclusive canonical timestamp cursor. A cursor that is not a timestamp is a 400
 (`invalid_cursor`) rather than "ignore and start over", because a client that
 silently receives page one again would loop forever.
 
+### Grouped conversations
+
+`GET /api/v1/timelines/home?grouped=1` is an opt-in presentation mode. The
+page keeps its chronological anchors, but every visible reply whose parent
+chain resolves to a stored root collapses into a `conversation` object on
+the newest member's row; the other members of that conversation leave the
+top-level list. Without the flag the response is unchanged, so chronological
+mode is always available.
+
+```json
+{"id": "reply-2",
+ "conversation": {
+   "root_ref": "root-post-id",
+   "root_verified": true,
+   "root": {"ref": "root-post-id", "author_id": "alice",
+            "content": "conversation root", "content_warning": null,
+            "visibility": "public", "published_at": "…", "kind": "local"},
+   "participants": ["alice", "bob"],
+   "replies": [ … ],
+   "collapsed_count": 0 }}
+```
+
+`root` is the canonical parent context — a local post or a remote object —
+or `null` when the parent is missing, deleted or not readable by the viewer,
+which the client renders as a neutral placeholder. Restricted ancestors
+never leak their author or text. `root_verified` is false when the chain
+could not be walked to a root inside the depth bound or through a cycle.
+`replies` carries at most five member entries (newest first, presented like
+top-level rows); `collapsed_count` reports how many were left out, and the
+ordinary reply/thread routes remain the way to expand them. Grouping reads
+only stored rows — it never fetches remote objects per card — and always
+includes replies, overriding the hide-replies preference for that request.
+Pagination cursors still describe the raw scanned entries, so `next_before`
+keeps working across grouped and chronological pages.
+
 ## Feed markers
 
 `GET /api/v1/markers/{feed}` returns the signed-in account's read anchor for
@@ -216,6 +251,23 @@ two concurrent writers cannot rewind the read position, and a client that
 wants everything to be new again sends `reset`. A marker is an anchor, not a
 count: it stores the last post the reader saw, and the host compares it with
 the timeline page to draw the unread boundary.
+
+An account keeps at most `FeedMarkerService::MAX_FEEDS_PER_USER` (16)
+distinct feed markers; advancing a new feed past the cap is refused while
+existing feeds stay writable and `reset` frees a slot. When the post an
+anchor points at is deleted — locally or as an imported remote activity —
+the marker recovers with reset semantics: the row is cleared on the next
+read or advance so the feed is unread again instead of pointing at nothing.
+Anchors the core cannot prove were deleted (notification ids, posts it never
+stored) are kept.
+
+The native timeline responses carry the boundary for the signed-in reader:
+`GET /api/v1/timelines/home` reports the `home` marker, `…/timelines/public`
+the `public` marker and `…/timelines/tag/{tag}` the `tag:{tag}` marker as
+`read_boundary: {feed, anchor_post_id, anchor_at}` or `null`. Fetching a
+timeline never moves the marker — only an explicit `PUT` does. New-item
+counts are deliberately not computed: filters and visibility can hide rows,
+so the boundary stays an anchor the client compares against the page.
 
 ## Remote deletes
 

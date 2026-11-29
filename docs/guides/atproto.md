@@ -176,7 +176,7 @@ the PDS returns MIME or size metadata, the uploader requires it to match the
 uploaded bytes; absent fields are filled from the request metadata. A mismatch
 fails the upload and prevents a post from referencing the blob.
 `AtprotoEmbed` validates everything before the first upload and then builds
-`app.bsky.embed.images` or `app.bsky.embed.video`.
+`app.bsky.embed.images`, `app.bsky.embed.gallery` or `app.bsky.embed.video`.
 
 | Rule | Value | Refusal reason |
 | --- | --- | --- |
@@ -185,17 +185,25 @@ fails the upload and prevents a post from referencing the blob.
 | Image size | at most 1,000,000 bytes | `blob_too_large` |
 | Video size | at most 50,000,000 bytes | `blob_too_large` |
 | Empty file | never uploaded | `blob_missing` |
-| Images per post | at most 4 | `embed_too_many_images` |
+| Images per post | at most 10 | `embed_too_many_images` |
 | Videos per post | at most 1 | `embed_too_many_videos` |
 | Images and video together | never | `embed_mixed_media` |
 | Alt text per image | required, may be empty | `embed_alt_missing` |
 | Alt text length | at most 2000 characters | `embed_alt_too_long` |
-| Aspect ratio | both dimensions, 1–10000 | `embed_aspect_ratio_invalid` |
+| Aspect ratio | both dimensions, 1–10000; mandatory for gallery items | `embed_aspect_ratio_invalid` |
+
+One to four images become `app.bsky.embed.images`; five to ten become
+`app.bsky.embed.gallery`, the lexicon's assortment embed whose items require
+an aspect ratio, so a gallery-sized post without dimensions on every image is
+refused before any upload. `app.bsky.embed.recordWithMedia` accepts the
+gallery as its media member, so a quote with five or more images combines the
+record and gallery embeds.
 
 An empty alt text is allowed and means the image is decorative; a *missing*
 alt text refuses the record, so a caller cannot forget it by accident. A
 video's alt text is optional in the lexicon and is omitted when absent.
-`aspectRatio` is emitted only when both dimensions are present. Alt text and
+`aspectRatio` is emitted only when both dimensions are present — except in a
+gallery, where the lexicon requires it. Alt text and
 aspect ratio are the caller's data: the core does not guess either from the
 bytes.
 
@@ -322,8 +330,9 @@ equal key with a different CID is a conflict that is counted but not applied.
 - A failed source poll marks the checkpoint `stale` but leaves cached posts
   readable. `feed()` uses only stored rows and reports that staleness; it never
   makes a network request.
-- `app.bsky.feed.post` is projected to text, reply/root references, image or
-  video blobs and validated external cards. All other collections stay opaque.
+- `app.bsky.feed.post` is projected to text, reply/root references, image,
+  gallery or video blobs, the media member of `recordWithMedia` and validated
+  external cards. All other collections stay opaque.
   A malformed or unsafe post is skipped, not guessed at.
 - Labels from a blocked labeler and authors refused by
   `AtprotoModerationPolicy` are skipped. `AllowAllAtprotoContent` is the
@@ -663,7 +672,8 @@ CID lookup, an unreadable parent and an unreadable root;
 XRPC adapters and their failure answers. `XrpcAtprotoBlobUploaderTest` covers
 the upload request, the DPoP variant, refused and malformed responses,
 inconsistent response metadata, a transport failure and a success without a
-blob reference; `AtprotoEmbedTest` covers 1–4 images, a
+blob reference; `AtprotoEmbedTest` covers 1–4 images, the five-to-ten gallery
+embed and its mandatory aspect ratio, a
 video, mixed media, every refusal above and the aspect-ratio pass-through.
 `AtprotoProfileRecordTest` covers the `self` record and its bounds;
 `AtprotoProfileServiceTest` covers the avatar upload, both refusals without a

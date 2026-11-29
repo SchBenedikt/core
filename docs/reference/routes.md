@@ -765,7 +765,11 @@ warnings still apply to every entry.
 
 On `GET /api/v1/timelines/home` an explicit `hide_replies`/`hide_boosts`
 query parameter wins over the stored preference; when the parameter is
-absent the stored value applies.
+absent the stored value applies. `grouped=1` switches the page to
+conversation grouping: verified reply chains collapse into a `conversation`
+payload on the newest member (canonical parent context or a neutral
+placeholder, participants, at most five member replies plus
+`collapsed_count`), and replies are always fetched for that request.
 
 ### Followed hashtags
 
