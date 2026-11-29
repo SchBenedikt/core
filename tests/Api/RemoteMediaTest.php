@@ -262,6 +262,42 @@ final class RemoteMediaTest extends TestCase
 		self::assertCount(2, $this->blobs->list('media/' . $posts[0]['attachments'][0]['id']));
 	}
 
+	public function testAnUpdateThatAddsMediaImportsIt(): void
+	{
+		$app = $this->app();
+
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-plain',
+			'https://remote.example/notes/plain',
+			'words only',
+			'2026-11-11T10:01:00Z',
+		))->status);
+
+		$posts = $this->feed($app)->decodedBody()['posts'];
+		self::assertCount(1, $posts);
+		self::assertSame([], $posts[0]['attachments'] ?? []);
+
+		self::assertSame(202, $this->deliver($app, $this->update(
+			'https://remote.example/activities/update-media',
+			'https://remote.example/notes/plain',
+			'words and a picture',
+			'2026-11-11T10:05:00Z',
+			[[
+				'type' => 'Image',
+				'url' => self::MEDIA_HOST . '/image.png',
+				'mediaType' => 'image/png',
+				'name' => 'Added by the edit',
+			]],
+		))->status);
+
+		$posts = $this->feed($app)->decodedBody()['posts'];
+		self::assertCount(1, $posts);
+		self::assertSame('words and a picture', $posts[0]['content']);
+		self::assertCount(1, $posts[0]['attachments']);
+		self::assertSame('Added by the edit', $posts[0]['attachments'][0]['alt_text']);
+		self::assertSame(1, $this->attachments->count());
+	}
+
 	public function testBackfillImportsMediaForAnExistingHistoricalPostAndIsIdempotent(): void
 	{
 		$disabled = new ArrayConfig([
@@ -599,6 +635,34 @@ final class RemoteMediaTest extends TestCase
 			'actor' => self::BOB,
 			'to' => ['https://www.w3.org/ns/activitystreams#Public'],
 			'published' => $publishedAt,
+			'object' => $object,
+		];
+	}
+
+	private function update(
+		string $activityId,
+		string $noteId,
+		string $content,
+		string $updatedAt,
+		array $attachments = [],
+	): array {
+		$object = [
+			'id' => $noteId,
+			'type' => 'Note',
+			'attributedTo' => self::BOB,
+			'content' => $content,
+			'published' => '2026-11-11T10:01:00Z',
+			'updated' => $updatedAt,
+		];
+		if ($attachments !== []) {
+			$object['attachments'] = $attachments;
+		}
+
+		return [
+			'id' => $activityId,
+			'type' => 'Update',
+			'actor' => self::BOB,
+			'published' => $updatedAt,
 			'object' => $object,
 		];
 	}
