@@ -451,6 +451,11 @@ final class InboxService
 		}
 
 		$this->persistRemotePostUpdateAndStreamEvent($updated, $activity, $actor->actorId);
+
+		// An edit can add attachments the Create never carried; the importer
+		// deduplicates by source URL, so re-running it is safe. Media an
+		// edit removes stays linked until revision-aware cleanup exists.
+		$this->remoteMedia?->import($updated, $activity['object'] ?? null);
 	}
 
 	/** @param array<string, mixed> $activity */
