@@ -27,6 +27,7 @@ use AlohaSocial\Core\Domain\Moderation\HeldPost;
 use AlohaSocial\Core\Domain\Moderation\HeldPostRepository;
 use AlohaSocial\Core\Domain\Moderation\HeldPostStatus;
 use AlohaSocial\Core\Domain\Moderation\PostHoldPolicy;
+use AlohaSocial\Core\Domain\Post\DirectMessagePolicy;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\PostAccessDeniedException;
 use AlohaSocial\Core\Domain\Post\PostConflictException;
@@ -110,6 +111,7 @@ final class PostService
 		private readonly ?ActorInboxResolver $actorInboxes = null,
 		private readonly ?RemotePostImporter $remoteImporter = null,
 		private readonly ?PostDeliveryRepository $deliveries = null,
+		private readonly ?DirectMessagePolicy $directMessagePolicy = null,
 	) {
 	}
 
@@ -920,6 +922,15 @@ final class PostService
 				foreach ($recipients as $recipientId) {
 					if (!$this->relationships->hasLocalActor($recipientId)) {
 						$errors['recipient_ids'] = 'Every direct recipient must be a known local account.';
+						break;
+					}
+				}
+			}
+
+			if ($this->directMessagePolicy !== null) {
+				foreach ($recipients as $recipientId) {
+					if (!$this->directMessagePolicy->allows($command->authorId, $recipientId)) {
+						$errors['recipient_ids'] = 'This account does not accept direct messages from the sender.';
 						break;
 					}
 				}
