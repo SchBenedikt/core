@@ -124,7 +124,9 @@ owner or an accepted follower, and the authenticated media route applies the
   `story.expire` job removes the row and its unlinked local media.
 - **Typed remote objects** — `Article`, `Page`, `Event`, `Question`, `Audio`
   and `Video` are stored with their bounded metadata (title, event schedule
-  including all-day dates, place, participation link, status, duration,
+  including all-day dates, place — a name plus only the address and
+  coordinates the peer explicitly published, never inferred — participation
+  link, status, duration,
   thumbnail and keyed sources) for both inbox delivery and outbox backfill.
   Media-only objects need no body, titles are stripped of HTML, event dates
   and every URL are validated, and an edit re-parses the metadata so a moved

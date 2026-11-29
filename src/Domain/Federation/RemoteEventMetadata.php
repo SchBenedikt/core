@@ -46,6 +46,13 @@ final readonly class RemoteEventMetadata
 		 * iCalendar export emits `VALUE=DATE` instead of inventing a time.
 		 */
 		public bool $allDay = false,
+		/**
+		 * The structured place behind `location`, when the peer sent a Place
+		 * object. `location` stays the display name; `place` adds only the
+		 * address and coordinates the origin explicitly published — nothing
+		 * is geocoded or inferred locally.
+		 */
+		public ?RemotePlaceMetadata $place = null,
 	) {
 		$name = trim($name);
 		if ($name === '') {
@@ -82,6 +89,7 @@ final readonly class RemoteEventMetadata
 			'participation_url' => $this->participationUrl,
 			'status' => $this->status?->value,
 			'all_day' => $this->allDay,
+			'place' => $this->place?->toArray(),
 		];
 	}
 }
