@@ -10,9 +10,15 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Domain\Post;
 
 use AlohaSocial\Core\Platform\Db\DatabaseException;
+use DateTimeImmutable;
 
 use function array_fill_keys;
+use function array_filter;
+use function array_slice;
 use function array_values;
+use function max;
+use function strcmp;
+use function usort;
 
 /**
  * Per-user post favourites in memory, for tests, the demo and tools.
@@ -85,6 +91,26 @@ final class InMemoryFavouriteRepository implements FavouriteRepository
 		}
 
 		return $exists;
+	}
+
+	public function forPost(string $postId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
+	{
+		$favourites = array_values(array_filter(
+			$this->favourites,
+			static fn (Favourite $favourite): bool => $favourite->postId === $postId
+				&& ($before === null || ($before instanceof TimelineCursor
+					? ($favourite->createdAt < $before->publishedAt
+						|| ($favourite->createdAt == $before->publishedAt && strcmp($favourite->userId, $before->id) < 0))
+					: $favourite->createdAt < $before)),
+		));
+
+		usort(
+			$favourites,
+			static fn (Favourite $a, Favourite $b): int => $b->createdAt <=> $a->createdAt
+				?: strcmp($b->userId, $a->userId),
+		);
+
+		return array_slice($favourites, 0, max(1, $limit));
 	}
 
 	private function key(string $userId, string $postId): string

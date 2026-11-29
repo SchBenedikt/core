@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Tests\Domain;
 
 use AlohaSocial\Core\Domain\Post\Boost;
 use AlohaSocial\Core\Domain\Post\BoostRepository;
+use AlohaSocial\Core\Domain\Post\TimelineCursor;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Support\Time;
 use PHPUnit\Framework\TestCase;
@@ -115,6 +116,27 @@ abstract class BoostRepositoryTestCase extends TestCase
 		);
 		self::assertSame(['b1'], array_column($next, 'id'));
 		self::assertSame([], $repository->timelineForUsers([], 2));
+	}
+
+	public function testForPostPagePagesThePostsBoostsNewestFirstWithACursor(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->boost('b1', 'alice', 'p1', '2026-11-11T10:00:00Z'));
+		$repository->insert($this->boost('b2', 'bob', 'p1', '2026-11-11T10:01:00Z'));
+		$repository->insert($this->boost('b3', 'carol', 'p1', '2026-11-11T10:01:00Z'));
+		$repository->insert($this->boost('b4', 'alice', 'p2', '2026-11-11T10:02:00Z'));
+
+		// bob and carol share a timestamp; the member id orders carol first.
+		$page = $repository->forPostPage('p1', 2);
+		self::assertSame(['carol', 'bob'], array_column($page, 'userId'));
+
+		$next = $repository->forPostPage(
+			'p1',
+			2,
+			new TimelineCursor(Time::parse('2026-11-11T10:01:00Z'), 'bob'),
+		);
+		self::assertSame(['alice'], array_column($next, 'userId'));
+		self::assertSame([], $repository->forPostPage('missing', 2));
 	}
 
 	private function boost(

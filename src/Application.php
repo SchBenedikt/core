@@ -165,6 +165,7 @@ use AlohaSocial\Core\Api\SearchHandler;
 use AlohaSocial\Core\Api\TrendsHandler;
 use AlohaSocial\Core\Api\TrendingLinksHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonStatusContextHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonStatusFavouritersHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonStatusRebloggersHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonTranslateStatusHandler;
@@ -192,10 +193,12 @@ use AlohaSocial\Core\Api\ShowLocalAccountHandler;
 use AlohaSocial\Core\Api\ShowEmojiHandler;
 use AlohaSocial\Core\Api\ShowMediaHandler;
 use AlohaSocial\Core\Api\ShowPostHandler;
+use AlohaSocial\Core\Api\PostEngagementHandler;
 use AlohaSocial\Core\Api\PostHistoryHandler;
 use AlohaSocial\Core\Api\PostRepliesHandler;
 use AlohaSocial\Core\Api\PostDeliveryHandler;
 use AlohaSocial\Core\Api\PostSourceHandler;
+use AlohaSocial\Core\Api\RemotePostEngagementHandler;
 use AlohaSocial\Core\Api\SubmitReportHandler;
 use AlohaSocial\Core\Api\StartAccountMoveHandler;
 use AlohaSocial\Core\Api\UpdatePostHandler;
@@ -603,6 +606,7 @@ use AlohaSocial\Core\Platform\Moderation\AdminAuthorization;
 use AlohaSocial\Core\Platform\Moderation\NoAdministrators;
 use AlohaSocial\Core\Service\Moderation\HeldPostService;
 use AlohaSocial\Core\Service\Moderation\ModerationService;
+use AlohaSocial\Core\Service\PostEngagementService;
 use AlohaSocial\Core\Service\PostService;
 use AlohaSocial\Core\Service\QuoteService;
 use AlohaSocial\Core\Service\TimelinePageBudget;
@@ -1680,6 +1684,19 @@ final readonly class Application
 			linkCards: $linkCardService,
 			peerRepresentation: $peerRepresentation,
 		);
+		$postEngagement = new PostEngagementService(
+			$postService,
+			$posts,
+			$favouriteRepository,
+			$boostRepository,
+			$reactionRepository,
+			$remotePosts,
+			new RemotePostAccess($followingRepository, $blockRepository, $inboundBlocks),
+			$activities,
+			$localAccounts,
+			$localRelationships,
+			$mediaService,
+		);
 		$mediaCollectionService ??= new MediaCollectionService(
 			$mediaCollectionRepository,
 			$postService,
@@ -1843,6 +1860,7 @@ final readonly class Application
 			$hiddenDomainRepository,
 			$remotePostImporter,
 			$conversationService,
+			$reactionRepository,
 			$emojiService,
 		);
 		$blockedActors ??= new NoBlockedActors();
@@ -2098,6 +2116,8 @@ final readonly class Application
 			->with(UpdatePostHandler::class, static fn (): UpdatePostHandler => new UpdatePostHandler($postService, $mediaService))
 			->with(PostHistoryHandler::class, static fn (): PostHistoryHandler => new PostHistoryHandler($postService, $mediaService))
 			->with(PostRepliesHandler::class, static fn (): PostRepliesHandler => new PostRepliesHandler($postService, $mediaService, $filterService))
+			->with(PostEngagementHandler::class, static fn (): PostEngagementHandler => new PostEngagementHandler($postEngagement))
+			->with(RemotePostEngagementHandler::class, static fn (): RemotePostEngagementHandler => new RemotePostEngagementHandler($postEngagement))
 			->with(PostSourceHandler::class, static fn (): PostSourceHandler => new PostSourceHandler($postService))
 			->with(PostDeliveryHandler::class, static fn (): PostDeliveryHandler => new PostDeliveryHandler($postService))
 			->with(ScheduledPostsHandler::class, static fn (): ScheduledPostsHandler => new ScheduledPostsHandler($scheduledPostService))
@@ -2206,6 +2226,7 @@ final readonly class Application
 			->with(MastodonTrendsTagsHandler::class, static fn (): MastodonTrendsTagsHandler => new MastodonTrendsTagsHandler($mastodonService))
 			->with(MastodonStatusContextHandler::class, static fn (): MastodonStatusContextHandler => new MastodonStatusContextHandler($mastodonService))
 			->with(MastodonStatusRebloggersHandler::class, static fn (): MastodonStatusRebloggersHandler => new MastodonStatusRebloggersHandler($mastodonService))
+			->with(MastodonStatusFavouritersHandler::class, static fn (): MastodonStatusFavouritersHandler => new MastodonStatusFavouritersHandler($mastodonService))
 			->with(MastodonReblogStatusHandler::class, static fn (): MastodonReblogStatusHandler => new MastodonReblogStatusHandler($mastodonService))
 			->with(MastodonUnreblogStatusHandler::class, static fn (): MastodonUnreblogStatusHandler => new MastodonUnreblogStatusHandler($mastodonService))
 			->with(MastodonNotificationsHandler::class, static fn (): MastodonNotificationsHandler => new MastodonNotificationsHandler($mastodonService))
