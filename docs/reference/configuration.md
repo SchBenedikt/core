@@ -33,6 +33,7 @@ the database — the core does not care.
 | `social` | `media.remote_timeout_seconds` | no | Per-hop remote fetch timeout; defaults to 10, clamped to 1–30 |
 | `social` | `media.remote_max_redirects` | no | Redirects followed per remote fetch; defaults to 3, clamped to 0–5 |
 | `social` | `reading.media_policy` | no | Instance-wide media display policy for readers who never chose one: `show_all` displays sensitive media, `default` (the fallback for anything unrecognized) blurs it and `hide_all` does not draw it. A reader's own `expand_media` choice in `PUT /api/v1/preferences` always wins; an empty choice follows this value |
+| `social` | `ai_tags` | no | Hashtag names that mark a post as AI-generated content for the `ai_generated` label and the `hide_ai` reading preference: a comma-separated list or a JSON list. The bare `#ai` tag never counts on its own; unset or empty keeps the built-in AI-tool tag set |
 | `social` | `link_preview.enabled` | no | Enables background link preview cards for public and unlisted posts; defaults to `true`. Set `false`/`0`/`off`/`no` to stop scheduling fetches and to make queued jobs exit without a request |
 | `social` | `link_preview.max_bytes` | no | Hard per-response body limit for a preview page; defaults to 256 KiB, clamped to 1 byte–1 MiB |
 | `social` | `link_preview.timeout_seconds` | no | Per-hop preview fetch timeout; defaults to 10, clamped to 1–30 |

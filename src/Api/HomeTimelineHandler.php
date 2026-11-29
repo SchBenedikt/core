@@ -18,6 +18,7 @@ use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
+use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\ConversationGroupingService;
 use AlohaSocial\Core\Service\FeedMarkerService;
 use AlohaSocial\Core\Service\FeedPreferenceService;
@@ -53,6 +54,7 @@ final class HomeTimelineHandler implements Handler
 		private readonly ?FeedMarkerService $feedMarkers = null,
 		private readonly ?ConversationGroupingService $grouping = null,
 		private readonly ?TimelinePageBudget $pageBudget = null,
+		private readonly ?AiContentService $aiContent = null,
 	) {
 	}
 
@@ -177,7 +179,7 @@ final class HomeTimelineHandler implements Handler
 			$posts = $this->groupedPosts($page, $userId, $matches, $includeFiltered);
 		} else {
 			$posts = [];
-			foreach ($this->presentEntries($page) as $row) {
+			foreach ($this->presentEntries($page, $userId) as $row) {
 				$posts[] = $this->applyEntryFilters($row, $matches, $includeFiltered);
 			}
 		}
@@ -222,7 +224,7 @@ final class HomeTimelineHandler implements Handler
 			}
 		}
 
-		$rows = $this->presentEntries($entries);
+		$rows = $this->presentEntries($entries, $userId);
 		$posts = [];
 		foreach ($items as $item) {
 			$row = $rows[$item['entry']->id] ?? $item['entry']->toArray();
@@ -249,11 +251,24 @@ final class HomeTimelineHandler implements Handler
 	 *
 	 * @return array<string, array<string, mixed>> presented rows keyed by entry id
 	 */
-	private function presentEntries(array $entries): array
+	private function presentEntries(array $entries, string $userId): array
 	{
 		$presented = $this->media === null
 			? array_map(static fn (TimelineEntry $entry): array => $entry->toArray(), $entries)
-			: $this->media->presentTimelineEntries($entries);
+			: $this->media->presentTimelineEntries($entries, $userId);
+
+		if ($this->aiContent !== null) {
+			$labels = [];
+			foreach ($entries as $entry) {
+				$labels[$entry->id] = $this->aiContent->isAiGenerated($entry->content);
+			}
+
+			foreach ($presented as $index => $row) {
+				if (is_array($row) && isset($labels[$row['id']])) {
+					$presented[$index]['ai_generated'] = $labels[$row['id']];
+				}
+			}
+		}
 
 		$rows = [];
 		foreach ($presented as $row) {

@@ -240,6 +240,17 @@ final class MastodonClientConformanceTest extends TestCase
 		$bob = new MastodonClient($app, 'bob', array_merge(self::READ_ALL, self::WRITE_ALL));
 		$alice = new MastodonClient($app, 'alice', array_merge(self::READ_ALL, self::WRITE_ALL));
 
+		// Counters are hidden by default; this flow asserts the real numbers,
+		// so alice opts into seeing them.
+		$shown = $app->handle(new Request(
+			method: 'PUT',
+			path: '/api/v1/preferences',
+			headers: ['Content-Type' => 'application/json'],
+			body: json_encode(['hide_counts' => false], JSON_THROW_ON_ERROR),
+			userId: 'alice',
+		));
+		self::assertSame(200, $shown->status, $shown->body);
+
 		$status = $bob->createStatus(['status' => 'like me', 'visibility' => 'public'])->decodedBody();
 		$id = (string) $status['id'];
 

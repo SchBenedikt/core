@@ -17,6 +17,7 @@ use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
+use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\PostService;
@@ -38,6 +39,7 @@ final class ShowPostHandler implements Handler
 		private readonly ?ReactionService $reactions = null,
 		private readonly ?FilterService $filters = null,
 		private readonly ?ActivityFactory $activities = null,
+		private readonly ?AiContentService $aiContent = null,
 	) {
 	}
 
@@ -75,7 +77,12 @@ final class ShowPostHandler implements Handler
 			throw HttpException::notFound('Post not found.');
 		}
 
-		$presented = $this->media === null ? $post->toArray() : $this->media->presentPost($post);
+		if ($this->media === null) {
+			$presented = $post->toArray();
+			$presented['ai_generated'] = $this->aiContent?->isAiGenerated($post->content) ?? false;
+		} else {
+			$presented = $this->media->presentPost($post, $request->userId);
+		}
 
 		// Counts and viewer state live with the interaction service so the
 		// neutral detail and the Mastodon status cannot disagree about them.

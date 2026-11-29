@@ -14,6 +14,7 @@ use AlohaSocial\Core\Domain\Filter\FilterAction;
 use AlohaSocial\Core\Domain\Filter\FilterContext;
 use AlohaSocial\Core\Domain\Filter\FilterMatch;
 use AlohaSocial\Core\Domain\Post\Post;
+use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\MediaService;
 
@@ -39,6 +40,7 @@ final class PostFilterPresenter
 	public function __construct(
 		private readonly FilterService $filters,
 		private readonly ?MediaService $media,
+		private readonly ?AiContentService $aiContent = null,
 	) {
 	}
 
@@ -106,7 +108,7 @@ final class PostFilterPresenter
 			)
 			: array_map(
 				static fn (array $row): array => $row + ['source' => 'local'],
-				$this->media->presentPosts($keptLocal),
+				$this->media->presentPosts($keptLocal, $userId),
 			);
 		$remoteRows = array_map(
 			static fn (RemotePost $post): array => $post->toArray() + [
@@ -125,6 +127,22 @@ final class PostFilterPresenter
 			}
 
 			$presented[] = $row;
+		}
+
+		if ($this->aiContent !== null) {
+			$labels = [];
+			foreach ($keptLocal as $post) {
+				$labels[$post->id] = $this->aiContent->isAiGenerated($post->content);
+			}
+			foreach ($keptRemote as $post) {
+				$labels[$post->activityId] = $this->aiContent->isAiGenerated($post->content);
+			}
+
+			foreach ($presented as $index => $row) {
+				if (is_array($row) && isset($labels[$row['id']])) {
+					$presented[$index]['ai_generated'] = $labels[$row['id']];
+				}
+			}
 		}
 
 		if ($matches === []) {

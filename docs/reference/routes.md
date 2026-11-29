@@ -9,7 +9,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 362 routes in total; 78 use the
+`/api/mastodon/v2`). There are 364 routes in total; 80 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -309,6 +309,8 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `mastodon.accounts.followers` | `GET` | `/api/mastodon/v1/accounts/{id}/followers` | no | 60 / 60 s |
 | `mastodon.accounts.following` | `GET` | `/api/mastodon/v1/accounts/{id}/following` | no | 60 / 60 s |
 | `mastodon.accounts.verify_credentials` | `GET` | `/api/mastodon/v1/accounts/verify_credentials` | yes, `read:accounts` | 60 / 60 s |
+| `mastodon.preferences.get` | `GET` | `/api/mastodon/v1/preferences` | yes, `read:accounts` | 60 / 60 s |
+| `mastodon.preferences.update` | `PUT` | `/api/mastodon/v1/preferences` | yes, `write:accounts` | 60 / 60 s |
 | `mastodon.notifications.list` | `GET` | `/api/mastodon/v1/notifications` | yes, `read:notifications` | 60 / 60 s |
 | `mastodon.notifications.grouped` | `GET` | `/api/mastodon/v2/notifications` | yes, `read:notifications` | 60 / 60 s |
 | `mastodon.notifications.grouped_unread_count` | `GET` | `/api/mastodon/v2/notifications/unread_count` | yes, `read:notifications` | 60 / 60 s |

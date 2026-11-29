@@ -23,7 +23,7 @@ final class RoutesTest extends TestCase
 	{
 		$manifest = Routes::manifest();
 
-		self::assertCount(362, $manifest->routes());
+		self::assertCount(364, $manifest->routes());
 		self::assertNotNull($manifest->find('recommendations.get'));
 		self::assertNotNull($manifest->find('recommendations.preferences.get'));
 		self::assertNotNull($manifest->find('recommendations.preferences.update'));
@@ -93,6 +93,8 @@ final class RoutesTest extends TestCase
 		self::assertNotNull($manifest->find('mastodon.statuses.reblog'));
 		self::assertNotNull($manifest->find('mastodon.statuses.unreblog'));
 		self::assertNotNull($manifest->find('mastodon.statuses.context'));
+		self::assertNotNull($manifest->find('mastodon.preferences.get'));
+		self::assertNotNull($manifest->find('mastodon.preferences.update'));
 	}
 
 	public function testEveryHandlerExistsAndImplementsTheContract(): void
@@ -290,7 +292,7 @@ final class RoutesTest extends TestCase
 
 		self::assertSame(RouteManifest::VERSION, $decoded['version']);
 		self::assertSame('alohasocial/core', $decoded['generated_by']);
-		self::assertCount(362, $decoded['routes']);
+		self::assertCount(364, $decoded['routes']);
 		self::assertSame('/api/v1/capabilities', $decoded['routes'][2]['path']);
 		self::assertSame('/api/v1/posts', $decoded['routes'][3]['path']);
 	}
@@ -301,6 +303,6 @@ final class RoutesTest extends TestCase
 		// handler nobody registered; this test is the regression guard for it.
 		$app = Application::inMemory();
 
-		self::assertCount(362, $app->routes->routes());
+		self::assertCount(364, $app->routes->routes());
 	}
 }

@@ -16,9 +16,11 @@ use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
+use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\PostService;
 use AlohaSocial\Core\Service\TimelineService;
+use AlohaSocial\Core\Service\UserPreferenceService;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use InvalidArgumentException;
@@ -39,6 +41,8 @@ final class AccountStatusesHandler implements Handler
 		private readonly PostRepository $posts,
 		private readonly PostService $postService,
 		private readonly ?MediaService $media = null,
+		private readonly ?UserPreferenceService $userPreferences = null,
+		private readonly ?AiContentService $aiContent = null,
 	) {
 	}
 
@@ -55,25 +59,35 @@ final class AccountStatusesHandler implements Handler
 		$fetch = min(TimelineService::MAX_LIMIT, $limit * 2);
 		$rows = $this->posts->timelineForAuthors([$authorId], $fetch, $before);
 
+		$hideAi = $request->userId !== null
+			&& $this->userPreferences?->preference($request->userId)->hideAi === true;
+
 		$visible = [];
 		$lastReturned = null;
 		foreach ($rows as $post) {
 			try {
-				$visible[] = $this->postService->getVisible($post->id, $request->userId);
-				if (count($visible) <= $limit) {
-					$lastReturned = $post;
-				}
+				$visiblePost = $this->postService->getVisible($post->id, $request->userId);
 			} catch (PostNotFoundException) {
 				// The repository already limited the audience; this keeps the
 				// handler's answer identical to the single-post route.
+				continue;
+			}
+
+			if ($hideAi && $this->aiContent?->isAiGenerated($visiblePost->content) === true) {
+				continue;
+			}
+
+			$visible[] = $visiblePost;
+			if (count($visible) <= $limit) {
+				$lastReturned = $post;
 			}
 		}
 
 		$hasExtraVisible = count($visible) > $limit;
 		$visible = array_slice($visible, 0, $limit);
 		$presented = $this->media === null
-			? array_map(static fn ($post): array => $post->toArray(), $visible)
-			: $this->media->presentPosts($visible);
+			? array_map(fn ($post): array => $this->decorate($post->toArray(), $post->content), $visible)
+			: $this->media->presentPosts($visible, $request->userId);
 
 		// If the fetched block has an extra visible post, continue from the last
 		// visible post returned so that extra row appears on the next page.
@@ -88,6 +102,18 @@ final class AccountStatusesHandler implements Handler
 				? null
 				: $this->encodeCursor($last->publishedAt, $last->id),
 		]);
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function decorate(array $row, string $content): array
+	{
+		$row['ai_generated'] = $this->aiContent?->isAiGenerated($content) ?? false;
+
+		return $row;
 	}
 
 	private function cursor(?string $before): DateTimeImmutable|TimelineCursor|null

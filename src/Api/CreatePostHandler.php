@@ -20,6 +20,7 @@ use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
+use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\CreatePost;
 use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\PostHeldException;
@@ -47,6 +48,7 @@ final class CreatePostHandler implements Handler
 		private readonly PostService $posts,
 		private readonly ?MediaService $media = null,
 		private readonly ?UserPreferenceService $userPreferences = null,
+		private readonly ?AiContentService $aiContent = null,
 	) {
 	}
 
@@ -72,6 +74,14 @@ final class CreatePostHandler implements Handler
 		$contentWarning = $body['content_warning'] ?? null;
 		if ($contentWarning !== null && !is_string($contentWarning)) {
 			throw HttpException::validationFailed(['content_warning' => 'content_warning must be a string or null.']);
+		}
+
+		// The stored sensitive-media default marks the post the same way an
+		// explicit warning does; an explicit warning always wins.
+		if (($contentWarning === null || trim($contentWarning) === '')
+			&& $preference?->postingSensitive === true
+		) {
+			$contentWarning = 'Sensitive';
 		}
 
 		$language = array_key_exists('language', $body)
@@ -207,15 +217,21 @@ final class CreatePostHandler implements Handler
 				);
 			}
 
-			return $this->respond($existing);
+			return $this->respond($existing, $userId);
 		}
 
-		return $this->respond($post);
+		return $this->respond($post, $userId);
 	}
 
-	private function respond(Post $post): Response
+	private function respond(Post $post, ?string $viewerId = null): Response
 	{
-		$shape = $this->media === null ? $post->toArray() : $this->media->presentPost($post);
+		if ($this->media === null) {
+			$row = $post->toArray();
+			$row['ai_generated'] = $this->aiContent?->isAiGenerated($post->content) ?? false;
+			$shape = $row;
+		} else {
+			$shape = $this->media->presentPost($post, $viewerId ?? $post->authorId);
+		}
 
 		return Response::json(
 			['post' => $shape],

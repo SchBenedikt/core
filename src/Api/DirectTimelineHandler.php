@@ -14,6 +14,7 @@ use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
+use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\ConversationService;
 use AlohaSocial\Core\Service\InvalidCursorException;
@@ -30,8 +31,9 @@ final class DirectTimelineHandler implements Handler
 		private readonly ?MediaService $media = null,
 		?FilterService $filters = null,
 		private readonly ?ConversationService $conversations = null,
+		private readonly ?AiContentService $aiContent = null,
 	) {
-		$this->presenter = $filters === null ? null : new PostFilterPresenter($filters, $media);
+		$this->presenter = $filters === null ? null : new PostFilterPresenter($filters, $media, $aiContent);
 	}
 
 	public function handle(Request $request): Response
@@ -56,8 +58,8 @@ final class DirectTimelineHandler implements Handler
 
 		$presented = $this->presenter === null
 			? ($this->media === null
-				? array_map(static fn ($post): array => $post->toArray(), $posts)
-				: $this->media->presentPosts($posts))
+				? array_map(fn ($post): array => $this->decorate($post->toArray(), $post->content), $posts)
+				: $this->media->presentPosts($posts, $userId))
 			: $this->presenter->present(
 				$userId,
 				FilterContext::Thread,
@@ -83,4 +85,16 @@ final class DirectTimelineHandler implements Handler
 			'next_before_id' => $cursorPost['id'] ?? null,
 		]);
 	}
+	/**
+	 * @param array<string, mixed> $row
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function decorate(array $row, string $content): array
+	{
+		$row['ai_generated'] = $this->aiContent?->isAiGenerated($content) ?? false;
+
+		return $row;
+	}
+
 }

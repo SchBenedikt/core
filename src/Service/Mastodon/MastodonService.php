@@ -72,6 +72,7 @@ use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Platform\Http\HttpClientException;
 use AlohaSocial\Core\Platform\Storage\StorageException;
 use AlohaSocial\Core\Service\AccountListService;
+use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\BoostService;
 use AlohaSocial\Core\Service\CreatePost;
 use AlohaSocial\Core\Service\ConversationService;
@@ -100,6 +101,7 @@ use AlohaSocial\Core\Service\ReactionException;
 use AlohaSocial\Core\Service\ReactionService;
 use AlohaSocial\Core\Service\TimelinePageBudget;
 use AlohaSocial\Core\Service\TimelineService;
+use AlohaSocial\Core\Service\UserPreferenceService;
 use AlohaSocial\Core\Service\Translation\TranslationFailedException;
 use AlohaSocial\Core\Service\Translation\TranslationService;
 use AlohaSocial\Core\Service\Translation\TranslationUnavailableException;
@@ -193,6 +195,8 @@ final class MastodonService
 		private readonly ?FollowedHashtagRepository $followedHashtags = null,
 		private readonly ?AtprotoFollowRepository $atprotoFollows = null,
 		private readonly ?FeedPreferenceRepository $feedPreferences = null,
+		private readonly ?UserPreferenceService $userPreferences = null,
+		private readonly ?AiContentService $aiContent = null,
 	) {
 	}
 
@@ -629,6 +633,7 @@ final class MastodonService
 			}
 
 			$post = $this->remotePost($viewerId, $postId);
+			$this->requireAiVisible($post, $viewerId);
 			$interaction = $this->requireReactionService()->remoteInteractionsFor($viewerId, $post);
 
 			return $this->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged'], $viewerId);
@@ -636,14 +641,16 @@ final class MastodonService
 
 		$boost = $this->boosts?->find($postId);
 		if ($boost !== null) {
-			return $this->presenter->boostStatus(
-				$boost,
-				$this->visiblePost($boost->postId, $viewerId),
-				$viewerId,
-			);
+			$post = $this->visiblePost($boost->postId, $viewerId);
+			$this->requireAiVisible($post, $viewerId);
+
+			return $this->presenter->boostStatus($boost, $post, $viewerId);
 		}
 
-		return $this->presenter->status($this->visiblePost($postId, $viewerId), $viewerId);
+		$post = $this->visiblePost($postId, $viewerId);
+		$this->requireAiVisible($post, $viewerId);
+
+		return $this->presenter->status($post, $viewerId);
 	}
 
 	/**
@@ -722,6 +729,7 @@ final class MastodonService
 	{
 		$this->requireEnabled();
 		$post = $this->visiblePost($postId, $viewerId);
+		$this->requireAiVisible($post, $viewerId);
 
 		$ancestors = [];
 		$parentId = $post->inReplyToId;
@@ -3140,6 +3148,27 @@ final class MastodonService
 		try {
 			return $this->postService->getVisible($postId, $viewerId);
 		} catch (PostNotFoundException) {
+			throw new MastodonRequestException(404, 'not_found', 'Status not found.');
+		}
+	}
+
+	/**
+	 * The single-status counterpart of the list filter: a viewer who asked
+	 * AI-tagged content hidden gets the same 404 a missing status answers,
+	 * so the read cannot confirm the post exists. Without the preference
+	 * service or tagger wired the status stays visible and labelled.
+	 */
+	private function requireAiVisible(Post|RemotePost $post, ?string $viewerId): void
+	{
+		if ($viewerId === null
+			|| $this->userPreferences === null
+			|| $this->aiContent === null
+			|| $this->userPreferences->preference($viewerId)->hideAi !== true
+		) {
+			return;
+		}
+
+		if ($this->aiContent->isAiGenerated($post->content)) {
 			throw new MastodonRequestException(404, 'not_found', 'Status not found.');
 		}
 	}

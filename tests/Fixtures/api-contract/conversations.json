@@ -48,7 +48,8 @@
                         "recipient_ids": [
                             "bob"
                         ],
-                        "reply_policy": "everyone"
+                        "reply_policy": "everyone",
+                        "ai_generated": false
                     }
                 }
             }
@@ -101,7 +102,8 @@
                         "recipient_ids": [
                             "alice"
                         ],
-                        "reply_policy": "everyone"
+                        "reply_policy": "everyone",
+                        "ai_generated": false
                     }
                 }
             }
@@ -171,7 +173,8 @@
                                 "recipient_ids": [
                                     "alice"
                                 ],
-                                "reply_policy": "everyone"
+                                "reply_policy": "everyone",
+                                "ai_generated": false
                             },
                             "last_message_at": "2026-11-11T10:00:01Z"
                         }
@@ -244,7 +247,8 @@
                                 "recipient_ids": [
                                     "alice"
                                 ],
-                                "reply_policy": "everyone"
+                                "reply_policy": "everyone",
+                                "ai_generated": false
                             },
                             "last_message_at": "2026-11-11T10:00:01Z"
                         }

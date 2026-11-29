@@ -15,6 +15,7 @@ use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
+use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\FeedPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\FollowedHashtagService;
@@ -42,8 +43,9 @@ final class FollowedHashtagTimelineHandler implements Handler
 		?FilterService $filters = null,
 		private readonly ?FeedPreferenceService $feedPreferences = null,
 		private readonly ?TimelinePageBudget $pageBudget = null,
+		private readonly ?AiContentService $aiContent = null,
 	) {
-		$this->presenter = $filters === null ? null : new PostFilterPresenter($filters, $media);
+		$this->presenter = $filters === null ? null : new PostFilterPresenter($filters, $media, $aiContent);
 	}
 
 	public function handle(Request $request): Response
@@ -87,7 +89,7 @@ final class FollowedHashtagTimelineHandler implements Handler
 					scope: $scope,
 				),
 				$presenter === null
-					? fn (array $posts): array => PostTimelinePage::presentRows($this->media, $posts)
+					? fn (array $posts): array => PostTimelinePage::presentRows($this->media, $posts, $this->aiContent)
 					: fn (array $posts): array => $presenter->present(
 						$userId,
 						FilterContext::Public,

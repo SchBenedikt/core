@@ -16,6 +16,7 @@ use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
+use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\FeedPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\InvalidCursorException;
@@ -43,8 +44,9 @@ final class LinkTimelineHandler implements Handler
 		?FilterService $filters = null,
 		private readonly ?FeedPreferenceService $feedPreferences = null,
 		private readonly ?TimelinePageBudget $pageBudget = null,
+		private readonly ?AiContentService $aiContent = null,
 	) {
-		$this->presenter = $filters === null ? null : new PostFilterPresenter($filters, $media);
+		$this->presenter = $filters === null ? null : new PostFilterPresenter($filters, $media, $aiContent);
 	}
 
 	public function handle(Request $request): Response
@@ -76,8 +78,8 @@ final class LinkTimelineHandler implements Handler
 				),
 				$anonymous
 					? fn (array $posts): array => $this->media === null
-					? array_map(static fn (Post $post): array => $post->toArray(), $posts)
-					: $this->media->presentPosts($posts)
+					? array_map(fn (Post $post): array => $this->decorate($post->toArray(), $post->content), $posts)
+					: $this->media->presentPosts($posts, $userId)
 					: fn (array $posts): array => $presenter->present(
 						(string) $userId,
 						FilterContext::Public,
@@ -96,4 +98,16 @@ final class LinkTimelineHandler implements Handler
 			'url' => Links::normalize($rawUrl) ?? '',
 		]);
 	}
+	/**
+	 * @param array<string, mixed> $row
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function decorate(array $row, string $content): array
+	{
+		$row['ai_generated'] = $this->aiContent?->isAiGenerated($content) ?? false;
+
+		return $row;
+	}
+
 }

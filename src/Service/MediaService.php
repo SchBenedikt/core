@@ -107,6 +107,8 @@ final class MediaService implements AttachmentPresenter
 		private readonly ?MediaRenditionRepository $renditions = null,
 		private readonly ?JobQueue $queue = null,
 		private readonly ?LoggerInterface $logger = null,
+		private readonly ?UserPreferenceService $userPreferences = null,
+		private readonly ?AiContentService $aiContent = null,
 	) {
 	}
 
@@ -626,13 +628,16 @@ final class MediaService implements AttachmentPresenter
 	/**
 	 * @return array<string, mixed>
 	 */
-	public function presentPost(Post $post): array
+	public function presentPost(Post $post, ?string $viewerId = null): array
 	{
 		$data = $post->toArray();
 		$attachments = array_values($this->forIds($post->attachmentIds));
 		if ($attachments !== []) {
 			$data['attachments'] = array_map(fn (Attachment $attachment): array => $this->present($attachment), $attachments);
 		}
+
+		$data = $this->applyViewerPolicy($data, $post->contentWarning, $viewerId);
+		$data['ai_generated'] = $this->aiContent?->isAiGenerated($post->content) ?? false;
 
 		$card = $this->linkCards?->cardForPost($post);
 		if ($card !== null) {
@@ -867,7 +872,7 @@ final class MediaService implements AttachmentPresenter
 	 *
 	 * @return list<array<string, mixed>>
 	 */
-	public function presentPosts(array $posts): array
+	public function presentPosts(array $posts, ?string $viewerId = null): array
 	{
 		// Cards hydrate in one batch for the whole page; their images join the
 		// same attachment lookup so a list response stays a constant number of
@@ -898,6 +903,9 @@ final class MediaService implements AttachmentPresenter
 				$data['link_card'] = $this->presentLinkCard($card, $cardImages);
 			}
 
+			$data = $this->applyViewerPolicy($data, $post->contentWarning, $viewerId);
+			$data['ai_generated'] = $this->aiContent?->isAiGenerated($post->content) ?? false;
+
 			$result[] = $data;
 		}
 
@@ -909,7 +917,7 @@ final class MediaService implements AttachmentPresenter
 	 *
 	 * @return list<array<string, mixed>>
 	 */
-	public function presentTimelineEntries(array $entries): array
+	public function presentTimelineEntries(array $entries, ?string $viewerId = null): array
 	{
 		$postIds = [];
 		$remoteIds = [];
@@ -980,10 +988,72 @@ final class MediaService implements AttachmentPresenter
 				}
 			}
 
+			$data = $this->applyViewerPolicy($data, $entry->contentWarning, $viewerId);
+			$data['ai_generated'] = $this->aiContent?->isAiGenerated($entry->content) ?? false;
+
 			$result[] = $data;
 		}
 
 		return $result;
+	}
+
+	/**
+	 * Applies the viewing reader's media display policy to one presented
+	 * post or timeline entry.
+	 *
+	 * The policy only governs media somebody marked sensitive — in this
+	 * model that is a post carrying a content warning, the same mark the
+	 * Mastodon `sensitive` flag writes. `show_all` leaves the payload
+	 * untouched; `default` flags each attachment for client-side blur (the
+	 * bytes stay reachable so one press can reveal them, matching the
+	 * documented policy); `hide_all` withholds the URLs entirely so nothing
+	 * can be drawn. An anonymous reader or a reader without stored
+	 * preferences gets the instance default through the same service.
+	 *
+	 * @param array<string, mixed> $data
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function applyViewerPolicy(array $data, ?string $contentWarning, ?string $viewerId): array
+	{
+		if ($contentWarning === null || $this->userPreferences === null) {
+			return $data;
+		}
+
+		$attachments = $data['attachments'] ?? null;
+		if (!is_array($attachments) || $attachments === []) {
+			return $data;
+		}
+
+		// An anonymous reader never chose a policy, so the instance default
+		// applies — the same fallback a signed-in reader without a stored
+		// choice gets.
+		$policy = $viewerId === null
+			? $this->userPreferences->instanceMediaPolicy()
+			: $this->userPreferences->mediaPolicy($this->userPreferences->preference($viewerId))['policy'];
+		if ($policy === 'show_all') {
+			return $data;
+		}
+
+		foreach ($attachments as $index => $attachment) {
+			if (!is_array($attachment)) {
+				continue;
+			}
+
+			if ($policy === 'hide_all') {
+				$attachment['url'] = null;
+				$attachment['thumbnail_url'] = null;
+				$attachment['media_hidden'] = true;
+			} else {
+				$attachment['media_blurred'] = true;
+			}
+
+			$attachments[$index] = $attachment;
+		}
+
+		$data['attachments'] = $attachments;
+
+		return $data;
 	}
 
 	/**

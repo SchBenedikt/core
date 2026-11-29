@@ -50,6 +50,8 @@ final class FilterService
 		private readonly FilterRuleRepository $rules,
 		private readonly Clock $clock,
 		private readonly IdGenerator $ids,
+		private readonly ?UserPreferenceService $userPreferences = null,
+		private readonly ?AiContentService $aiContent = null,
 	) {
 	}
 
@@ -248,6 +250,11 @@ final class FilterService
 		Post $post,
 		array $altTexts = [],
 	): ?FilterMatch {
+		$aiMatch = $this->aiMatch($userId, $context, $post->content);
+		if ($aiMatch !== null) {
+			return $aiMatch;
+		}
+
 		$rules = $this->activeFor($userId, $context);
 		if ($rules === []) {
 			return null;
@@ -267,12 +274,49 @@ final class FilterService
 
 	public function matchEntry(string $userId, FilterContext $context, TimelineEntry $entry): ?FilterMatch
 	{
+		$aiMatch = $this->aiMatch($userId, $context, $entry->content);
+		if ($aiMatch !== null) {
+			return $aiMatch;
+		}
+
 		$rules = $this->activeFor($userId, $context);
 		if ($rules === []) {
 			return null;
 		}
 
 		return $this->matchTexts($rules, $context, [$entry->content, $entry->contentWarning ?? '']);
+	}
+
+	/**
+	 * The hide decision for a post that carries a declared AI label.
+	 *
+	 * This is the reader's own switch (`hide_ai` in their preferences), not
+	 * a keyword rule: it applies in every context at once, and a `hide` is
+	 * final — there is no warn spelling for it. The returned match carries
+	 * the matched tag as its keyword so a client can still explain the hide.
+	 */
+	private function aiMatch(string $userId, FilterContext $context, string $content): ?FilterMatch
+	{
+		if ($this->userPreferences === null || $this->aiContent === null) {
+			return null;
+		}
+
+		if (!$this->userPreferences->preference($userId)->hideAi) {
+			return null;
+		}
+
+		$tag = $this->aiContent->aiTag($content);
+		if ($tag === null) {
+			return null;
+		}
+
+		return new FilterMatch(
+			'ai-content',
+			'AI-generated content',
+			FilterAction::Hide,
+			$tag,
+			$context,
+		);
 	}
 
 	/**

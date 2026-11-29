@@ -461,6 +461,7 @@ final class MastodonApiTest extends TestCase
 			followingRepository: $following,
 			remotePostRepository: $remotePosts,
 		);
+		$this->showCounts($app, 'alice');
 
 		$shown = $app->handle(new Request(
 			'GET',
@@ -1948,6 +1949,7 @@ final class MastodonApiTest extends TestCase
 	{
 		$favourites = new InMemoryFavouriteRepository();
 		$app = $this->app(favourites: $favourites);
+		$this->showCounts($app, 'alice', 'bob');
 		$status = $this->createStatus($app, ['status' => 'favourite me'])->decodedBody();
 
 		$first = $this->favourite($app, $status['id']);
@@ -1994,6 +1996,7 @@ final class MastodonApiTest extends TestCase
 	public function testFavouriteCreatesOneNotificationForTheAuthorAndSurvivesUnfavourite(): void
 	{
 		$app = $this->app(actors: ['alice', 'bob']);
+		$this->showCounts($app, 'alice', 'bob');
 		$status = $this->createStatus($app, ['status' => 'notify bob'], userId: 'bob')->decodedBody();
 
 		$this->favourite($app, $status['id']);
@@ -4865,6 +4868,7 @@ final class MastodonApiTest extends TestCase
 			followingRepository: $following,
 			remotePostRepository: $remotePosts,
 		);
+		$this->showCounts($app, 'alice');
 
 		$timeline = $app->handle(new Request(
 			'GET',
@@ -5163,6 +5167,7 @@ final class MastodonApiTest extends TestCase
 	{
 		$boosts = new InMemoryBoostRepository();
 		$app = $this->app(actors: ['alice', 'bob'], boosts: $boosts);
+		$this->showCounts($app, 'alice', 'bob');
 		$status = $this->createStatus($app, ['status' => 'boost me'])->decodedBody();
 
 		$first = $app->handle(new Request(
@@ -5454,6 +5459,25 @@ final class MastodonApiTest extends TestCase
 
 		self::assertSame(403, $response->status);
 		self::assertSame('insufficient_scope', $response->decodedBody()['error']['code']);
+	}
+
+	/**
+	 * Turns the hide-counts default off for the given readers so a test can
+	 * assert the real engagement numbers; the hidden-by-default behaviour
+	 * has its own coverage.
+	 */
+	private function showCounts(Application $app, string ...$userIds): void
+	{
+		foreach ($userIds as $userId) {
+			$response = $app->handle(new Request(
+				'PUT',
+				'/api/v1/preferences',
+				headers: ['Content-Type' => 'application/json'],
+				body: '{"hide_counts":false}',
+				userId: $userId,
+			));
+			self::assertSame(200, $response->status);
+		}
 	}
 
 	private function app(

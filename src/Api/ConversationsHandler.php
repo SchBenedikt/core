@@ -16,6 +16,7 @@ use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
+use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\ConversationService;
 use AlohaSocial\Core\Service\InvalidCursorException;
 use AlohaSocial\Core\Service\MediaService;
@@ -34,6 +35,7 @@ final class ConversationsHandler implements Handler
 	public function __construct(
 		private readonly ConversationService $conversations,
 		private readonly ?MediaService $media = null,
+		private readonly ?AiContentService $aiContent = null,
 	) {
 	}
 
@@ -60,7 +62,7 @@ final class ConversationsHandler implements Handler
 
 		return Response::json([
 			'conversations' => array_map(
-				fn (Conversation $conversation): array => $this->conversation($conversation),
+				fn (Conversation $conversation): array => $this->conversation($conversation, $userId),
 				$page->conversations,
 			),
 			'has_more' => $page->hasMore,
@@ -72,7 +74,7 @@ final class ConversationsHandler implements Handler
 	/**
 	 * @return array<string, mixed>
 	 */
-	private function conversation(Conversation $conversation): array
+	private function conversation(Conversation $conversation, string $userId): array
 	{
 		return [
 			'id' => $conversation->id,
@@ -82,7 +84,7 @@ final class ConversationsHandler implements Handler
 			// Direct messages here are not end-to-end encrypted; the flag
 			// stays explicit so a client never assumes E2EE coverage.
 			'e2ee' => false,
-			'last_message' => $this->present($conversation->lastMessage),
+			'last_message' => $this->present($conversation->lastMessage, $userId),
 			'last_message_at' => Time::format($conversation->lastMessage->publishedAt),
 		];
 	}
@@ -90,8 +92,15 @@ final class ConversationsHandler implements Handler
 	/**
 	 * @return array<string, mixed>
 	 */
-	private function present(Post $post): array
+	private function present(Post $post, string $userId): array
 	{
-		return $this->media === null ? $post->toArray() : $this->media->presentPost($post);
+		if ($this->media === null) {
+			$row = $post->toArray();
+			$row['ai_generated'] = $this->aiContent?->isAiGenerated($post->content) ?? false;
+
+			return $row;
+		}
+
+		return $this->media->presentPost($post, $userId);
 	}
 }
