@@ -50,8 +50,10 @@ use AlohaSocial\Core\Api\DeleteAccountDataHandler;
 use AlohaSocial\Core\Api\DeleteRecommendationDataHandler;
 use AlohaSocial\Core\Api\ExportAccountDataHandler;
 use AlohaSocial\Core\Api\ExportRecommendationDataHandler;
+use AlohaSocial\Core\Api\GetFeedPreferencesHandler;
 use AlohaSocial\Core\Api\GetRecommendationPreferencesHandler;
 use AlohaSocial\Core\Api\GetRecommendationsHandler;
+use AlohaSocial\Core\Api\UpdateFeedPreferencesHandler;
 use AlohaSocial\Core\Api\UpdateRecommendationPreferencesHandler;
 use AlohaSocial\Core\Api\DeleteFilterHandler;
 use AlohaSocial\Core\Api\FiltersHandler;
@@ -689,6 +691,22 @@ final class Routes
 				handler: DirectTimelineHandler::class,
 				requiresAuth: true,
 				summary: 'Direct posts sent by or addressed to the signed-in account.',
+			),
+			new Route(
+				name: 'feed.preferences.get',
+				method: 'GET',
+				path: $base . '/feed/preferences',
+				handler: GetFeedPreferencesHandler::class,
+				requiresAuth: true,
+				summary: 'Read the signed-in account\'s persisted feed display preferences.',
+			),
+			new Route(
+				name: 'feed.preferences.update',
+				method: 'PATCH',
+				path: $base . '/feed/preferences',
+				handler: UpdateFeedPreferencesHandler::class,
+				requiresAuth: true,
+				summary: 'Update the signed-in account\'s persisted feed display preferences.',
 			),
 			new Route(
 				name: 'markers.show',
