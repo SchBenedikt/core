@@ -12,6 +12,7 @@ namespace AlohaSocial\Core\Service\Recommendation;
 use AlohaSocial\Core\Domain\Moderation\StoredModerationPolicy;
 use AlohaSocial\Core\Domain\Recommendation\RecommendationCandidate;
 use AlohaSocial\Core\Domain\Recommendation\RecommendationItem;
+use AlohaSocial\Core\Domain\Recommendation\RecommendationReason;
 
 use function array_fill_keys;
 use function array_keys;
@@ -179,7 +180,7 @@ final class RecommendationDiversifier
 		sort($dimensions);
 		$reasons = $item->reasons;
 		foreach ($dimensions as $dimension) {
-			$reasons[] = 'diversity:' . $dimension;
+			$reasons[] = RecommendationReason::diversity($dimension);
 		}
 
 		return $item->withScore($item->score, array_values(array_unique($reasons)));

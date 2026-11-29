@@ -50,9 +50,10 @@ final class InMemoryRecommendationRepository implements RecommendationRepository
 
 	public function feedbackFor(string $userId): array
 	{
-		$rows = $this->feedback[$userId] ?? [];
+		$rows = array_values($this->feedback[$userId] ?? []);
+		usort($rows, static fn (RecommendationFeedback $a, RecommendationFeedback $b): int => [$b->createdAt, $a->candidateId] <=> [$a->createdAt, $b->candidateId]);
 
-		return array_values($rows);
+		return $rows;
 	}
 
 	public function saveFeedback(RecommendationFeedback $feedback): void
@@ -82,6 +83,7 @@ final class InMemoryRecommendationRepository implements RecommendationRepository
 	{
 		$rows = $this->signals[$userId] ?? [];
 		usort($rows, static fn (RecommendationSignal $a, RecommendationSignal $b): int => [$b->createdAt, $b->id] <=> [$a->createdAt, $a->id]);
+		$limit = max(1, min(self::MAX_LIMIT, $limit));
 
 		return array_slice($rows, 0, $limit);
 	}
