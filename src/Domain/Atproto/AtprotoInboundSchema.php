@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Domain\Atproto;
 
 use AlohaSocial\Core\Platform\Db\Connection;
+use AlohaSocial\Core\Platform\Db\SchemaUpgrade;
 
 /**
  * Durable storage for inbound AT Protocol relay/Jetstream/AppView sync.
@@ -53,6 +54,7 @@ final class AtprotoInboundSchema
 			. ' rev VARCHAR(64) NULL,'
 			. ' sequence BIGINT NULL,'
 			. ' record_json TEXT NOT NULL,'
+			. ' labels_json TEXT NULL,'
 			. ' deleted SMALLINT NOT NULL DEFAULT 0,'
 			. ' published_at VARCHAR(20) NULL,'
 			. ' received_at VARCHAR(20) NOT NULL,'
@@ -82,5 +84,21 @@ final class AtprotoInboundSchema
 		foreach (self::statements() as $statement) {
 			$connection->execute($statement);
 		}
+	}
+
+	/**
+	 * Brings an existing inbound store forward: the record table gains the
+	 * `labels_json` column that retains the labels each accepted event
+	 * carried. Rows written before the column existed read as unlabelled.
+	 */
+	public static function upgrade(Connection $connection): void
+	{
+		if (!SchemaUpgrade::tableExists($connection, self::RECORD_TABLE)) {
+			self::create($connection);
+
+			return;
+		}
+
+		SchemaUpgrade::addColumnIfMissing($connection, self::RECORD_TABLE, 'labels_json', 'TEXT NULL');
 	}
 }
