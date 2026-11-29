@@ -60,6 +60,7 @@ use AlohaSocial\Core\Domain\Timeline\AccountList;
 use AlohaSocial\Core\Domain\Timeline\AccountListMemberNotEligibleException;
 use AlohaSocial\Core\Domain\Timeline\AccountListNotFoundException;
 use AlohaSocial\Core\Domain\Timeline\FeedMarker;
+use AlohaSocial\Core\Domain\Timeline\FollowedHashtagRepository;
 use AlohaSocial\Core\Domain\Timeline\ListRepliesPolicy;
 use AlohaSocial\Core\Domain\Timeline\TimelineEntry;
 use AlohaSocial\Core\Platform\Clock\Clock;
@@ -73,6 +74,8 @@ use AlohaSocial\Core\Service\BoostService;
 use AlohaSocial\Core\Service\CreatePost;
 use AlohaSocial\Core\Service\ConversationService;
 use AlohaSocial\Core\Service\EmojiService;
+use AlohaSocial\Core\Service\FeaturedTagLimitException;
+use AlohaSocial\Core\Service\FeaturedTagService;
 use AlohaSocial\Core\Service\FeedMarkerService;
 use AlohaSocial\Core\Service\FollowingBlockedException;
 use AlohaSocial\Core\Service\FollowingNotConfiguredException;
@@ -184,6 +187,8 @@ final class MastodonService
 		private readonly ?ConversationService $conversations = null,
 		private readonly ?ReactionRepository $reactionStore = null,
 		private readonly ?EmojiService $emojis = null,
+		private readonly ?FeaturedTagService $featuredTags = null,
+		private readonly ?FollowedHashtagRepository $followedHashtags = null,
 		private readonly ?AtprotoFollowRepository $atprotoFollows = null,
 	) {
 	}
@@ -2782,6 +2787,151 @@ final class MastodonService
 		}
 
 		return $tags;
+	}
+
+	/**
+	 * `GET /featured_tags` — the signed-in account's pinned hashtags, in
+	 * profile order, with read-time post counts over its public and unlisted
+	 * posts.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	public function featuredTags(string $userId): array
+	{
+		$this->requireEnabled();
+		$featuredTags = $this->requireFeaturedTags();
+		$this->requireLocalAccount($userId);
+
+		return $this->featuredTagEntities($userId, $featuredTags->tagNames($userId), $userId);
+	}
+
+	/**
+	 * `POST /featured_tags` — pin a hashtag to the signed-in account's
+	 * profile. Featuring an already featured tag answers the existing
+	 * entity; one past the limit is a validation error.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function featureTag(string $userId, string $name): array
+	{
+		$this->requireEnabled();
+		$featuredTags = $this->requireFeaturedTags();
+		$this->requireLocalAccount($userId);
+
+		try {
+			[$tag] = $featuredTags->feature($userId, $name);
+		} catch (\AlohaSocial\Core\Service\InvalidHashtagException $exception) {
+			throw new MastodonRequestException(422, 'validation_failed', $exception->getMessage());
+		} catch (FeaturedTagLimitException $exception) {
+			throw new MastodonRequestException(422, 'validation_failed', $exception->getMessage());
+		}
+
+		return $this->featuredTagEntities($userId, [$tag->tag], $userId)[0];
+	}
+
+	/**
+	 * `DELETE /featured_tags/{id}` — unpin a hashtag. `{id}` is the tag name,
+	 * with or without its `#`; a tag that is absent and a tag that belongs
+	 * to somebody else are the same 404 because every write is owner-scoped.
+	 */
+	public function unfeatureTag(string $userId, string $id): void
+	{
+		$this->requireEnabled();
+		$featuredTags = $this->requireFeaturedTags();
+		$this->requireLocalAccount($userId);
+
+		try {
+			$removed = $featuredTags->unfeature($userId, $id);
+		} catch (\AlohaSocial\Core\Service\InvalidHashtagException) {
+			$removed = false;
+		}
+
+		if (!$removed) {
+			throw new MastodonRequestException(404, 'not_found', 'Featured tag not found.');
+		}
+	}
+
+	/**
+	 * `GET /featured_tags/suggestions` — hashtags the signed-in account
+	 * posts with most that it has not featured.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	public function featuredTagSuggestions(string $userId): array
+	{
+		$this->requireEnabled();
+		$featuredTags = $this->requireFeaturedTags();
+		$this->requireLocalAccount($userId);
+
+		return $this->featuredTagEntities(
+			$userId,
+			$featuredTags->suggestions($userId),
+			$userId,
+		);
+	}
+
+	/**
+	 * `GET /accounts/{id}/featured_tags` — somebody's featured tags. Public,
+	 * as the profile they are drawn on is; the counts come from public and
+	 * unlisted posts only.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	public function accountFeaturedTags(string $accountId, ?string $viewerId): array
+	{
+		$this->requireEnabled();
+		$featuredTags = $this->requireFeaturedTags();
+		$this->requireLocalAccount($accountId);
+
+		return $this->featuredTagEntities($accountId, $featuredTags->tagNames($accountId), $viewerId);
+	}
+
+	/**
+	 * Mastodon `Tag` entities for featured hashtags, with the read-time
+	 * `statuses_count`/`last_status_at` the profile surface reports.
+	 *
+	 * @param list<string> $tags normalized tags
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	private function featuredTagEntities(string $accountId, array $tags, ?string $viewerId): array
+	{
+		if ($tags === []) {
+			return [];
+		}
+
+		$stats = $this->featuredTags?->stats($accountId, $tags) ?? [];
+		$following = $viewerId === null || $this->followedHashtags === null
+			? []
+			: array_fill_keys($this->followedHashtags->tags($viewerId), true);
+
+		$entities = [];
+		foreach ($tags as $tag) {
+			$stat = $stats[$tag] ?? null;
+			$entities[] = [
+				'name' => $tag,
+				'url' => $this->baseUrl() . '/tags/' . rawurlencode($tag),
+				'history' => [],
+				'following' => isset($following[$tag]),
+				'statuses_count' => $stat['uses'] ?? 0,
+				'last_status_at' => ($stat['last'] ?? null)?->format('Y-m-d\\TH:i:s.000\\Z'),
+			];
+		}
+
+		return $entities;
+	}
+
+	private function requireFeaturedTags(): FeaturedTagService
+	{
+		if ($this->featuredTags === null) {
+			throw new MastodonRequestException(
+				503,
+				'featured_tags_not_configured',
+				'Featured tag storage is not configured.',
+			);
+		}
+
+		return $this->featuredTags;
 	}
 
 	/**

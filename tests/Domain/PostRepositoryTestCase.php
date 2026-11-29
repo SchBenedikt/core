@@ -706,6 +706,40 @@ abstract class PostRepositoryTestCase extends TestCase
 		self::assertSame([], $repository->relatedHashtags('missing', 10));
 	}
 
+	public function testAuthorHashtagCountsAndStatsCoverPublicAndUnlistedOnly(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->post('h1', 'alice', Visibility::Public, '2026-11-11T10:00:00Z', content: '#devops #php #php'));
+		$repository->insert($this->post('h2', 'alice', Visibility::Unlisted, '2026-11-11T10:01:00Z', content: '#devops'));
+		$repository->insert($this->post('h3', 'alice', Visibility::Public, '2026-11-11T10:05:00Z', content: '#devops #rust'));
+		$repository->insert($this->post('h4', 'alice', Visibility::Followers, '2026-11-11T10:06:00Z', content: '#devops #secret'));
+		$repository->insert($this->post('h5', 'alice', Visibility::Direct, '2026-11-11T10:07:00Z', content: '#devops', recipientIds: ['bob']));
+		$repository->insert($this->post('h6', 'bob', Visibility::Public, '2026-11-11T10:08:00Z', content: '#devops #other'));
+		$repository->insert($this->post('h7', 'alice', Visibility::Public, '2026-11-11T10:09:00Z', content: '#gone'));
+		$repository->softDelete('h7', Time::parse('2026-11-11T11:00:00Z'));
+
+		// devops: h1, h2, h3 — the followers-only, direct, deleted and other
+		// author's posts never count. php: h1 once despite the repeated tag.
+		self::assertSame(
+			['devops' => 3, 'php' => 1, 'rust' => 1],
+			$repository->authorHashtagCounts('alice', 10),
+		);
+		self::assertSame(
+			['devops' => 3],
+			$repository->authorHashtagCounts('alice', 1),
+		);
+		self::assertSame([], $repository->authorHashtagCounts('carol', 10));
+
+		$stats = $repository->authorHashtagStats('alice', ['devops', 'rust', 'php', 'missing']);
+		self::assertSame(3, $stats['devops']['uses']);
+		self::assertSame('2026-11-11T10:05:00Z', Time::format($stats['devops']['last']));
+		self::assertSame(1, $stats['rust']['uses']);
+		self::assertSame('2026-11-11T10:05:00Z', Time::format($stats['rust']['last']));
+		self::assertSame(1, $stats['php']['uses']);
+		self::assertArrayNotHasKey('missing', $stats);
+		self::assertSame([], $repository->authorHashtagStats('alice', []));
+	}
+
 	public function testLinkTimelineIsExactPublicAndCursorAware(): void
 	{
 		$repository = $this->repository();
