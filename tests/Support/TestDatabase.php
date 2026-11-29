@@ -35,6 +35,7 @@ use AlohaSocial\Core\Domain\Filter\FilterSchema;
 use AlohaSocial\Core\Domain\Interaction\ReactionSchema;
 use AlohaSocial\Core\Domain\LinkCard\LinkCardSchema;
 use AlohaSocial\Core\Domain\Media\AttachmentSchema;
+use AlohaSocial\Core\Domain\Media\MediaRenditionSchema;
 use AlohaSocial\Core\Domain\Moderation\HeldPostSchema;
 use AlohaSocial\Core\Domain\Moderation\ModerationActionSchema;
 use AlohaSocial\Core\Domain\Moderation\ReportSchema;
@@ -78,6 +79,7 @@ final class TestDatabase
 		PostPinSchema::create($database);
 		MediaCollectionSchema::create($database);
 		AttachmentSchema::create($database);
+		MediaRenditionSchema::create($database);
 		PollSchema::create($database);
 		BookmarkSchema::create($database);
 		BoostSchema::create($database);
