@@ -409,7 +409,13 @@ the rules held back carries a `diversity:author`, `diversity:domain`,
 `diversity:protocol` or `diversity:topic` reason next to the ranking
 reasons, and every item also carries `language:<tag>` for each verified
 language matching the reader's preference or `language:unknown` when the
-language was never proven.
+language was never proven. The whole vocabulary is single-sourced in
+`RecommendationReason`: `fresh`, `engagement`, `recency`,
+`language:unknown`, `feedback:more|less|hide`, `interest:<tag>`,
+`language:<tag>`, `signal:<kind>` and `diversity:<dimension>`. A
+host-supplied ranker may add its own namespaced reasons but must keep them
+bounded and deterministic — they are stored in snapshots and shown to the
+reader.
 
 **Language metadata.** Local candidates read the post `language` column.
 Remote candidates read the `language` stored in `object_metadata` — the tag
@@ -439,6 +445,59 @@ cursor semantics and explainable reasons.
 There is no ActivityPub or Mastodon status projection for recommendation pages:
 they are an app-level read, and a client that needs statuses maps the returned
 candidate target ids through the existing post/remote-post endpoints.
+
+### Consent, signals and host migration
+
+The consent contract is two explicit flags on `RecommendationPreference`:
+`enabled` decides whether the reader gets a ranked feed at all (off answers
+an empty page, never an error), and `behavioral_consent` — default off and
+never implied by any other setting — gates both sides of learning. Without
+it `POST /recommendations/signals` answers `403 recommendation_consent_required`
+and stored signals never reach the ranker. Explicit `feedback`
+(more/less/hide) is a direct reader action, not inferred behavior, so it is
+recorded regardless of consent; it stays owner-scoped and is covered by
+export and reset like everything else.
+
+Withdrawing consent (`behavioral_consent: false`) deletes the owner's signal
+rows immediately rather than muting them, so no derived influence survives
+the opt-out. `GET /recommendations/export` returns the algorithm version,
+preferences, feedback and signals for the caller only; `DELETE
+/recommendations/data` removes all three stores for the caller only. Signal
+rows influence ranking for `SIGNAL_RETENTION_SECONDS` (90 days) but are kept
+for export until the owner resets or withdraws; passive `impression` and
+`click` events collapse to one stored row per candidate per day.
+
+**Mapping the two existing engines.** The Nextcloud app's
+`learning_mode` (`off`/`on`/`paused`) and the standalone server's
+`recommendations_opt_out` flag both map onto these two booleans:
+
+- server `recommendations_opt_out` → `enabled: false` for the feed plus
+  `behavioral_consent: false` to stop and erase learning;
+- Nextcloud `learning_mode: off` → `behavioral_consent: false` (the core
+  erases stored signals where the app keeps its profile rows — reset them
+  host-side if its semantics require it);
+- Nextcloud `learning_mode: paused` has no core equivalent: the closest
+  mapping is keeping `behavioral_consent: true` and simply not calling the
+  signals endpoint, which freezes learning while stored signals keep their
+  influence until retention expires;
+- Nextcloud `revision`/`generation` cursor invalidation maps onto the core
+  snapshot cursor, which already embeds `algorithm_version` (`for-you-v2`)
+  and rejects a cursor across versions or after `SNAPSHOT_TTL_SECONDS`.
+
+**Intentional deviations.** The core signal model accepts only the six
+explicit kinds in `RecommendationSignalKind`; the server's dwell-time
+`impression` records (`dwell_ms`) have no core equivalent — a host adapter
+maps them onto `impression`/`click` or keeps its own learning port rather
+than widening the core contract with inferred-behavior fields. The core
+ranker is the deterministic `for-you-v2` baseline described under
+*Evaluation limitations*, not the Nextcloud `for-you-v18` learned profile or
+the server's impression-decay model; hosts migrate preferences and signals
+onto `RecommendationPreferenceRepository`,
+`RecommendationFeedbackRepository` and `RecommendationSignalRepository`
+(the `RecommendationRepositoryTestCase` contract pins identical behavior
+for the PDO and in-memory adapters) and may keep a host `RecommendationRanker`
+until ranking parity is proven against the reference fixture. The
+chronological home timeline never depends on any of this.
 
 ### Archives, pins and media collections
 
