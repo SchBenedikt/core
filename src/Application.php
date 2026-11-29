@@ -613,6 +613,7 @@ use AlohaSocial\Core\Service\Atproto\AtprotoLabelerService;
 use AlohaSocial\Core\Service\Atproto\AtprotoFollowService;
 use AlohaSocial\Core\Service\Atproto\AtprotoSyncHandler;
 use AlohaSocial\Core\Service\Atproto\AtprotoSyncService;
+use AlohaSocial\Core\Service\Atproto\AtprotoTimelineService;
 use AlohaSocial\Core\Service\Atproto\PdsMigrationService;
 use AlohaSocial\Core\Service\Federation\ActorDocumentService;
 use AlohaSocial\Core\Service\Federation\ActorOutboxService;
@@ -763,6 +764,7 @@ final readonly class Application
 		public ?AtprotoInteractionService $atprotoInteractions = null,
 		public ?AtprotoProfileService $atprotoProfiles = null,
 		public ?AtprotoTimelineReader $atprotoTimeline = null,
+		public ?AtprotoTimelineService $atprotoTimelines = null,
 		public ?ModerationService $moderation = null,
 		public ?HeldPostService $heldPosts = null,
 		public ?NotificationService $notifications = null,
@@ -1816,6 +1818,18 @@ final readonly class Application
 				$atprotoFeedSubscriptions ?? new InMemoryAtprotoFeedSubscriptionRepository(),
 				$atprotoModeration,
 				$clock,
+				$atprotoLabelerService,
+			);
+		// The moderated home-timeline read shares the raw reader port: hosts
+		// that want unfiltered AppView data keep using `atprotoTimeline`
+		// directly, everyone else goes through `atprotoTimelines` so viewer
+		// label verdicts and the host moderation policy are enforced.
+		$atprotoTimelines = $atprotoTimeline === null
+			? null
+			: new AtprotoTimelineService(
+				$atprotoAccounts,
+				$atprotoTimeline,
+				$atprotoModeration,
 				$atprotoLabelerService,
 			);
 		$atprotoSync = $atprotoEventSource === null
@@ -2903,6 +2917,7 @@ final readonly class Application
 			$atprotoInteractions,
 			$atprotoProfiles,
 			$atprotoTimeline,
+			$atprotoTimelines,
 			$moderationService,
 			$heldPostService,
 			$notificationService,
