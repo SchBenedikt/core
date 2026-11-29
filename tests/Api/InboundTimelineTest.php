@@ -167,6 +167,106 @@ final class InboundTimelineTest extends TestCase
 		self::assertSame([], $this->feed($app)->decodedBody()['posts']);
 	}
 
+	/**
+	 * A followed actor boosts a note whose author nobody follows, so the
+	 * boost is the only timeline entry for that object.
+	 */
+	private function appWithUnfollowedAuthorsPost(): Application
+	{
+		$app = $this->app();
+		$localNoteId = $this->localPost($app, 'public');
+
+		$carolReply = $this->create(
+			'https://remote.example/activities/carol-reply',
+			'https://remote.example/notes/carol-reply',
+			'carol says hi',
+			'2026-11-11T10:01:00Z',
+			self::CAROL,
+		);
+		$carolReply['object']['inReplyTo'] = $localNoteId;
+		self::assertSame(202, $this->deliverCarol($app, $carolReply)->status);
+
+		$announce = [
+			'id' => 'https://remote.example/activities/announce-carol',
+			'type' => 'Announce',
+			'actor' => self::BOB,
+			'published' => '2026-11-11T10:03:00Z',
+			'object' => [
+				'id' => 'https://remote.example/notes/carol-reply',
+				'type' => 'Note',
+				'attributedTo' => self::CAROL,
+				'content' => 'carol says hi',
+				'published' => '2026-11-11T10:01:00Z',
+				'inReplyTo' => $localNoteId,
+			],
+		];
+		self::assertSame(202, $this->deliver($app, $announce)->status);
+
+		$boosts = array_values(array_filter(
+			$this->feedWithReplies($app)->decodedBody()['posts'],
+			static fn (array $post): bool => $post['kind'] === 'boost',
+		));
+		self::assertCount(1, $boosts);
+		self::assertSame('carol says hi', $boosts[0]['content']);
+
+		return $app;
+	}
+
+	public function testEditingARemotePostRefreshesItsBoostSnapshots(): void
+	{
+		$app = $this->appWithUnfollowedAuthorsPost();
+
+		$update = $this->update(
+			'https://remote.example/activities/carol-edit',
+			'https://remote.example/notes/carol-reply',
+			'carol edits',
+			'2026-11-11T10:07:00Z',
+		);
+		$update['actor'] = self::CAROL;
+		$update['object']['attributedTo'] = self::CAROL;
+		self::assertSame(202, $this->deliverCarol($app, $update)->status);
+
+		$boosts = array_values(array_filter(
+			$this->feedWithReplies($app)->decodedBody()['posts'],
+			static fn (array $post): bool => $post['kind'] === 'boost',
+		));
+		self::assertCount(1, $boosts);
+		self::assertSame('carol edits', $boosts[0]['content']);
+	}
+
+	public function testDeletingARemotePostHidesItsBoosts(): void
+	{
+		$app = $this->appWithUnfollowedAuthorsPost();
+
+		$delete = [
+			'id' => 'https://remote.example/activities/carol-delete',
+			'type' => 'Delete',
+			'actor' => self::CAROL,
+			'object' => [
+				'id' => 'https://remote.example/notes/carol-reply',
+				'type' => 'Tombstone',
+			],
+		];
+		self::assertSame(202, $this->deliverCarol($app, $delete)->status);
+		$kinds = array_column($this->feedWithReplies($app)->decodedBody()['posts'], 'kind');
+		self::assertNotContains('boost', $kinds);
+	}
+
+	public function testDeletingARemotePostByActivityIdHidesItsBoosts(): void
+	{
+		$app = $this->appWithUnfollowedAuthorsPost();
+
+		$delete = [
+			'id' => 'https://remote.example/activities/carol-delete-activity',
+			'type' => 'Delete',
+			'actor' => self::CAROL,
+			'object' => 'https://remote.example/activities/carol-reply',
+		];
+		self::assertSame(202, $this->deliverCarol($app, $delete)->status);
+		$kinds = array_column($this->feedWithReplies($app)->decodedBody()['posts'], 'kind');
+		self::assertNotContains('boost', $kinds);
+	}
+
 	public function testRemoteRepliesAndBoostsOfLocalPublicPostsCreateNotifications(): void
 	{
 		$app = $this->app();
@@ -1314,6 +1414,16 @@ final class InboundTimelineTest extends TestCase
 	private function feed(Application $app): Response
 	{
 		return $app->handle(new Request('GET', '/api/v1/timelines/home', userId: 'alice'));
+	}
+
+	private function feedWithReplies(Application $app): Response
+	{
+		return $app->handle(new Request(
+			'GET',
+			'/api/v1/timelines/home',
+			['hide_replies' => 'false'],
+			userId: 'alice',
+		));
 	}
 
 	/**

@@ -96,28 +96,86 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 				continue;
 			}
 
-			$this->posts[$activityId] = new RemotePost(
-				activityId: $post->activityId,
-				objectId: $post->objectId,
-				actorId: $post->actorId,
-				kind: $post->kind,
-				content: $content,
-				contentWarning: $contentWarning,
-				publishedAt: $post->publishedAt,
-				objectAuthorId: $post->objectAuthorId,
-				deletedAt: $post->deletedAt,
-				updatedAt: $updatedAt,
-				objectType: $post->objectType,
-				metadata: $post->metadata,
-				quotedObjectId: $post->quotedObjectId,
-				inReplyToId: $post->inReplyToId,
-				audience: $audience ?? $post->audience,
+			$this->posts[$activityId] = $this->rebuilt(
+				$post,
+				$content,
+				$contentWarning,
+				$updatedAt,
+				$audience ?? $post->audience,
 			);
+			$this->refreshBoostSnapshots($objectId, $content, $contentWarning);
 
 			return true;
 		}
 
 		return false;
+	}
+
+	/**
+	 * Boost rows snapshot the announced content; an edit of the original
+	 * must reach every live wrapper or timelines keep showing stale text.
+	 */
+	private function refreshBoostSnapshots(string $objectId, string $content, ?string $contentWarning): void
+	{
+		foreach ($this->posts as $activityId => $post) {
+			if ($post->kind === RemotePostKind::Boost
+				&& $post->objectId === $objectId
+				&& $post->deletedAt === null
+				&& ($post->content !== $content || $post->contentWarning !== $contentWarning)
+			) {
+				$this->posts[$activityId] = $this->rebuilt(
+					$post,
+					$content,
+					$contentWarning,
+					$post->updatedAt,
+					$post->audience,
+				);
+			}
+		}
+	}
+
+	private function rebuilt(
+		RemotePost $post,
+		string $content,
+		?string $contentWarning,
+		?DateTimeImmutable $updatedAt,
+		?Visibility $audience,
+	): RemotePost {
+		return new RemotePost(
+			activityId: $post->activityId,
+			objectId: $post->objectId,
+			actorId: $post->actorId,
+			kind: $post->kind,
+			content: $content,
+			contentWarning: $contentWarning,
+			publishedAt: $post->publishedAt,
+			objectAuthorId: $post->objectAuthorId,
+			deletedAt: $post->deletedAt,
+			updatedAt: $updatedAt,
+			objectType: $post->objectType,
+			metadata: $post->metadata,
+			quotedObjectId: $post->quotedObjectId,
+			inReplyToId: $post->inReplyToId,
+			audience: $audience,
+		);
+	}
+
+	public function softDeleteBoostsByObjectId(
+		string $objectId,
+		DateTimeImmutable $deletedAt,
+	): int {
+		$removed = 0;
+		foreach ($this->posts as $activityId => $post) {
+			if ($post->kind === RemotePostKind::Boost
+				&& $post->objectId === $objectId
+				&& $post->deletedAt === null
+			) {
+				$this->posts[$activityId] = $this->deleted($post, $deletedAt);
+				$removed++;
+			}
+		}
+
+		return $removed;
 	}
 
 	public function softDeleteByActivityId(

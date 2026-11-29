@@ -190,7 +190,7 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		DateTimeImmutable $updatedAt,
 		?Visibility $audience = null,
 	): bool {
-		return $this->db->execute(
+		$updated = $this->db->execute(
 			'UPDATE ' . RemotePostSchema::TABLE
 			. ' SET content = :content, content_warning = :content_warning, updated_at = :updated_at,'
 			. ' audience = COALESCE(:audience, audience)'
@@ -206,6 +206,41 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 				'kind' => RemotePostKind::Post->value,
 			],
 		) > 0;
+
+		if ($updated) {
+			// Boost rows snapshot the announced content; keep the snapshot
+			// truthful by mirroring the original's new text. Their own
+			// audience and timestamps belong to the Announce, not the edit.
+			$this->db->execute(
+				'UPDATE ' . RemotePostSchema::TABLE
+				. ' SET content = :content, content_warning = :content_warning'
+				. ' WHERE object_id = :object_id AND kind = :kind AND deleted_at IS NULL',
+				[
+					'object_id' => $objectId,
+					'content' => $content,
+					'content_warning' => $contentWarning,
+					'kind' => RemotePostKind::Boost->value,
+				],
+			);
+		}
+
+		return $updated;
+	}
+
+	public function softDeleteBoostsByObjectId(
+		string $objectId,
+		DateTimeImmutable $deletedAt,
+	): int {
+		return $this->db->execute(
+			'UPDATE ' . RemotePostSchema::TABLE
+			. ' SET deleted_at = :deleted_at'
+			. ' WHERE object_id = :object_id AND kind = :kind AND deleted_at IS NULL',
+			[
+				'object_id' => $objectId,
+				'deleted_at' => Time::format($deletedAt),
+				'kind' => RemotePostKind::Boost->value,
+			],
+		);
 	}
 
 	public function softDeleteByActivityId(

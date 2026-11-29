@@ -651,11 +651,18 @@ final class InboxService
 				);
 			}
 
+			$deletedAt = Time::toSecondPrecision($this->clock->now());
 			$this->remotePosts->softDeleteByActivityId(
 				$targetId,
 				$actor->actorId,
-				Time::toSecondPrecision($this->clock->now()),
+				$deletedAt,
 			);
+
+			// Deleting the post's Create also retires every boost wrapper
+			// showing its snapshot. A deleted Announce is only its own row.
+			if ($byActivity->kind === RemotePostKind::Post) {
+				$this->remotePosts->softDeleteBoostsByObjectId($byActivity->objectId, $deletedAt);
+			}
 
 			$this->recordTombstones($actor, $activity, [$targetId, $byActivity->objectId, $byActivity->activityId]);
 
@@ -682,11 +689,13 @@ final class InboxService
 			);
 		}
 
+		$deletedAt = Time::toSecondPrecision($this->clock->now());
 		$this->remotePosts->softDeletePostByObjectId(
 			$targetId,
 			$actor->actorId,
-			Time::toSecondPrecision($this->clock->now()),
+			$deletedAt,
 		);
+		$this->remotePosts->softDeleteBoostsByObjectId($targetId, $deletedAt);
 
 		$this->recordTombstones($actor, $activity, [$targetId, $post->objectId, $post->activityId]);
 	}
@@ -846,6 +855,7 @@ final class InboxService
 		$now = Time::toSecondPrecision($this->clock->now());
 		if ($this->remoteTombstones?->isDeleted($author, $objectId, $now) === true) {
 			$this->remotePosts->softDeletePostByObjectId($objectId, $post->actorId, $now);
+			$this->remotePosts->softDeleteBoostsByObjectId($objectId, $now);
 
 			return null;
 		}
