@@ -17,6 +17,7 @@ use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
 use AlohaSocial\Core\Service\AiContentService;
+use AlohaSocial\Core\Service\FeedDisplayFilter;
 use AlohaSocial\Core\Service\FeedPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\FollowedHashtagService;
@@ -64,9 +65,12 @@ final class FollowedHashtagTimelineHandler implements Handler
 
 		$presenter = $this->presenter;
 		$includeFiltered = FilterRequestParser::includeFiltered($request);
-		$replyMode = FeedReplyMode::resolve($request, $this->feedPreferences?->preference($userId), true);
+		$stored = $this->feedPreferences?->preference($userId);
+		$replyMode = FeedReplyMode::resolve($request, $stored, true);
 		$hideReplies = $replyMode === FeedPreference::REPLY_MODE_NONE;
 		$followedReplies = FeedReplyMode::followedSet($replyMode, $userId, $this->replyAudience);
+		$sources = FeedDisplayFilters::sources($request, $stored);
+		$languages = FeedDisplayFilters::languages($request, $stored);
 
 		$scope = TimelineScope::Local;
 		$scopeParam = $request->queryParam('scope');
@@ -76,6 +80,20 @@ final class FollowedHashtagTimelineHandler implements Handler
 				throw HttpException::validationFailed(['scope' => 'Use local, federated or all.']);
 			}
 		}
+
+		$cursorTag = FeedCursorVersion::tag([
+			'followed_tags',
+			implode(',', $tags),
+			$replyMode,
+			$scope->value,
+			implode(',', $sources),
+			implode(',', $languages),
+		]);
+		[$before, $beforeId] = FeedCursorVersion::apply(
+			$request->queryParam('before'),
+			$request->queryParam('before_id'),
+			$cursorTag,
+		);
 
 		try {
 			$page = PostTimelinePage::collect(
@@ -93,17 +111,25 @@ final class FollowedHashtagTimelineHandler implements Handler
 				$presenter === null
 					? fn (array $posts): array => PostTimelinePage::presentRows(
 						$this->media,
-						ReplyAudienceService::visiblePosts($posts, $followedReplies),
+						FeedDisplayFilter::rows(
+							ReplyAudienceService::visiblePosts($posts, $followedReplies),
+							$sources,
+							$languages,
+						),
 						$this->aiContent,
 					)
 					: fn (array $posts): array => $presenter->present(
 						$userId,
 						FilterContext::Public,
-						ReplyAudienceService::visiblePosts($posts, $followedReplies),
+						FeedDisplayFilter::rows(
+							ReplyAudienceService::visiblePosts($posts, $followedReplies),
+							$sources,
+							$languages,
+						),
 						$includeFiltered,
 					),
-				$request->queryParam('before'),
-				$request->queryParam('before_id'),
+				$before,
+				$beforeId,
 				$this->pageBudget?->pageScanLimit ?? PostTimelinePage::SCAN_LIMIT,
 			);
 		} catch (InvalidCursorException $exception) {
@@ -112,6 +138,6 @@ final class FollowedHashtagTimelineHandler implements Handler
 
 		return PostTimelinePage::response($page['source'], $page['presented'], $limit, $page['more'], [
 			'tags' => $tags,
-		]);
+		], $cursorTag);
 	}
 }

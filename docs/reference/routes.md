@@ -988,33 +988,55 @@ Content-Type: application/json
 ```
 
 `GET` answers `{"preference": {"hide_replies": true, "hide_boosts": false,
-"thread_sort": "oldest", "reply_mode": "none", "updated_at": "…"}}` — the
+"thread_sort": "oldest", "reply_mode": "none", "sources": ["local",
+"remote"], "languages": [], "updated_at": "…"}}` — the
 defaults preserve the historical behaviour and a reader who never saved a row
 gets them back. `reply_mode` is the source of truth for reply filtering:
 `none` removes replies inside the storage queries (and reports
 `hide_replies: true`), `all` shows every reply (`hide_replies: false`), and
 `followed` keeps only replies whose author the reader follows on the local,
 ActivityPub or AT Protocol graph — applied per entry inside the page-fill
-loops so cursors and `has_more` stay consistent. `PATCH` accepts `reply_mode`,
-either legacy boolean or `thread_sort`, keeps every other field at its
-current value and answers the stored preference; an unknown mode is a `422`.
-Writing `hide_replies` maps onto the mode (`true` → `none`, `false` → `all`)
+loops so cursors and `has_more` stay consistent. `sources` selects which row
+origins a timeline may show: `local` for this instance's posts, `remote` for
+stored federated objects (the two protocol families are not distinguishable
+on those rows). `languages` is a list of BCP 47 tags matched on the primary
+subtag of the language recorded at ingest; an empty list shows every
+language, and a row without a recorded language never matches an active
+filter. `PATCH` accepts `reply_mode`, either legacy boolean,
+`thread_sort`, `sources` or `languages`, keeps every other field at its
+current value and answers the stored preference; an unknown mode, source or
+language tag is a `422`, and `sources` may not be emptied. Writing
+`hide_replies` maps onto the mode (`true` → `none`, `false` → `all`)
 so older clients keep working. The values are per-account display choices
 persisted in `social_feed_preference`; they are exported and erased with the
 rest of the account data. They steer filtering only — visibility, blocks and
 content warnings still apply to every entry.
 
 On `GET /api/v1/timelines/home`, `/api/v1/timelines/public`,
-`/api/v1/timelines/tag/{tag}` and `/api/v1/timelines/link` an explicit
+`/api/v1/timelines/tag/{tag}`, `/api/v1/timelines/followed_tags` and
+`/api/v1/timelines/link` an explicit
 `reply_mode` (or legacy `hide_replies`) query parameter wins over the stored
 preference; when the parameter is absent the stored value applies, and an
-unknown mode is a `422`. Anonymous readers have no follow graph: `followed`
+unknown mode is a `422`. The same timelines accept `sources` (a
+comma-separated subset of `local,remote`) and `lang` (a comma-separated list
+of language tags) query parameters with the same precedence; an unrecognized
+value is a `422`. Anonymous readers have no follow graph: `followed`
 cannot apply to them and resolves to `all` — the historical anonymous
 behaviour. `grouped=1` on the home timeline switches the page to
 conversation grouping: verified reply chains collapse into a `conversation`
 payload on the newest member (canonical parent context or a neutral
 placeholder, participants, at most five member replies plus
 `collapsed_count`), and replies are always fetched for that request.
+
+Timeline cursors carry a filter-generation version alongside the post id
+(`next_before_id` is `fv1.<tag>.<id>`). A stored-preference or query-filter
+change between page requests makes the previous cursor a different
+generation, so the reader restarts at the first page instead of silently
+mixing two filter sets; unversioned cursors from older clients keep the
+historical pass-through behaviour. The Mastodon compatibility surface uses
+status-id cursors that cannot carry the version, so there a preference
+change applies from the next request without resetting an in-flight
+pagination.
 
 ### Preferences and reading controls
 

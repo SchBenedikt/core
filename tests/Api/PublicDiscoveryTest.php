@@ -85,7 +85,8 @@ final class PublicDiscoveryTest extends TestCase
 		$first = $this->app->handle(new Request('GET', '/api/v1/timelines/public', ['limit' => '1']))->decodedBody();
 		self::assertSame([$expected[0]], array_column($first['posts'], 'id'));
 		self::assertTrue($first['has_more']);
-		self::assertSame($expected[0], $first['next_before_id']);
+		// The cursor carries a filter-generation version ahead of the post id.
+		self::assertStringEndsWith('.' . $expected[0], (string) $first['next_before_id']);
 
 		$second = $this->app->handle(new Request('GET', '/api/v1/timelines/public', [
 			'limit' => '1',

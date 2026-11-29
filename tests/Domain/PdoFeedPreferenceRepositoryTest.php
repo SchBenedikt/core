@@ -116,4 +116,38 @@ final class PdoFeedPreferenceRepositoryTest extends TestCase
 		self::assertSame(FeedPreference::REPLY_MODE_NONE, $recovered->replyMode);
 		self::assertTrue($recovered->hideReplies);
 	}
+
+	public function testSourcesAndLanguagesRoundTrip(): void
+	{
+		$connection = new PdoConnection(new PDO('sqlite::memory:'));
+		FeedPreferenceSchema::create($connection);
+		$repository = new PdoFeedPreferenceRepository($connection);
+		$now = Time::parse('2026-11-25T10:00:00Z');
+
+		$repository->savePreference(new FeedPreference(
+			'alice',
+			true,
+			false,
+			$now,
+			sources: ['remote'],
+			languages: ['en', 'pt-BR'],
+		));
+		$saved = $repository->preference('alice');
+		self::assertNotNull($saved);
+		self::assertSame(['remote'], $saved->sources);
+		self::assertSame(['en', 'pt-br'], $saved->languages);
+
+		// A row written before the columns existed reads the show-everything
+		// defaults the schema default encodes.
+		$connection->execute(
+			'INSERT INTO ' . FeedPreferenceSchema::TABLE
+			. ' (user_id, hide_replies, hide_boosts, updated_at)'
+			. ' VALUES (:user_id, 1, 0, :updated_at)',
+			['user_id' => 'bob', 'updated_at' => '2026-11-25T10:00:00Z'],
+		);
+		$legacy = $repository->preference('bob');
+		self::assertNotNull($legacy);
+		self::assertSame(FeedPreference::SOURCES, $legacy->sources);
+		self::assertSame([], $legacy->languages);
+	}
 }

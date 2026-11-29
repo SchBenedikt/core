@@ -18,6 +18,7 @@ use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
 use AlohaSocial\Core\Service\AiContentService;
+use AlohaSocial\Core\Service\FeedDisplayFilter;
 use AlohaSocial\Core\Service\FeedMarkerService;
 use AlohaSocial\Core\Service\FeedPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
@@ -62,13 +63,12 @@ final class HashtagTimelineHandler implements Handler
 		$presenter = $this->presenter;
 		$userId = $request->userId;
 		$includeFiltered = FilterRequestParser::includeFiltered($request);
-		$replyMode = FeedReplyMode::resolve(
-			$request,
-			$userId === null ? null : $this->feedPreferences?->preference($userId),
-			$userId !== null,
-		);
+		$stored = $userId === null ? null : $this->feedPreferences?->preference($userId);
+		$replyMode = FeedReplyMode::resolve($request, $stored, $userId !== null);
 		$hideReplies = $replyMode === FeedPreference::REPLY_MODE_NONE;
 		$followedReplies = FeedReplyMode::followedSet($replyMode, $userId, $this->replyAudience);
+		$sources = FeedDisplayFilters::sources($request, $stored);
+		$languages = FeedDisplayFilters::languages($request, $stored);
 
 		$scope = TimelineScope::Local;
 		$scopeParam = $request->queryParam('scope');
@@ -78,6 +78,20 @@ final class HashtagTimelineHandler implements Handler
 				throw HttpException::validationFailed(['scope' => 'Use local, federated or all.']);
 			}
 		}
+
+		$cursorTag = FeedCursorVersion::tag([
+			'tag',
+			$rawTag,
+			$replyMode,
+			$scope->value,
+			implode(',', $sources),
+			implode(',', $languages),
+		]);
+		[$before, $beforeId] = FeedCursorVersion::apply(
+			$request->queryParam('before'),
+			$request->queryParam('before_id'),
+			$cursorTag,
+		);
 
 		try {
 			$page = PostTimelinePage::collect(
@@ -95,17 +109,25 @@ final class HashtagTimelineHandler implements Handler
 				$anonymous
 					? fn (array $posts): array => PostTimelinePage::presentRows(
 						$this->media,
-						ReplyAudienceService::visiblePosts($posts, $followedReplies),
+						FeedDisplayFilter::rows(
+							ReplyAudienceService::visiblePosts($posts, $followedReplies),
+							$sources,
+							$languages,
+						),
 						$this->aiContent,
 					)
 					: fn (array $posts): array => $presenter->present(
 						(string) $userId,
 						FilterContext::Public,
-						ReplyAudienceService::visiblePosts($posts, $followedReplies),
+						FeedDisplayFilter::rows(
+							ReplyAudienceService::visiblePosts($posts, $followedReplies),
+							$sources,
+							$languages,
+						),
 						$includeFiltered,
 					),
-				$request->queryParam('before'),
-				$request->queryParam('before_id'),
+				$before,
+				$beforeId,
 				$this->pageBudget?->pageScanLimit ?? PostTimelinePage::SCAN_LIMIT,
 			);
 		} catch (InvalidHashtagException $exception) {
@@ -119,6 +141,6 @@ final class HashtagTimelineHandler implements Handler
 		return PostTimelinePage::response($page['source'], $page['presented'], $limit, $page['more'], [
 			'tag' => $tag,
 			'read_boundary' => FeedMarkerBoundary::present($this->feedMarkers, $userId, 'tag:' . $tag),
-		]);
+		], $cursorTag);
 	}
 }

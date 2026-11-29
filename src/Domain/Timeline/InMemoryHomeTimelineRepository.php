@@ -116,6 +116,7 @@ final class InMemoryHomeTimelineRepository implements HomeTimelineRepository
 				visibility: $post->visibility,
 				boostedBy: $boost->userId,
 				inReplyToId: $post->replyParentRef(),
+				language: $post->language,
 			);
 		}
 
@@ -190,6 +191,8 @@ final class InMemoryHomeTimelineRepository implements HomeTimelineRepository
 			publishedAt: $post->publishedAt,
 			boostedBy: $post->kind === RemotePostKind::Boost ? $post->actorId : null,
 			inReplyToId: $post->inReplyToId,
+			source: 'remote',
+			language: $post->metadata?->language,
 		);
 	}
 }

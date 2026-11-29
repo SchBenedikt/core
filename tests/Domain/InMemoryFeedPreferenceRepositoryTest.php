@@ -62,4 +62,23 @@ final class InMemoryFeedPreferenceRepositoryTest extends TestCase
 		self::assertSame(FeedPreference::REPLY_MODE_FOLLOWED, $saved->replyMode);
 		self::assertFalse($saved->hideReplies);
 	}
+
+	public function testSourcesAndLanguagesRoundTrip(): void
+	{
+		$repository = new InMemoryFeedPreferenceRepository();
+		$now = Time::parse('2026-11-25T10:00:00Z');
+
+		$repository->savePreference(new FeedPreference(
+			'alice',
+			true,
+			false,
+			$now,
+			sources: ['local'],
+			languages: ['de'],
+		));
+		$saved = $repository->preference('alice');
+		self::assertNotNull($saved);
+		self::assertSame(['local'], $saved->sources);
+		self::assertSame(['de'], $saved->languages);
+	}
 }

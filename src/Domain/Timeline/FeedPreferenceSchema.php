@@ -32,6 +32,8 @@ final class FeedPreferenceSchema
 			. ' hide_boosts SMALLINT NOT NULL DEFAULT 0,'
 			. ' thread_sort VARCHAR(20) NOT NULL DEFAULT \'oldest\','
 			. ' reply_mode VARCHAR(20) NULL,'
+			. ' sources TEXT NOT NULL DEFAULT \'["local","remote"]\','
+			. ' languages TEXT NOT NULL DEFAULT \'[]\','
 			. ' updated_at VARCHAR(20) NOT NULL'
 			. ')',
 		];
@@ -50,6 +52,10 @@ final class FeedPreferenceSchema
 			// NULL keeps rows written before reply modes existed on the legacy
 			// derivation: the reader falls back to hide_replies.
 			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN reply_mode VARCHAR(20) NULL',
+			// JSON lists; the defaults reproduce the historical show-everything
+			// behaviour for rows written before the filters existed.
+			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN sources TEXT NOT NULL DEFAULT \'["local","remote"]\'',
+			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN languages TEXT NOT NULL DEFAULT \'[]\'',
 		];
 	}
 
@@ -75,6 +81,18 @@ final class FeedPreferenceSchema
 			self::TABLE,
 			'reply_mode',
 			'VARCHAR(20) NULL',
+		);
+		SchemaUpgrade::addColumnIfMissing(
+			$connection,
+			self::TABLE,
+			'sources',
+			'TEXT NOT NULL DEFAULT \'["local","remote"]\'',
+		);
+		SchemaUpgrade::addColumnIfMissing(
+			$connection,
+			self::TABLE,
+			'languages',
+			'TEXT NOT NULL DEFAULT \'[]\'',
 		);
 	}
 

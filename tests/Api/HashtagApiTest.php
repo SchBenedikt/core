@@ -104,7 +104,8 @@ final class HashtagApiTest extends TestCase
 		$first = $this->app->handle(new Request('GET', '/api/v1/timelines/tag/devops', ['limit' => '1']))->decodedBody();
 		self::assertSame([$newest], array_column($first['posts'], 'id'));
 		self::assertTrue($first['has_more']);
-		self::assertSame($newest, $first['next_before_id']);
+		// The cursor carries a filter-generation version ahead of the post id.
+		self::assertStringEndsWith('.' . $newest, (string) $first['next_before_id']);
 
 		$second = $this->app->handle(new Request('GET', '/api/v1/timelines/tag/devops', [
 			'limit' => '1',

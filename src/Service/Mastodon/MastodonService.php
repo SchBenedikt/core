@@ -82,6 +82,7 @@ use AlohaSocial\Core\Service\EndorsementService;
 use AlohaSocial\Core\Service\FamiliarFollowersService;
 use AlohaSocial\Core\Service\FeaturedTagLimitException;
 use AlohaSocial\Core\Service\FeaturedTagService;
+use AlohaSocial\Core\Service\FeedDisplayFilter;
 use AlohaSocial\Core\Service\FeedMarkerService;
 use AlohaSocial\Core\Service\FollowingBlockedException;
 use AlohaSocial\Core\Service\FollowingNotConfiguredException;
@@ -242,6 +243,17 @@ final class MastodonService
 
 		$posts = $this->visibleReplies($posts, $userId);
 
+		// This surface only ever serves local posts, so a stored `remote`
+		// source selection empties it and `local` keeps it; languages apply
+		// per row. Both are display choices on top of the same visibility
+		// rules, exactly as on the native public timeline.
+		$preference = $this->feedPreference($userId);
+		$posts = FeedDisplayFilter::rows(
+			$posts,
+			$preference?->sources ?? FeedPreference::SOURCES,
+			$preference?->languages ?? [],
+		);
+
 		return $this->presenter->statuses($this->withoutHiddenDomains($posts, $userId), $userId);
 	}
 
@@ -277,6 +289,13 @@ final class MastodonService
 		}
 
 		$posts = $this->visibleReplies($posts, $userId);
+
+		$preference = $this->feedPreference($userId);
+		$posts = FeedDisplayFilter::rows(
+			$posts,
+			$preference?->sources ?? FeedPreference::SOURCES,
+			$preference?->languages ?? [],
+		);
 
 		return $this->presenter->statuses($posts, $userId);
 	}
@@ -335,6 +354,15 @@ final class MastodonService
 				static fn (TimelineEntry $entry): bool => !ReplyAudienceService::isHiddenReply($entry, $followedReplies),
 			));
 		}
+
+		// The stored source/language preferences apply here exactly as on the
+		// native home timeline; the compatibility surface has no per-request
+		// override, matching how it already treats reply_mode.
+		$entries = FeedDisplayFilter::entries(
+			$entries,
+			$preference?->sources ?? FeedPreference::SOURCES,
+			$preference?->languages ?? [],
+		);
 
 		if ($after !== null && $afterId !== null) {
 			$entries = array_values(array_filter($entries, static fn (TimelineEntry $entry): bool =>
@@ -1590,10 +1618,14 @@ final class MastodonService
 		$list = $this->ownedList($userId, $listId);
 		[$before, $after] = $this->listCursor($userId, $maxId, $sinceId ?? $minId);
 
-		return $this->listStatuses(
+		$preference = $this->feedPreference($userId);
+		$entries = FeedDisplayFilter::entries(
 			$this->listEntries($list, $userId, $this->clamp($limit), $before, $after),
-			$userId,
+			$preference?->sources ?? FeedPreference::SOURCES,
+			$preference?->languages ?? [],
 		);
+
+		return $this->listStatuses($entries, $userId);
 	}
 
 	/**
@@ -3828,6 +3860,7 @@ final class MastodonService
 				publishedAt: $boost->createdAt,
 				visibility: $post->visibility,
 				boostedBy: $boost->userId,
+				language: $post->language,
 			);
 		}
 
@@ -3867,6 +3900,8 @@ final class MastodonService
 					publishedAt: $remote->publishedAt,
 					boostedBy: $remote->isBoost() ? $remote->actorId : null,
 					inReplyToId: $remote->inReplyToId,
+					source: 'remote',
+					language: $remote->metadata?->language,
 				);
 			}
 		}

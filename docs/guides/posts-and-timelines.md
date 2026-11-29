@@ -145,7 +145,12 @@ keeps only posts carrying at least one attachment of that kind; any other
 value is refused with a validation error.
 The response includes `has_more`, `next_before` and `next_before_id`; use both
 cursor values to continue. Reader filters can hide rows while scanning, so a
-short or empty page may still provide a continuation cursor.
+short or empty page may still provide a continuation cursor. `next_before_id`
+carries a filter-generation version ahead of the post id; when the effective
+filters change between page requests the previous cursor no longer matches
+and the reader restarts at the first page rather than mixing two filter
+generations. Cursors minted before versioning (a bare post id) still page as
+they always did.
 
 `GET /api/v1/timelines/tag/{tag}` returns the same `public` posts whose content
 carries that exact hashtag. Tags are extracted when a post is stored,
@@ -178,6 +183,20 @@ local rows. A `media=` filter excludes remote rows, which carry no local
 attachment kind. Each post carries `source` (`local` or `remote`); a remote
 row's `id` is its activity id, so `next_before_id` can name either namespace.
 An unknown scope is a `422 validation_failed` error.
+
+Every timeline entry carries `source` (`local` or `remote`) and `language`
+(the language recorded at ingest, `null` when none was proven). The same
+surfaces — home, public, tag, followed-tags and link — plus the Mastodon
+compatibility timelines honour two more per-reader display filters: `sources`
+selects which origins appear (`local`, `remote`, or both; the default), and
+`languages` keeps only entries whose recorded language matches one of the
+listed BCP 47 tags on the primary subtag (`en` matches `en-US`; an entry
+without a recorded language never matches an active filter). Both live in the
+stored feed preference (`PATCH /api/v1/feed/preferences`) and can be
+overridden per request with the `sources` and `lang` query parameters; an
+unrecognized value is a `422`. Filters run after visibility, block and
+moderation rules and only ever remove rows — they never widen what a reader
+may see.
 
 `GET /api/v1/timelines/home` is the combined repository page: the caller's own
 local posts and boosts plus live remote posts/boosts from followed remote
