@@ -35,6 +35,7 @@ final class MastodonGroupedNotificationsHandler extends MastodonHandler
 		$expandAccounts = $request->queryParam('expand_accounts') === 'partial_avatars'
 			? 'partial_avatars'
 			: 'all';
+		$groupedTypes = $this->listQuery($request, 'grouped_types');
 
 		$oldestId = null;
 		$envelope = $this->mastodon->groupedNotifications(
@@ -46,6 +47,7 @@ final class MastodonGroupedNotificationsHandler extends MastodonHandler
 			$types,
 			$excludeTypes,
 			$expandAccounts,
+			$groupedTypes,
 			$oldestId,
 		);
 
@@ -63,6 +65,9 @@ final class MastodonGroupedNotificationsHandler extends MastodonHandler
 		}
 		if ($expandAccounts !== 'all') {
 			$extra['expand_accounts'] = $expandAccounts;
+		}
+		if ($groupedTypes !== []) {
+			$extra['grouped_types'] = $groupedTypes;
 		}
 
 		return $response->withHeader('Link', $this->nextLink(

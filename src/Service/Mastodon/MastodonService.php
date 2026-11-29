@@ -114,6 +114,14 @@ final class MastodonService
 
 	public const MAX_SEARCH_OFFSET = 1000;
 
+	/**
+	 * Derived group keys are recomputed per row, so resolving one walks at
+	 * most this many pages of unread notifications.
+	 */
+	private const GROUPED_KEY_SCAN_PAGES = 10;
+
+	private const GROUPED_KEY_SCAN_PAGE = 200;
+
 	public const DEFAULT_ACCOUNT_LIST_LIMIT = 40;
 
 	public const MAX_ACCOUNT_LIST_LIMIT = 80;
@@ -1779,6 +1787,7 @@ final class MastodonService
 		array $types = [],
 		array $excludeTypes = [],
 		string $expandAccounts = 'all',
+		array $groupedTypes = [],
 		?string &$oldestNotificationId = null,
 	): array {
 		$this->requireEnabled();
@@ -1794,20 +1803,34 @@ final class MastodonService
 			$excludeTypes,
 		);
 		$oldestNotificationId = $notifications === [] ? null : $notifications[array_key_last($notifications)]->id;
+		$groupableTypes = $this->notificationTypes($groupedTypes);
 
+		$groups = [];
+		foreach ($notifications as $notification) {
+			$groups[$this->notificationGroupKey($notification, $groupableTypes)][] = $notification;
+		}
+
+		return $this->groupedEnvelope($groups, $userId, $expandAccounts);
+	}
+
+	/**
+	 * One grouped-notifications envelope for an explicit set of groups.
+	 *
+	 * @param array<string, list<Notification>> $groups insertion-ordered,
+	 *        each value newest first
+	 *
+	 * @return array{accounts: array<int, array<string, mixed>>, partial_accounts: array<int, array<string, mixed>>, statuses: array<int, array<string, mixed>>, notification_groups: array<int, array<string, mixed>>}
+	 */
+	private function groupedEnvelope(array $groups, string $userId, string $expandAccounts): array
+	{
 		$envelope = [
 			'accounts' => [],
 			'partial_accounts' => [],
 			'statuses' => [],
 			'notification_groups' => [],
 		];
-		if ($notifications === []) {
+		if ($groups === []) {
 			return $envelope;
-		}
-
-		$groups = [];
-		foreach ($notifications as $notification) {
-			$groups[$this->notificationGroupKey($notification)][] = $notification;
 		}
 
 		$statusEntities = [];
@@ -1935,16 +1958,20 @@ final class MastodonService
 		}
 	}
 
-	private function notificationGroupKey(Notification $notification): string
+	private function notificationGroupKey(Notification $notification, array $groupableTypes = []): string
 	{
 		$type = $notification->type;
 		$bucket = intdiv($notification->createdAt->getTimestamp(), 12 * 3600);
+		$groupable = $groupableTypes === []
+			? [NotificationType::Favourite, NotificationType::Reblog, NotificationType::Follow]
+			: $groupableTypes;
 		if (($type === NotificationType::Favourite || $type === NotificationType::Reblog)
 			&& $notification->postId !== null
+			&& in_array($type, $groupable, true)
 		) {
 			return $type->value . '-' . $notification->postId . '-' . $bucket;
 		}
-		if ($type === NotificationType::Follow) {
+		if ($type === NotificationType::Follow && in_array($type, $groupable, true)) {
 			return 'follow-' . $bucket;
 		}
 
@@ -2232,6 +2259,179 @@ final class MastodonService
 		}
 
 		return min(max(1, $limit), $count);
+	}
+
+	/**
+	 * Mastodon API v2 grouped unread count.
+	 *
+	 * Counts distinct derived group keys over the newest unread notifications,
+	 * bounded by `limit` like the reference API (default 100, max 1000). The
+	 * count is a lower bound when more unread notifications exist than the
+	 * bound, matching how the reference paginates groups by id range.
+	 *
+	 * @param list<string> $groupedTypes
+	 */
+	public function groupedNotificationUnreadCount(
+		string $userId,
+		int $limit,
+		array $groupedTypes = [],
+	): int {
+		$this->requireEnabled();
+		$this->requireLocalAccount($userId);
+		$service = $this->requireNotifications();
+
+		try {
+			$notifications = $service->listFor(
+				$userId,
+				max(1, min(1000, $limit)),
+				null,
+				null,
+				null,
+				null,
+				[],
+				[],
+				$this->mutes?->notificationActorIds($userId) ?? [],
+			);
+		} catch (DatabaseException) {
+			throw new MastodonRequestException(
+				503,
+				'notifications_unavailable',
+				'Notification storage is not available.',
+			);
+		}
+
+		$groupableTypes = $this->notificationTypes($groupedTypes);
+		$keys = [];
+		foreach ($notifications as $notification) {
+			$keys[$this->notificationGroupKey($notification, $groupableTypes)] = true;
+		}
+
+		return count($keys);
+	}
+
+	/**
+	 * One group of the Mastodon v2 notifications API by its derived key.
+	 *
+	 * Group keys are not persisted, so resolving one walks the newest unread
+	 * pages (bounded by GROUPED_KEY_SCAN_PAGES) and recomputes the derived
+	 * key for every row. Aggregates cover the scanned rows only.
+	 *
+	 * @return array{accounts: array<int, array<string, mixed>>, partial_accounts: array<int, array<string, mixed>>, statuses: array<int, array<string, mixed>>, notification_groups: array<int, array<string, mixed>>}|null
+	 */
+	public function groupedNotification(
+		string $userId,
+		string $groupKey,
+		string $expandAccounts = 'all',
+	): ?array {
+		$this->requireEnabled();
+		$this->requireLocalAccount($userId);
+		$service = $this->requireNotifications();
+
+		$members = $this->groupedKeyMembers($userId, $groupKey, $service);
+		if ($members === null) {
+			return null;
+		}
+
+		$envelope = $this->groupedEnvelope([$groupKey => $members], $userId, $expandAccounts);
+
+		return $envelope['notification_groups'] === [] ? null : $envelope;
+	}
+
+	/**
+	 * Dismisses every unread notification belonging to one derived group key.
+	 *
+	 * Like the reference `destroy_all`, an unknown or empty group is a
+	 * successful no-op rather than a 404.
+	 */
+	public function dismissGroupedNotification(string $userId, string $groupKey): void
+	{
+		$this->requireEnabled();
+		$this->requireLocalAccount($userId);
+		$service = $this->requireNotifications();
+
+		$members = $this->groupedKeyMembers($userId, $groupKey, $service);
+		if ($members === null) {
+			return;
+		}
+
+		try {
+			foreach ($members as $member) {
+				$service->markRead($userId, $member->id, $this->now());
+			}
+		} catch (DatabaseException) {
+			throw new MastodonRequestException(
+				503,
+				'notifications_unavailable',
+				'Notification storage is not available.',
+			);
+		}
+	}
+
+	/**
+	 * @return list<Notification>|null null when the key resolves to no
+	 *         notification of this recipient
+	 */
+	private function groupedKeyMembers(
+		string $userId,
+		string $groupKey,
+		NotificationService $service,
+	): ?array {
+		$muted = $this->mutes?->notificationActorIds($userId) ?? [];
+
+		if (str_starts_with($groupKey, 'ungrouped-')) {
+			$notification = $service->find(substr($groupKey, strlen('ungrouped-')));
+			if ($notification === null
+				|| $notification->recipientId !== $userId
+				|| $notification->isRead()
+				|| !$notification->isVisible()
+				|| in_array($notification->actorId, $muted, true)
+			) {
+				return null;
+			}
+
+			return [$notification];
+		}
+
+		$members = [];
+		$before = null;
+		$beforeId = null;
+		for ($page = 0; $page < self::GROUPED_KEY_SCAN_PAGES; $page++) {
+			try {
+				$rows = $service->listFor(
+					$userId,
+					self::GROUPED_KEY_SCAN_PAGE,
+					$before,
+					$beforeId,
+					null,
+					null,
+					[],
+					[],
+					$muted,
+				);
+			} catch (DatabaseException) {
+				throw new MastodonRequestException(
+					503,
+					'notifications_unavailable',
+					'Notification storage is not available.',
+				);
+			}
+			if ($rows === []) {
+				break;
+			}
+			foreach ($rows as $notification) {
+				if ($this->notificationGroupKey($notification) === $groupKey) {
+					$members[] = $notification;
+				}
+			}
+			if (count($rows) < self::GROUPED_KEY_SCAN_PAGE) {
+				break;
+			}
+			$last = $rows[array_key_last($rows)];
+			$before = $last->createdAt;
+			$beforeId = $last->id;
+		}
+
+		return $members === [] ? null : $members;
 	}
 
 	/**
