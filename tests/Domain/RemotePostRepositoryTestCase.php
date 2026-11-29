@@ -440,6 +440,55 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 		);
 	}
 
+	public function testTimelineForActorsSupportsAfterCursor(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->remote('one', 'note-1', 'bob', '2026-11-11T10:00:00Z'));
+		$repository->insert($this->remote('two', 'note-2', 'bob', '2026-11-11T10:01:00Z'));
+		$repository->insert($this->remote('three', 'note-3', 'bob', '2026-11-11T10:02:00Z'));
+		$repository->insert($this->remote('four', 'note-4', 'carol', '2026-11-11T10:03:00Z'));
+
+		// A bare timestamp pages forward inclusively-exclusive like the
+		// before cursor does backwards.
+		self::assertSame(
+			['three', 'two'],
+			array_map(
+				static fn (RemotePost $post): string => $post->activityId,
+				$repository->timelineForActors(['bob'], 10, null, Time::parse('2026-11-11T10:00:30Z')),
+			),
+		);
+
+		// The (published_at, activity id) pair breaks a same-second tie in
+		// both directions without repeating or skipping the cursor row. At
+		// 10:02 the activity-id order is three > six > five.
+		$repository->insert($this->remote('five', 'note-5', 'bob', '2026-11-11T10:02:00Z'));
+		$repository->insert($this->remote('six', 'note-6', 'bob', '2026-11-11T10:02:00Z'));
+
+		self::assertSame(
+			['three', 'six', 'five'],
+			array_map(
+				static fn (RemotePost $post): string => $post->activityId,
+				$repository->timelineForActors(
+					['bob'],
+					10,
+					null,
+					new TimelineCursor(Time::parse('2026-11-11T10:01:00Z'), 'two'),
+				),
+			),
+		);
+		self::assertSame(
+			['five', 'two', 'one'],
+			array_map(
+				static fn (RemotePost $post): string => $post->activityId,
+				$repository->timelineForActors(
+					['bob'],
+					10,
+					new TimelineCursor(Time::parse('2026-11-11T10:02:00Z'), 'six'),
+				),
+			),
+		);
+	}
+
 	public function testFindByActivityIdsReturnsRowsIncludingDeleted(): void
 	{
 		$repository = $this->repository();

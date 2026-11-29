@@ -186,6 +186,8 @@ use AlohaSocial\Core\Api\Mastodon\MastodonAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonAccountLookupHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonAccountStatusesHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonAddListAccountsHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonBlockAccountHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonBlocksHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonBookmarkStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonBookmarksHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonClearNotificationsHandler;
@@ -256,12 +258,14 @@ use AlohaSocial\Core\Api\Mastodon\MastodonStatusRebloggersHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonTranslateStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonTranslationLanguagesHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonTrendsTagsHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonUnblockAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnfollowAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnmuteAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnreblogStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnbookmarkStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnfavouriteStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnfeatureTagHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonUpdateCredentialsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateListHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateMediaHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateMarkersHandler;
@@ -2658,6 +2662,46 @@ final class Routes
 				rateLimit: '60/60',
 				requiredScopes: ['read:mutes'],
 				summary: 'List the signed-in account\'s active mutes, newest first.',
+			),
+			new Route(
+				name: 'mastodon.accounts.block',
+				method: 'POST',
+				path: $mastodon . '/accounts/{id}/block',
+				handler: MastodonBlockAccountHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				requiredScopes: ['write:blocks'],
+				summary: 'Block a local account or remote actor; idempotent per relationship.',
+			),
+			new Route(
+				name: 'mastodon.accounts.unblock',
+				method: 'POST',
+				path: $mastodon . '/accounts/{id}/unblock',
+				handler: MastodonUnblockAccountHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				requiredScopes: ['write:blocks'],
+				summary: 'Remove the signed-in account\'s block; idempotent.',
+			),
+			new Route(
+				name: 'mastodon.blocks',
+				method: 'GET',
+				path: $mastodon . '/blocks',
+				handler: MastodonBlocksHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/60',
+				requiredScopes: ['read:blocks'],
+				summary: 'List the signed-in account\'s blocked accounts, newest first.',
+			),
+			new Route(
+				name: 'mastodon.accounts.update_credentials',
+				method: 'PUT',
+				path: $mastodon . '/accounts/update_credentials',
+				handler: MastodonUpdateCredentialsHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				requiredScopes: ['write:accounts'],
+				summary: 'Update the signed-in account\'s display name, note, avatar and header.',
 			),
 			new Route(
 				name: 'mastodon.accounts.lookup',

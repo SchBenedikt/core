@@ -14,7 +14,10 @@ use AlohaSocial\Core\Domain\Federation\FollowedActor;
 use AlohaSocial\Core\Domain\Federation\FollowState;
 use AlohaSocial\Core\Domain\Federation\InMemoryActorDirectory;
 use AlohaSocial\Core\Domain\Federation\InMemoryFollowingRepository;
+use AlohaSocial\Core\Domain\Federation\InMemoryLocalActorProfileProvider;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemoteActorFetcher;
+use AlohaSocial\Core\Domain\Federation\LocalActorProfile;
+use AlohaSocial\Core\Domain\Federation\LocalActorProfileProvider;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePollRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
@@ -71,6 +74,7 @@ final class MastodonClientConformanceTest extends TestCase
 		'read:filters',
 		'read:bookmarks',
 		'read:mutes',
+		'read:blocks',
 		'read:conversations',
 	];
 
@@ -84,6 +88,7 @@ final class MastodonClientConformanceTest extends TestCase
 		'write:filters',
 		'write:bookmarks',
 		'write:mutes',
+		'write:blocks',
 		'write:conversations',
 		'write:media',
 	];
@@ -558,6 +563,71 @@ final class MastodonClientConformanceTest extends TestCase
 		self::assertSame(401, $anonymousHome->status);
 	}
 
+	public function testBlockFlowAndCredentialUpdateFollowClientCallOrder(): void
+	{
+		$profiles = new InMemoryLocalActorProfileProvider([
+			'alice' => new LocalActorProfile(
+				'alice',
+				'Alice Example',
+				'',
+				null,
+				null,
+				[],
+				[],
+				false,
+				false,
+				$this->clock->now(),
+			),
+		]);
+		$app = $this->app(actors: ['alice', 'bob'], localProfiles: $profiles);
+		$alice = new MastodonClient($app, 'alice', array_merge(self::READ_ALL, self::WRITE_ALL));
+
+		// The client blocks, repeats idempotently, reads the relationship
+		// back, pages the block list, then unblocks.
+		$blocked = $alice->block('bob');
+		self::assertSame(200, $blocked->status, json_encode($blocked->decodedBody()));
+		self::assertTrue($blocked->decodedBody()['blocking']);
+
+		$repeat = $alice->block('bob');
+		self::assertSame(200, $repeat->status);
+		self::assertTrue($repeat->decodedBody()['blocking']);
+
+		$relationship = $alice->relationships(['bob'])->decodedBody()[0];
+		self::assertTrue($relationship['blocking']);
+
+		$blocks = $alice->blocks();
+		self::assertSame(200, $blocks->status);
+		self::assertSame(['bob'], array_column($blocks->decodedBody(), 'id'));
+
+		$paged = $alice->blocks(['limit' => '1']);
+		self::assertSame(200, $paged->status);
+		self::assertNotEmpty((string) $paged->header('Link'));
+
+		$unblocked = $alice->unblock('bob');
+		self::assertSame(200, $unblocked->status);
+		self::assertFalse($unblocked->decodedBody()['blocking']);
+		self::assertSame([], $alice->blocks()->decodedBody());
+
+		$selfBlock = $alice->block('alice');
+		self::assertSame(422, $selfBlock->status);
+
+		// Credential updates return the account entity like Mastodon.
+		$updated = $alice->updateCredentials([
+			'display_name' => 'Alice Cooper',
+			'note' => 'hello <b>there</b>',
+		]);
+		self::assertSame(200, $updated->status, json_encode($updated->decodedBody()));
+		self::assertSame('Alice Cooper', $updated->decodedBody()['display_name']);
+
+		$account = $alice->account('alice');
+		self::assertSame('Alice Cooper', $account->decodedBody()['display_name']);
+
+		// A host without a profile writer answers the honest 503.
+		$bare = new MastodonClient($this->app(actors: ['alice']), 'alice', self::WRITE_ALL);
+		$unconfigured = $bare->updateCredentials(['display_name' => 'x']);
+		self::assertSame(503, $unconfigured->status);
+	}
+
 	public function testUnsupportedAndInvalidCallsKeepTheErrorEnvelope(): void
 	{
 		$app = $this->app(actors: ['alice']);
@@ -606,6 +676,7 @@ final class MastodonClientConformanceTest extends TestCase
 		?HttpClient $httpClient = null,
 		?RsaKeyPair $signingKey = null,
 		?RemoteActorSearch $remoteActorSearch = null,
+		?LocalActorProfileProvider $localProfiles = null,
 	): Application {
 		return Application::inMemory(
 			clock: $this->clock,
@@ -624,6 +695,7 @@ final class MastodonClientConformanceTest extends TestCase
 			httpClient: $httpClient,
 			signingKey: $signingKey,
 			remoteActorSearch: $remoteActorSearch,
+			localProfiles: $localProfiles,
 		);
 	}
 }

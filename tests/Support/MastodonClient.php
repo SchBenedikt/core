@@ -283,6 +283,29 @@ final class MastodonClient
 		return $this->get('mutes', $query);
 	}
 
+	public function block(string $id): Response
+	{
+		return $this->postAction('accounts/' . rawurlencode($id) . '/block');
+	}
+
+	public function unblock(string $id): Response
+	{
+		return $this->postAction('accounts/' . rawurlencode($id) . '/unblock');
+	}
+
+	public function blocks(array $query = []): Response
+	{
+		return $this->get('blocks', $query);
+	}
+
+	/**
+	 * @param array<string, mixed> $fields `display_name`, `note`, `avatar`, `header`
+	 */
+	public function updateCredentials(array $fields): Response
+	{
+		return $this->send('PUT', 'accounts/update_credentials', fields: $fields, headers: self::FORM);
+	}
+
 	// Follow requests.
 
 	public function followRequests(): Response

@@ -279,15 +279,38 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		array $actorIds,
 		int $limit,
 		DateTimeImmutable|TimelineCursor|null $before = null,
+		DateTimeImmutable|TimelineCursor|null $after = null,
 	): array {
 		$wanted = array_fill_keys($actorIds, true);
 		$posts = array_values(array_filter(
 			$this->posts,
-			static fn (RemotePost $post): bool => $post->deletedAt === null
-				&& isset($wanted[$post->actorId])
-				&& ($before === null || ($before instanceof TimelineCursor
-					? ($post->publishedAt < $before->publishedAt || ($post->publishedAt == $before->publishedAt && strcmp($post->activityId, $before->id) < 0))
-					: $post->publishedAt < $before)),
+			static function (RemotePost $post) use ($wanted, $before, $after): bool {
+				if ($post->deletedAt !== null || !isset($wanted[$post->actorId])) {
+					return false;
+				}
+
+				if ($before !== null) {
+					$older = $before instanceof TimelineCursor
+						? ($post->publishedAt < $before->publishedAt
+							|| ($post->publishedAt == $before->publishedAt && strcmp($post->activityId, $before->id) < 0))
+						: $post->publishedAt < $before;
+					if (!$older) {
+						return false;
+					}
+				}
+
+				if ($after !== null) {
+					$newer = $after instanceof TimelineCursor
+						? ($post->publishedAt > $after->publishedAt
+							|| ($post->publishedAt == $after->publishedAt && strcmp($post->activityId, $after->id) > 0))
+						: $post->publishedAt > $after;
+					if (!$newer) {
+						return false;
+					}
+				}
+
+				return true;
+			},
 		));
 
 		usort($posts, static function (RemotePost $a, RemotePost $b): int {
