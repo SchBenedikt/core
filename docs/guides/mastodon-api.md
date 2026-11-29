@@ -43,6 +43,10 @@ Locally implemented (core):
 - `POST /accounts/{id}/mute`
 - `POST /accounts/{id}/unmute`
 - `GET /mutes`
+- `POST /accounts/{id}/block`
+- `POST /accounts/{id}/unblock`
+- `GET /blocks`
+- `PUT /accounts/update_credentials`
 - `GET /lists`
 - `POST /lists`
 - `GET /lists/{id}`
@@ -230,6 +234,9 @@ listed as Later in the [roadmap](../roadmap.md).
 | --- | --- | --- |
 | Home timeline | Supported | Local posts plus accepted-follow cached remote posts; cursor paging. `MastodonApiTest::testAuthenticatedHomeTimelineReturnsLocalAndAcceptedRemoteStatusesWithCursor` |
 | Follow/unfollow and relationship state | Supported | Remote actors require guarded lookup; outgoing signed Follow/Undo is pending until Accept. `MastodonApiTest::testRemoteFollowUnfollowAndRelationshipsUseFederationLifecycle` |
+| Account blocks | Supported | `POST /accounts/{id}/block`, `POST /accounts/{id}/unblock` and `GET /blocks` map onto the shared per-user block store and `BlockService`, so local and remote targets block under the same actor-URL identity the relationship projection reads; unblock is idempotent and a self-block answers 422. `MastodonApiTest::testBlockUnblockAndBlockListArePrivateIdempotentAndPaged`, `MastodonApiTest::testBlockHidesRemoteAccountStatusesUntilUnblocked` |
+| Remote account statuses | Supported | `GET /accounts/{id}/statuses` serves cached remote rows for an actor URL under the same per-viewer read rule remote status reads apply — public and unlisted are open, followers-only needs an accepted follow, direct is refused, and blocks or mutes hide the row; the actor's boosts of other objects are included and cursors page over the stored (published_at, activity id) order. `MastodonApiTest::testRemoteAccountStatusesHonorAudienceFollowsBoostsAndCursors` |
+| Credential updates | Supported | `PUT /accounts/update_credentials` writes `display_name`, `note`, `avatar` and `header` through the host-owned profile writer port and returns the account entity; a host without a writer answers `503 profile_writes_not_configured`. `MastodonApiTest::testUpdateCredentialsWritesTheProfileAndReturnsTheAccount`, `MastodonApiTest::testUpdateCredentialsSetsAvatarAndHeaderFromOwnedMedia` |
 | Locked-account follow requests | Supported | Lists pending inbound actors with stable cursor pagination; authorize/reject use the Account id, enforce owner/scope checks, update `followed_by` and queue signed responses. `MastodonApiTest::testMastodonFollowRequestsListAndAuthorizeRejectUseAccountIds`, `FollowerRepositoryTestCase::testPendingCursorUsesRowIdToPageRequestsWithTheSameTimestamp` |
 | Favourite/unfavourite cached remote post | Supported | Requires accepted follow and no block; emits Like/Undo; remote totals are unavailable. `ReactionFederationTest::testMastodonCanLikeUnlikeReblogAndUnreblogAFollowedRemoteStatus` |
 | Reblog/unreblog cached remote post | Supported | Requires the same cached, visible remote target and federation policy; remote totals are unavailable. `ReactionFederationTest::testMastodonCanLikeUnlikeReblogAndUnreblogAFollowedRemoteStatus` |
@@ -238,6 +245,7 @@ listed as Later in the [roadmap](../roadmap.md).
 | Exact remote account resolution | Supported | Search with `resolve=true` and direct `GET /accounts/lookup?acct=...` accept an exact valid handle; uses bounded WebFinger/ActivityPub fetching and filters blocked actors. `MastodonApiTest::testSearchResolveFetchesOnlyAnExactRemoteAccountHandle`, `MastodonApiTest::testAccountLookupResolvesLocalAndExactRemoteHandles` |
 | Remote profile detail by handle | Supported | `GET /accounts/lookup` resolves exact local or remote handles; blocked actors are hidden. Arbitrary remote profile fetching by URL or ID remains unsupported. |
 | General remote search and public timeline | Unsupported | These routes do not fetch arbitrary remote data; unsupported writes are not reported as successful. |
+| Status, link and account trends | Unsupported | `GET /trends/tags` is served from `TrendRepository`, which aggregates hashtag counts only; `/trends/statuses`, `/trends/links` and `/trends/accounts` have no stored ranking data and are not fabricated. |
 
 This matrix describes Core's current handlers and their host ports. It does
 not claim compatibility with every Mastodon client; OAuth/token issuance
@@ -304,7 +312,7 @@ keeps the row as `failed` with a reason and is visible to the owner.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `social/mastodon.api` | `false` | Enables the compatibility handlers and gate. |
-| `social/mastodon.prefix` | `/api/mastodon/v1` | Path prefix for all fifty-three routes. |
+| `social/mastodon.prefix` | `/api/mastodon/v1` | Path prefix for all ninety-four routes. |
 
 `mastodon.prefix` must be a non-root path without a trailing slash, query,
 fragment, template, empty/parent segment or unsupported characters. It must
@@ -360,6 +368,10 @@ issues tokens and does not know a Mastodon OAuth app or client secret.
 | `POST {prefix}/accounts/{id}/mute` | yes | `write:mutes` | 30 / 900 s |
 | `POST {prefix}/accounts/{id}/unmute` | yes | `write:mutes` | 30 / 900 s |
 | `GET {prefix}/mutes` | yes | `read:mutes` | 60 / 60 s |
+| `POST {prefix}/accounts/{id}/block` | yes | `write:blocks` | 30 / 900 s |
+| `POST {prefix}/accounts/{id}/unblock` | yes | `write:blocks` | 30 / 900 s |
+| `GET {prefix}/blocks` | yes | `read:blocks` | 60 / 60 s |
+| `PUT {prefix}/accounts/update_credentials` | yes | `write:accounts` | 30 / 900 s |
 | `GET {prefix}/lists` | yes | `read:lists` | 60 / 60 s |
 | `POST {prefix}/lists` | yes | `write:lists` | 30 / 900 s |
 | `GET {prefix}/lists/{id}` | yes | `read:lists` | 60 / 60 s |
@@ -381,9 +393,10 @@ issues tokens and does not know a Mastodon OAuth app or client secret.
 | `GET {prefix}/search` | yes | `read:search` | 60 / 60 s |
 
 A parent scope grants its children (`read` grants `read:accounts`,
-`read:follows`, `read:bookmarks`, `read:mutes`, `read:lists`,
+`read:follows`, `read:bookmarks`, `read:mutes`, `read:blocks`, `read:lists`,
 `read:notifications` and `read:search`, `write` grants `write:favourites`,
-`write:bookmarks`, `write:mutes`, `write:lists`, `write:follows`,
+`write:bookmarks`, `write:mutes`, `write:blocks`, `write:accounts`,
+`write:lists`, `write:follows`,
 `write:media` and `write:notifications`); a granular scope does
 not grant its parent. The deprecated Mastodon `follow` scope grants only
 relationship and mute permissions (`read:follows`, `write:follows`,
@@ -488,6 +501,16 @@ authenticated viewer boosted the status. A reblog is projected as the outer
 status with the booster as `account`, the boost id/timestamp, and the original
 status nested under `reblog`; fetching that boost id through `GET /statuses/{id}`
 returns the same wrapper.
+
+For a remote actor URL `GET /accounts/{id}/statuses` serves the actor's
+cached remote posts instead of `404`: public and unlisted rows are open,
+followers-only rows need an accepted follow of the object author, direct rows
+are never listed, and either side blocking or muting the viewer hides the row.
+The actor's boosts of other objects appear with the boost id, and
+`max_id`/`since_id`/`min_id` page over the stored (published_at, activity id)
+order with the same `Link` header and cursor rules as the local list. The
+route never fetches remote data; an actor with nothing cached returns an
+empty array.
 
 ## Private lists and the list timeline
 
@@ -601,6 +624,18 @@ follow edges from `social_following` are projected as minimal remote accounts
 than fetched profiles. The lists need the relationship service; an assembly
 without it answers `503 follows_not_configured`. There is no new table, column
 or migration: the routes read the existing follower/outgoing graphs.
+
+`PUT /accounts/update_credentials` updates the caller's own profile and
+returns the account entity. It accepts `display_name`, `note`, `avatar` and
+`header` as form fields or JSON; `note` is stored as plain text (markup is
+stripped) and an empty `display_name` keeps the current value. `avatar` and
+`header` take a media id from `POST /media`: the attachment must belong to the
+caller and be an image, otherwise `404 not_found` or `422
+validation_failed`. Writes go through the host-owned
+`LocalActorProfileWriter` port and then publish a profile update through the
+existing `ActorProfileUpdateService`; an assembly without a writer answers
+`503 profile_writes_not_configured`. The route requires `write:accounts` and
+declares a `30/900` rate limit.
 
 ## Featured hashtags
 
@@ -816,6 +851,30 @@ id, the cursor is the target account id (a local id or the remote actor URL)
 of one of the caller's active mutes; an unknown, expired or foreign target is
 `404 not_found`. A non-empty page carries the usual `Link` with `rel="next"`.
 The list requires `read:mutes` and declares `60/60`.
+
+### Blocking accounts
+
+`POST /accounts/{id}/block` and `POST /accounts/{id}/unblock` accept the same
+target shapes as mute — a local account id or an absolute remote actor URL —
+and store one row per `(user, actor URL)` in the shared block repository, the
+same store `BlockService` and the relationship projection already read. Block
+answers with the Mastodon relationship (`blocking: true`); unblock removes only
+the caller's row, is idempotent and answers `blocking: false`. Blocking
+yourself is `422 validation_failed`, an unknown bare id is `404 not_found`, and
+blocking a remote actor queues the signed federation `Block` while unblocking
+queues `Undo`. An assembly without a `BlockService` answers
+`503 blocks_not_configured`. Both writes require `write:blocks` and declare a
+`30/900` rate limit.
+
+`GET /blocks` returns the caller's blocks as Mastodon accounts, newest first,
+under `read:blocks` at `60/60`. `limit` accepts 1–80 (default 40) and
+`max_id`/`since_id`/`min_id` page with exclusive `(blocked_at, actor id)`
+cursors: the cursor is the actor URL of one of the caller's blocks, an unknown
+or foreign cursor is `404 not_found`, combining `max_id` with a newer cursor
+is `422 validation_failed`, and a non-empty page carries the usual `Link`
+header. Blocking hides the target's statuses from the caller's home timeline
+and remote reads on both sides, and `blocking` is projected on
+`GET /accounts/relationships`.
 
 ### Reblogging and reply context
 
@@ -1451,7 +1510,7 @@ retention job, which checks local and remote post links first. See
 
 ## OpenAPI and tests
 
-The forty-three routes are in the manifest with auth, scope and rate-limit metadata.
+The ninety-four routes are in the manifest with auth, scope and rate-limit metadata.
 `bin/export-openapi` includes them with the `mastodon` tag and
 `x-required-scopes`. `MastodonApiTest` drives the real kernel through instance metadata,
 configured contact/registration fields and local stats (including stale contact
@@ -1471,7 +1530,9 @@ viewer flag, newest-first list, cursor pages, auth/scope/disabled, invisible
 and deleted statuses), local mutes (pair/upsert idempotency, notification flag,
 duration/expiry, `muting`/`muted` projection, home-timeline and notification
 filtering, remote actor list projection, cursor, self/unknown/invalid
-settings, auth/scope/disabled), private lists (CRUD, defaults and trimming,
+settings, auth/scope/disabled), private blocks (block/unblock idempotency,
+self-block refusal, newest-first account list with actor-id cursors,
+relationship projection, remote-status hiding, auth/scope/disabled), private lists (CRUD, defaults and trimming,
 ownership, membership add/remove idempotency, account and status cursors,
 list timeline visibility, replies policies, boosts, mutes and the exclusive
 home filter, auth/scope/disabled), local follow/unfollow (relationship flags,
@@ -1486,14 +1547,19 @@ filters, following filter, offset pages, private/deleted exclusion, missing
 profiles and paged local follower/following lists (known/unknown/remote
 accounts, local actor-URL mapping, remote target projection, cursor ownership,
 `max_id`/`since_id`/`min_id`, limits, `Link` and disabled feature), account
-statuses, verify, delete and cursor cases. `FollowerRepositoryTestCase` and
+statuses (local and cached remote actors under the per-viewer read rule,
+accepted-follow audiences, boosts and cursors), credential updates
+(`display_name`/`note`/`avatar`/`header` through the profile writer port,
+media ownership and type checks, missing-writer `503`), verify, delete and
+cursor cases. `FollowerRepositoryTestCase` and
 `FollowingRepositoryTestCase` are the shared contracts for the in-memory and
 PDO stores and now also cover the timestamped local/remote edges used by the
 profile lists; the follower contract also covers local edges, their exclusion
 from delivery inboxes and their follower counts. `FavouriteRepositoryTestCase` covers pair
 uniqueness, ownership, batch counts and removal. `MastodonCompatibilityTest`
 covers prefix validation, scope matching and route metadata, including the
-three relationship routes, the three mute routes, the nine list routes, the
+three relationship routes, the three mute routes, the three block routes, the
+credential update route, the nine list routes, the
 four notification routes and search. The post
 repository contract still covers the id-aware cursor used by the API, and now
 also the `PostSearchRepository` match, visibility, author-filter and offset
@@ -1515,7 +1581,11 @@ Turning this into a complete Mastodon server is intentionally out of scope:
   Nextcloud host transport plus live Mastodon-client validation remain open.
   Local boosts/reblogs, outbound remote `Like`/`Undo` and
   `Announce`/`Undo` for cached posts, private bookmarks, local mutes, private
+  blocks, credential updates, cached remote account statuses, private
   lists, notification listing and local status/actor search are done above.
+  `/trends/statuses`, `/trends/links` and `/trends/accounts` stay unsupported:
+  `TrendRepository` aggregates hashtag counts only, so there is no stored
+  ranking data for them to serve.
 - Notification dismissal/unread state and the narrower local account/profile
   endpoints are done above. Instance metadata and statistics are done above.
   Arbitrary remote profile fetching, relationship lookup for unresolved remote
@@ -1523,7 +1593,8 @@ Turning this into a complete Mastodon server is intentionally out of scope:
   remote search remain external; remote poll reads/votes for cached followed
   Questions are supported. The local
   follow/unfollow, relationship, profile, follower/following list,
-  bookmark, mute, list, notification, search, poll-creation/voting and
+  bookmark, mute, block, credential-update, list, notification, search,
+  poll-creation/voting and
   instance views above are done.
 - Following a remote actor through the compatibility prefix uses a guarded
   exact-handle lookup and the shared federation lifecycle; signed Follow/Undo

@@ -68,7 +68,7 @@ abstract class BlockRepositoryTestCase extends TestCase
 		self::assertSame(1, $repository->count('carol'));
 	}
 
-	public function testBlocksAreNewestFirstWithIdAsTieBreak(): void
+	public function testBlocksAreNewestFirstWithActorIdAsTieBreak(): void
 	{
 		$repository = $this->repository();
 		$repository->insert($this->block('aaa', 'alice', 'https://a.example/users/one', '2026-11-11T10:00:00Z'));
@@ -100,6 +100,30 @@ abstract class BlockRepositoryTestCase extends TestCase
 		self::assertSame(
 			['newer', 'new'],
 			array_map(static fn (Block $block): string => $block->id, $repository->blocks('alice', 2)),
+		);
+	}
+
+	public function testBlockedAtActorCursorPairsBreakTimestampTies(): void
+	{
+		$repository = $this->repository();
+		// Three blocks share one second; the actor-id tie-break is the only
+		// thing keeping a page boundary from repeating or skipping a row.
+		$repository->insert($this->block('b1', 'alice', 'https://a.example/users/one', '2026-11-11T10:00:00Z'));
+		$repository->insert($this->block('b2', 'alice', 'https://b.example/users/two', '2026-11-11T10:00:00Z'));
+		$repository->insert($this->block('b3', 'alice', 'https://c.example/users/three', '2026-11-11T10:00:00Z'));
+
+		$at = Time::parse('2026-11-11T10:00:00Z');
+		// actor_id DESC at one timestamp: three > two > one.
+		$first = $repository->blocks('alice', 10, $at, 'https://b.example/users/two');
+		self::assertSame(
+			['https://a.example/users/one'],
+			array_map(static fn (Block $block): string => $block->actorId, $first),
+		);
+
+		$second = $repository->blocks('alice', 10, null, null, $at, 'https://a.example/users/one');
+		self::assertSame(
+			['https://c.example/users/three', 'https://b.example/users/two'],
+			array_map(static fn (Block $block): string => $block->actorId, $second),
 		);
 	}
 

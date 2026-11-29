@@ -24,6 +24,9 @@ use AlohaSocial\Core\Domain\Federation\InMemoryInboundBlockRepository;
 use AlohaSocial\Core\Domain\Federation\Block;
 use AlohaSocial\Core\Domain\Federation\BlockRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryBlockRepository;
+use AlohaSocial\Core\Domain\Federation\InMemoryLocalActorProfileProvider;
+use AlohaSocial\Core\Domain\Federation\LocalActorProfile;
+use AlohaSocial\Core\Domain\Federation\LocalActorProfileProvider;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
 use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
 use AlohaSocial\Core\Domain\Federation\RemoteEventMetadata;
@@ -2941,6 +2944,404 @@ final class MastodonApiTest extends TestCase
 		self::assertFalse($repeatedUnmute->decodedBody()['muting']);
 	}
 
+	public function testBlockUnblockAndBlockListArePrivateIdempotentAndPaged(): void
+	{
+		$app = $this->app(actors: ['alice', 'bob', 'carol']);
+
+		$blocked = $this->blockAccount($app, 'bob');
+		self::assertSame(200, $blocked->status, (string) json_encode($blocked->decodedBody()));
+		self::assertSame('bob', $blocked->decodedBody()['id']);
+		self::assertTrue($blocked->decodedBody()['blocking']);
+		self::assertFalse($blocked->decodedBody()['blocked_by']);
+
+		$repeated = $this->blockAccount($app, 'bob');
+		self::assertSame(200, $repeated->status);
+		self::assertTrue($repeated->decodedBody()['blocking']);
+
+		self::assertTrue($this->relationships($app, ['bob'])->decodedBody()[0]['blocking']);
+
+		self::assertSame(['bob'], array_column($this->blocks($app)->decodedBody(), 'id'));
+		self::assertSame([], $this->blocks($app, userId: 'bob')->decodedBody());
+
+		// A remote actor blocks under its actor URL and lists under the same id.
+		$remote = 'https://remote.example/users/dave';
+		$remoteBlocked = $this->blockAccount($app, $remote);
+		self::assertSame(200, $remoteBlocked->status);
+		self::assertSame($remote, $remoteBlocked->decodedBody()['id']);
+		self::assertTrue($remoteBlocked->decodedBody()['blocking']);
+
+		$this->blockAccount($app, 'carol');
+		// Same-second blocks order by actor id descending; the local actor
+		// URLs sort ahead of the remote one.
+		self::assertSame(
+			['carol', 'bob', $remote],
+			array_column($this->blocks($app)->decodedBody(), 'id'),
+		);
+
+		$firstPage = $this->blocks($app, ['limit' => '1']);
+		self::assertSame(['carol'], array_column($firstPage->decodedBody(), 'id'));
+		self::assertStringContainsString('limit=1&max_id=carol', (string) $firstPage->header('Link'));
+
+		$secondPage = $this->blocks($app, [
+			'limit' => '1',
+			'max_id' => 'carol',
+		]);
+		self::assertSame(['bob'], array_column($secondPage->decodedBody(), 'id'));
+
+		$remotePage = $this->blocks($app, [
+			'limit' => '1',
+			'max_id' => 'bob',
+		]);
+		self::assertSame([$remote], array_column($remotePage->decodedBody(), 'id'));
+
+		$combined = $this->blocks($app, [
+			'max_id' => 'carol',
+			'since_id' => 'bob',
+		]);
+		self::assertSame(422, $combined->status);
+
+		$unknownCursor = $this->blocks($app, ['max_id' => 'ghost']);
+		self::assertSame(404, $unknownCursor->status);
+
+		$unblocked = $this->blockAccount($app, 'bob', 'unblock');
+		self::assertSame(200, $unblocked->status);
+		self::assertFalse($unblocked->decodedBody()['blocking']);
+		self::assertSame(
+			['carol', $remote],
+			array_column($this->blocks($app)->decodedBody(), 'id'),
+		);
+
+		$repeatedUnblock = $this->blockAccount($app, 'bob', 'unblock');
+		self::assertSame(200, $repeatedUnblock->status);
+		self::assertFalse($repeatedUnblock->decodedBody()['blocking']);
+
+		self::assertSame(422, $this->blockAccount($app, 'alice')->status);
+		self::assertSame(404, $this->blockAccount($app, 'ghost')->status);
+
+		$noScope = $this->blockAccount($app, 'carol', scopes: ['read:blocks']);
+		self::assertSame(403, $noScope->status);
+		$noReadScope = $this->blocks($app, scopes: ['write:blocks']);
+		self::assertSame(403, $noReadScope->status);
+
+		$disabled = $this->app(enabled: false, actors: ['alice', 'bob', 'carol']);
+		self::assertSame(404, $this->blockAccount($disabled, 'bob')->status);
+		self::assertSame(404, $this->blocks($disabled)->status);
+	}
+
+	public function testBlockHidesRemoteAccountStatusesUntilUnblocked(): void
+	{
+		$bob = 'https://remote.example/users/bob';
+		$remotePosts = new InMemoryRemotePostRepository();
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/bob-1',
+			objectId: 'https://remote.example/notes/bob-1',
+			actorId: $bob,
+			kind: RemotePostKind::Post,
+			content: 'bob public',
+			contentWarning: null,
+			publishedAt: $this->clock->now(),
+			objectAuthorId: $bob,
+			audience: Visibility::Public,
+		));
+		$app = $this->app(
+			actors: ['alice', 'bob'],
+			remotePostRepository: $remotePosts,
+		);
+
+		$statuses = static function () use ($app, $bob): array {
+			$response = $app->handle(new Request(
+				method: 'GET',
+				path: MastodonApiConfig::DEFAULT_PREFIX . '/accounts/' . rawurlencode($bob) . '/statuses',
+				userId: 'alice',
+				scopes: ['read:statuses'],
+			));
+			self::assertSame(200, $response->status, (string) json_encode($response->decodedBody()));
+
+			return $response->decodedBody();
+		};
+
+		self::assertSame(
+			['https://remote.example/notes/bob-1'],
+			array_column($statuses(), 'id'),
+		);
+
+		$this->blockAccount($app, $bob);
+		self::assertSame([], $statuses());
+
+		$this->blockAccount($app, $bob, 'unblock');
+		self::assertSame(
+			['https://remote.example/notes/bob-1'],
+			array_column($statuses(), 'id'),
+		);
+	}
+
+	public function testRemoteAccountStatusesHonorAudienceFollowsBoostsAndCursors(): void
+	{
+		$bob = 'https://remote.example/users/bob';
+		$carol = 'https://remote.example/users/carol';
+		$dave = 'https://remote.example/users/dave';
+
+		$following = new InMemoryFollowingRepository();
+		$following->insert(new FollowedActor(
+			id: 'follow-alice-bob',
+			localUserId: 'alice',
+			actorId: $bob,
+			inboxUrl: 'https://remote.example/users/bob/inbox',
+			followedAt: $this->clock->now(),
+			state: FollowState::Accepted,
+		));
+
+		$remotePosts = new InMemoryRemotePostRepository();
+		$at = fn (int $seconds): \DateTimeImmutable => $this->clock->now()->modify("+{$seconds} seconds");
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/carol-note',
+			objectId: 'https://remote.example/notes/carol-note',
+			actorId: $carol,
+			kind: RemotePostKind::Post,
+			content: 'carol public',
+			contentWarning: null,
+			publishedAt: $at(0),
+			objectAuthorId: $carol,
+			audience: Visibility::Public,
+		));
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/carol-followers',
+			objectId: 'https://remote.example/notes/carol-followers',
+			actorId: $carol,
+			kind: RemotePostKind::Post,
+			content: 'carol followers only',
+			contentWarning: null,
+			publishedAt: $at(-1),
+			objectAuthorId: $carol,
+			audience: Visibility::Followers,
+		));
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/bob-direct',
+			objectId: 'https://remote.example/notes/bob-direct',
+			actorId: $bob,
+			kind: RemotePostKind::Post,
+			content: 'bob direct',
+			contentWarning: null,
+			publishedAt: $at(1),
+			objectAuthorId: $bob,
+			audience: Visibility::Direct,
+		));
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/bob-followers',
+			objectId: 'https://remote.example/notes/bob-followers',
+			actorId: $bob,
+			kind: RemotePostKind::Post,
+			content: 'bob followers only',
+			contentWarning: null,
+			publishedAt: $at(2),
+			objectAuthorId: $bob,
+			audience: Visibility::Followers,
+		));
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/bob-public',
+			objectId: 'https://remote.example/notes/bob-public',
+			actorId: $bob,
+			kind: RemotePostKind::Post,
+			content: 'bob public',
+			contentWarning: null,
+			publishedAt: $at(3),
+			objectAuthorId: $bob,
+			audience: Visibility::Public,
+		));
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/bob-boost',
+			objectId: 'https://remote.example/notes/carol-note',
+			actorId: $bob,
+			kind: RemotePostKind::Boost,
+			content: '',
+			contentWarning: null,
+			publishedAt: $at(4),
+			objectAuthorId: $carol,
+			audience: Visibility::Public,
+		));
+		// Dave's post exists only so a foreign boost target resolves; it is
+		// never part of Bob's or Carol's own timelines.
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/dave-note',
+			objectId: 'https://remote.example/notes/dave-note',
+			actorId: $dave,
+			kind: RemotePostKind::Post,
+			content: 'dave public',
+			contentWarning: null,
+			publishedAt: $at(5),
+			objectAuthorId: $dave,
+			audience: Visibility::Public,
+		));
+
+		$app = $this->app(
+			actors: ['alice'],
+			followingRepository: $following,
+			remotePostRepository: $remotePosts,
+		);
+
+		$request = static function (string $actor, array $query = []) use ($app): Response {
+			return $app->handle(new Request(
+				method: 'GET',
+				path: MastodonApiConfig::DEFAULT_PREFIX . '/accounts/' . rawurlencode($actor) . '/statuses',
+				query: $query,
+				userId: 'alice',
+				scopes: ['read:statuses'],
+			));
+		};
+
+		// Alice follows Bob, so his followers-only post shows; the direct post
+		// never does. The boost of Carol's public note rides along newest.
+		$bobStatuses = $request($bob);
+		self::assertSame(200, $bobStatuses->status);
+		self::assertSame(
+			[
+				'https://remote.example/activities/bob-boost',
+				'https://remote.example/notes/bob-public',
+				'https://remote.example/notes/bob-followers',
+			],
+			array_column($bobStatuses->decodedBody(), 'id'),
+		);
+		$boost = $bobStatuses->decodedBody()[0];
+		self::assertNotNull($boost['reblog']);
+		self::assertSame('https://remote.example/notes/carol-note', $boost['reblog']['id']);
+		self::assertSame($bob, $boost['account']['id']);
+
+		// Carol is not followed: her public post shows, the followers-only one
+		// does not, and Bob's boost of her note is not Carol's own row.
+		$carolStatuses = $request($carol);
+		self::assertSame(200, $carolStatuses->status);
+		self::assertSame(
+			['https://remote.example/notes/carol-note'],
+			array_column($carolStatuses->decodedBody(), 'id'),
+		);
+
+		// A signed-in viewer who follows nobody sees only the openly
+		// addressed rows: Bob's public post and his boost of Carol's public
+		// note; the followers-only post stays hidden.
+		$unfollowed = $app->handle(new Request(
+			method: 'GET',
+			path: MastodonApiConfig::DEFAULT_PREFIX . '/accounts/' . rawurlencode($bob) . '/statuses',
+			userId: 'mallory',
+			scopes: ['read:statuses'],
+		));
+		self::assertSame(200, $unfollowed->status);
+		self::assertSame(
+			[
+				'https://remote.example/activities/bob-boost',
+				'https://remote.example/notes/bob-public',
+			],
+			array_column($unfollowed->decodedBody(), 'id'),
+		);
+
+		$firstPage = $request($bob, ['limit' => '1']);
+		self::assertSame('https://remote.example/activities/bob-boost', $firstPage->decodedBody()[0]['id']);
+		self::assertStringContainsString(
+			'max_id=' . rawurlencode('https://remote.example/activities/bob-boost'),
+			(string) $firstPage->header('Link'),
+		);
+
+		$secondPage = $request($bob, [
+			'limit' => '1',
+			'max_id' => 'https://remote.example/activities/bob-boost',
+		]);
+		self::assertSame('https://remote.example/notes/bob-public', $secondPage->decodedBody()[0]['id']);
+
+		$sincePage = $request($bob, [
+			'since_id' => 'https://remote.example/notes/bob-followers',
+		]);
+		self::assertSame(
+			[
+				'https://remote.example/activities/bob-boost',
+				'https://remote.example/notes/bob-public',
+			],
+			array_column($sincePage->decodedBody(), 'id'),
+		);
+
+		$unknownCursor = $request($bob, ['max_id' => 'https://remote.example/notes/missing']);
+		self::assertSame(404, $unknownCursor->status);
+
+		// A cursor that belongs to a different actor's timeline is not found.
+		$foreignCursor = $request($bob, ['max_id' => 'https://remote.example/notes/carol-note']);
+		self::assertSame(404, $foreignCursor->status);
+	}
+
+	public function testUpdateCredentialsWritesTheProfileAndReturnsTheAccount(): void
+	{
+		$profiles = new InMemoryLocalActorProfileProvider([
+			'alice' => new LocalActorProfile(
+				'alice',
+				'Alice Example',
+				'A public bio',
+				'https://social.example/alice.png',
+				'https://social.example/header.png',
+				[],
+				[],
+				false,
+				false,
+				$this->clock->now(),
+			),
+		]);
+		$app = $this->app(actors: ['alice'], localProfiles: $profiles);
+
+		$updated = $this->updateCredentials($app, [
+			'display_name' => 'Alice Cooper',
+			'note' => '<p>A <b>new</b> bio</p>',
+		]);
+		self::assertSame(200, $updated->status, (string) json_encode($updated->decodedBody()));
+		self::assertSame('Alice Cooper', $updated->decodedBody()['display_name']);
+		self::assertSame('A new bio', strip_tags($updated->decodedBody()['note']));
+		self::assertSame('https://social.example/alice.png', $updated->decodedBody()['avatar']);
+
+		$shown = $app->handle(new Request(
+			method: 'GET',
+			path: MastodonApiConfig::DEFAULT_PREFIX . '/accounts/alice',
+			userId: 'alice',
+			scopes: ['read:accounts'],
+		));
+		self::assertSame('Alice Cooper', $shown->decodedBody()['display_name']);
+		self::assertSame('A new bio', strip_tags($shown->decodedBody()['note']));
+
+		// An empty display name keeps the current one rather than blanking it.
+		$blank = $this->updateCredentials($app, ['display_name' => '   ']);
+		self::assertSame(200, $blank->status);
+		self::assertSame('Alice Cooper', $blank->decodedBody()['display_name']);
+
+		// Media ids must belong to the caller and be images.
+		$missing = $this->updateCredentials($app, ['avatar' => 'missing']);
+		self::assertSame(404, $missing->status);
+
+		$wrongType = $this->updateCredentials($app, ['note' => ['not', 'a', 'string']]);
+		self::assertSame(422, $wrongType->status);
+
+		$noScope = $this->updateCredentials($app, ['display_name' => 'x'], scopes: ['read:accounts']);
+		self::assertSame(403, $noScope->status);
+
+		// Without a profile writer the route answers an honest 503.
+		$unconfigured = $this->app(actors: ['alice']);
+		$unconfiguredResponse = $this->updateCredentials($unconfigured, ['display_name' => 'x']);
+		self::assertSame(503, $unconfiguredResponse->status);
+		self::assertSame('profile_writes_not_configured', $unconfiguredResponse->decodedBody()['error']['code']);
+	}
+
+	public function testUpdateCredentialsSetsAvatarAndHeaderFromOwnedMedia(): void
+	{
+		$profiles = new InMemoryLocalActorProfileProvider();
+		$app = $this->app(actors: ['alice'], localProfiles: $profiles);
+
+		$uploaded = $this->upload($app, $this->png());
+		self::assertSame(200, $uploaded->status, (string) json_encode($uploaded->decodedBody()));
+		$mediaId = $uploaded->decodedBody()['id'];
+
+		$updated = $this->updateCredentials($app, [
+			'avatar' => $mediaId,
+			'header' => $mediaId,
+		]);
+		self::assertSame(200, $updated->status, (string) json_encode($updated->decodedBody()));
+		$avatar = $updated->decodedBody()['avatar'];
+		self::assertNotSame('', $avatar);
+		self::assertSame($avatar, $updated->decodedBody()['header']);
+	}
+
 	public function testMuteHidesHomeTimelineAndNotificationsUntilUnmute(): void
 	{
 		$app = $this->app(actors: ['alice', 'bob']);
@@ -5503,6 +5904,7 @@ final class MastodonApiTest extends TestCase
 		?BlockRepository $blockRepository = null,
 		?HiddenDomainRepository $hiddenDomainRepository = null,
 		?RemotePostImporter $remotePostImporter = null,
+		?LocalActorProfileProvider $localProfiles = null,
 	): Application {
 		$config = array_merge([
 			'instance.name' => 'Aloha Social',
@@ -5534,6 +5936,7 @@ final class MastodonApiTest extends TestCase
 			blockRepository: $blockRepository,
 			hiddenDomainRepository: $hiddenDomainRepository,
 			remotePostImporter: $remotePostImporter,
+			localProfiles: $localProfiles,
 		);
 	}
 
@@ -5573,6 +5976,67 @@ final class MastodonApiTest extends TestCase
 			method: 'GET',
 			path: MastodonApiConfig::DEFAULT_PREFIX . '/mutes',
 			query: $query,
+			userId: $userId,
+			scopes: $scopes,
+		));
+	}
+
+	/**
+	 * @param array<string, string> $fields
+	 * @param list<string>          $scopes
+	 */
+	private function blockAccount(
+		Application $app,
+		string $targetId,
+		string $action = 'block',
+		array $fields = [],
+		array $scopes = ['write:blocks'],
+		?string $userId = 'alice',
+	): Response {
+		return $app->handle(new Request(
+			method: 'POST',
+			path: MastodonApiConfig::DEFAULT_PREFIX . '/accounts/' . rawurlencode($targetId) . '/' . $action,
+			headers: ['Content-Type' => 'application/x-www-form-urlencoded'],
+			body: http_build_query($fields),
+			userId: $userId,
+			scopes: $scopes,
+		));
+	}
+
+	/**
+	 * @param array<string, string> $query
+	 * @param list<string>          $scopes
+	 */
+	private function blocks(
+		Application $app,
+		array $query = [],
+		array $scopes = ['read:blocks'],
+		?string $userId = 'alice',
+	): Response {
+		return $app->handle(new Request(
+			method: 'GET',
+			path: MastodonApiConfig::DEFAULT_PREFIX . '/blocks',
+			query: $query,
+			userId: $userId,
+			scopes: $scopes,
+		));
+	}
+
+	/**
+	 * @param array<string, mixed> $fields
+	 * @param list<string>         $scopes
+	 */
+	private function updateCredentials(
+		Application $app,
+		array $fields,
+		array $scopes = ['write:accounts'],
+		?string $userId = 'alice',
+	): Response {
+		return $app->handle(new Request(
+			method: 'PUT',
+			path: MastodonApiConfig::DEFAULT_PREFIX . '/accounts/update_credentials',
+			headers: ['Content-Type' => 'application/json'],
+			body: (string) json_encode($fields),
 			userId: $userId,
 			scopes: $scopes,
 		));

@@ -9,7 +9,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 375 routes in total; 85 use the
+`/api/mastodon/v2`). There are 382 routes in total; 89 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -301,6 +301,10 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `mastodon.accounts.mute` | `POST` | `/api/mastodon/v1/accounts/{id}/mute` | yes, `write:mutes` | 30 / 900 s |
 | `mastodon.accounts.unmute` | `POST` | `/api/mastodon/v1/accounts/{id}/unmute` | yes, `write:mutes` | 30 / 900 s |
 | `mastodon.mutes` | `GET` | `/api/mastodon/v1/mutes` | yes, `read:mutes` | 60 / 60 s |
+| `mastodon.accounts.block` | `POST` | `/api/mastodon/v1/accounts/{id}/block` | yes, `write:blocks` | 30 / 900 s |
+| `mastodon.accounts.unblock` | `POST` | `/api/mastodon/v1/accounts/{id}/unblock` | yes, `write:blocks` | 30 / 900 s |
+| `mastodon.blocks` | `GET` | `/api/mastodon/v1/blocks` | yes, `read:blocks` | 60 / 60 s |
+| `mastodon.accounts.update_credentials` | `PUT` | `/api/mastodon/v1/accounts/update_credentials` | yes, `write:accounts` | 30 / 900 s |
 | `mastodon.lists.list` | `GET` | `/api/mastodon/v1/lists` | yes, `read:lists` | 60 / 60 s |
 | `mastodon.lists.create` | `POST` | `/api/mastodon/v1/lists` | yes, `write:lists` | 30 / 900 s |
 | `mastodon.lists.show` | `GET` | `/api/mastodon/v1/lists/{id}` | yes, `read:lists` | 60 / 60 s |
@@ -381,6 +385,9 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `compat.mastodon.accounts.mute` | `POST` | `/api/v1/accounts/{id}/mute` | yes, `write:mutes` | 30 / 900 s |
 | `compat.mastodon.accounts.unmute` | `POST` | `/api/v1/accounts/{id}/unmute` | yes, `write:mutes` | 30 / 900 s |
 | `compat.mastodon.mutes` | `GET` | `/api/v1/mutes` | yes, `read:mutes` | 60 / 60 s |
+| `compat.mastodon.accounts.block` | `POST` | `/api/v1/accounts/{id}/block` | yes, `write:blocks` | 30 / 900 s |
+| `compat.mastodon.accounts.unblock` | `POST` | `/api/v1/accounts/{id}/unblock` | yes, `write:blocks` | 30 / 900 s |
+| `compat.mastodon.accounts.update_credentials` | `PUT` | `/api/v1/accounts/update_credentials` | yes, `write:accounts` | 30 / 900 s |
 | `compat.mastodon.accounts.followers` | `GET` | `/api/v1/accounts/{id}/followers` | no | 60 / 60 s |
 | `compat.mastodon.accounts.following` | `GET` | `/api/v1/accounts/{id}/following` | no | 60 / 60 s |
 | `compat.mastodon.accounts.verify_credentials` | `GET` | `/api/v1/accounts/verify_credentials` | yes, `read:accounts` | 60 / 60 s |

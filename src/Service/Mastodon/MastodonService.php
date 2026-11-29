@@ -20,7 +20,9 @@ use AlohaSocial\Core\Domain\Federation\HiddenDomainRepository;
 use AlohaSocial\Core\Domain\Federation\FollowingRepository;
 use AlohaSocial\Core\Domain\Federation\BlockRepository;
 use AlohaSocial\Core\Domain\Federation\InboundBlockRepository;
+use AlohaSocial\Core\Domain\Federation\LocalActorProfile;
 use AlohaSocial\Core\Domain\Federation\LocalActorProfileProvider;
+use AlohaSocial\Core\Domain\Federation\LocalActorProfileWriter;
 use AlohaSocial\Core\Domain\Federation\LocalActorSearch;
 use AlohaSocial\Core\Domain\Federation\Mute;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
@@ -50,6 +52,7 @@ use AlohaSocial\Core\Domain\Post\PostConflictException;
 use AlohaSocial\Core\Domain\Post\PostNotFoundException;
 use AlohaSocial\Core\Domain\Post\PostRepository;
 use AlohaSocial\Core\Domain\Post\PostSearchRepository;
+use AlohaSocial\Core\Domain\Post\TimelineCursor;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Domain\Scheduling\ScheduledPoll;
 use AlohaSocial\Core\Domain\Search\RemoteActorSearch;
@@ -74,6 +77,8 @@ use AlohaSocial\Core\Platform\Storage\StorageException;
 use AlohaSocial\Core\Service\AccountListService;
 use AlohaSocial\Core\Service\AccountNoteService;
 use AlohaSocial\Core\Service\AiContentService;
+use AlohaSocial\Core\Service\BlockActor;
+use AlohaSocial\Core\Service\BlockService;
 use AlohaSocial\Core\Service\BoostService;
 use AlohaSocial\Core\Service\CreatePost;
 use AlohaSocial\Core\Service\ConversationService;
@@ -93,10 +98,12 @@ use AlohaSocial\Core\Service\LocalRelationshipService;
 use AlohaSocial\Core\Service\NotificationService;
 use AlohaSocial\Core\Service\PostHeldException;
 use AlohaSocial\Core\Service\ValidationException;
+use AlohaSocial\Core\Service\Federation\ActorProfileUpdateService;
 use AlohaSocial\Core\Service\Federation\DeliveryFailedException;
 use AlohaSocial\Core\Service\Federation\DeliveryRejectedException;
 use AlohaSocial\Core\Service\Federation\RemotePollException;
 use AlohaSocial\Core\Service\Federation\RemotePollService;
+use AlohaSocial\Core\Service\Federation\RemotePostAccess;
 use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\MuteService;
 use AlohaSocial\Core\Service\PostService;
@@ -204,6 +211,10 @@ final class MastodonService
 		private readonly ?FamiliarFollowersService $familiarFollowers = null,
 		private readonly ?UserPreferenceService $userPreferences = null,
 		private readonly ?AiContentService $aiContent = null,
+		private readonly ?BlockService $blockService = null,
+		private readonly ?RemotePostAccess $remoteAccess = null,
+		private readonly ?LocalActorProfileWriter $profileWriter = null,
+		private readonly ?ActorProfileUpdateService $profileUpdates = null,
 	) {
 	}
 
@@ -528,6 +539,17 @@ final class MastodonService
 		?string $viewerId = null,
 	): array {
 		$this->requireEnabled();
+		if ($this->isRemoteActorTarget($accountId)) {
+			return $this->remoteAccountStatuses(
+				$accountId,
+				$limit,
+				$maxId,
+				$sinceId,
+				$minId,
+				$viewerId,
+			);
+		}
+
 		$this->requireLocalAccount($accountId);
 		[$before, $beforeId, $after, $afterId] = $this->cursor($maxId, $sinceId ?? $minId);
 
@@ -546,6 +568,164 @@ final class MastodonService
 		);
 
 		return $this->presenter->statuses($posts, $viewerId);
+	}
+
+	/**
+	 * `GET /accounts/{id}/statuses` for a remote actor.
+	 *
+	 * Only cached remote rows are served — the compatibility surface never
+	 * fetches an actor's outbox on demand. Each row passes the same
+	 * per-viewer read rule remote status reads apply: public and unlisted
+	 * content is open, followers-only and unknown audiences need an accepted
+	 * follow of the author, direct content is refused, and a block in either
+	 * direction hides the entry. Mutes hide the actor's rows the same way
+	 * they do on the list timeline. Like the local timeline, replies and
+	 * the actor's boosts of other objects are included.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	private function remoteAccountStatuses(
+		string $actorId,
+		int $limit,
+		?string $maxId,
+		?string $sinceId,
+		?string $minId,
+		?string $viewerId,
+	): array {
+		if ($this->remotePosts === null) {
+			throw new MastodonRequestException(
+				503,
+				'timeline_not_configured',
+				'Remote timeline storage is not configured.',
+			);
+		}
+
+		if ($maxId !== null && $maxId !== ''
+			&& (($sinceId !== null && $sinceId !== '') || ($minId !== null && $minId !== ''))
+		) {
+			throw new MastodonRequestException(
+				422,
+				'validation_failed',
+				'max_id and since_id/min_id cannot be combined.',
+			);
+		}
+
+		$before = null;
+		$after = null;
+		if ($maxId !== null && $maxId !== '') {
+			$before = $this->remoteStatusCursor($actorId, $maxId);
+		}
+		$since = $sinceId ?? $minId;
+		if ($since !== null && $since !== '') {
+			$after = $this->remoteStatusCursor($actorId, $since);
+		}
+
+		$scan = max(100, $this->clamp($limit) * 4);
+		$rows = $this->remotePosts->timelineForActors([$actorId], $scan, $before, $after);
+
+		$muted = $viewerId === null
+			? []
+			: array_fill_keys($this->mutes?->actorIds($viewerId) ?? [], true);
+
+		$jobs = [];
+		$toProject = [];
+		foreach ($rows as $remote) {
+			if (!$this->remoteTimelineEntryVisible($remote, $viewerId, $muted)) {
+				continue;
+			}
+
+			if ($remote->isBoost()) {
+				$object = $this->remotePosts->findPostByObjectId($remote->objectId);
+				if ($object === null || $object->deletedAt !== null
+					|| !$this->remoteTimelineEntryVisible($object, $viewerId, $muted)
+				) {
+					continue;
+				}
+
+				$jobs[] = ['boost' => [$remote, $object]];
+				$toProject[$object->activityId] = $object;
+				continue;
+			}
+
+			$jobs[] = ['post' => $remote];
+			$toProject[$remote->activityId] = $remote;
+		}
+
+		$statuses = $toProject === []
+			? []
+			: $this->presenter->remoteStatuses(array_values($toProject), $viewerId);
+
+		$result = [];
+		foreach ($jobs as $job) {
+			if (isset($job['boost'])) {
+				[$remote, $object] = $job['boost'];
+				$original = $statuses[$object->activityId] ?? null;
+				if ($original !== null) {
+					$result[] = $this->presenter->remoteBoostStatus(
+						$remote,
+						$this->withRemotePoll($original, $object, $viewerId),
+					);
+				}
+				continue;
+			}
+
+			$remote = $job['post'];
+			$status = $statuses[$remote->activityId] ?? null;
+			if ($status !== null) {
+				$result[] = $this->withRemotePoll($status, $remote, $viewerId);
+			}
+		}
+
+		return array_slice($result, 0, $this->clamp($limit));
+	}
+
+	/**
+	 * Resolves a remote status id back to the stored row's pagination key for
+	 * one actor's timeline. A post projects its object id, a boost projects
+	 * its Announce activity id, so each id shape resolves through the lookup
+	 * that owns it; the row must still belong to the timeline's actor.
+	 */
+	private function remoteStatusCursor(string $actorId, string $statusId): TimelineCursor
+	{
+		$post = $this->remotePosts?->findPostByObjectId($statusId);
+		if ($post !== null && $post->actorId === $actorId && $post->deletedAt === null) {
+			return new TimelineCursor($post->publishedAt, $post->activityId);
+		}
+
+		$boost = $this->remotePosts?->findByActivityId($statusId);
+		if ($boost !== null && $boost->isBoost()
+			&& $boost->actorId === $actorId && $boost->deletedAt === null
+		) {
+			return new TimelineCursor($boost->publishedAt, $boost->activityId);
+		}
+
+		throw new MastodonRequestException(404, 'not_found', 'Status cursor not found.');
+	}
+
+	/**
+	 * The per-viewer read rule for one remote timeline row, plus the mute
+	 * filter the list timeline applies. `$muted` maps actor ids the viewer
+	 * muted; a boost is hidden when either the boosting actor or the
+	 * announced author is muted.
+	 *
+	 * @param array<string, bool> $muted
+	 */
+	private function remoteTimelineEntryVisible(RemotePost $post, ?string $viewerId, array $muted): bool
+	{
+		$authorId = $post->objectAuthorId ?? $post->actorId;
+		if ($viewerId !== null
+			&& (isset($muted[$post->actorId]) || isset($muted[$authorId]))
+		) {
+			return false;
+		}
+
+		if ($this->remoteAccess !== null) {
+			return $this->remoteAccess->viewerMayRead($post, $viewerId);
+		}
+
+		// Without the shared access policy only openly addressed audiences
+		// are safe to enumerate, matching the presenter's reply-parent rule.
+		return $post->audience === Visibility::Public || $post->audience === Visibility::Unlisted;
 	}
 
 	/**
@@ -1876,6 +2056,328 @@ final class MastodonService
 				$afterActorId,
 			),
 		);
+	}
+
+	/**
+	 * `POST /accounts/{id}/block` — blocks a local account or a remote actor
+	 * and returns the resulting relationship.
+	 *
+	 * The stored target is the actor URL, the same identity the native block
+	 * API and inbound Block activities use, so a local account blocks through
+	 * the exact row its relationship projection already reads. Repeating the
+	 * call is idempotent through {@see BlockService}; a self-block is a
+	 * validation error like Mastodon's.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function blockAccount(string $userId, string $targetId): array
+	{
+		$this->requireEnabled();
+		$this->requireLocalAccount($userId);
+		$targetId = $this->requireBlockTarget($targetId);
+		$actorUrl = $this->blockActorUrl($targetId);
+
+		// The account id and its own actor URL name the same account; both
+		// forms of a self-block are the validation error Mastodon answers.
+		$base = $this->baseUrl();
+		if ($targetId === $userId
+			|| ($base !== '' && $actorUrl === $base . '/@' . rawurlencode($userId))
+		) {
+			throw new MastodonRequestException(
+				422,
+				'validation_failed',
+				'You cannot block yourself.',
+			);
+		}
+
+		try {
+			$this->requireBlockService()->block(new BlockActor($userId, $actorUrl));
+		} catch (ValidationException $exception) {
+			throw new MastodonRequestException(422, 'validation_failed', $exception->getMessage());
+		}
+
+		return $this->accountRelationship($userId, $targetId);
+	}
+
+	/**
+	 * `POST /accounts/{id}/unblock` — removes the caller's block. Unblocking
+	 * an absent block is a successful no-op, matching Mastodon's idempotent
+	 * unblock response.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function unblockAccount(string $userId, string $targetId): array
+	{
+		$this->requireEnabled();
+		$this->requireLocalAccount($userId);
+		$targetId = $this->requireBlockTarget($targetId);
+
+		$block = $this->requireBlocks()->findByActor($userId, $this->blockActorUrl($targetId));
+		if ($block !== null) {
+			$this->requireBlockService()->unblock($userId, $block->id);
+		}
+
+		return $this->accountRelationship($userId, $targetId);
+	}
+
+	/**
+	 * `GET /blocks` — the caller's blocked accounts as Mastodon account
+	 * entities, newest first.
+	 *
+	 * The cursor is the blocked account's id: a remote actor id is its actor
+	 * URL, which is also the stored block target; a local account id resolves
+	 * to the same actor URL the block row carries.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	public function blocks(
+		string $userId,
+		int $limit,
+		?string $maxId,
+		?string $sinceId,
+		?string $minId,
+	): array {
+		$this->requireEnabled();
+		$this->requireLocalAccount($userId);
+
+		if ($maxId !== null && $maxId !== ''
+			&& (($sinceId !== null && $sinceId !== '') || ($minId !== null && $minId !== ''))
+		) {
+			throw new MastodonRequestException(
+				422,
+				'validation_failed',
+				'max_id and since_id/min_id cannot be combined.',
+			);
+		}
+
+		$before = null;
+		$beforeActor = null;
+		if ($maxId !== null && $maxId !== '') {
+			[$before, $beforeActor] = $this->blockCursor($userId, $maxId);
+		}
+
+		$after = null;
+		$afterActor = null;
+		$since = $sinceId ?? $minId;
+		if ($since !== null && $since !== '') {
+			[$after, $afterActor] = $this->blockCursor($userId, $since);
+		}
+
+		return array_map(
+			fn (\AlohaSocial\Core\Domain\Federation\Block $block): array
+				=> $this->presenter->actorAccount($block->actorId),
+			$this->requireBlocks()->blocks(
+				$userId,
+				$this->clampAccountList($limit),
+				$before,
+				$beforeActor,
+				$after,
+				$afterActor,
+			),
+		);
+	}
+
+	/**
+	 * `PUT /accounts/update_credentials` — updates the signed-in account's
+	 * public profile fields and returns the account entity.
+	 *
+	 * Accepted fields are `display_name`, `note` (stored as the plain-text
+	 * profile summary), `avatar` and `header` (owned media attachment ids,
+	 * resolved to their absolute URLs). Profile data is host-owned: the write
+	 * goes through the {@see LocalActorProfileWriter} port, and a host that
+	 * does not implement it answers `503 profile_writes_not_configured`
+	 * instead of pretending the edit persisted. When the shared profile
+	 * update service is wired, a signed `Update(Person)` is queued for the
+	 * account's followers.
+	 *
+	 * @param array<string, mixed> $fields
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function updateCredentials(string $userId, array $fields): array
+	{
+		$this->requireEnabled();
+		$this->requireLocalAccount($userId);
+		$writer = $this->profileWriter ?? throw new MastodonRequestException(
+			503,
+			'profile_writes_not_configured',
+			'Profile updates are not configured on this host.',
+		);
+
+		$current = $this->profiles?->profile($userId);
+
+		$displayName = $current?->displayName ?? $userId;
+		if (array_key_exists('display_name', $fields)) {
+			$provided = $fields['display_name'];
+			if (!is_string($provided)) {
+				throw new MastodonRequestException(
+					422,
+					'validation_failed',
+					'display_name must be a string.',
+				);
+			}
+
+			$provided = trim($provided);
+			if ($provided !== '') {
+				$displayName = $provided;
+			}
+		}
+
+		$summary = $current?->summary ?? '';
+		if (array_key_exists('note', $fields)) {
+			$note = $fields['note'];
+			if (!is_string($note)) {
+				throw new MastodonRequestException(
+					422,
+					'validation_failed',
+					'note must be a string.',
+				);
+			}
+
+			// The stored summary is plain text; the account projection escapes
+			// it again, so incoming Mastodon HTML is reduced to its text.
+			$summary = trim(html_entity_decode(strip_tags($note), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+		}
+
+		$avatarUrl = $current?->avatarUrl;
+		if (array_key_exists('avatar', $fields)) {
+			$avatarUrl = $this->credentialMediaUrl($userId, $fields['avatar']);
+		}
+
+		$headerUrl = $current?->headerUrl;
+		if (array_key_exists('header', $fields)) {
+			$headerUrl = $this->credentialMediaUrl($userId, $fields['header']);
+		}
+
+		try {
+			$writer->save(new LocalActorProfile(
+				userId: $userId,
+				displayName: $displayName,
+				summary: $summary,
+				avatarUrl: $avatarUrl,
+				headerUrl: $headerUrl,
+				attachmentUrls: $current?->attachmentUrls ?? [],
+				fields: $current?->fields ?? [],
+				locked: $current?->locked ?? false,
+				hideCollections: $current?->hideCollections ?? false,
+				updatedAt: $this->now(),
+				createdAt: $current?->createdAt,
+			));
+		} catch (InvalidArgumentException $exception) {
+			throw new MastodonRequestException(422, 'validation_failed', $exception->getMessage());
+		}
+
+		$this->profileUpdates?->publish($userId);
+
+		return $this->presenter->account($userId);
+	}
+
+	/**
+	 * Resolves one `avatar`/`header` media id to the absolute URL the profile
+	 * projection requires. The attachment must belong to the caller; a
+	 * missing or foreign id is the same 404 Mastodon answers for unknown
+	 * media.
+	 */
+	private function credentialMediaUrl(string $userId, mixed $mediaId): string
+	{
+		if (!is_string($mediaId) || trim($mediaId) === '') {
+			throw new MastodonRequestException(
+				422,
+				'validation_failed',
+				'The media id must be a non-empty string.',
+			);
+		}
+
+		$media = $this->requireMedia();
+		$attachment = $media->find(trim($mediaId));
+		if ($attachment === null || $attachment->ownerId !== $userId) {
+			throw new MastodonRequestException(404, 'not_found', 'Media attachment not found.');
+		}
+
+		if (!in_array($attachment->mimeType, Attachment::IMAGE_MIME_TYPES, true)) {
+			throw new MastodonRequestException(
+				422,
+				'validation_failed',
+				'Profile media must be an image attachment.',
+			);
+		}
+
+		return (string) ($media->present($attachment)['url'] ?? '');
+	}
+
+	/**
+	 * The actor URL a Mastodon account id blocks under. A local account id
+	 * maps to its ActivityPub actor URL — the identity block rows and the
+	 * relationship projection share — while a remote account id already is
+	 * the actor URL.
+	 */
+	private function blockActorUrl(string $targetId): string
+	{
+		if ($this->isRemoteActorTarget($targetId)) {
+			return $targetId;
+		}
+
+		$base = $this->baseUrl();
+		if ($base === '') {
+			throw new MastodonRequestException(
+				503,
+				'instance_not_configured',
+				'The instance URL is not configured.',
+			);
+		}
+
+		return $base . '/@' . rawurlencode($targetId);
+	}
+
+	/**
+	 * Accepts a local account id or an absolute remote actor URL for the
+	 * block routes, with the same unknown-target rule as account notes.
+	 */
+	private function requireBlockTarget(string $targetId): string
+	{
+		return $this->requireAccountTarget($targetId);
+	}
+
+	/**
+	 * Resolves a `GET /blocks` account-id cursor to the stored block's
+	 * (blocked_at, actor id) pair.
+	 *
+	 * @return array{0: \DateTimeImmutable, 1: string}
+	 */
+	private function blockCursor(string $userId, string $accountId): array
+	{
+		$block = $this->requireBlocks()->findByActor($userId, $this->blockActorUrl($accountId));
+		if ($block === null) {
+			throw new MastodonRequestException(404, 'not_found', 'Block cursor not found.');
+		}
+
+		return [$block->blockedAt, $block->actorId];
+	}
+
+	private function requireBlockService(): BlockService
+	{
+		if ($this->blockService === null) {
+			throw new MastodonRequestException(
+				503,
+				'blocks_not_configured',
+				'Block storage is not configured.',
+			);
+		}
+
+		return $this->blockService;
+	}
+
+	private function requireBlocks(): BlockRepository
+	{
+		if ($this->blocks === null) {
+			throw new MastodonRequestException(
+				503,
+				'blocks_not_configured',
+				'Block storage is not configured.',
+			);
+		}
+
+		return $this->blocks;
 	}
 
 	/**

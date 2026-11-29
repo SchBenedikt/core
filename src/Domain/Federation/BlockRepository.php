@@ -38,11 +38,24 @@ interface BlockRepository
 	public function remove(string $id, string $localUserId): bool;
 
 	/**
-	 * Newest blocks first, with the id as the tie-break.
+	 * Newest blocks first, with the actor id as the tie-break.
+	 *
+	 * The before/after pairs are exclusive cursors on (blocked_at, actor id),
+	 * the same shape {@see \AlohaSocial\Core\Domain\Federation\MuteRepository::forUser()}
+	 * uses, so a page boundary never repeats or skips a row that shares a
+	 * timestamp with its neighbour. A non-null time cursor may be combined
+	 * with its actor id; the actor id alone is not a cursor.
 	 *
 	 * @return list<Block>
 	 */
-	public function blocks(string $localUserId, int $limit, ?DateTimeImmutable $before = null): array;
+	public function blocks(
+		string $localUserId,
+		int $limit,
+		?DateTimeImmutable $before = null,
+		?string $beforeActorId = null,
+		?DateTimeImmutable $after = null,
+		?string $afterActorId = null,
+	): array;
 
 	/**
 	 * The actors one local user blocks, newest first.

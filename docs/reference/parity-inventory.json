@@ -6,7 +6,7 @@
             "repository": "SchBenedikt/core",
             "package_version": "0.8.0",
             "method": "derived: Routes::manifest() and the CapabilityManifest of Application::inMemory() at generation time",
-            "route_manifest_sha256": "46c7e12ed6e9e811fd4dc1b997827844710e6faff27e7f21d2acbdd198723713",
+            "route_manifest_sha256": "251e2e1f9aa00848fca4bdb814f5097ba75ea7ebebc413cdd3a2de951ce5dfe9",
             "capability_manifest_sha256": "5bf1bb6543b15af75400bcb9f0d027df30cc2f5585c2cac69235f9194d3b95c0"
         },
         "nextcloud": {
@@ -4136,6 +4136,54 @@
                         "summary": "List the signed-in account's active mutes, newest first."
                     },
                     {
+                        "name": "mastodon.accounts.block",
+                        "method": "POST",
+                        "path": "/api/mastodon/v1/accounts/{id}/block",
+                        "handler": "AlohaSocial\\Core\\Api\\Mastodon\\MastodonBlockAccountHandler",
+                        "requires_auth": true,
+                        "rate_limit": "30/900",
+                        "required_scopes": [
+                            "write:blocks"
+                        ],
+                        "summary": "Block a local account or remote actor; idempotent per relationship."
+                    },
+                    {
+                        "name": "mastodon.accounts.unblock",
+                        "method": "POST",
+                        "path": "/api/mastodon/v1/accounts/{id}/unblock",
+                        "handler": "AlohaSocial\\Core\\Api\\Mastodon\\MastodonUnblockAccountHandler",
+                        "requires_auth": true,
+                        "rate_limit": "30/900",
+                        "required_scopes": [
+                            "write:blocks"
+                        ],
+                        "summary": "Remove the signed-in account's block; idempotent."
+                    },
+                    {
+                        "name": "mastodon.blocks",
+                        "method": "GET",
+                        "path": "/api/mastodon/v1/blocks",
+                        "handler": "AlohaSocial\\Core\\Api\\Mastodon\\MastodonBlocksHandler",
+                        "requires_auth": true,
+                        "rate_limit": "60/60",
+                        "required_scopes": [
+                            "read:blocks"
+                        ],
+                        "summary": "List the signed-in account's blocked accounts, newest first."
+                    },
+                    {
+                        "name": "mastodon.accounts.update_credentials",
+                        "method": "PUT",
+                        "path": "/api/mastodon/v1/accounts/update_credentials",
+                        "handler": "AlohaSocial\\Core\\Api\\Mastodon\\MastodonUpdateCredentialsHandler",
+                        "requires_auth": true,
+                        "rate_limit": "30/900",
+                        "required_scopes": [
+                            "write:accounts"
+                        ],
+                        "summary": "Update the signed-in account's display name, note, avatar and header."
+                    },
+                    {
                         "name": "mastodon.accounts.lookup",
                         "method": "GET",
                         "path": "/api/mastodon/v1/accounts/lookup",
@@ -5052,6 +5100,42 @@
                         "summary": "Nextcloud-compatible alias of mastodon.mutes."
                     },
                     {
+                        "name": "compat.mastodon.accounts.block",
+                        "method": "POST",
+                        "path": "/api/v1/accounts/{id}/block",
+                        "handler": "AlohaSocial\\Core\\Api\\Mastodon\\MastodonBlockAccountHandler",
+                        "requires_auth": true,
+                        "rate_limit": "30/900",
+                        "required_scopes": [
+                            "write:blocks"
+                        ],
+                        "summary": "Nextcloud-compatible alias of mastodon.accounts.block."
+                    },
+                    {
+                        "name": "compat.mastodon.accounts.unblock",
+                        "method": "POST",
+                        "path": "/api/v1/accounts/{id}/unblock",
+                        "handler": "AlohaSocial\\Core\\Api\\Mastodon\\MastodonUnblockAccountHandler",
+                        "requires_auth": true,
+                        "rate_limit": "30/900",
+                        "required_scopes": [
+                            "write:blocks"
+                        ],
+                        "summary": "Nextcloud-compatible alias of mastodon.accounts.unblock."
+                    },
+                    {
+                        "name": "compat.mastodon.accounts.update_credentials",
+                        "method": "PUT",
+                        "path": "/api/v1/accounts/update_credentials",
+                        "handler": "AlohaSocial\\Core\\Api\\Mastodon\\MastodonUpdateCredentialsHandler",
+                        "requires_auth": true,
+                        "rate_limit": "30/900",
+                        "required_scopes": [
+                            "write:accounts"
+                        ],
+                        "summary": "Nextcloud-compatible alias of mastodon.accounts.update_credentials."
+                    },
+                    {
                         "name": "compat.mastodon.accounts.lookup",
                         "method": "GET",
                         "path": "/api/v1/accounts/lookup",
@@ -5116,7 +5200,7 @@
                         "summary": "Nextcloud-compatible alias of mastodon.accounts.verify_credentials."
                     }
                 ],
-                "route_count": 150,
+                "route_count": 157,
                 "verbs": [
                     "DELETE",
                     "GET",
@@ -5126,6 +5210,7 @@
                 "authentication": "mixed",
                 "scopes": [
                     "read:accounts",
+                    "read:blocks",
                     "read:bookmarks",
                     "read:conversations",
                     "read:filters",
@@ -5136,6 +5221,7 @@
                     "read:search",
                     "read:statuses",
                     "write:accounts",
+                    "write:blocks",
                     "write:bookmarks",
                     "write:conversations",
                     "write:favourites",
