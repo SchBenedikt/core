@@ -168,6 +168,7 @@ final class RemoteReactionTest extends TestCase
 		self::assertNotNull($stored);
 		self::assertSame(
 			[
+				'type' => 'reaction',
 				'subject_id' => 'alice',
 				'object_id' => self::OBJECT,
 				'kind' => 'like',
@@ -183,6 +184,7 @@ final class RemoteReactionTest extends TestCase
 		self::assertCount(1, $undo);
 		self::assertSame(
 			[
+				'type' => 'reaction',
 				'subject_id' => 'alice',
 				'object_id' => self::OBJECT,
 				'kind' => 'like',

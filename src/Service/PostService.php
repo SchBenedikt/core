@@ -275,6 +275,7 @@ final class PostService
 			$this->enqueueDelivery(
 				$post,
 				fn (bool $asVideo): array => $this->activities->createNote($post, $asVideo),
+				'create',
 				$mentionTargets,
 			);
 			$this->linkCards?->schedule($post);
@@ -721,7 +722,7 @@ final class PostService
 			$this->linkCards?->removeForPost($postId);
 			$this->atproto?->scheduleDelete($post);
 
-			$this->enqueueDelivery($post, fn (bool $asVideo): array => $this->activities->deleteNote($post, $deletedAt));
+			$this->enqueueDelivery($post, fn (bool $asVideo): array => $this->activities->deleteNote($post, $deletedAt), 'delete');
 		});
 
 		$this->searchIndexer?->removePost($postId, $post->authorId);
@@ -895,6 +896,7 @@ final class PostService
 				$this->enqueueDelivery(
 					$edited,
 					fn (bool $asVideo): array => $this->activities->updateNote($edited, $editedAt, $asVideo),
+					'update',
 					$mentionTargets,
 				);
 			}
@@ -1571,8 +1573,12 @@ final class PostService
 	/**
 	 * @param list<MentionTarget> $mentionTargets
 	 */
-	private function enqueueDelivery(Post $post, Closure $buildActivity, array $mentionTargets = []): void
-	{
+	private function enqueueDelivery(
+		Post $post,
+		Closure $buildActivity,
+		string $operation,
+		array $mentionTargets = [],
+	): void {
 		// Direct posts are local-only: their recipients are local ids, not
 		// remote inboxes. Delivering them to the author's followers would
 		// leak a message the audience did not ask for.
@@ -1633,6 +1639,15 @@ final class PostService
 				'inbox' => $inbox,
 				'activity' => $activity,
 				'key_id' => $keyId,
+				// The dispatch-time freshness check: a retried Create, Update
+				// or Delete must not resurrect or regress the post after a
+				// later activity already superseded it.
+				'guard' => [
+					'type' => 'post',
+					'post_id' => $post->id,
+					'operation' => $operation,
+					'revision' => $post->revision,
+				],
 			], subject: JobSubject::account($post->authorId));
 
 			$this->recordDelivery($post, $job->id, $inbox);

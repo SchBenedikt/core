@@ -244,4 +244,57 @@ abstract class JobQueueTestCase extends TestCase
 		self::assertSame(0, $this->queue()->pendingCount());
 		self::assertSame(1, $this->queue()->deadLetterCount());
 	}
+
+	public function testFindDeadLetteredFindsOnlyDeadRows(): void
+	{
+		$pending = $this->queue()->push('pending', []);
+		$this->queue()->push('dead', []);
+
+		$reserved = $this->queue()->reserve(10, $this->clock()->now());
+		self::assertCount(2, $reserved);
+		$deadJob = $reserved[0]->type === 'dead' ? $reserved[0] : $reserved[1];
+		$this->queue()->deadLetter($deadJob, new RuntimeException('terminal'), $this->clock()->now());
+
+		self::assertNull($this->queue()->findDeadLettered($pending->id));
+		self::assertNull($this->queue()->findDeadLettered('no-such-job'));
+
+		$found = $this->queue()->findDeadLettered($deadJob->id);
+		self::assertNotNull($found);
+		self::assertSame($deadJob->id, $found->id);
+		self::assertSame('dead', $found->type);
+	}
+
+	public function testRetryDeadLetterRevivesTheSameJobWithAFreshAttemptBudget(): void
+	{
+		$this->queue()->push('a', [], null, JobSubject::account('alice'));
+
+		$reserved = $this->queue()->reserve(10, $this->clock()->now());
+		$job = $reserved[0];
+		$this->queue()->deadLetter($job, new RuntimeException('terminal'), $this->clock()->now());
+
+		self::assertSame(0, $this->queue()->pendingCount());
+		self::assertSame(1, $this->queue()->deadLetterCount());
+
+		$revived = $this->queue()->retryDeadLetter($job->id, 'alice', $this->clock()->now());
+		self::assertNotNull($revived);
+		self::assertSame($job->id, $revived->id);
+		self::assertSame(0, $revived->attempts);
+		self::assertEquals(JobSubject::account('alice'), $revived->subject);
+		self::assertSame(0, $this->queue()->deadLetterCount());
+		self::assertSame(1, $this->queue()->pendingCount());
+
+		// The revived job is reservable again right now.
+		$reserved = $this->queue()->reserve(10, $this->clock()->now());
+		self::assertCount(1, $reserved);
+		self::assertSame($job->id, $reserved[0]->id);
+
+		// A second retry of the same id finds nothing: the row is pending.
+		self::assertNull($this->queue()->retryDeadLetter($job->id, 'alice', $this->clock()->now()));
+		self::assertNull($this->queue()->findDeadLettered($job->id));
+	}
+
+	public function testRetryDeadLetterOfAnUnknownIdReturnsNull(): void
+	{
+		self::assertNull($this->queue()->retryDeadLetter('no-such-job', 'alice', $this->clock()->now()));
+	}
 }

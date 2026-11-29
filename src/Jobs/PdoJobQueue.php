@@ -212,6 +212,47 @@ final class PdoJobQueue implements JobQueue
 		);
 	}
 
+	public function findDeadLettered(string $jobId): ?Job
+	{
+		$row = $this->db->fetchOne(
+			'SELECT id, type, payload, available_at, attempts, subject_type, subject_id'
+			. ' FROM ' . JobSchema::TABLE
+			. ' WHERE id = :id AND dead_at IS NOT NULL',
+			['id' => $jobId],
+		);
+
+		return $row === null ? null : $this->hydrate($row);
+	}
+
+	public function retryDeadLetter(string $jobId, string $retriedBy, DateTimeImmutable $now): ?Job
+	{
+		$now = Time::toSecondPrecision($now);
+
+		$revived = $this->db->execute(
+			'UPDATE ' . JobSchema::TABLE
+			. ' SET attempts = 0, available_at = :now, reserved_at = NULL, dead_at = NULL,'
+			. ' last_error = NULL, retried_at = :now, retried_by = :retried_by'
+			. ' WHERE id = :id AND dead_at IS NOT NULL',
+			[
+				'id' => $jobId,
+				'now' => Time::format($now),
+				'retried_by' => $retriedBy,
+			],
+		);
+
+		if ($revived !== 1) {
+			return null;
+		}
+
+		$row = $this->db->fetchOne(
+			'SELECT id, type, payload, available_at, attempts, subject_type, subject_id'
+			. ' FROM ' . JobSchema::TABLE . ' WHERE id = :id',
+			['id' => $jobId],
+		);
+
+		return $row === null ? null : $this->hydrate($row);
+	}
+
 	public function pendingCount(): int
 	{
 		return (int) $this->db->fetchValue(

@@ -9,6 +9,9 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Tests\Service\Federation;
 
+use AlohaSocial\Core\Domain\Federation\InMemoryInteractionDeliveryRepository;
+use AlohaSocial\Core\Domain\Federation\InteractionDelivery;
+use AlohaSocial\Core\Domain\Federation\InteractionDeliveryState;
 use AlohaSocial\Core\Jobs\Job;
 use AlohaSocial\Core\Jobs\JobType;
 use AlohaSocial\Core\Jobs\TerminalJobException;
@@ -21,6 +24,7 @@ use AlohaSocial\Core\Service\Federation\FederationDeliveryHandler;
 use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Service\Federation\InvalidJobPayloadException;
 use AlohaSocial\Core\Service\Federation\OutboundInteractionGuard;
+use AlohaSocial\Core\Service\Federation\OutboundPolicyGuard;
 use AlohaSocial\Core\Service\Federation\RemoteFetchException;
 use AlohaSocial\Core\Support\Time;
 use AlohaSocial\Core\Tests\Support\FakeHttpClient;
@@ -234,6 +238,157 @@ final class FederationDeliveryHandlerTest extends TestCase
 
 		$this->expectException(InvalidJobPayloadException::class);
 		$handler->handle($this->deliveryJob(['operation' => 'add']));
+	}
+
+	public function testAPostGuardedJobUsesThePostGuard(): void
+	{
+		$handler = new FederationDeliveryHandler(
+			$this->http,
+			RsaKeyPair::generate(),
+			new FrozenClock(Time::parse('2026-11-13T12:00:00Z')),
+			new FederationTargetGuard(new TestHostResolver(['remote.example' => ['93.184.216.34']])),
+			// The reaction guard would answer true; only the post guard —
+			// selected by the payload's type — can veto the send.
+			new class implements OutboundInteractionGuard {
+				public function isCurrent(array $descriptor): bool
+				{
+					return true;
+				}
+			},
+			new class implements OutboundInteractionGuard {
+				public function isCurrent(array $descriptor): bool
+				{
+					return false;
+				}
+			},
+		);
+
+		$handler->handle(new Job(
+			'job-2',
+			JobType::FEDERATION_DELIVER,
+			[
+				'inbox' => self::INBOX,
+				'activity' => ['type' => 'Create'],
+				'key_id' => self::KEY_ID,
+				'guard' => ['type' => 'post', 'post_id' => 'post-1', 'operation' => 'create', 'revision' => 1],
+			],
+			Time::parse('2026-11-13T12:00:00Z'),
+		));
+
+		// The stale post guard answered false: no request, and the reaction
+		// guard was never consulted.
+		self::assertSame([], $this->http->requests);
+	}
+
+	public function testAnUnknownGuardTypeIsTerminal(): void
+	{
+		$this->expectException(InvalidJobPayloadException::class);
+		$this->handler->handle($this->deliveryJob(['type' => 'mystery']));
+	}
+
+	public function testAPolicyDropCompletesWithoutASendAndRecordsTheReason(): void
+	{
+		$deliveries = new InMemoryInteractionDeliveryRepository();
+		$deliveries->record(new InteractionDelivery(
+			jobId: 'job-1',
+			subjectId: 'alice',
+			actorId: 'https://remote.example/actors/bob',
+			objectId: 'https://remote.example/posts/1',
+			activityId: 'https://localhost:8080/users/alice/likes/1',
+			activityType: 'Like',
+			inbox: self::INBOX,
+			host: 'remote.example',
+			state: InteractionDeliveryState::Waiting,
+			attempts: 0,
+			lastError: null,
+			createdAt: Time::parse('2026-11-13T12:00:00Z'),
+			updatedAt: Time::parse('2026-11-13T12:00:00Z'),
+		));
+
+		$handler = new FederationDeliveryHandler(
+			$this->http,
+			RsaKeyPair::generate(),
+			new FrozenClock(Time::parse('2026-11-13T12:00:00Z')),
+			new FederationTargetGuard(new TestHostResolver(['remote.example' => ['93.184.216.34']])),
+			policyGuard: new class implements OutboundPolicyGuard {
+				public function dropReason(array $descriptor): ?string
+				{
+					return 'subject_blocked_actor';
+				}
+			},
+			interactionDeliveries: $deliveries,
+		);
+
+		$job = new Job(
+			'job-1',
+			JobType::FEDERATION_DELIVER,
+			[
+				'inbox' => self::INBOX,
+				'activity' => ['type' => 'Like'],
+				'key_id' => self::KEY_ID,
+				'policy' => ['subject_id' => 'alice', 'actor_id' => 'https://remote.example/actors/bob'],
+			],
+			Time::parse('2026-11-13T12:00:00Z'),
+		);
+		$handler->handle($job);
+
+		self::assertSame([], $this->http->requests);
+		$dropped = $deliveries->findByJobId('job-1');
+		self::assertSame(InteractionDeliveryState::Dropped, $dropped?->state);
+		self::assertSame('subject_blocked_actor', $dropped?->lastError);
+	}
+
+	public function testAClearPolicyStillDelivers(): void
+	{
+		$handler = new FederationDeliveryHandler(
+			$this->http,
+			RsaKeyPair::generate(),
+			new FrozenClock(Time::parse('2026-11-13T12:00:00Z')),
+			new FederationTargetGuard(new TestHostResolver(['remote.example' => ['93.184.216.34']])),
+			policyGuard: new class implements OutboundPolicyGuard {
+				public function dropReason(array $descriptor): ?string
+				{
+					return null;
+				}
+			},
+		);
+
+		$handler->handle(new Job(
+			'job-1',
+			JobType::FEDERATION_DELIVER,
+			[
+				'inbox' => self::INBOX,
+				'activity' => ['type' => 'Like'],
+				'key_id' => self::KEY_ID,
+				'policy' => ['subject_id' => 'alice', 'actor_id' => 'https://remote.example/actors/bob'],
+			],
+			Time::parse('2026-11-13T12:00:00Z'),
+		));
+
+		self::assertCount(1, $this->http->requests);
+	}
+
+	public function testAPolicyGuardedJobWithoutAGuardIsTerminal(): void
+	{
+		$handler = new FederationDeliveryHandler(
+			$this->http,
+			RsaKeyPair::generate(),
+			new FrozenClock(Time::parse('2026-11-13T12:00:00Z')),
+			new FederationTargetGuard(new TestHostResolver(['remote.example' => ['93.184.216.34']])),
+		);
+
+		$this->expectException(InvalidJobPayloadException::class);
+		$handler->handle(new Job(
+			'job-1',
+			JobType::FEDERATION_DELIVER,
+			[
+				'inbox' => self::INBOX,
+				'activity' => ['type' => 'Like'],
+				'key_id' => self::KEY_ID,
+				'policy' => ['subject_id' => 'alice', 'actor_id' => 'https://remote.example/actors/bob'],
+			],
+			Time::parse('2026-11-13T12:00:00Z'),
+		));
 	}
 
 	/**
