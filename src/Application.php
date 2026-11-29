@@ -1393,7 +1393,7 @@ final readonly class Application
 			);
 		$followerService = new FollowerService($followers, $clock, $ids);
 		$followRequestService = $followRequests
-			?? new FollowRequestService($followers, $followerService, $activities, $queue);
+			?? new FollowRequestService($followers, $followerService, $activities, $queue, $transactions);
 		$reactionService = new ReactionService(
 			$posts,
 			$favouriteRepository,
