@@ -23,6 +23,7 @@ use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Moderation\AllowsAllModeration;
 use AlohaSocial\Core\Domain\Moderation\StoredModerationPolicy;
 use AlohaSocial\Core\Domain\Post\InMemoryPostRepository;
+use AlohaSocial\Core\Domain\Preference\InMemoryUserPreferenceRepository;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Domain\Recommendation\InMemoryRecommendationCandidateSource;
@@ -31,11 +32,14 @@ use AlohaSocial\Core\Domain\Recommendation\InMemoryRecommendationRepository;
 use AlohaSocial\Core\Domain\Recommendation\InMemoryRecommendationSnapshotCache;
 use AlohaSocial\Core\Domain\Recommendation\RecommendationCandidate;
 use AlohaSocial\Core\Domain\Recommendation\RecommendationCandidateKind;
+use AlohaSocial\Core\Domain\Recommendation\RecommendationPreference;
 use AlohaSocial\Core\Domain\Recommendation\RecommendationFeedbackKind;
 use AlohaSocial\Core\Domain\Recommendation\RecommendationSignalKind;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
 use AlohaSocial\Core\Platform\Config\ArrayConfig;
+use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\Federation\RemotePostAccess;
+use AlohaSocial\Core\Service\UserPreferenceService;
 use AlohaSocial\Core\Service\Recommendation\DefaultRecommendationRanker;
 use AlohaSocial\Core\Service\Recommendation\LiveRecommendationCandidates;
 use AlohaSocial\Core\Service\Recommendation\InvalidRecommendationCursorException;
@@ -600,6 +604,36 @@ final class RecommendationServiceTest extends TestCase
 	/**
 	 * @param list<RecommendationCandidate> $candidates
 	 */
+	public function testHideAiPreferenceExcludesDeclaredAiCandidates(): void
+	{
+		$preferences = new UserPreferenceService(
+			new InMemoryUserPreferenceRepository(),
+			new ArrayConfig([]),
+			$this->clock,
+		);
+		$aiContent = new AiContentService(new ArrayConfig([]));
+		$eligibility = new StoredRecommendationEligibility(
+			$this->blocks,
+			$this->mutes,
+			new AllowsAllModeration(),
+			$this->clock,
+			userPreferences: $preferences,
+			aiContent: $aiContent,
+		);
+		$publishedAt = $this->clock->now()->modify('-60 seconds');
+		$ai = $this->candidate('local:ai', 'bob', 'a #aiart post', $publishedAt);
+		$plain = $this->candidate('local:plain', 'bob', 'a #php post', $publishedAt);
+		$preference = RecommendationPreference::defaults(self::ALICE, $this->clock->now());
+
+		// Without the switch both candidates pass.
+		$open = $eligibility->filter(self::ALICE, [$ai, $plain], $preference);
+		self::assertCount(2, $open);
+
+		$preferences->update(self::ALICE, ['hide_ai' => true]);
+		$hidden = $eligibility->filter(self::ALICE, [$ai, $plain], $preference);
+		self::assertSame(['local:plain'], array_map(static fn (RecommendationCandidate $c): string => $c->id, $hidden));
+	}
+
 	private function service(
 		array $candidates = [],
 		bool $enabled = true,

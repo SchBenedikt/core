@@ -493,8 +493,8 @@ final class PostService
 	}
 
 	/**
-	 * Direct replies the viewer may read, newest first, with a stable
-	 * continuation cursor.
+	 * Direct replies the viewer may read, in the requested thread order, with
+	 * a stable continuation cursor.
 	 *
 	 * The parent must be visible to the viewer, and every reply passes the
 	 * same check, so a restricted member never confirms its existence. The
@@ -502,14 +502,37 @@ final class PostService
 	 * cannot see do not silently shorten the page; `has_more` and the
 	 * `next_before` cursor let the caller continue through hidden runs.
 	 *
+	 * `$sort` is the reader's thread order (`FeedPreference::THREAD_SORTS`);
+	 * `newest` keeps the chronological keyset pagination, while the other
+	 * orders collect the bounded reply window first and page the sorted list
+	 * by an offset carried in `before_id` (`next_before` stays null there).
+	 * `hotness` has no signal to rank by and falls back to `oldest`, and an
+	 * unknown order falls back to `newest`. `$likeCounts` maps post ids to
+	 * the like count `most-likes` ranks by; without it every reply ties.
+	 *
+	 * @param (Closure(list<string>): array<string, int>)|null $likeCounts
+	 *
 	 * @return array{replies: list<Post>, has_more: bool, next_before: ?string, next_before_id: ?string}
 	 *
 	 * @throws PostNotFoundException when the parent is missing, deleted or not visible
 	 * @throws InvalidCursorException   when the cursor is malformed
 	 */
-	public function replies(string $postId, int $limit, ?string $viewerId, ?string $before = null, ?string $beforeId = null): array
-	{
+	public function replies(
+		string $postId,
+		int $limit,
+		?string $viewerId,
+		?string $before = null,
+		?string $beforeId = null,
+		string $sort = 'newest',
+		?Closure $likeCounts = null,
+	): array {
 		$this->getVisible($postId, $viewerId);
+		$sort = self::threadSort($sort);
+
+		if ($sort !== 'newest') {
+			return $this->sortedReplies($postId, $limit, $viewerId, $beforeId, $sort, $likeCounts);
+		}
+
 		$cursor = $this->repliesCursor($before, $beforeId);
 
 		$visible = [];
@@ -557,6 +580,162 @@ final class PostService
 			'next_before' => $hasMore && $lastScanned !== null ? Time::format($lastScanned->publishedAt) : null,
 			'next_before_id' => $hasMore ? $lastScanned?->id : null,
 		];
+	}
+
+	/**
+	 * The order a thread read applies. `hotness` is accepted for
+	 * compatibility and currently falls back to `oldest`, matching the
+	 * reference clients; anything unknown keeps the historical newest-first.
+	 */
+	private static function threadSort(string $sort): string
+	{
+		return match ($sort) {
+			'oldest', 'most-likes', 'random' => $sort,
+			'hotness' => 'oldest',
+			default => 'newest',
+		};
+	}
+
+	/**
+	 * Replies in a non-chronological thread order.
+	 *
+	 * These orders cannot page by the (published_at, id) keyset, so the same
+	 * bounded scan collects every visible reply in the window, the list is
+	 * ordered once, and pages continue by offset carried in `before_id`.
+	 * The scan bound is the chronological path's REPLIES_SCAN_LIMIT, so on a
+	 * thread larger than that the order covers the newest window only.
+	 *
+	 * @param (Closure(list<string>): array<string, int>)|null $likeCounts
+	 *
+	 * @return array{replies: list<Post>, has_more: bool, next_before: ?string, next_before_id: ?string}
+	 *
+	 * @throws InvalidCursorException when the offset cursor is malformed
+	 */
+	private function sortedReplies(
+		string $postId,
+		int $limit,
+		?string $viewerId,
+		?string $beforeId,
+		string $sort,
+		?Closure $likeCounts,
+	): array {
+		$offset = $this->sortedCursorOffset($beforeId);
+		$visible = [];
+		$scanned = 0;
+		$cursor = null;
+		$batchSize = 200;
+
+		while ($scanned < self::REPLIES_SCAN_LIMIT) {
+			$batch = $this->posts->repliesTo($postId, $batchSize, $cursor);
+			if ($batch === []) {
+				break;
+			}
+
+			foreach ($batch as $reply) {
+				$scanned++;
+				$cursor = new TimelineCursor($reply->publishedAt, $reply->id);
+				try {
+					$visible[] = $this->getVisible($reply->id, $viewerId);
+				} catch (PostNotFoundException) {
+					continue;
+				}
+			}
+
+			if (count($batch) < $batchSize) {
+				break;
+			}
+		}
+
+		$this->orderReplies($visible, $sort, $viewerId, $likeCounts);
+
+		$total = count($visible);
+		$page = array_slice($visible, $offset, $limit);
+		$next = $offset + count($page);
+		$hasMore = $next < $total;
+
+		return [
+			'replies' => $page,
+			'has_more' => $hasMore,
+			'next_before' => null,
+			'next_before_id' => $hasMore ? (string) $next : null,
+		];
+	}
+
+	/**
+	 * Orders the collected replies. Ties always fall back to the
+	 * chronological order so a page boundary never depends on the sort.
+	 *
+	 * @param list<Post> $visible
+	 * @param (Closure(list<string>): array<string, int>)|null $likeCounts
+	 */
+	private function orderReplies(array &$visible, string $sort, ?string $viewerId, ?Closure $likeCounts): void
+	{
+		if ($sort === 'oldest') {
+			usort($visible, static function (Post $a, Post $b): int {
+				$byTime = $a->publishedAt <=> $b->publishedAt;
+
+				return $byTime !== 0 ? $byTime : strcmp($a->id, $b->id);
+			});
+
+			return;
+		}
+
+		if ($sort === 'most-likes') {
+			$ids = [];
+			foreach ($visible as $post) {
+				$ids[] = $post->id;
+			}
+			$counts = $likeCounts === null ? [] : $likeCounts($ids);
+			usort($visible, static function (Post $a, Post $b) use ($counts): int {
+				$byLikes = ($counts[$b->id] ?? 0) <=> ($counts[$a->id] ?? 0);
+				if ($byLikes !== 0) {
+					return $byLikes;
+				}
+
+				$byTime = $b->publishedAt <=> $a->publishedAt;
+
+				return $byTime !== 0 ? $byTime : strcmp($b->id, $a->id);
+			});
+
+			return;
+		}
+
+		if ($sort === 'random') {
+			// A per-reader hash keeps the "random" order stable across pages
+			// and requests; a fresh shuffle per page would repeat and skip
+			// replies.
+			$seed = $viewerId ?? '';
+			$keys = [];
+			foreach ($visible as $post) {
+				$keys[$post->id] = md5($seed . '|' . $post->id);
+			}
+			usort($visible, static function (Post $a, Post $b) use ($keys): int {
+				$byHash = strcmp($keys[$a->id], $keys[$b->id]);
+
+				return $byHash !== 0 ? $byHash : strcmp($a->id, $b->id);
+			});
+		}
+	}
+
+	/**
+	 * The offset a sorted thread page continues from. `before_id` carries a
+	 * decimal offset for non-chronological sorts; the timestamp cursor does
+	 * not apply to them.
+	 *
+	 * @throws InvalidCursorException
+	 */
+	private function sortedCursorOffset(?string $beforeId): int
+	{
+		if ($beforeId === null || trim($beforeId) === '') {
+			return 0;
+		}
+
+		$offset = trim($beforeId);
+		if (!ctype_digit($offset)) {
+			throw new InvalidCursorException($beforeId);
+		}
+
+		return (int) $offset;
 	}
 
 	/**
