@@ -90,7 +90,9 @@
                             "following": false,
                             "followed_by": false,
                             "blocking": false,
-                            "muting": false
+                            "muting": false,
+                            "endorsed": false,
+                            "note": ""
                         }
                     }
                 }
@@ -120,7 +122,9 @@
                             "following": false,
                             "followed_by": false,
                             "blocking": false,
-                            "muting": false
+                            "muting": false,
+                            "endorsed": false,
+                            "note": ""
                         }
                     }
                 }
@@ -310,7 +314,9 @@
                         "following": true,
                         "followed_by": false,
                         "blocking": false,
-                        "muting": false
+                        "muting": false,
+                        "endorsed": false,
+                        "note": ""
                     }
                 }
             }
@@ -332,7 +338,9 @@
                         "following": true,
                         "followed_by": false,
                         "blocking": false,
-                        "muting": false
+                        "muting": false,
+                        "endorsed": false,
+                        "note": ""
                     }
                 }
             }
@@ -361,7 +369,9 @@
                             "following": true,
                             "followed_by": false,
                             "blocking": false,
-                            "muting": false
+                            "muting": false,
+                            "endorsed": false,
+                            "note": ""
                         }
                     }
                 }
@@ -487,7 +497,9 @@
                         "following": false,
                         "followed_by": false,
                         "blocking": false,
-                        "muting": false
+                        "muting": false,
+                        "endorsed": false,
+                        "note": ""
                     }
                 }
             }
@@ -509,7 +521,9 @@
                         "following": false,
                         "followed_by": false,
                         "blocking": false,
-                        "muting": false
+                        "muting": false,
+                        "endorsed": false,
+                        "note": ""
                     }
                 }
             }
