@@ -79,6 +79,19 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		return null;
 	}
 
+	public function findPostsByObjectIds(array $objectIds): array
+	{
+		$posts = [];
+		foreach ($objectIds as $objectId) {
+			$post = $this->findPostByObjectId($objectId);
+			if ($post !== null) {
+				$posts[$objectId] = $post;
+			}
+		}
+
+		return $posts;
+	}
+
 	public function updatePostContent(
 		string $objectId,
 		string $actorId,

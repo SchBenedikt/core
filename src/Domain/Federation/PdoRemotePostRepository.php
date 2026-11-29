@@ -182,6 +182,47 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		return $row === null ? null : $this->hydrate($row);
 	}
 
+	public function findPostsByObjectIds(array $objectIds): array
+	{
+		$unique = [];
+		foreach ($objectIds as $objectId) {
+			if (is_string($objectId) && $objectId !== '') {
+				$unique[$objectId] = $objectId;
+			}
+		}
+		$objectIds = array_values($unique);
+
+		if ($objectIds === []) {
+			return [];
+		}
+
+		$placeholders = [];
+		$parameters = ['kind' => RemotePostKind::Post->value];
+		foreach ($objectIds as $index => $objectId) {
+			$name = 'object_' . $index;
+			$placeholders[] = ':' . $name;
+			$parameters[$name] = $objectId;
+		}
+
+		// Same ordering as findPostByObjectId: the newest row of an object id
+		// wins, so the first hydrated row per object id is the answer.
+		$rows = $this->db->fetchAll(
+			'SELECT ' . self::COLUMNS . ' FROM ' . RemotePostSchema::TABLE
+			. ' WHERE object_id IN (' . implode(', ', $placeholders) . ')'
+			. ' AND kind = :kind AND deleted_at IS NULL'
+			. ' ORDER BY published_at DESC, activity_id DESC',
+			$parameters,
+		);
+
+		$posts = [];
+		foreach ($rows as $row) {
+			$post = $this->hydrate($row);
+			$posts[$post->objectId] ??= $post;
+		}
+
+		return $posts;
+	}
+
 	public function updatePostContent(
 		string $objectId,
 		string $actorId,

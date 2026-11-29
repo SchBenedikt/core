@@ -26,8 +26,11 @@ use AlohaSocial\Core\Domain\Federation\BlockRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryBlockRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
 use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
+use AlohaSocial\Core\Domain\Federation\RemoteEventMetadata;
+use AlohaSocial\Core\Domain\Federation\RemoteObjectMetadata;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
+use AlohaSocial\Core\Domain\Federation\RemotePostImporter;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePollRepository;
@@ -76,6 +79,7 @@ use function imagepng;
 use function imagedestroy;
 use function ob_get_clean;
 use function ob_start;
+use function substr;
 
 /**
  * End-to-end coverage for the optional Mastodon compatibility surface.
@@ -397,6 +401,281 @@ final class MastodonApiTest extends TestCase
 
 		self::assertSame(200, $response->status, (string) json_encode($response->decodedBody()));
 		self::assertSame('bob', $response->decodedBody()['in_reply_to_account_id']);
+	}
+
+	public function testARemoteReplyToARemoteParentNamesTheParentAuthor(): void
+	{
+		$authorId = 'https://remote.example/users/bob';
+		$parentAuthorId = 'https://remote.example/users/carol';
+		$following = new InMemoryFollowingRepository();
+		$following->insert(new FollowedActor(
+			id: 'follow-alice-bob',
+			localUserId: 'alice',
+			actorId: $authorId,
+			inboxUrl: 'https://remote.example/users/bob/inbox',
+			followedAt: $this->clock->now(),
+			state: FollowState::Accepted,
+		));
+		$remotePosts = new InMemoryRemotePostRepository();
+		$parentObjectId = 'https://remote.example/notes/parent-1';
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/parent-1',
+			objectId: $parentObjectId,
+			actorId: $parentAuthorId,
+			kind: RemotePostKind::Post,
+			content: 'the remote parent',
+			contentWarning: null,
+			publishedAt: $this->clock->now(),
+			objectAuthorId: $parentAuthorId,
+			audience: Visibility::Public,
+		));
+		$replyObjectId = 'https://remote.example/notes/reply-remote-1';
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/reply-remote-1',
+			objectId: $replyObjectId,
+			actorId: $authorId,
+			kind: RemotePostKind::Post,
+			content: 'the remote reply',
+			contentWarning: null,
+			publishedAt: $this->clock->now()->modify('+1 second'),
+			objectAuthorId: $authorId,
+			inReplyToId: $parentObjectId,
+			audience: Visibility::Public,
+		));
+		$app = $this->app(
+			actors: ['alice'],
+			followingRepository: $following,
+			remotePostRepository: $remotePosts,
+		);
+
+		$response = $app->handle(new Request(
+			method: 'GET',
+			path: MastodonApiConfig::DEFAULT_PREFIX . '/statuses/' . rawurlencode($replyObjectId),
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+
+		self::assertSame(200, $response->status, (string) json_encode($response->decodedBody()));
+		self::assertSame($parentObjectId, $response->decodedBody()['in_reply_to_id']);
+		self::assertSame($parentAuthorId, $response->decodedBody()['in_reply_to_account_id']);
+	}
+
+	public function testARemoteReplyHidesAParentTheViewerMayNotRead(): void
+	{
+		$authorId = 'https://remote.example/users/bob';
+		$parentAuthorId = 'https://remote.example/users/carol';
+		$following = new InMemoryFollowingRepository();
+		$following->insert(new FollowedActor(
+			id: 'follow-alice-bob',
+			localUserId: 'alice',
+			actorId: $authorId,
+			inboxUrl: 'https://remote.example/users/bob/inbox',
+			followedAt: $this->clock->now(),
+			state: FollowState::Accepted,
+		));
+		$remotePosts = new InMemoryRemotePostRepository();
+		$parentObjectId = 'https://remote.example/notes/followers-only-parent';
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/followers-only-parent',
+			objectId: $parentObjectId,
+			actorId: $parentAuthorId,
+			kind: RemotePostKind::Post,
+			content: 'a followers-only parent',
+			contentWarning: null,
+			publishedAt: $this->clock->now(),
+			objectAuthorId: $parentAuthorId,
+			audience: Visibility::Followers,
+		));
+		$replyObjectId = 'https://remote.example/notes/public-reply';
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/public-reply',
+			objectId: $replyObjectId,
+			actorId: $authorId,
+			kind: RemotePostKind::Post,
+			content: 'a public reply',
+			contentWarning: null,
+			publishedAt: $this->clock->now()->modify('+1 second'),
+			objectAuthorId: $authorId,
+			inReplyToId: $parentObjectId,
+			audience: Visibility::Public,
+		));
+		$app = $this->app(
+			actors: ['alice'],
+			followingRepository: $following,
+			remotePostRepository: $remotePosts,
+		);
+
+		$response = $app->handle(new Request(
+			method: 'GET',
+			path: MastodonApiConfig::DEFAULT_PREFIX . '/statuses/' . rawurlencode($replyObjectId),
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+
+		self::assertSame(200, $response->status, (string) json_encode($response->decodedBody()));
+		// Alice does not follow the parent author, so the parent account id
+		// stays hidden exactly like the parent status itself would be.
+		self::assertNull($response->decodedBody()['in_reply_to_account_id']);
+	}
+
+	public function testARemoteStatusProjectsMentionMarkupFromItsStoredContent(): void
+	{
+		$actorId = 'https://remote.example/users/bob';
+		$following = new InMemoryFollowingRepository();
+		$following->insert(new FollowedActor(
+			id: 'follow-alice-bob',
+			localUserId: 'alice',
+			actorId: $actorId,
+			inboxUrl: 'https://remote.example/users/bob/inbox',
+			followedAt: $this->clock->now(),
+			state: FollowState::Accepted,
+		));
+		$remotePosts = new InMemoryRemotePostRepository();
+		$objectId = 'https://remote.example/notes/mentions-1';
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/mentions-1',
+			objectId: $objectId,
+			actorId: $actorId,
+			kind: RemotePostKind::Post,
+			content: '<p>hi <a href="https://remote.example/@carol" class="u-url mention" rel="mention">@<span>carol</span></a>'
+				. ' and <a href="https://social.example/@bob" class="mention">@bob</a>'
+				. ' plus <a href="https://remote.example/notes/plain-link">a plain link</a></p>',
+			contentWarning: null,
+			publishedAt: $this->clock->now(),
+			objectAuthorId: $actorId,
+			audience: Visibility::Public,
+		));
+		$app = $this->app(
+			actors: ['alice', 'bob'],
+			followingRepository: $following,
+			remotePostRepository: $remotePosts,
+		);
+
+		$response = $app->handle(new Request(
+			method: 'GET',
+			path: MastodonApiConfig::DEFAULT_PREFIX . '/statuses/' . rawurlencode($objectId),
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+
+		self::assertSame(200, $response->status, (string) json_encode($response->decodedBody()));
+		$mentions = $response->decodedBody()['mentions'];
+		self::assertCount(2, $mentions);
+		self::assertSame('https://remote.example/@carol', $mentions[0]['id']);
+		self::assertSame('carol@remote.example', $mentions[0]['acct']);
+		// A mention of a local account resolves through the local directory.
+		self::assertSame('bob', $mentions[1]['id']);
+		self::assertSame('bob', $mentions[1]['acct']);
+
+		// The home timeline projects the same status through the batched
+		// remote hydration path.
+		$timeline = $app->handle(new Request(
+			method: 'GET',
+			path: MastodonApiConfig::DEFAULT_PREFIX . '/timelines/home',
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+		self::assertSame(200, $timeline->status, (string) json_encode($timeline->decodedBody()));
+		self::assertSame($mentions, $timeline->decodedBody()[0]['mentions']);
+	}
+
+	public function testARemoteEventStatusProjectsItsStoredParticipationCard(): void
+	{
+		$actorId = 'https://remote.example/users/bob';
+		$following = new InMemoryFollowingRepository();
+		$following->insert(new FollowedActor(
+			id: 'follow-alice-bob',
+			localUserId: 'alice',
+			actorId: $actorId,
+			inboxUrl: 'https://remote.example/users/bob/inbox',
+			followedAt: $this->clock->now(),
+			state: FollowState::Accepted,
+		));
+		$remotePosts = new InMemoryRemotePostRepository();
+		$objectId = 'https://remote.example/events/meetup-1';
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/meetup-1',
+			objectId: $objectId,
+			actorId: $actorId,
+			kind: RemotePostKind::Post,
+			content: '',
+			contentWarning: null,
+			publishedAt: $this->clock->now(),
+			objectAuthorId: $actorId,
+			objectType: RemoteObjectType::Event,
+			metadata: new RemoteObjectMetadata(
+				title: 'Community meetup',
+				event: new RemoteEventMetadata(
+					name: 'Community meetup',
+					startsAt: $this->clock->now(),
+					participationUrl: 'https://events.example/e/meetup-1',
+				),
+			),
+			audience: Visibility::Public,
+		));
+		$app = $this->app(
+			actors: ['alice'],
+			followingRepository: $following,
+			remotePostRepository: $remotePosts,
+		);
+
+		$response = $app->handle(new Request(
+			method: 'GET',
+			path: MastodonApiConfig::DEFAULT_PREFIX . '/statuses/' . rawurlencode($objectId),
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+
+		self::assertSame(200, $response->status, (string) json_encode($response->decodedBody()));
+		$card = $response->decodedBody()['card'];
+		self::assertIsArray($card);
+		self::assertSame('link', $card['type']);
+		self::assertSame('https://events.example/e/meetup-1', $card['url']);
+		self::assertSame('Community meetup', $card['title']);
+	}
+
+	public function testARemoteNoteWithoutAStoredLinkKeepsACardlessProjection(): void
+	{
+		$actorId = 'https://remote.example/users/bob';
+		$following = new InMemoryFollowingRepository();
+		$following->insert(new FollowedActor(
+			id: 'follow-alice-bob',
+			localUserId: 'alice',
+			actorId: $actorId,
+			inboxUrl: 'https://remote.example/users/bob/inbox',
+			followedAt: $this->clock->now(),
+			state: FollowState::Accepted,
+		));
+		$remotePosts = new InMemoryRemotePostRepository();
+		$objectId = 'https://remote.example/notes/no-card';
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/no-card',
+			objectId: $objectId,
+			actorId: $actorId,
+			kind: RemotePostKind::Post,
+			content: 'plain text',
+			contentWarning: null,
+			publishedAt: $this->clock->now(),
+			objectAuthorId: $actorId,
+			audience: Visibility::Public,
+		));
+		$app = $this->app(
+			actors: ['alice'],
+			followingRepository: $following,
+			remotePostRepository: $remotePosts,
+		);
+
+		$response = $app->handle(new Request(
+			method: 'GET',
+			path: MastodonApiConfig::DEFAULT_PREFIX . '/statuses/' . rawurlencode($objectId),
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+
+		self::assertSame(200, $response->status);
+		self::assertNull($response->decodedBody()['card']);
+		self::assertSame([], $response->decodedBody()['mentions']);
+		self::assertSame([], $response->decodedBody()['emojis']);
 	}
 
 	public function testARemoteStatusReportsTheViewersMuteOfItsAuthor(): void
@@ -3635,6 +3914,197 @@ final class MastodonApiTest extends TestCase
 		self::assertSame([], $unknown->decodedBody()['statuses']);
 	}
 
+	public function testSearchScopesStatusResultsToTheGivenAccount(): void
+	{
+		$app = $this->app(actors: ['alice', 'bob']);
+		$this->createStatus($app, ['status' => 'alice hello']);
+		$this->createStatus($app, ['status' => 'bob hello'], userId: 'bob');
+		$this->createStatus($app, ['status' => 'bob private hello', 'visibility' => 'private'], userId: 'bob');
+
+		$scoped = $this->search($app, [
+			'q' => 'hello',
+			'type' => 'statuses',
+			'account_id' => 'bob',
+		]);
+		self::assertSame(200, $scoped->status, $scoped->body);
+		self::assertCount(1, $scoped->decodedBody()['statuses']);
+		self::assertSame('bob', $scoped->decodedBody()['statuses'][0]['account']['id']);
+
+		$unknown = $this->search($app, [
+			'q' => 'hello',
+			'type' => 'statuses',
+			'account_id' => 'carol',
+		]);
+		self::assertSame([], $unknown->decodedBody()['statuses']);
+
+		// account_id narrows statuses only; the accounts collection is unaffected.
+		$accounts = $this->search($app, [
+			'q' => 'bob',
+			'type' => 'accounts',
+			'account_id' => 'alice',
+		]);
+		self::assertCount(1, $accounts->decodedBody()['accounts']);
+		self::assertSame('bob', $accounts->decodedBody()['accounts'][0]['id']);
+
+		// following=true intersects with account_id.
+		$this->followAccount($app, 'bob');
+		$followed = $this->search($app, [
+			'q' => 'hello',
+			'type' => 'statuses',
+			'following' => 'true',
+			'account_id' => 'bob',
+		]);
+		self::assertCount(1, $followed->decodedBody()['statuses']);
+		$notFollowed = $this->search($app, [
+			'q' => 'hello',
+			'type' => 'statuses',
+			'following' => 'true',
+			'account_id' => 'alice',
+		]);
+		self::assertSame([], $notFollowed->decodedBody()['statuses']);
+	}
+
+	public function testSearchHidesStatusesByBlockedOrMutedAccounts(): void
+	{
+		$blocks = new InMemoryBlockRepository();
+		$blocks->insert(new Block('alice-bob', 'alice', 'https://social.example/@bob', $this->clock->now()));
+		$app = $this->app(actors: ['alice', 'bob', 'carol'], blockRepository: $blocks);
+		$this->createStatus($app, ['status' => 'alice hello']);
+		$this->createStatus($app, ['status' => 'bob hello'], userId: 'bob');
+		$this->createStatus($app, ['status' => 'carol hello'], userId: 'carol');
+
+		$results = $this->search($app, ['q' => 'hello', 'type' => 'statuses']);
+		self::assertCount(2, $results->decodedBody()['statuses']);
+		$authors = array_map(
+			static fn (array $status): string => $status['account']['id'],
+			$results->decodedBody()['statuses'],
+		);
+		sort($authors);
+		self::assertSame(['alice', 'carol'], $authors);
+
+		// A block also scopes account_id search: the blocked author's posts
+		// stay hidden even when the scope names them directly.
+		$scoped = $this->search($app, [
+			'q' => 'hello',
+			'type' => 'statuses',
+			'account_id' => 'bob',
+		]);
+		self::assertSame([], $scoped->decodedBody()['statuses']);
+
+		// The blocked account leaves the accounts collection as well.
+		$accounts = $this->search($app, ['q' => 'bob', 'type' => 'accounts']);
+		self::assertSame([], $accounts->decodedBody()['accounts']);
+
+		// A mute hides the author's statuses but not account discovery.
+		$this->muteAccount($app, 'carol');
+		$muted = $this->search($app, ['q' => 'hello', 'type' => 'statuses']);
+		self::assertSame(
+			['alice'],
+			array_map(
+				static fn (array $status): string => $status['account']['id'],
+				$muted->decodedBody()['statuses'],
+			),
+		);
+		$mutedAccounts = $this->search($app, ['q' => 'carol', 'type' => 'accounts']);
+		self::assertCount(1, $mutedAccounts->decodedBody()['accounts']);
+	}
+
+	public function testSearchResolveImportsAnUnknownPublicRemoteStatus(): void
+	{
+		$remotePosts = new InMemoryRemotePostRepository();
+		$importer = new FakeMastodonRemotePostImporter($remotePosts);
+		$app = $this->app(remotePostRepository: $remotePosts, remotePostImporter: $importer);
+
+		$resolved = $this->search($app, [
+			'q' => 'https://remote.example/users/carol/statuses/1',
+			'type' => 'statuses',
+			'resolve' => 'true',
+		]);
+		self::assertSame(200, $resolved->status, $resolved->body);
+		self::assertSame(1, $importer->calls);
+		self::assertCount(1, $resolved->decodedBody()['statuses']);
+		self::assertSame(
+			'https://remote.example/users/carol/statuses/1',
+			$resolved->decodedBody()['statuses'][0]['id'],
+		);
+		self::assertSame(
+			'https://remote.example/users/carol',
+			$resolved->decodedBody()['statuses'][0]['account']['id'],
+		);
+
+		// The second resolve is a cache hit: the stored row answers without
+		// another importer call.
+		$again = $this->search($app, [
+			'q' => 'https://remote.example/users/carol/statuses/1',
+			'type' => 'statuses',
+			'resolve' => 'true',
+		]);
+		self::assertCount(1, $again->decodedBody()['statuses']);
+		self::assertSame(1, $importer->calls);
+	}
+
+	public function testSearchResolveNeverLeaksBlockedOrFollowersOnlyRemoteStatuses(): void
+	{
+		$blockedPosts = new InMemoryRemotePostRepository();
+		$blocks = new InMemoryBlockRepository();
+		$blocks->insert(new Block(
+			'alice-carol',
+			'alice',
+			'https://remote.example/users/carol',
+			$this->clock->now(),
+		));
+		$blockedApp = $this->app(
+			remotePostRepository: $blockedPosts,
+			remotePostImporter: new FakeMastodonRemotePostImporter($blockedPosts),
+			blockRepository: $blocks,
+		);
+		$blocked = $this->search($blockedApp, [
+			'q' => 'https://remote.example/users/carol/statuses/1',
+			'type' => 'statuses',
+			'resolve' => 'true',
+		]);
+		self::assertSame([], $blocked->decodedBody()['statuses']);
+
+		$followersPosts = new InMemoryRemotePostRepository();
+		$followersApp = $this->app(
+			remotePostRepository: $followersPosts,
+			remotePostImporter: new FakeMastodonRemotePostImporter(
+				$followersPosts,
+				audience: Visibility::Followers,
+			),
+		);
+		$hidden = $this->search($followersApp, [
+			'q' => 'https://remote.example/users/carol/statuses/2',
+			'type' => 'statuses',
+			'resolve' => 'true',
+		]);
+		self::assertSame([], $hidden->decodedBody()['statuses']);
+
+		$following = new InMemoryFollowingRepository();
+		$following->insert(new FollowedActor(
+			id: 'follow-alice-carol',
+			localUserId: 'alice',
+			actorId: 'https://remote.example/users/carol',
+			inboxUrl: 'https://remote.example/users/carol/inbox',
+			followedAt: $this->clock->now(),
+			state: FollowState::Accepted,
+		));
+		$followedApp = $this->app(
+			followingRepository: $following,
+			remotePostRepository: $followersPosts,
+			remotePostImporter: new FakeMastodonRemotePostImporter(
+				$followersPosts,
+				audience: Visibility::Followers,
+			),
+		);
+		$visible = $this->search($followedApp, [
+			'q' => 'https://remote.example/users/carol/statuses/2',
+			'type' => 'statuses',
+			'resolve' => 'true',
+		]);
+		self::assertCount(1, $visible->decodedBody()['statuses']);
+	}
+
 	public function testAccountLookupResolvesLocalAndExactRemoteHandles(): void
 	{
 		$remote = new FakeMastodonRemoteActorSearch(new RemoteActorProfile(
@@ -4576,6 +5046,7 @@ final class MastodonApiTest extends TestCase
 		?RemoteActorSearch $remoteActorSearch = null,
 		?BlockRepository $blockRepository = null,
 		?HiddenDomainRepository $hiddenDomainRepository = null,
+		?RemotePostImporter $remotePostImporter = null,
 	): Application {
 		$config = array_merge([
 			'instance.name' => 'Aloha Social',
@@ -4606,6 +5077,7 @@ final class MastodonApiTest extends TestCase
 			remoteActorSearch: $remoteActorSearch,
 			blockRepository: $blockRepository,
 			hiddenDomainRepository: $hiddenDomainRepository,
+			remotePostImporter: $remotePostImporter,
 		);
 	}
 
@@ -5030,5 +5502,45 @@ final class FakeMastodonRemoteActorSearch implements RemoteActorSearch
 		}
 
 		return $this->profile;
+	}
+}
+
+/**
+ * @internal Bounded-import fake for Mastodon search resolve tests: stores the
+ *         object it is asked for, the way a host fetcher would cache it.
+ */
+final class FakeMastodonRemotePostImporter implements RemotePostImporter
+{
+	public int $calls = 0;
+
+	public function __construct(
+		private readonly InMemoryRemotePostRepository $posts,
+		private readonly string $actorId = 'https://remote.example/users/carol',
+		private readonly Visibility $audience = Visibility::Public,
+	) {
+	}
+
+	public function ensure(string $objectId): ?RemotePost
+	{
+		++$this->calls;
+		$existing = $this->posts->findPostByObjectId($objectId);
+		if ($existing !== null) {
+			return $existing;
+		}
+
+		$post = new RemotePost(
+			activityId: 'https://remote.example/activities/' . substr($objectId, -8),
+			objectId: $objectId,
+			actorId: $this->actorId,
+			kind: RemotePostKind::Post,
+			content: 'imported remote status',
+			contentWarning: null,
+			publishedAt: new \DateTimeImmutable('2026-11-11T09:00:00Z'),
+			objectAuthorId: $this->actorId,
+			audience: $this->audience,
+		);
+		$this->posts->insert($post);
+
+		return $post;
 	}
 }
