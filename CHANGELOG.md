@@ -53,6 +53,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Outbound federation delivery now classifies the peer's answer instead of
+  retrying everything: transport errors, 408/425/429 and 5xx retry with
+  jittered backoff, a `Retry-After` header is honoured as a floor (capped at
+  24 h), and a 3xx or any other 4xx dead-letters at once as
+  `delivery_rejected` with the status as its reason. Outbound
+  Like/Announce/EmojiReact and Undo jobs also carry a freshness guard that
+  the worker re-checks at dispatch, so a superseded lifecycle (like→undo→
+  like) is skipped rather than resurrecting or erasing the newer state.
+  Refs #135.
 - The Mastodon remote status projection now reports stored data instead of
   placeholders: reply-parent account ids resolve through the local and
   remote stores under the viewer's read rule, mentions are derived from the

@@ -154,6 +154,43 @@ final class RemoteReactionTest extends TestCase
 		self::assertSame($likeActivityId . '/undo', $jobs[0]->payload['activity']['id']);
 	}
 
+	public function testOutboundInteractionJobsCarryAFreshnessGuard(): void
+	{
+		$service = $this->service();
+		$service->likeRemote('alice', self::OBJECT);
+		$like = $this->queue->reserve(10, $this->clock->now());
+		self::assertCount(1, $like);
+
+		$stored = $this->reactions->find(ReactionDirection::Out, 'alice', self::OBJECT, ReactionKind::Like, null);
+		self::assertNotNull($stored);
+		self::assertSame(
+			[
+				'subject_id' => 'alice',
+				'object_id' => self::OBJECT,
+				'kind' => 'like',
+				'emoji' => null,
+				'activity_id' => $stored->activityId,
+				'operation' => 'add',
+			],
+			$like[0]->payload['guard'],
+		);
+
+		$service->unlikeRemote('alice', self::OBJECT);
+		$undo = $this->queue->reserve(10, $this->clock->now());
+		self::assertCount(1, $undo);
+		self::assertSame(
+			[
+				'subject_id' => 'alice',
+				'object_id' => self::OBJECT,
+				'kind' => 'like',
+				'emoji' => null,
+				'activity_id' => $stored->activityId,
+				'operation' => 'undo',
+			],
+			$undo[0]->payload['guard'],
+		);
+	}
+
 	public function testUnlikingAnAbsentLikeSendsNothing(): void
 	{
 		$interaction = $this->service()->unlikeRemote('alice', self::OBJECT);

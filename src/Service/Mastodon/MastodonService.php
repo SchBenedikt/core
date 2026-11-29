@@ -77,6 +77,7 @@ use AlohaSocial\Core\Service\NotificationService;
 use AlohaSocial\Core\Service\PostHeldException;
 use AlohaSocial\Core\Service\ValidationException;
 use AlohaSocial\Core\Service\Federation\DeliveryFailedException;
+use AlohaSocial\Core\Service\Federation\DeliveryRejectedException;
 use AlohaSocial\Core\Service\Federation\RemotePollException;
 use AlohaSocial\Core\Service\Federation\RemotePollService;
 use AlohaSocial\Core\Service\MediaService;
@@ -1555,7 +1556,7 @@ final class MastodonService
 				throw new MastodonRequestException(403, 'blocked_actor', $exception->getMessage());
 			} catch (FollowingNotConfiguredException $exception) {
 				throw new MastodonRequestException(503, 'follows_not_configured', $exception->getMessage());
-			} catch (DeliveryFailedException|HttpClientException $exception) {
+			} catch (DeliveryFailedException|DeliveryRejectedException|HttpClientException $exception) {
 				throw new MastodonRequestException(502, 'delivery_failed', 'The remote inbox did not accept the Follow.');
 			} catch (ValidationException $exception) {
 				throw new MastodonRequestException(422, 'validation_failed', $exception->getMessage());
@@ -1592,7 +1593,7 @@ final class MastodonService
 				$following->unfollow($userId, $targetId);
 			} catch (FollowingNotConfiguredException $exception) {
 				throw new MastodonRequestException(503, 'follows_not_configured', $exception->getMessage());
-			} catch (DeliveryFailedException|HttpClientException) {
+			} catch (DeliveryFailedException|DeliveryRejectedException|HttpClientException) {
 				throw new MastodonRequestException(502, 'delivery_failed', 'The remote inbox did not accept the Unfollow.');
 			}
 

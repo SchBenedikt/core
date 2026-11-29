@@ -362,7 +362,12 @@ final class ReactionService
 			$this->write(function () use ($reaction, $inbox, $userId, $post): void {
 				$this->insertOutbound($reaction);
 				if ($inbox !== null) {
-					$this->pushDelivery($userId, $inbox, $this->activities->like($userId, $post->objectId, $reaction->activityId));
+					$this->pushDelivery(
+						$userId,
+						$inbox,
+						$this->activities->like($userId, $post->objectId, $reaction->activityId),
+						$this->interactionGuard($userId, $post->objectId, 'like', null, $reaction->activityId, 'add'),
+					);
 				}
 			});
 		} catch (DatabaseException $exception) {
@@ -416,7 +421,12 @@ final class ReactionService
 			);
 
 			if ($removed && $inbox !== null) {
-				$this->pushDelivery($userId, $inbox, $this->activities->undoLike($userId, $post->objectId, $stored->activityId));
+				$this->pushDelivery(
+					$userId,
+					$inbox,
+					$this->activities->undoLike($userId, $post->objectId, $stored->activityId),
+					$this->interactionGuard($userId, $post->objectId, 'like', null, $stored->activityId, 'undo'),
+				);
 			}
 		});
 
@@ -458,6 +468,7 @@ final class ReactionService
 						$userId,
 						$inbox,
 						$this->activities->announceRemote($userId, $post->objectId, $reaction->activityId),
+						$this->interactionGuard($userId, $post->objectId, 'boost', null, $reaction->activityId, 'add'),
 					);
 				}
 			});
@@ -496,6 +507,7 @@ final class ReactionService
 					$userId,
 					$inbox,
 					$this->activities->undoRemoteAnnounce($userId, $post->objectId, $stored->activityId),
+					$this->interactionGuard($userId, $post->objectId, 'boost', null, $stored->activityId, 'undo'),
 				);
 			}
 		});
@@ -542,6 +554,7 @@ final class ReactionService
 						$userId,
 						$inbox,
 						$this->activities->emojiReact($userId, $post->objectId, $emoji, $reaction->activityId),
+						$this->interactionGuard($userId, $post->objectId, 'emoji', $emoji, $reaction->activityId, 'add'),
 					);
 				}
 			});
@@ -597,6 +610,7 @@ final class ReactionService
 					$userId,
 					$inbox,
 					$this->activities->undoEmojiReact($userId, $post->objectId, $emoji, $stored->activityId),
+					$this->interactionGuard($userId, $post->objectId, 'emoji', $emoji, $stored->activityId, 'undo'),
 				);
 			}
 		});
@@ -1051,14 +1065,44 @@ final class ReactionService
 
 	/**
 	 * @param array<string, mixed> $activity
+	 * @param array<string, mixed>|null $guard freshness descriptor re-checked at dispatch
 	 */
-	private function pushDelivery(string $userId, string $inbox, array $activity): void
+	private function pushDelivery(string $userId, string $inbox, array $activity, ?array $guard = null): void
 	{
-		$this->queue->push(JobType::FEDERATION_DELIVER, [
+		$payload = [
 			'inbox' => $inbox,
 			'activity' => $activity,
 			'key_id' => $this->activities->keyId($userId),
-		], subject: JobSubject::account($userId));
+		];
+		if ($guard !== null) {
+			$payload['guard'] = $guard;
+		}
+
+		$this->queue->push(JobType::FEDERATION_DELIVER, $payload, subject: JobSubject::account($userId));
+	}
+
+	/**
+	 * The freshness descriptor a delivery job carries so the worker can skip
+	 * it when the interaction it announces has been superseded.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function interactionGuard(
+		string $userId,
+		string $objectId,
+		string $kind,
+		?string $emoji,
+		string $activityId,
+		string $operation,
+	): array {
+		return [
+			'subject_id' => $userId,
+			'object_id' => $objectId,
+			'kind' => $kind,
+			'emoji' => $emoji,
+			'activity_id' => $activityId,
+			'operation' => $operation,
+		];
 	}
 
 	/**
