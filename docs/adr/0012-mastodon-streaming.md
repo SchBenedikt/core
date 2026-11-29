@@ -44,6 +44,10 @@ responses keep their existing body behavior.
 
 - Core stays independent of SAPI, Nextcloud, database, and transport details.
 - Each host must implement durable cursors, visibility filtering, and stream
-  lifecycle controls before advertising the streaming endpoint.
+  lifecycle controls before advertising the streaming endpoint. Visibility
+  filtering is per-viewer and applies on replay as well as live delivery, so
+  a revoked follow, block or token never receives events through catch-up;
+  producers are at-least-once, so the broker deduplicates republished drafts
+  and gap recovery beyond cursor retention stays on the REST resync path.
 - A broker outage should close the stream and let the client resynchronize
   over REST; the host must not fabricate a successful event.

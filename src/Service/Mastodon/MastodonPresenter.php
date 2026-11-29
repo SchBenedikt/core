@@ -609,6 +609,13 @@ final class MastodonPresenter
 
 		$objectIdList = array_keys($objectIds);
 		$engagement = [];
+		// Peer-reported totals stay off this surface on purpose: the
+		// interaction projection carries them as `reported_counts` with
+		// `fetched_at`/`stale` provenance, but the Mastodon status contract
+		// has only bare `favourites_count`/`reblogs_count` integers. Folding
+		// an unverified cached claim into those integers would present it as
+		// an observed count, so the integers remain the observed lower bound
+		// and the reported answer is served by the native API instead.
 		if ($withViewerInteractions && $viewerId !== null && $this->reactions !== null) {
 			$interactions = $this->reactions->remoteInteractionsForObjects($viewerId, $objectIdList);
 			foreach ($objectIdList as $objectId) {
