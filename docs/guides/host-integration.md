@@ -721,6 +721,19 @@ foreach ($expected as $route) {
 `php bin/export-routes` produces the same data as JSON for a CI diff. A host
 that forgets a route should fail its build, not discover the gap in production.
 
+### Response contract fixtures
+
+Route parity only proves a route exists. For behavioural parity the core ships
+recorded request/response exchanges for the essential capabilities under
+`tests/Fixtures/api-contract/` (one JSON file per capability area). Each
+exchange pins the method, path, query, headers, body, status, response headers
+and decoded JSON body; identifiers the core generates at runtime are
+normalized to `{{capture}}` tokens and `«gen-N»` placeholders, so a host can
+replay the same logical requests and compare semantics rather than raw
+strings. An intentional contract change regenerates the fixtures with
+`ALOHASOCIAL_CONTRACT_UPDATE=1 vendor/bin/phpunit --filter ApiContractFixtureTest`;
+the scenario definitions live in `tests/Support/ApiContract/Scenarios.php`.
+
 ## Run the worker
 
 The queue is a port; the worker loop is core code:
