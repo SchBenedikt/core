@@ -1672,6 +1672,7 @@ final readonly class Application
 			$translationService,
 			$feedMarkerService,
 			$hiddenDomainRepository,
+			$remotePostImporter,
 		);
 		$blockedActors ??= new NoBlockedActors();
 		$followPolicy ??= new AcceptAllFollows();

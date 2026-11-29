@@ -161,6 +161,31 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 		self::assertNotNull($repository->findByActivityId('post-1'));
 	}
 
+	public function testFindPostsByObjectIdsMatchesTheSingleLookup(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->remote('post-1', 'note-1', 'bob', '2026-11-11T10:00:00Z'));
+		$repository->insert($this->remote('post-2', 'note-2', 'carol', '2026-11-11T10:01:00Z'));
+		$repository->insert($this->remote(
+			'boost-1',
+			'note-3',
+			'carol',
+			'2026-11-11T10:02:00Z',
+			RemotePostKind::Boost,
+		));
+		$repository->insert($this->remote('post-4', 'note-4', 'bob', '2026-11-11T10:03:00Z'));
+		$repository->softDeleteByActivityId('post-4', 'bob', Time::parse('2026-11-11T11:00:00Z'));
+
+		$posts = $repository->findPostsByObjectIds(['note-1', 'note-2', 'note-3', 'note-4', 'note-5', '']);
+
+		self::assertEqualsCanonicalizing(['note-1', 'note-2'], array_keys($posts));
+		self::assertSame('post-1', $posts['note-1']->activityId);
+		self::assertSame('post-2', $posts['note-2']->activityId);
+		self::assertSame($repository->findPostByObjectId('note-1')?->activityId, $posts['note-1']->activityId);
+		self::assertSame($repository->findPostByObjectId('note-2')?->activityId, $posts['note-2']->activityId);
+		self::assertSame([], $repository->findPostsByObjectIds([]));
+	}
+
 	public function testSoftDeleteByActivityIsActorScopedAndIdempotent(): void
 	{
 		$repository = $this->repository();
