@@ -12,11 +12,13 @@ namespace AlohaSocial\Core\Api;
 use AlohaSocial\Core\Domain\Filter\FilterAction;
 use AlohaSocial\Core\Domain\Filter\FilterContext;
 use AlohaSocial\Core\Domain\Filter\FilterMatch;
+use AlohaSocial\Core\Domain\Timeline\ConversationGroup;
 use AlohaSocial\Core\Domain\Timeline\TimelineEntry;
 use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
+use AlohaSocial\Core\Service\ConversationGroupingService;
 use AlohaSocial\Core\Service\FeedPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\InvalidCursorException;
@@ -25,8 +27,14 @@ use AlohaSocial\Core\Service\TimelineService;
 use AlohaSocial\Core\Support\Time;
 
 /**
- * `GET /api/v1/timelines/home?limit=&before=&before_id=&include_filtered=`
+ * `GET /api/v1/timelines/home?limit=&before=&before_id=&include_filtered=&grouped=`
  *
+ * With `grouped=1` the page keeps its chronological anchors but visible
+ * replies that resolve to a verified root collapse into a `conversation`
+ * payload on the anchor row: canonical parent context (or a neutral
+ * placeholder when the parent is missing or restricted), participants and a
+ * bounded reply list. Grouping always fetches replies, so it overrides the
+ * hide-replies preference; without the flag the response is unchanged.
  * Filters run after the timeline has applied visibility and block rules. A
  * hidden entry is removed from the page; a warned entry stays, carries its
  * `filtered` evidence and has its content redacted until the reader asks for
@@ -42,6 +50,7 @@ final class HomeTimelineHandler implements Handler
 		private readonly ?MediaService $media = null,
 		private readonly ?FilterService $filters = null,
 		private readonly ?FeedPreferenceService $feedPreferences = null,
+		private readonly ?ConversationGroupingService $grouping = null,
 	) {
 	}
 
@@ -69,6 +78,15 @@ final class HomeTimelineHandler implements Handler
 		$hideReplies = $hideRepliesParam === null
 			? ($stored->hideReplies ?? true)
 			: !in_array(strtolower($hideRepliesParam), ['0', 'false', 'no'], true);
+		$groupedParam = $request->queryParam('grouped');
+		$grouped = $this->grouping !== null
+			&& $groupedParam !== null
+			&& in_array(strtolower($groupedParam), ['1', 'true', 'yes'], true);
+		if ($grouped) {
+			// Grouping is the reply presentation: replies must be fetched so
+			// they can collapse into their conversation instead of vanishing.
+			$hideReplies = false;
+		}
 		$kept = [];
 		$matches = [];
 		$scanned = 0;
@@ -149,29 +167,115 @@ final class HomeTimelineHandler implements Handler
 		}
 
 		$includeFiltered = FilterRequestParser::includeFiltered($request);
-		$presented = $this->media === null
-			? array_map(static fn (TimelineEntry $entry): array => $entry->toArray(), $kept)
-			: $this->media->presentTimelineEntries($kept);
+		$page = array_slice($kept, 0, $limit);
 
-		if ($matches !== [] && $this->filters !== null) {
-			foreach ($presented as $index => $row) {
-				$match = $matches[$row['id']] ?? null;
-				if (!$match instanceof FilterMatch) {
-					continue;
-				}
-
-				$presented[$index]['filtered'] = [$this->filters->filterBlock($match)];
-				if (!$includeFiltered) {
-					$presented[$index] = $this->filters->redact($presented[$index]);
-				}
+		if ($grouped) {
+			$posts = $this->groupedPosts($page, $userId, $matches, $includeFiltered);
+		} else {
+			$posts = [];
+			foreach ($this->presentEntries($page) as $row) {
+				$posts[] = $this->applyEntryFilters($row, $matches, $includeFiltered);
 			}
 		}
 
 		return Response::json([
-			'posts' => array_slice($presented, 0, $limit),
+			'posts' => $posts,
 			'has_more' => $hasMore,
 			'next_before' => $hasMore ? $nextBefore : null,
 			'next_before_id' => $hasMore ? $nextBeforeId : null,
 		]);
+	}
+
+	/**
+	 * Present one page with conversations collapsed onto their anchors.
+	 *
+	 * Member replies are presented through the same media path as top-level
+	 * rows and carry their own filter evidence; the cursor fields stay on the
+	 * raw scanned entries, so grouping never changes pagination.
+	 *
+	 * @param list<TimelineEntry>                          $page
+	 * @param array<string, FilterMatch>                   $matches
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	private function groupedPosts(array $page, string $userId, array $matches, bool $includeFiltered): array
+	{
+		$grouping = $this->grouping;
+		if ($grouping === null) {
+			return [];
+		}
+
+		$items = $grouping->group($page, $userId);
+		$entries = [];
+		foreach ($items as $item) {
+			$entries[] = $item['entry'];
+			$conversation = $item['conversation'];
+			if ($conversation instanceof ConversationGroup) {
+				foreach ($conversation->members as $member) {
+					$entries[] = $member;
+				}
+			}
+		}
+
+		$rows = $this->presentEntries($entries);
+		$posts = [];
+		foreach ($items as $item) {
+			$row = $rows[$item['entry']->id] ?? $item['entry']->toArray();
+			$row = $this->applyEntryFilters($row, $matches, $includeFiltered);
+
+			$conversation = $item['conversation'];
+			if ($conversation instanceof ConversationGroup) {
+				$replies = [];
+				foreach ($conversation->members as $member) {
+					$memberRow = $rows[$member->id] ?? $member->toArray();
+					$replies[] = $this->applyEntryFilters($memberRow, $matches, $includeFiltered);
+				}
+				$row['conversation'] = $conversation->toArray($replies);
+			}
+
+			$posts[] = $row;
+		}
+
+		return $posts;
+	}
+
+	/**
+	 * @param list<TimelineEntry> $entries
+	 *
+	 * @return array<string, array<string, mixed>> presented rows keyed by entry id
+	 */
+	private function presentEntries(array $entries): array
+	{
+		$presented = $this->media === null
+			? array_map(static fn (TimelineEntry $entry): array => $entry->toArray(), $entries)
+			: $this->media->presentTimelineEntries($entries);
+
+		$rows = [];
+		foreach ($presented as $row) {
+			$rows[$row['id']] = $row;
+		}
+
+		return $rows;
+	}
+
+	/**
+	 * @param array<string, mixed>  $row
+	 * @param array<string, FilterMatch> $matches
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function applyEntryFilters(array $row, array $matches, bool $includeFiltered): array
+	{
+		$match = $matches[$row['id']] ?? null;
+		if (!$match instanceof FilterMatch || $this->filters === null) {
+			return $row;
+		}
+
+		$row['filtered'] = [$this->filters->filterBlock($match)];
+		if (!$includeFiltered) {
+			$row = $this->filters->redact($row);
+		}
+
+		return $row;
 	}
 }
