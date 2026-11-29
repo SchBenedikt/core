@@ -31,4 +31,31 @@ interface AttachmentPresenter
 	 * @return list<array<string, mixed>>
 	 */
 	public function presentActivityAttachments(Post $post): array;
+
+	/**
+	 * The media facts a peer-specific `Video` object needs, or null when the
+	 * post is not exactly one video attachment or lacks what strict peers
+	 * require: a playable duration and a poster image.
+	 *
+	 * The returned shape is deliberately raw facts — the protocol layer owns
+	 * how they become ActivityStreams fields:
+	 *
+	 * - `media_type`, `url`: the file's MIME type and serving URL
+	 * - `width`, `height`, `size`: probed dimensions and byte size
+	 * - `duration_seconds`: playback length, always > 0
+	 * - `icon`: a ready `Image` object for the poster, with declared size
+	 * - `alt`: the author's description, when given
+	 *
+	 * @return array{
+	 *   media_type: string,
+	 *   url: string,
+	 *   width: int,
+	 *   height: int,
+	 *   size: int,
+	 *   duration_seconds: int,
+	 *   icon: array<string, mixed>,
+	 *   alt: ?string,
+	 * }|null
+	 */
+	public function presentActivityVideo(Post $post): ?array;
 }

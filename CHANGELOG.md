@@ -8,6 +8,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Per-peer video serialization:** a video-only post is now delivered to each
+  inbox in the representation its peer understands. A bounded NodeInfo
+  capability cache (`social_peer_capability`, refreshed off the publish path
+  by `PeerCapabilityRefresher`) marks PeerTube hosts, which receive an
+  ActivityStreams `Video` object, while Pixelfed and unclassified peers keep
+  the `Note` with a media attachment; missing or stale capability falls back
+  to the `social/federation.publish_video_objects` config default. The
+  object and activity ids are identical in both shapes, each delivery job
+  carries its final signed-over body, and a post that cannot satisfy the
+  strict `Video` requirements stays a `Note`. Refs #200.
 - **Mastodon v2 search semantics:** `GET {mastodon.prefix}/search` now accepts
   `account_id` to scope the `statuses` collection to one author (intersected
   with `following=true` when both are given), hides statuses by blocked or

@@ -77,6 +77,7 @@ Each table's definition lives next to its repository or adapter:
 - `src/Domain/Federation/PendingRemoteUpdateSchema.php` → `social_pending_remote_update` (bounded, expiring queue of `Update` activities whose post has not arrived yet)
 - `src/Domain/Federation/RemoteObjectTombstoneSchema.php` → `social_remote_object_tombstone` (owner-scoped, bounded, expiring record of remote objects an actor deleted, so a late Create, Update, backfill or thread fetch cannot resurrect them)
 - `src/Domain/Federation/PostDeliverySchema.php` → `social_post_delivery` (one row per queued post delivery, keyed by job id and advanced by the worker lifecycle observer, so the author's delivery view survives the queue deleting completed jobs; bounded by a seven-day retention window)
+- `src/Domain/Federation/PeerCapabilitySchema.php` → `social_peer_capability` (one NodeInfo `software.name` answer per remote host with its check time; bounded by a seven-day freshness window and a 256-row cap, oldest evicted first)
 - `src/Domain/Federation/RemoteThreadSchema.php` → `social_remote_thread_post`
 - `src/Domain/LinkCard/LinkCardSchema.php` → `social_link_card` (one preview per post revision and normalized first link: bounded title/description text and the imported preview image's attachment id; `LinkCardSchema::upgrade()` adds the table and its image index to an older installation)
 - `src/Domain/Federation/BlockSchema.php` → `social_block`
