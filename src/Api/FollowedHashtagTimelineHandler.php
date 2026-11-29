@@ -53,32 +53,40 @@ final class FollowedHashtagTimelineHandler implements Handler
 
 		$tags = $this->followedTags->tags($userId);
 		$limit = $request->queryInt('limit', TimelineService::DEFAULT_LIMIT, 1, TimelineService::MAX_LIMIT);
-		$fetchLimit = min(TimelineService::MAX_LIMIT, $limit * 2);
+		$batchSize = min(TimelineService::MAX_LIMIT, $limit * 2);
+
+		$presenter = $this->presenter;
+		$includeFiltered = FilterRequestParser::includeFiltered($request);
 
 		try {
-			$posts = $this->timelines->followedTags(
-				$tags,
-				$fetchLimit,
+			$page = PostTimelinePage::collect(
+				$limit,
+				$batchSize,
+				fn (?string $before, ?string $beforeId): array => $this->timelines->followedTags(
+					$tags,
+					$batchSize,
+					$before,
+					$beforeId,
+					hideReplies: true,
+				),
+				$presenter === null
+					? fn (array $posts): array => $this->media === null
+						? array_map(static fn (Post $post): array => $post->toArray(), $posts)
+						: $this->media->presentPosts($posts)
+					: fn (array $posts): array => $presenter->present(
+						$userId,
+						FilterContext::Public,
+						$posts,
+						$includeFiltered,
+					),
 				$request->queryParam('before'),
 				$request->queryParam('before_id'),
-				hideReplies: true,
 			);
 		} catch (InvalidCursorException $exception) {
 			throw HttpException::badRequest('invalid_cursor', $exception->getMessage());
 		}
 
-		$presented = $this->presenter === null
-			? ($this->media === null
-				? array_map(static fn (Post $post): array => $post->toArray(), $posts)
-				: $this->media->presentPosts($posts))
-			: $this->presenter->present(
-				$userId,
-				FilterContext::Public,
-				$posts,
-				FilterRequestParser::includeFiltered($request),
-			);
-
-		return PostTimelinePage::response($posts, $presented, $limit, $fetchLimit, [
+		return PostTimelinePage::response($page['source'], $page['presented'], $limit, $page['more'], [
 			'tags' => $tags,
 		]);
 	}
