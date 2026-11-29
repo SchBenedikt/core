@@ -38,6 +38,7 @@ use function stream_context_create;
 use function stream_socket_get_name;
 use function stream_socket_server;
 use function str_contains;
+use function str_repeat;
 use function strrpos;
 use function substr;
 use function sys_get_temp_dir;
@@ -96,6 +97,16 @@ final class RemoteMediaServer
 		}
 		$this->fixtureBytes = $bytes;
 
+		// A minimal ISO-BMFF header probes as video/mp4; a run of MPEG frame
+		// sync words probes as audio/mpeg. Neither needs a real encoder.
+		file_put_contents(
+			$this->directory . '/video.mp4',
+			"\x00\x00\x00\x18ftypisom\x00\x00\x00\x00isomiso2mp41" . str_repeat("\x00", 256),
+		);
+		file_put_contents($this->directory . '/audio.mp3', str_repeat("\xFF\xFB\x90\x00", 400));
+		file_put_contents($this->directory . '/mutable.png', $bytes);
+		file_put_contents($this->directory . '/disguised.mp4', $bytes);
+
 		$socket = stream_socket_server('tcp://127.0.0.1:0', $errorCode, $errorMessage);
 		if ($socket === false) {
 			throw new RuntimeException('Could not reserve a test port: ' . $errorMessage);
@@ -125,6 +136,7 @@ final class RemoteMediaServer
 
 		$process = proc_open($command, $descriptors, $pipes, $this->directory, [
 			'MEDIA_FIXTURE' => $fixture,
+			'MEDIA_DIR' => $this->directory,
 		]);
 		if (!is_resource($process)) {
 			throw new RuntimeException('Could not start the remote-media test server.');
@@ -173,6 +185,15 @@ final class RemoteMediaServer
 		$this->pipes = [];
 
 		$this->remove($this->directory);
+	}
+
+	/**
+	 * The file behind `/mutable.png`: a test rewrites it between deliveries
+	 * to simulate a peer replacing the bytes at an unchanged URL.
+	 */
+	public function mutablePath(): string
+	{
+		return $this->directory . '/mutable.png';
 	}
 
 	private function logTail(): string

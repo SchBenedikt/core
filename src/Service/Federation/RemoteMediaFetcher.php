@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Service\Federation;
 
 use AlohaSocial\Core\Domain\Media\Attachment;
+use AlohaSocial\Core\Domain\Media\MediaKind;
 use AlohaSocial\Core\Platform\Config\Config;
 use AlohaSocial\Core\Platform\Http\BoundedHttpClient;
 use AlohaSocial\Core\Platform\Network\HostResolver;
@@ -18,11 +19,16 @@ use function max;
 use function min;
 
 /**
- * Fetches one remote image with the federation guard rails.
+ * Fetches one remote media object with the federation guard rails.
  *
  * URL, DNS, address, redirect and body-limit checks live in RemoteFetcher and
  * are shared with thread/context fetching. This class only supplies the media
- * switch, media limits and the stable `remote_media_*` reasons.
+ * switch, per-kind media limits and the stable `remote_media_*` reasons.
+ *
+ * The byte bound follows the advertised kind: an image stays at the image
+ * limit while video and audio get their own ceilings, so a peer cannot make
+ * the importer buffer an unbounded payload for a format that would be
+ * rejected anyway.
  */
 final class RemoteMediaFetcher
 {
@@ -44,7 +50,13 @@ final class RemoteMediaFetcher
 
 	public const MAX_REDIRECTS = 5;
 
-	private const ACCEPT = 'image/jpeg, image/png, image/webp';
+	/**
+	 * Every format the guarded import accepts. The response still has to
+	 * probe as one of them before it is stored; this header only tells the
+	 * peer what we can consume.
+	 */
+	private const ACCEPT = 'image/jpeg, image/png, image/webp, image/gif,'
+		. ' video/mp4, video/webm, audio/mpeg, audio/mp4, audio/ogg, audio/wav';
 
 	private readonly RemoteFetcher $fetcher;
 
@@ -62,10 +74,19 @@ final class RemoteMediaFetcher
 	}
 
 	/**
+	 * @param MediaKind|null $kind the advertised kind, which selects the byte
+	 *                             bound; null keeps the image bound
+	 * @param string|null $etag          a stored `ETag` for a conditional fetch
+	 * @param string|null $lastModified  a stored `Last-Modified` validator
+	 *
 	 * @throws RemoteMediaException with a stable reason
 	 */
-	public function fetch(string $url): RemoteMediaResult
-	{
+	public function fetch(
+		string $url,
+		?MediaKind $kind = null,
+		?string $etag = null,
+		?string $lastModified = null,
+	): RemoteMediaResult {
 		if (!$this->enabled()) {
 			throw new RemoteMediaException(
 				'remote_media_disabled',
@@ -78,8 +99,10 @@ final class RemoteMediaFetcher
 				$url,
 				self::ACCEPT,
 				$this->timeoutSeconds(),
-				$this->maxBytes(),
+				$this->maxBytes($kind ?? MediaKind::Image),
 				$this->maxRedirects(),
+				$etag,
+				$lastModified,
 			);
 		} catch (RemoteFetchException $exception) {
 			throw new RemoteMediaException(
@@ -88,18 +111,24 @@ final class RemoteMediaFetcher
 			);
 		}
 
-		return new RemoteMediaResult($result->body, $result->contentType);
+		return new RemoteMediaResult(
+			$result->body,
+			$result->contentType,
+			$result->etag,
+			$result->lastModified,
+			$result->notModified,
+		);
 	}
 
-	private function maxBytes(): int
+	private function maxBytes(MediaKind $kind): int
 	{
 		$configured = $this->config->getInt(
 			self::CONFIG_APP,
 			self::CONFIG_MAX_BYTES,
-			Attachment::MAX_BYTES,
+			$kind->maxBytes(),
 		);
 
-		return max(1, min(Attachment::MAX_BYTES, $configured));
+		return max(1, min($kind->maxBytes(), $configured));
 	}
 
 	private function timeoutSeconds(): int

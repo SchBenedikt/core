@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
 $fixture = getenv('MEDIA_FIXTURE') ?: '';
+$dir = getenv('MEDIA_DIR') ?: '';
 
 /**
  * A minimal ActivityPub Note for the thread-context tests. The ids use the
@@ -92,6 +93,49 @@ switch ($path) {
 		usleep(1_800_000);
 		header('Content-Type: image/png');
 		readfile($fixture);
+		return;
+
+	case '/video.mp4':
+		header('Content-Type: video/mp4');
+		$video = (string) file_get_contents($dir . '/video.mp4');
+		header('Content-Length: ' . strlen($video));
+		echo $video;
+		return;
+
+	case '/audio.mp3':
+		header('Content-Type: audio/mpeg');
+		$audio = (string) file_get_contents($dir . '/audio.mp3');
+		header('Content-Length: ' . strlen($audio));
+		echo $audio;
+		return;
+
+	case '/disguised.mp4':
+		// PNG bytes under a video content type: the declared type matches the
+		// header but not the probe, so the import must reject it.
+		header('Content-Type: video/mp4');
+		$disguised = (string) file_get_contents($dir . '/disguised.mp4');
+		header('Content-Length: ' . strlen($disguised));
+		echo $disguised;
+		return;
+
+	case '/mutable.png':
+		// Validators follow the current file, so a rewritten fixture changes
+		// the ETag and a matching If-None-Match answers 304.
+		$file = $dir . '/mutable.png';
+		$bytes = is_file($file) ? (string) file_get_contents($file) : '';
+		$etag = '"' . sha1($bytes) . '"';
+		$lastModified = gmdate('D, d M Y H:i:s') . ' GMT';
+		header('ETag: ' . $etag);
+		header('Last-Modified: ' . $lastModified);
+		$ifNoneMatch = $_SERVER['HTTP_IF_NONE_MATCH'] ?? '';
+		$candidates = array_map('trim', explode(',', (string) $ifNoneMatch));
+		if ($ifNoneMatch !== '' && in_array($etag, $candidates, true)) {
+			http_response_code(304);
+			return;
+		}
+		header('Content-Type: image/png');
+		header('Content-Length: ' . strlen($bytes));
+		echo $bytes;
 		return;
 
 	case '/notes/target':

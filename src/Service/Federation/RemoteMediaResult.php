@@ -10,13 +10,20 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Service\Federation;
 
 /**
- * The bytes and optional response content type of a fetched remote attachment.
+ * The bytes and optional response content type of a fetched remote attachment,
+ * plus the validators a later conditional request can reuse.
+ *
+ * `notModified` marks a `304` answer: the caller keeps the attachment it
+ * already stored for the source URL.
  */
 final readonly class RemoteMediaResult
 {
 	public function __construct(
 		public string $body,
 		public ?string $contentType = null,
+		public ?string $etag = null,
+		public ?string $lastModified = null,
+		public bool $notModified = false,
 	) {
 	}
 }

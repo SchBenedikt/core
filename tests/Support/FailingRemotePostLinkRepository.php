@@ -161,7 +161,7 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 		return $this->inner->followedHashtagTimeline($hashtags, $limit, $before, $hideReplies);
 	}
 
-	public function linkAttachments(string $activityId, array $attachmentIds): void
+	public function linkAttachments(string $activityId, array $attachmentIds, ?array $altTexts = null): void
 	{
 		throw new DatabaseException('The test link failure.');
 	}
@@ -169,6 +169,11 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 	public function attachmentIdsFor(array $activityIds): array
 	{
 		return $this->inner->attachmentIdsFor($activityIds);
+	}
+
+	public function attachmentAltTextsFor(array $activityIds): array
+	{
+		return $this->inner->attachmentAltTextsFor($activityIds);
 	}
 
 	public function setMediaUrls(string $activityId, array $mediaUrls): void

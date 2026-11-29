@@ -12,6 +12,7 @@ namespace AlohaSocial\Core\Tests\Support;
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Media\AttachmentRepository;
 use AlohaSocial\Core\Domain\Media\MediaProcessingState;
+use AlohaSocial\Core\Domain\Media\RemoteMediaSource;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 use DateTimeImmutable;
 
@@ -100,6 +101,25 @@ final class FlakyAttachmentRepository implements AttachmentRepository
 	public function findBySourceUrl(string $sourceUrl): ?Attachment
 	{
 		return $this->inner->findBySourceUrl($sourceUrl);
+	}
+
+	public function update(Attachment $attachment): void
+	{
+		$this->inner->update($attachment);
+	}
+
+	public function recordRemoteSource(
+		string $sourceUrl,
+		?string $etag,
+		?string $lastModified,
+		string $fingerprint,
+	): void {
+		$this->inner->recordRemoteSource($sourceUrl, $etag, $lastModified, $fingerprint);
+	}
+
+	public function remoteSourceFor(string $sourceUrl): ?RemoteMediaSource
+	{
+		return $this->inner->remoteSourceFor($sourceUrl);
 	}
 
 	public function delete(string $id): void

@@ -315,6 +315,42 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 		$repository->linkAttachments('post-1', ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11']);
 	}
 
+	public function testAttachmentAltTextsRoundTripPerLink(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->remote('post-1', 'note-1', 'bob', '2026-11-11T10:00:00Z'));
+		$repository->insert($this->remote('post-2', 'note-2', 'carol', '2026-11-11T10:01:00Z'));
+
+		// Alt text belongs to the link row, not the shared attachment: two
+		// posts may reference one remote object with different descriptions,
+		// and a null stays an explicit "no description" rather than a gap.
+		$repository->linkAttachments('post-1', ['shared', 'solo'], [
+			'shared' => 'first wording',
+			'solo' => null,
+		]);
+		$repository->linkAttachments('post-2', ['shared'], ['shared' => 'second wording']);
+
+		self::assertSame(
+			[
+				'post-1' => ['shared' => 'first wording', 'solo' => null],
+				'post-2' => ['shared' => 'second wording'],
+			],
+			$repository->attachmentAltTextsFor(['post-1', 'post-2', 'missing']),
+		);
+
+		// A rewrite replaces the whole set, including its descriptions.
+		$repository->linkAttachments('post-1', ['shared'], ['shared' => 'edited wording']);
+
+		self::assertSame(
+			['post-1' => ['shared' => 'edited wording']],
+			$repository->attachmentAltTextsFor(['post-1']),
+		);
+		self::assertSame(
+			['post-2' => ['shared' => 'second wording']],
+			$repository->attachmentAltTextsFor(['post-2']),
+		);
+	}
+
 	public function testMediaUrlsAreReplacedPerActivityAndUnknownOnesStayAbsent(): void
 	{
 		$repository = $this->repository();

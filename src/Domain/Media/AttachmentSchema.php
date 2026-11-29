@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Domain\Media;
 
 use AlohaSocial\Core\Platform\Db\Connection;
+use AlohaSocial\Core\Platform\Db\SchemaUpgrade;
 
 /**
  * The canonical schema of the attachment metadata table.
@@ -45,6 +46,23 @@ final class AttachmentSchema
 	}
 
 	/**
+	 * Adds the remote-source validators an installation needs before a queued
+	 * import can tell "same bytes at the same URL" from "the peer replaced
+	 * them". Idempotent through the catalogue helper, so a host may call it
+	 * from the same migration step on every deploy.
+	 */
+	public static function upgradeRemoteSourceValidators(Connection $connection): void
+	{
+		foreach ([
+			'source_etag' => 'VARCHAR(255) NULL',
+			'source_last_modified' => 'VARCHAR(255) NULL',
+			'source_fingerprint' => 'VARCHAR(64) NULL',
+		] as $column => $definition) {
+			SchemaUpgrade::addColumnIfMissing($connection, self::TABLE, $column, $definition);
+		}
+	}
+
+	/**
 	 * @return list<string>
 	 */
 	public static function statements(): array
@@ -71,7 +89,10 @@ final class AttachmentSchema
 			. ' processing_error VARCHAR(255) NULL,'
 			. ' processing_attempts INTEGER NOT NULL DEFAULT 0,'
 			. ' captions_key VARCHAR(512) NULL,'
-			. ' caption_language VARCHAR(35) NULL'
+			. ' caption_language VARCHAR(35) NULL,'
+			. ' source_etag VARCHAR(255) NULL,'
+			. ' source_last_modified VARCHAR(255) NULL,'
+			. ' source_fingerprint VARCHAR(64) NULL'
 			. ')',
 			'CREATE INDEX ' . self::TABLE . '_owner ON ' . self::TABLE . ' (owner_id, created_at)',
 			'CREATE UNIQUE INDEX ' . self::TABLE . '_source ON ' . self::TABLE . ' (source_url)',

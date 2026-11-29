@@ -687,6 +687,10 @@ final class MastodonPresenter
 
 		$attachments = [];
 		$attachmentIdsFor = $this->remotePosts?->attachmentIdsFor(array_keys($activityIds)) ?? [];
+		// Alt text is per post link: a remote attachment shared by two posts
+		// may carry a different description for each, and a post without one
+		// must not inherit the shared row's wording.
+		$altTextsFor = $this->remotePosts?->attachmentAltTextsFor(array_keys($activityIds)) ?? [];
 		$allAttachmentIds = [];
 		foreach ($attachmentIdsFor as $ids) {
 			foreach ($ids as $id) {
@@ -698,9 +702,14 @@ final class MastodonPresenter
 			: $this->media->presentAttachments(array_keys($allAttachmentIds));
 		foreach ($attachmentIdsFor as $activityId => $ids) {
 			$list = [];
+			$linkAlts = $altTextsFor[$activityId] ?? null;
 			foreach ($ids as $id) {
 				$attachment = $presented[$id] ?? null;
 				if (is_array($attachment)) {
+					$linkAlt = $linkAlts[$id] ?? null;
+					if ($linkAlt !== null && $linkAlt !== '') {
+						$attachment['alt_text'] = $linkAlt;
+					}
 					$list[] = $this->mediaAttachment($attachment);
 				}
 			}

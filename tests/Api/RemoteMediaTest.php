@@ -35,14 +35,25 @@ use PHPUnit\Framework\TestCase;
 
 use function array_column;
 use function bin2hex;
+use function file_put_contents;
 use function getimagesizefromstring;
+use function imagecolorallocate;
+use function imagecreatetruecolor;
+use function imagedestroy;
+use function imagefill;
+use function imagepng;
 use function in_array;
 use function is_array;
+use function is_string;
 use function json_encode;
 use function mkdir;
+use function ob_get_clean;
+use function ob_start;
 use function random_bytes;
 use function scandir;
 use function str_contains;
+use function strlen;
+use function substr;
 use function sys_get_temp_dir;
 use function unlink;
 
@@ -850,8 +861,245 @@ final class RemoteMediaTest extends TestCase
 
 		$stored = $this->attachments->find($posts[0]['attachments'][0]['id']);
 		self::assertNotNull($stored);
-		self::assertSame('after the edit', $stored->altText);
+		// The attachment keeps the description it was imported with; the
+		// revision's new wording lives on this post's own link row, so a
+		// second post sharing the image could carry a different one.
+		self::assertSame('before the edit', $stored->altText);
 		self::assertSame(1, $this->attachments->count());
+	}
+
+	public function testTwoPostsSharingARemoteUrlKeepTheirOwnAltText(): void
+	{
+		$app = $this->app();
+
+		foreach (['first', 'second'] as $suffix) {
+			self::assertSame(202, $this->deliver($app, $this->create(
+				'https://remote.example/activities/create-shared-alt-' . $suffix,
+				'https://remote.example/notes/shared-alt-' . $suffix,
+				'post ' . $suffix,
+				$suffix === 'first' ? '2026-11-11T10:01:00Z' : '2026-11-11T10:02:00Z',
+				[[
+					'type' => 'Image',
+					'url' => self::MEDIA_HOST . '/image.png?shared-alt',
+					'mediaType' => 'image/png',
+					'name' => 'alt for ' . $suffix,
+				]],
+			))->status);
+		}
+		$app->worker->runOnce(10);
+
+		// The bytes deduplicate to one attachment, but each post's link row
+		// keeps the description its own revision advertised.
+		$posts = $this->feed($app)->decodedBody()['posts'];
+		self::assertCount(2, $posts);
+		$alts = [];
+		foreach ($posts as $post) {
+			self::assertCount(1, $post['attachments']);
+			$alts[$post['content']] = $post['attachments'][0]['alt_text'];
+		}
+		self::assertSame('alt for first', $alts['post first']);
+		self::assertSame('alt for second', $alts['post second']);
+		self::assertSame($posts[0]['attachments'][0]['id'], $posts[1]['attachments'][0]['id']);
+		self::assertSame(1, $this->attachments->count());
+	}
+
+	public function testARemoteVideoIsImportedAndServedWithRangeRequests(): void
+	{
+		$app = $this->app();
+
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-video',
+			'https://remote.example/notes/video',
+			'with a remote clip',
+			'2026-11-11T10:01:00Z',
+			[[
+				'type' => 'Video',
+				'url' => self::MEDIA_HOST . '/video.mp4',
+				'mediaType' => 'video/mp4',
+				'name' => 'a remote clip',
+			]],
+		))->status);
+		$app->worker->runOnce(10);
+
+		$posts = $this->feed($app)->decodedBody()['posts'];
+		self::assertCount(1, $posts);
+		self::assertCount(1, $posts[0]['attachments']);
+		$shape = $posts[0]['attachments'][0];
+		self::assertSame('video', $shape['media_type']);
+		self::assertSame('video/mp4', $shape['mime_type']);
+		self::assertSame('a remote clip', $shape['alt_text']);
+		self::assertSame(1, $this->attachments->count());
+
+		$stored = $this->attachments->find($shape['id']);
+		self::assertNotNull($stored);
+		$size = $stored->byteSize;
+
+		$full = $app->handle(new Request('GET', '/api/v1/media/' . $shape['id']));
+		self::assertSame(200, $full->status);
+		self::assertSame('video/mp4', $full->header('Content-Type'));
+		self::assertSame('bytes', $full->header('Accept-Ranges'));
+		self::assertSame($size, strlen($full->body));
+
+		// A player seeking into the clip gets a single satisfiable range.
+		$partial = $app->handle(new Request(
+			method: 'GET',
+			path: '/api/v1/media/' . $shape['id'],
+			headers: ['Range' => 'bytes=0-3'],
+		));
+		self::assertSame(206, $partial->status);
+		self::assertSame(substr($full->body, 0, 4), $partial->body);
+		self::assertSame('bytes 0-3/' . $size, $partial->header('Content-Range'));
+
+		$unsatisfiable = $app->handle(new Request(
+			method: 'GET',
+			path: '/api/v1/media/' . $shape['id'],
+			headers: ['Range' => 'bytes=' . ($size + 10) . '-'],
+		));
+		self::assertSame(416, $unsatisfiable->status);
+		self::assertSame('bytes */' . $size, $unsatisfiable->header('Content-Range'));
+	}
+
+	public function testARemoteAudioTrackIsImportedThroughTheSamePipeline(): void
+	{
+		$app = $this->app();
+
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-audio',
+			'https://remote.example/notes/audio',
+			'with a remote episode',
+			'2026-11-11T10:01:00Z',
+			[[
+				'type' => 'Audio',
+				'url' => self::MEDIA_HOST . '/audio.mp3',
+				'mediaType' => 'audio/mpeg',
+				'name' => 'a remote episode',
+			]],
+		))->status);
+		$app->worker->runOnce(10);
+
+		$posts = $this->feed($app)->decodedBody()['posts'];
+		self::assertCount(1, $posts);
+		self::assertCount(1, $posts[0]['attachments']);
+		$shape = $posts[0]['attachments'][0];
+		self::assertSame('audio', $shape['media_type']);
+		self::assertSame('audio/mpeg', $shape['mime_type']);
+		self::assertSame('a remote episode', $shape['alt_text']);
+		self::assertSame(1, $this->attachments->count());
+
+		$stored = $this->attachments->find($shape['id']);
+		self::assertNotNull($stored);
+
+		$partial = $app->handle(new Request(
+			method: 'GET',
+			path: '/api/v1/media/' . $shape['id'],
+			headers: ['Range' => 'bytes=0-3'],
+		));
+		self::assertSame(206, $partial->status);
+		self::assertSame('bytes 0-3/' . $stored->byteSize, $partial->header('Content-Range'));
+	}
+
+	public function testADocumentWhoseBytesDoNotMatchTheDeclaredTypeIsSkipped(): void
+	{
+		$app = $this->app();
+
+		// A Document may advertise any media type; the stored copy still has
+		// to probe as what it claims, so PNG bytes under video/mp4 are refused.
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-disguised',
+			'https://remote.example/notes/disguised',
+			'with a mislabeled file',
+			'2026-11-11T10:01:00Z',
+			[[
+				'type' => 'Document',
+				'url' => self::MEDIA_HOST . '/disguised.mp4',
+				'mediaType' => 'video/mp4',
+				'name' => 'not really a video',
+			]],
+		))->status);
+		$app->worker->runOnce(10);
+
+		$posts = $this->feed($app)->decodedBody()['posts'];
+		self::assertCount(1, $posts);
+		self::assertSame([], $posts[0]['attachments'] ?? []);
+		self::assertSame(0, $this->attachments->count());
+		self::assertContains('remote_media_invalid_image', $this->logger->reasons());
+	}
+
+	public function testAnUpdateThatReplacesTheRemoteBytesRefreshesTheStoredCopy(): void
+	{
+		$app = $this->app();
+
+		$noteId = 'https://remote.example/notes/mutable-media';
+		$attachment = [
+			'type' => 'Image',
+			'url' => self::MEDIA_HOST . '/mutable.png',
+			'mediaType' => 'image/png',
+			'name' => 'before the refresh',
+		];
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-mutable',
+			$noteId,
+			'a post whose picture changes underneath it',
+			'2026-11-11T10:01:00Z',
+			[$attachment],
+		))->status);
+		$app->worker->runOnce(10);
+
+		$posts = $this->feed($app)->decodedBody()['posts'];
+		self::assertCount(1, $posts);
+		$attachmentId = $posts[0]['attachments'][0]['id'];
+		$stored = $this->attachments->find($attachmentId);
+		self::assertNotNull($stored);
+		self::assertSame(120, $stored->width);
+		self::assertSame(80, $stored->height);
+
+		// The peer swaps the bytes behind the unchanged URL. The test server
+		// derives its validators from the file, so the stored ETag no longer
+		// matches and the conditional fetch answers with the new body.
+		$replacement = $this->png(40, 30, 200, 30, 30);
+		self::assertNotFalse(file_put_contents(self::$server->mutablePath(), $replacement));
+
+		$attachment['name'] = 'after the refresh';
+		self::assertSame(202, $this->deliver($app, $this->update(
+			'https://remote.example/activities/update-mutable',
+			$noteId,
+			'a post whose picture changes underneath it',
+			'2026-11-11T10:05:00Z',
+			[$attachment],
+		))->status);
+		$app->worker->runOnce(10);
+
+		// The same attachment id keeps every link and alt text; only the
+		// stored bytes and their derived media were replaced.
+		self::assertSame(1, $this->attachments->count());
+		$refreshed = $this->attachments->find($attachmentId);
+		self::assertNotNull($refreshed);
+		self::assertSame($attachmentId, $refreshed->id);
+		self::assertSame(strlen($replacement), $refreshed->byteSize);
+		self::assertSame(40, $refreshed->width);
+		self::assertSame(30, $refreshed->height);
+
+		$posts = $this->feed($app)->decodedBody()['posts'];
+		self::assertSame('after the refresh', $posts[0]['attachments'][0]['alt_text']);
+
+		// A further revision over unchanged bytes is answered 304 by the
+		// stored validators and leaves the copy exactly as it is.
+		$attachment['name'] = 'still the same picture';
+		self::assertSame(202, $this->deliver($app, $this->update(
+			'https://remote.example/activities/update-mutable-again',
+			$noteId,
+			'a post whose picture changes underneath it',
+			'2026-11-11T10:06:00Z',
+			[$attachment],
+		))->status);
+		$app->worker->runOnce(10);
+
+		self::assertSame(1, $this->attachments->count());
+		$stable = $this->attachments->find($attachmentId);
+		self::assertNotNull($stable);
+		self::assertSame(strlen($replacement), $stable->byteSize);
+		self::assertSame(40, $stable->width);
+		self::assertSame(30, $stable->height);
 	}
 
 	public function testARemovedAttachmentSharedWithAnotherPostSurvives(): void
@@ -1204,6 +1452,30 @@ final class RemoteMediaTest extends TestCase
 			'published' => $updatedAt,
 			'object' => $object,
 		];
+	}
+
+	/**
+	 * A real PNG of the given size and colour, for rewriting the mutable
+	 * fixture between revisions.
+	 */
+	private function png(int $width, int $height, int $red, int $green, int $blue): string
+	{
+		$image = imagecreatetruecolor($width, $height);
+		if ($image === false) {
+			self::fail('GD is required for the remote-media test.');
+		}
+		$color = imagecolorallocate($image, $red, $green, $blue);
+		imagefill($image, 0, 0, $color);
+		ob_start();
+		imagepng($image);
+		$bytes = ob_get_clean();
+		imagedestroy($image);
+
+		if (!is_string($bytes)) {
+			self::fail('Could not encode the test PNG.');
+		}
+
+		return $bytes;
 	}
 
 	private function remove(string $path): void

@@ -56,30 +56,38 @@ final class PdoAttachmentRepository implements AttachmentRepository
 			. ' :media_kind, :duration_seconds, :animated, :focus_x, :focus_y,'
 			. ' :processing_state, :processing_error, :processing_attempts,'
 			. ' :captions_key, :caption_language)',
-			[
-				'id' => $attachment->id,
-				'owner_id' => $attachment->ownerId,
-				'storage_key' => $attachment->storageKey,
-				'thumbnail_key' => $attachment->thumbnailKey,
-				'mime_type' => $attachment->mimeType,
-				'width' => $attachment->width,
-				'height' => $attachment->height,
-				'byte_size' => $attachment->byteSize,
-				'alt_text' => $attachment->altText,
-				'created_at' => Time::format($attachment->createdAt),
-				'source_url' => $attachment->sourceUrl,
-				'media_kind' => $attachment->kind->value,
-				'duration_seconds' => $attachment->durationSeconds,
-				'animated' => $attachment->animated ? 1 : 0,
-				'focus_x' => $attachment->focusX,
-				'focus_y' => $attachment->focusY,
-				'processing_state' => $attachment->processingState->value,
-				'processing_error' => $attachment->processingError,
-				'processing_attempts' => $attachment->processingAttempts,
-				'captions_key' => $attachment->captionsKey,
-				'caption_language' => $attachment->captionLanguage,
-			],
+			$this->parameters($attachment),
 		);
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	private function parameters(Attachment $attachment): array
+	{
+		return [
+			'id' => $attachment->id,
+			'owner_id' => $attachment->ownerId,
+			'storage_key' => $attachment->storageKey,
+			'thumbnail_key' => $attachment->thumbnailKey,
+			'mime_type' => $attachment->mimeType,
+			'width' => $attachment->width,
+			'height' => $attachment->height,
+			'byte_size' => $attachment->byteSize,
+			'alt_text' => $attachment->altText,
+			'created_at' => Time::format($attachment->createdAt),
+			'source_url' => $attachment->sourceUrl,
+			'media_kind' => $attachment->kind->value,
+			'duration_seconds' => $attachment->durationSeconds,
+			'animated' => $attachment->animated ? 1 : 0,
+			'focus_x' => $attachment->focusX,
+			'focus_y' => $attachment->focusY,
+			'processing_state' => $attachment->processingState->value,
+			'processing_error' => $attachment->processingError,
+			'processing_attempts' => $attachment->processingAttempts,
+			'captions_key' => $attachment->captionsKey,
+			'caption_language' => $attachment->captionLanguage,
+		];
 	}
 
 	public function find(string $id): ?Attachment
@@ -165,6 +173,77 @@ final class PdoAttachmentRepository implements AttachmentRepository
 		);
 
 		return $row === null ? null : $this->hydrate($row);
+	}
+
+	public function update(Attachment $attachment): void
+	{
+		$this->db->execute(
+			'UPDATE ' . AttachmentSchema::TABLE
+			. ' SET owner_id = :owner_id, storage_key = :storage_key,'
+			. ' thumbnail_key = :thumbnail_key, mime_type = :mime_type,'
+			. ' width = :width, height = :height, byte_size = :byte_size,'
+			. ' alt_text = :alt_text, created_at = :created_at,'
+			. ' source_url = :source_url, media_kind = :media_kind,'
+			. ' duration_seconds = :duration_seconds, animated = :animated,'
+			. ' focus_x = :focus_x, focus_y = :focus_y,'
+			. ' processing_state = :processing_state,'
+			. ' processing_error = :processing_error,'
+			. ' processing_attempts = :processing_attempts,'
+			. ' captions_key = :captions_key, caption_language = :caption_language'
+			. ' WHERE id = :id',
+			$this->parameters($attachment),
+		);
+	}
+
+	public function recordRemoteSource(
+		string $sourceUrl,
+		?string $etag,
+		?string $lastModified,
+		string $fingerprint,
+	): void {
+		$this->db->execute(
+			'UPDATE ' . AttachmentSchema::TABLE
+			. ' SET source_etag = :etag, source_last_modified = :last_modified,'
+			. ' source_fingerprint = :fingerprint'
+			. ' WHERE source_url = :source_url',
+			[
+				'source_url' => $sourceUrl,
+				'etag' => $etag,
+				'last_modified' => $lastModified,
+				'fingerprint' => $fingerprint,
+			],
+		);
+	}
+
+	public function remoteSourceFor(string $sourceUrl): ?RemoteMediaSource
+	{
+		$row = $this->db->fetchOne(
+			'SELECT source_etag, source_last_modified, source_fingerprint'
+			. ' FROM ' . AttachmentSchema::TABLE . ' WHERE source_url = :source_url',
+			['source_url' => $sourceUrl],
+		);
+
+		if ($row === null) {
+			return null;
+		}
+
+		$source = new RemoteMediaSource(
+			etag: ($row['source_etag'] ?? null) === null ? null : (string) $row['source_etag'],
+			lastModified: ($row['source_last_modified'] ?? null) === null
+				? null
+				: (string) $row['source_last_modified'],
+			fingerprint: ($row['source_fingerprint'] ?? null) === null
+				? null
+				: (string) $row['source_fingerprint'],
+		);
+
+		// A row that was never revalidated carries no validators; report that
+		// the same way the in-memory adapter does instead of an empty record.
+		if ($source->etag === null && $source->lastModified === null && $source->fingerprint === null) {
+			return null;
+		}
+
+		return $source;
 	}
 
 	public function delete(string $id): void

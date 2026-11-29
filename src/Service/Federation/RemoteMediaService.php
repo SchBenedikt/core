@@ -16,6 +16,7 @@ use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Media\Attachment;
+use AlohaSocial\Core\Domain\Media\MediaKind;
 use AlohaSocial\Core\Jobs\JobQueue;
 use AlohaSocial\Core\Jobs\JobType;
 use AlohaSocial\Core\Service\MediaService;
@@ -28,6 +29,7 @@ use function array_unique;
 use function array_values;
 use function count;
 use function explode;
+use function hash;
 use function in_array;
 use function mb_strlen;
 use function is_array;
@@ -101,6 +103,13 @@ final class RemoteMediaService
 		// bookkeeping is not fetching, so it also runs while remote media
 		// is disabled.
 		$advertised = $this->advertisedUrls($object);
+
+		// A stored advertised set means an earlier revision already ran
+		// schedule(): this delivery is an update, so the queued import
+		// revalidates the bytes behind URLs it already imported instead of
+		// trusting the first fetch forever.
+		$hadRevision = ($this->remotePosts->mediaUrlsFor([$post->activityId])[$post->activityId] ?? null) !== null;
+
 		if ($advertised !== null) {
 			$this->remotePosts->setMediaUrls($post->activityId, $advertised);
 		}
@@ -141,12 +150,16 @@ final class RemoteMediaService
 			if ($candidate->altText !== null) {
 				$entry['alt_text'] = $candidate->altText;
 			}
+			if ($candidate->kind !== null) {
+				$entry['kind'] = $candidate->kind->value;
+			}
 			$attachments[] = $entry;
 		}
 
 		$this->queue->push(JobType::REMOTE_MEDIA_IMPORT, [
 			'activity_id' => $post->activityId,
 			'object_id' => $post->objectId,
+			'revalidate' => $hadRevision,
 			'attachments' => $attachments,
 		]);
 	}
@@ -162,6 +175,9 @@ final class RemoteMediaService
 
 		$this->storeEmojiTags($post, $object);
 		$this->importEmojiIcons($post);
+		// The outbox backfill repairs missing media; it is not a revision, so
+		// already-imported attachments are reused by source URL without a
+		// conditional re-fetch.
 		$this->importCandidates($post, $this->candidates($post, $object));
 	}
 
@@ -193,6 +209,13 @@ final class RemoteMediaService
 		$activityId = $post->activityId;
 		$currentIds = $this->remotePosts->attachmentIdsFor([$activityId])[$activityId] ?? [];
 
+		// Alt text is per link, not per attachment: the map the stored rows
+		// carry is the baseline every kept link starts from, and the revision's
+		// own candidates overwrite the entries they re-declare — including a
+		// cleared description, which an absent candidate never produces.
+		$priorAlts = $this->remotePosts->attachmentAltTextsFor([$activityId])[$activityId] ?? [];
+		$altTexts = [];
+
 		$kept = [];
 		$removed = [];
 		foreach ($currentIds as $attachmentId) {
@@ -209,6 +232,7 @@ final class RemoteMediaService
 			}
 
 			$kept[] = $attachmentId;
+			$altTexts[$attachmentId] = $priorAlts[$attachmentId] ?? null;
 		}
 
 		// Candidates resolve media an earlier import already stored; the
@@ -219,33 +243,36 @@ final class RemoteMediaService
 				continue;
 			}
 
-			if ($candidate->altText !== null && $existing->altText !== $candidate->altText) {
-				try {
-					$this->media->updateAltText($existing, $candidate->altText);
-				} catch (\Throwable $exception) {
-					$this->logger->warning('A remote attachment alt text could not be updated.', [
-						'activity_id' => $activityId,
-						'attachment_id' => $existing->id,
-						'reason' => 'remote_media_alt_text_failed',
-						'error' => $exception->getMessage(),
-					]);
-				}
+			$linked = in_array($existing->id, $kept, true);
+			if (!$linked && count($kept) < self::MAX_ATTACHMENTS) {
+				$kept[] = $existing->id;
+				$linked = true;
 			}
 
-			if (!in_array($existing->id, $kept, true) && count($kept) < self::MAX_ATTACHMENTS) {
-				$kept[] = $existing->id;
+			if ($linked) {
+				$altTexts[$existing->id] = $candidate->altText;
 			}
 		}
 
-		if ($kept !== $currentIds) {
-			$this->remotePosts->linkAttachments($activityId, $kept);
+		$altsChanged = false;
+		foreach ($kept as $attachmentId) {
+			$before = array_key_exists($attachmentId, $priorAlts) ? $priorAlts[$attachmentId] : null;
+			$after = $altTexts[$attachmentId] ?? null;
+			if ($before !== $after) {
+				$altsChanged = true;
+				break;
+			}
+		}
+
+		if ($kept !== $currentIds || $altsChanged) {
+			$this->remotePosts->linkAttachments($activityId, $kept, $altTexts);
 		}
 
 		// Boost rows snapshot the announced object, so their attachment
 		// links mirror the original's reconciled set — the same rule the
 		// content snapshot already follows.
 		foreach ($this->remotePosts->boostsForObject($post->objectId) as $boost) {
-			$this->mirrorAttachmentLinks($boost->activityId, $kept);
+			$this->mirrorAttachmentLinks($boost->activityId, $kept, $altTexts);
 		}
 
 		foreach ($removed as $attachment) {
@@ -275,11 +302,15 @@ final class RemoteMediaService
 	 * links.
 	 *
 	 * @param list<RemoteAttachment> $candidates
+	 * @param bool $revalidate       when true, an attachment already stored for
+	 *                               a candidate URL is re-fetched conditionally
+	 *                               and replaced if the remote bytes changed;
+	 *                               used by revision-driven imports
 	 *
 	 * @throws RemoteMediaException when a transient fetch failure remains after
 	 *         every candidate was attempted; the queue retries the job
 	 */
-	public function importCandidates(RemotePost $post, array $candidates): void
+	public function importCandidates(RemotePost $post, array $candidates, bool $revalidate = false): void
 	{
 		if (!$this->fetcher->enabled()) {
 			return;
@@ -293,7 +324,8 @@ final class RemoteMediaService
 			$original = $this->remotePosts->findPostByObjectId($post->objectId);
 			if ($original !== null) {
 				$originalIds = $this->remotePosts->attachmentIdsFor([$original->activityId])[$original->activityId] ?? [];
-				$this->mirrorAttachmentLinks($post->activityId, $originalIds);
+				$originalAlts = $this->remotePosts->attachmentAltTextsFor([$original->activityId])[$original->activityId] ?? [];
+				$this->mirrorAttachmentLinks($post->activityId, $originalIds, $originalAlts);
 
 				return;
 			}
@@ -320,7 +352,12 @@ final class RemoteMediaService
 		// one URL during a repeat or backfill must not orphan an already local
 		// copy or make the post lose an attachment it previously showed.
 		$existingIds = $this->remotePosts->attachmentIdsFor([$post->activityId])[$post->activityId] ?? [];
+		$priorAlts = $this->remotePosts->attachmentAltTextsFor([$post->activityId])[$post->activityId] ?? [];
 		$linkedIds = $existingIds;
+		$altTexts = [];
+		foreach ($existingIds as $attachmentId) {
+			$altTexts[$attachmentId] = $priorAlts[$attachmentId] ?? null;
+		}
 		$created = [];
 		$retryable = null;
 
@@ -328,12 +365,20 @@ final class RemoteMediaService
 			try {
 				$existing = $this->media->findBySourceUrl($candidate->url);
 				if ($existing !== null) {
+					if ($revalidate) {
+						$existing = $this->refreshIfChanged($post, $candidate, $existing);
+					}
+
 					$linkedIds[] = $existing->id;
+					// The link row, not the shared attachment, carries this
+					// post's description: two posts may reference one remote
+					// object with different alt text.
+					$altTexts[$existing->id] = $candidate->altText;
 
 					continue;
 				}
 
-				$result = $this->fetcher->fetch($candidate->url);
+				$result = $this->fetcher->fetch($candidate->url, $candidate->kind);
 				$attachment = $this->media->upload(
 					$post->actorId,
 					$result->body,
@@ -341,8 +386,15 @@ final class RemoteMediaService
 					$candidate->declaredMimeType ?? $result->contentType,
 					$candidate->url,
 				);
+				$this->media->recordRemoteSource(
+					$candidate->url,
+					$result->etag,
+					$result->lastModified,
+					hash('sha256', $result->body),
+				);
 
 				$linkedIds[] = $attachment->id;
+				$altTexts[$attachment->id] = $candidate->altText;
 				$created[] = $attachment;
 			} catch (RemoteMediaException $exception) {
 				$this->skip($post, $candidate->url, $exception->reason, $exception->getMessage());
@@ -380,7 +432,7 @@ final class RemoteMediaService
 		$linked = null;
 		try {
 			$linked = array_values(array_unique($linkedIds));
-			$this->remotePosts->linkAttachments($post->activityId, $linked);
+			$this->remotePosts->linkAttachments($post->activityId, $linked, $altTexts);
 		} catch (\Throwable $exception) {
 			$linked = null;
 			$this->logger->error('Remote post attachments could not be linked.', [
@@ -398,12 +450,79 @@ final class RemoteMediaService
 		// on the original mirrors onto every live wrapper of the same
 		// object — the same rule the content snapshot already follows.
 		if ($linked !== null && $post->kind === RemotePostKind::Post) {
-			$this->mirrorToBoosts($post, $linked);
+			$this->mirrorToBoosts($post, $linked, $altTexts);
 		}
 
 		if ($retryable !== null) {
 			throw $retryable;
 		}
+	}
+
+	/**
+	 * Revalidates one already-imported remote object against its stored
+	 * validators and refreshes the local copy when the bytes changed.
+	 *
+	 * A `304` answer, or a body whose fingerprint matches the recorded one,
+	 * keeps the stored attachment untouched (only fresher validators are
+	 * written). Different bytes go through the same probe-and-store pipeline
+	 * as an upload, under the same attachment id, so every post link and its
+	 * per-post alt text survive the refresh. A fetch or validation failure
+	 * keeps the previous copy: a revision must never lose media to a bad
+	 * answer.
+	 *
+	 * @throws RemoteMediaException on a transient fetch failure, so the
+	 *         caller's retry accounting applies unchanged
+	 */
+	private function refreshIfChanged(
+		RemotePost $post,
+		RemoteAttachment $candidate,
+		Attachment $existing,
+	): Attachment {
+		$source = $this->media->remoteSourceFor($candidate->url);
+		$result = $this->fetcher->fetch(
+			$candidate->url,
+			$candidate->kind,
+			$source?->etag,
+			$source?->lastModified,
+		);
+
+		if ($result->notModified) {
+			return $existing;
+		}
+
+		$fingerprint = hash('sha256', $result->body);
+		if ($source?->fingerprint !== null && $source->fingerprint === $fingerprint) {
+			$this->media->recordRemoteSource(
+				$candidate->url,
+				$result->etag,
+				$result->lastModified,
+				$fingerprint,
+			);
+
+			return $existing;
+		}
+
+		try {
+			$updated = $this->media->replaceRemoteSource(
+				$existing,
+				$result->body,
+				$candidate->declaredMimeType ?? $result->contentType,
+				$post->actorId,
+			);
+		} catch (ValidationException $exception) {
+			$this->skip($post, $candidate->url, 'remote_media_invalid_media', $exception->getMessage());
+
+			return $existing;
+		}
+
+		$this->media->recordRemoteSource(
+			$candidate->url,
+			$result->etag,
+			$result->lastModified,
+			$fingerprint,
+		);
+
+		return $updated;
 	}
 
 	/**
@@ -488,16 +607,21 @@ final class RemoteMediaService
 	 * data the next revision or import converges again.
 	 *
 	 * @param list<string> $attachmentIds
+	 * @param array<string, ?string>|null $altTexts per-attachment alt text;
+	 *        null mirrors ids only and stores no per-link text
 	 */
-	private function mirrorAttachmentLinks(string $activityId, array $attachmentIds): void
-	{
+	private function mirrorAttachmentLinks(
+		string $activityId,
+		array $attachmentIds,
+		?array $altTexts = null,
+	): void {
 		$attachmentIds = array_values(array_unique($attachmentIds));
-		if (($this->remotePosts->attachmentIdsFor([$activityId])[$activityId] ?? []) === $attachmentIds) {
+		if ($this->linksMatch($activityId, $attachmentIds, $altTexts)) {
 			return;
 		}
 
 		try {
-			$this->remotePosts->linkAttachments($activityId, $attachmentIds);
+			$this->remotePosts->linkAttachments($activityId, $attachmentIds, $altTexts);
 		} catch (\Throwable $exception) {
 			$this->logger->error('Remote post attachments could not be mirrored.', [
 				'activity_id' => $activityId,
@@ -508,15 +632,45 @@ final class RemoteMediaService
 	}
 
 	/**
+	 * Whether the stored links already equal the desired set, alts included.
+	 * A null `$altTexts` means "do not care": only the id order is compared.
+	 *
+	 * @param list<string> $attachmentIds
+	 * @param array<string, ?string>|null $altTexts
+	 */
+	private function linksMatch(string $activityId, array $attachmentIds, ?array $altTexts): bool
+	{
+		if (($this->remotePosts->attachmentIdsFor([$activityId])[$activityId] ?? []) !== $attachmentIds) {
+			return false;
+		}
+
+		if ($altTexts === null) {
+			return true;
+		}
+
+		$stored = $this->remotePosts->attachmentAltTextsFor([$activityId])[$activityId] ?? [];
+		foreach ($attachmentIds as $attachmentId) {
+			$before = array_key_exists($attachmentId, $stored) ? $stored[$attachmentId] : null;
+			$after = array_key_exists($attachmentId, $altTexts) ? $altTexts[$attachmentId] : null;
+			if ($before !== $after) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
 	 * Mirrors a post's attachment links onto every live boost of the same
 	 * object, like the content snapshot refresh does for revisions.
 	 *
 	 * @param list<string> $attachmentIds
+	 * @param array<string, ?string>|null $altTexts
 	 */
-	private function mirrorToBoosts(RemotePost $post, array $attachmentIds): void
+	private function mirrorToBoosts(RemotePost $post, array $attachmentIds, ?array $altTexts = null): void
 	{
 		foreach ($this->remotePosts->boostsForObject($post->objectId) as $boost) {
-			$this->mirrorAttachmentLinks($boost->activityId, $attachmentIds);
+			$this->mirrorAttachmentLinks($boost->activityId, $attachmentIds, $altTexts);
 		}
 	}
 
@@ -842,6 +996,7 @@ final class RemoteMediaService
 		}
 
 		$type = $raw['type'] ?? null;
+		$typeKind = null;
 		if (is_string($type)) {
 			$type = strtolower(trim($type));
 			if (str_contains($type, '#')) {
@@ -850,8 +1005,21 @@ final class RemoteMediaService
 				$type = substr($type, (int) strrpos($type, '/') + 1);
 			}
 
-			if (!in_array($type, ['image', 'document'], true)) {
-				$this->skip($post, null, 'remote_media_unsupported_type', 'Only image attachments are imported.');
+			$typeKind = match ($type) {
+				'image' => MediaKind::Image,
+				'video' => MediaKind::Video,
+				'audio' => MediaKind::Audio,
+				'document' => null,
+				default => false,
+			};
+
+			if ($typeKind === false) {
+				$this->skip(
+					$post,
+					null,
+					'remote_media_unsupported_type',
+					'Only image, video, audio and document attachments are imported.',
+				);
 
 				return null;
 			}
@@ -886,16 +1054,23 @@ final class RemoteMediaService
 		}
 
 		if ($declared !== null && !in_array($declared, Attachment::ALLOWED_MIME_TYPES, true)) {
-			$this->skip($post, $url, 'remote_media_unsupported_type', 'The declared media type is not a supported image type.');
+			$this->skip($post, $url, 'remote_media_unsupported_type', 'The declared media type is not supported.');
 
 			return null;
 		}
 
-		if ($declared === null && isset($type) && $type === 'document') {
-			$this->skip($post, $url, 'remote_media_unsupported_type', 'A document without an image media type is not imported.');
+		if ($declared === null && $typeKind === null && $type === 'document') {
+			$this->skip($post, $url, 'remote_media_unsupported_type', 'A document without a media type is not imported.');
 
 			return null;
 		}
+
+		// The kind only selects the fetch bound; the probe decides what is
+		// stored. A declared type is more specific than the ActivityStreams
+		// type, so it wins when both are present.
+		$kind = $declared !== null
+			? (MediaKind::fromMimeType($declared) ?? $typeKind)
+			: $typeKind;
 
 		$altText = null;
 		foreach (['name', 'summary'] as $key) {
@@ -910,7 +1085,7 @@ final class RemoteMediaService
 			$altText = mb_substr($altText, 0, Attachment::MAX_ALT_TEXT_LENGTH);
 		}
 
-		return $this->candidateFromUrl($post, $url, $declared, $altText);
+		return $this->candidateFromUrl($post, $url, $declared, $altText, $kind);
 	}
 
 	private function candidateFromUrl(
@@ -918,6 +1093,7 @@ final class RemoteMediaService
 		string $url,
 		?string $declared,
 		?string $altText,
+		?MediaKind $kind = null,
 	): ?RemoteAttachment {
 		if ($url === '' || mb_strlen($url) > Attachment::MAX_SOURCE_URL_LENGTH) {
 			$this->skip($post, null, 'remote_media_invalid_url', 'The attachment URL is empty or too long.');
@@ -938,7 +1114,7 @@ final class RemoteMediaService
 			return null;
 		}
 
-		return new RemoteAttachment($url, $declared, $altText);
+		return new RemoteAttachment($url, $declared, $altText, $kind);
 	}
 
 	private function firstUrl(mixed $value): ?string

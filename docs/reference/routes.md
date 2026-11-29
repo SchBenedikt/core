@@ -487,7 +487,10 @@ GET /api/v1/media/{id}?variant=thumbnail
 `200` with the exact stored bytes and the stored MIME type. The route needs no
 session for media a post publishes (`public` or `unlisted`), so a remote server
 can fetch a URL referenced by a published note; the id is random. Those
-responses are immutable and cacheable for a year.
+responses are immutable and cacheable for a year. Every answer carries
+`Accept-Ranges: bytes`, and a single `Range: bytes=…` request is honored with
+`206` and `Content-Range` — or `416` with a `Content-Range` of `bytes */` plus
+the total size — so video and audio clients can seek.
 
 The audience of the linking post decides everything else. Media of a
 `followers` post is served to its author and accepted local followers, media of

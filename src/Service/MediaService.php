@@ -16,6 +16,7 @@ use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Media\AttachmentPresenter;
 use AlohaSocial\Core\Domain\Media\AttachmentRepository;
 use AlohaSocial\Core\Domain\Media\MediaKind;
+use AlohaSocial\Core\Domain\Media\RemoteMediaSource;
 use AlohaSocial\Core\Domain\Media\MediaMetadataStripper;
 use AlohaSocial\Core\Domain\Media\MediaProcessingState;
 use AlohaSocial\Core\Domain\Media\MediaRendition;
@@ -30,6 +31,7 @@ use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Config\Config;
 use AlohaSocial\Core\Platform\Image\ImageProcessingException;
 use AlohaSocial\Core\Platform\Image\ImageProcessor;
+use AlohaSocial\Core\Platform\Image\ProcessedImage;
 use AlohaSocial\Core\Platform\Media\MediaProcessingException;
 use AlohaSocial\Core\Platform\Media\MediaProbe;
 use AlohaSocial\Core\Platform\Media\MediaProcessor;
@@ -163,6 +165,113 @@ final class MediaService implements AttachmentPresenter
 			throw new ValidationException(['file' => 'The uploaded file is empty.']);
 		}
 
+		$prepared = $this->prepare($bytes, $declaredMimeType, $ownerId);
+		$bytes = $prepared['bytes'];
+		$mimeType = $prepared['mimeType'];
+		$kind = $prepared['kind'];
+		$width = $prepared['width'];
+		$height = $prepared['height'];
+		$duration = $prepared['durationSeconds'];
+		$animated = $prepared['animated'];
+		$thumbnail = $prepared['thumbnail'];
+
+		if ($kind === MediaKind::Video) {
+			$this->assertVideoQuota($ownerId, strlen($bytes));
+		}
+
+		// Derived media is queued, never in the request: the original is
+		// already playable, so the upload answers `pending` and a worker
+		// fills in poster, renditions and captions. Without a processor the
+		// video is `ready` immediately — no ffmpeg is not an error.
+		$processing = $kind === MediaKind::Video && $this->processor !== null
+			? MediaProcessingState::Pending
+			: MediaProcessingState::Ready;
+
+		$id = $this->ids->generate();
+		$extension = Attachment::EXTENSIONS[$mimeType];
+		$storageKey = 'media/' . $id . '/original.' . $extension;
+		$thumbnailKey = $thumbnail === null ? '' : 'media/' . $id . '/thumbnail.' . $extension;
+
+		$attachment = new Attachment(
+			id: $id,
+			ownerId: $ownerId,
+			storageKey: $storageKey,
+			thumbnailKey: $thumbnailKey,
+			mimeType: $mimeType,
+			width: $width,
+			height: $height,
+			byteSize: strlen($bytes),
+			altText: $altText,
+			createdAt: Time::toSecondPrecision($this->clock->now()),
+			sourceUrl: $sourceUrl,
+			kind: $kind,
+			durationSeconds: $duration,
+			animated: $animated,
+			processingState: $processing,
+		);
+
+		try {
+			$this->blobs->put($storageKey, $bytes);
+			if ($thumbnail !== null) {
+				$this->blobs->put($thumbnailKey, $thumbnail->bytes);
+			}
+		} catch (\Throwable $exception) {
+			$this->cleanup($storageKey);
+			$this->cleanup($thumbnailKey);
+
+			throw $exception;
+		}
+
+		try {
+			$this->attachments->insert($attachment);
+		} catch (\Throwable $exception) {
+			$this->cleanup($storageKey);
+			$this->cleanup($thumbnailKey);
+
+			if ($sourceUrl !== null) {
+				$existing = $this->attachments->findBySourceUrl($sourceUrl);
+				if ($existing !== null) {
+					return $existing;
+				}
+			}
+
+			throw $exception;
+		}
+
+		if ($processing === MediaProcessingState::Pending) {
+			$this->enqueueProcessing($attachment->id);
+		}
+
+		return $attachment;
+	}
+
+	public function find(string $id): ?Attachment
+	{
+		return $this->attachments->find($id);
+	}
+
+	/**
+	 * Probes and validates bytes into the storable form, without touching
+	 * metadata or blobs. Shared by {@see upload()} and
+	 * {@see replaceRemoteSource()}: both store the same prepared shape, so a
+	 * re-fetched remote object goes through the identical probe, declared
+	 * type, size, image-strip, thumbnail and video-transcode gates.
+	 *
+	 * @return array{
+	 *   bytes: string,
+	 *   mimeType: string,
+	 *   kind: MediaKind,
+	 *   width: int,
+	 *   height: int,
+	 *   durationSeconds: int,
+	 *   animated: bool,
+	 *   thumbnail: ?ProcessedImage,
+	 * }
+	 *
+	 * @throws ValidationException when the bytes fail any gate
+	 */
+	private function prepare(string $bytes, ?string $declaredMimeType, string $ownerId): array
+	{
 		$detected = ($this->probe ?? new NativeMediaProbe())->probe($bytes);
 		if ($detected === null) {
 			throw new ValidationException([
@@ -236,79 +345,16 @@ final class MediaService implements AttachmentPresenter
 			$duration = $verified->durationSeconds;
 		}
 
-		if ($kind === MediaKind::Video) {
-			$this->assertVideoQuota($ownerId, strlen($bytes));
-		}
-
-		// Derived media is queued, never in the request: the original is
-		// already playable, so the upload answers `pending` and a worker
-		// fills in poster, renditions and captions. Without a processor the
-		// video is `ready` immediately — no ffmpeg is not an error.
-		$processing = $kind === MediaKind::Video && $this->processor !== null
-			? MediaProcessingState::Pending
-			: MediaProcessingState::Ready;
-
-		$id = $this->ids->generate();
-		$extension = Attachment::EXTENSIONS[$mimeType];
-		$storageKey = 'media/' . $id . '/original.' . $extension;
-		$thumbnailKey = $thumbnail === null ? '' : 'media/' . $id . '/thumbnail.' . $extension;
-
-		$attachment = new Attachment(
-			id: $id,
-			ownerId: $ownerId,
-			storageKey: $storageKey,
-			thumbnailKey: $thumbnailKey,
-			mimeType: $mimeType,
-			width: $width,
-			height: $height,
-			byteSize: strlen($bytes),
-			altText: $altText,
-			createdAt: Time::toSecondPrecision($this->clock->now()),
-			sourceUrl: $sourceUrl,
-			kind: $kind,
-			durationSeconds: $duration,
-			animated: $detected->animated,
-			processingState: $processing,
-		);
-
-		try {
-			$this->blobs->put($storageKey, $bytes);
-			if ($thumbnail !== null) {
-				$this->blobs->put($thumbnailKey, $thumbnail->bytes);
-			}
-		} catch (\Throwable $exception) {
-			$this->cleanup($storageKey);
-			$this->cleanup($thumbnailKey);
-
-			throw $exception;
-		}
-
-		try {
-			$this->attachments->insert($attachment);
-		} catch (\Throwable $exception) {
-			$this->cleanup($storageKey);
-			$this->cleanup($thumbnailKey);
-
-			if ($sourceUrl !== null) {
-				$existing = $this->attachments->findBySourceUrl($sourceUrl);
-				if ($existing !== null) {
-					return $existing;
-				}
-			}
-
-			throw $exception;
-		}
-
-		if ($processing === MediaProcessingState::Pending) {
-			$this->enqueueProcessing($attachment->id);
-		}
-
-		return $attachment;
-	}
-
-	public function find(string $id): ?Attachment
-	{
-		return $this->attachments->find($id);
+		return [
+			'bytes' => $bytes,
+			'mimeType' => $mimeType,
+			'kind' => $kind,
+			'width' => $width,
+			'height' => $height,
+			'durationSeconds' => $duration,
+			'animated' => $detected->animated,
+			'thumbnail' => $thumbnail,
+		];
 	}
 
 	/**
@@ -579,6 +625,130 @@ final class MediaService implements AttachmentPresenter
 	public function findBySourceUrl(string $sourceUrl): ?Attachment
 	{
 		return $this->attachments->findBySourceUrl($sourceUrl);
+	}
+
+	/**
+	 * Stores the HTTP validators a later conditional fetch can reuse for this
+	 * remote source URL. Called by the federation importer after a successful
+	 * fetch; never exposed to uploads that have no remote origin.
+	 */
+	public function recordRemoteSource(
+		string $sourceUrl,
+		?string $etag,
+		?string $lastModified,
+		string $fingerprint,
+	): void {
+		$this->attachments->recordRemoteSource($sourceUrl, $etag, $lastModified, $fingerprint);
+	}
+
+	public function remoteSourceFor(string $sourceUrl): ?RemoteMediaSource
+	{
+		return $this->attachments->remoteSourceFor($sourceUrl);
+	}
+
+	/**
+	 * Replaces the stored bytes of an existing remote attachment in place.
+	 *
+	 * Used when a revision reports the same media URL but the object behind
+	 * it changed: the attachment id (and therefore every post link and its
+	 * per-post alt text) survives, while the original, thumbnail, renditions
+	 * and captions are regenerated from the new bytes. The new storage key
+	 * may differ when the probed MIME type changed, so the old blobs are
+	 * removed only after the replacement is fully stored.
+	 *
+	 * @throws ValidationException when the new bytes fail any upload gate
+	 */
+	public function replaceRemoteSource(
+		Attachment $attachment,
+		string $bytes,
+		?string $declaredMimeType,
+		string $ownerId,
+	): Attachment {
+		if ($attachment->sourceUrl === null) {
+			throw new ValidationException(['file' => 'Only remote media can be refreshed.']);
+		}
+
+		if ($bytes === '') {
+			throw new ValidationException(['file' => 'The uploaded file is empty.']);
+		}
+
+		$prepared = $this->prepare($bytes, $declaredMimeType, $ownerId);
+		$bytes = $prepared['bytes'];
+		$mimeType = $prepared['mimeType'];
+		$kind = $prepared['kind'];
+		$width = $prepared['width'];
+		$height = $prepared['height'];
+		$duration = $prepared['durationSeconds'];
+		$animated = $prepared['animated'];
+		$thumbnail = $prepared['thumbnail'];
+
+		if ($kind === MediaKind::Video) {
+			$this->assertVideoQuota($ownerId, strlen($bytes));
+		}
+
+		$processing = $kind === MediaKind::Video && $this->processor !== null
+			? MediaProcessingState::Pending
+			: MediaProcessingState::Ready;
+
+		$extension = Attachment::EXTENSIONS[$mimeType];
+		$storageKey = 'media/' . $attachment->id . '/original.' . $extension;
+		$thumbnailKey = $thumbnail === null ? '' : 'media/' . $attachment->id . '/thumbnail.' . $extension;
+
+		$updated = $attachment->withSource(
+			storageKey: $storageKey,
+			thumbnailKey: $thumbnailKey,
+			mimeType: $mimeType,
+			width: $width,
+			height: $height,
+			byteSize: strlen($bytes),
+			kind: $kind,
+			durationSeconds: $duration,
+			animated: $animated,
+			processingState: $processing,
+		);
+
+		// Derived media belongs to the old bytes: drop it before the row
+		// changes so a failed write can never serve stale renditions.
+		$this->deleteRenditions($attachment);
+		$this->cleanup($attachment->captionsKey ?? '');
+
+		$writtenKeys = [];
+		try {
+			$this->blobs->put($storageKey, $bytes);
+			$writtenKeys[] = $storageKey;
+			if ($thumbnail !== null) {
+				$this->blobs->put($thumbnailKey, $thumbnail->bytes);
+				$writtenKeys[] = $thumbnailKey;
+			}
+		} catch (\Throwable $exception) {
+			foreach ($writtenKeys as $key) {
+				$this->cleanup($key);
+			}
+			throw $exception;
+		}
+
+		try {
+			$this->attachments->update($updated);
+		} catch (\Throwable $exception) {
+			foreach ($writtenKeys as $key) {
+				$this->cleanup($key);
+			}
+			throw $exception;
+		}
+
+		// The replacement is stored: the old originals and previews go away.
+		if ($attachment->storageKey !== $storageKey) {
+			$this->cleanup($attachment->storageKey);
+		}
+		if ($attachment->thumbnailKey !== '' && $attachment->thumbnailKey !== $thumbnailKey) {
+			$this->cleanup($attachment->thumbnailKey);
+		}
+
+		if ($processing === MediaProcessingState::Pending) {
+			$this->enqueueProcessing($attachment->id);
+		}
+
+		return $updated;
 	}
 
 	/**
@@ -936,6 +1106,13 @@ final class MediaService implements AttachmentPresenter
 			? []
 			: $this->remotePosts->attachmentIdsFor(array_values(array_unique($remoteIds)));
 
+		// Per-post alt text lives on the remote link row: a shared attachment
+		// can carry a different description for every post that references it,
+		// and a post without one must not inherit another post's wording.
+		$altTextsByRemotePost = $this->remotePosts === null
+			? []
+			: $this->remotePosts->attachmentAltTextsFor(array_values(array_unique($remoteIds)));
+
 		// Cards hydrate in the same batch as attachments: one query for the
 		// page's local cards, one for the remote posts' verified metadata.
 		// Remote cards never trigger a fetch — they reuse what the peer
@@ -962,13 +1139,23 @@ final class MediaService implements AttachmentPresenter
 		$result = [];
 		foreach ($entries as $entry) {
 			$data = $entry->toArray();
-			$ids = $entry->visibility === null
+			$isRemote = $entry->visibility === null;
+			$ids = $isRemote
 				? ($idsByRemotePost[$entry->id] ?? [])
 				: ($idsByPost[$entry->id] ?? []);
+			$linkAlts = $isRemote ? ($altTextsByRemotePost[$entry->id] ?? null) : null;
 			$presented = [];
 			foreach ($ids as $id) {
 				if (isset($attachments[$id])) {
-					$presented[] = $this->present($attachments[$id]);
+					$presentedEntry = $this->present($attachments[$id]);
+					// A per-post description wins over the shared attachment's
+					// own; a link without one falls back to it, which is the
+					// wording whichever post supplied at import time.
+					$linkAlt = $linkAlts[$id] ?? null;
+					if ($linkAlt !== null && $linkAlt !== '') {
+						$presentedEntry['alt_text'] = $linkAlt;
+					}
+					$presented[] = $presentedEntry;
 				}
 			}
 

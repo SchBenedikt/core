@@ -206,6 +206,68 @@ abstract class AttachmentRepositoryTestCase extends TestCase
 		$repository->insert($this->attachment('a1', 'bob'));
 	}
 
+	public function testUpdateReplacesEveryColumnAndRemoteSourcesRoundTrip(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->attachment('a1', 'alice', 'old', 'https://remote.example/media/a.png'));
+
+		$stored = $repository->find('a1');
+		self::assertNotNull($stored);
+		$repository->update($stored->withSource(
+			storageKey: 'media/a1/original.webp',
+			thumbnailKey: 'media/a1/thumbnail.webp',
+			mimeType: 'image/webp',
+			width: 400,
+			height: 300,
+			byteSize: 4321,
+			kind: MediaKind::Image,
+			durationSeconds: 0,
+			animated: false,
+			processingState: MediaProcessingState::Ready,
+		));
+
+		$refreshed = $repository->find('a1');
+		self::assertNotNull($refreshed);
+		self::assertSame('image/webp', $refreshed->mimeType);
+		self::assertSame(400, $refreshed->width);
+		self::assertSame(300, $refreshed->height);
+		self::assertSame(4321, $refreshed->byteSize);
+		self::assertSame('media/a1/original.webp', $refreshed->storageKey);
+		self::assertSame('media/a1/thumbnail.webp', $refreshed->thumbnailKey);
+		self::assertSame('old', $refreshed->altText);
+		self::assertSame(
+			'a1',
+			$repository->findBySourceUrl('https://remote.example/media/a.png')?->id,
+		);
+
+		// An unknown id is a no-op, like the other targeted updates.
+		$repository->update($this->attachment('missing', 'bob'));
+		self::assertNull($repository->find('missing'));
+
+		self::assertNull($repository->remoteSourceFor('https://remote.example/media/a.png'));
+		$repository->recordRemoteSource(
+			'https://remote.example/media/a.png',
+			'"v1"',
+			'Mon, 01 Dec 2025 10:00:00 GMT',
+			'fp-1',
+		);
+
+		$source = $repository->remoteSourceFor('https://remote.example/media/a.png');
+		self::assertNotNull($source);
+		self::assertSame('"v1"', $source->etag);
+		self::assertSame('Mon, 01 Dec 2025 10:00:00 GMT', $source->lastModified);
+		self::assertSame('fp-1', $source->fingerprint);
+
+		// Recording again replaces the validators wholesale.
+		$repository->recordRemoteSource('https://remote.example/media/a.png', '"v2"', null, 'fp-2');
+
+		$source = $repository->remoteSourceFor('https://remote.example/media/a.png');
+		self::assertNotNull($source);
+		self::assertSame('"v2"', $source->etag);
+		self::assertNull($source->lastModified);
+		self::assertSame('fp-2', $source->fingerprint);
+	}
+
 	protected function video(string $id, string $ownerId): Attachment
 	{
 		return new Attachment(

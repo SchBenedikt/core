@@ -77,6 +77,34 @@ interface AttachmentRepository
 	public function findBySourceUrl(string $sourceUrl): ?Attachment;
 
 	/**
+	 * Replaces every stored column of an existing row.
+	 *
+	 * Only the remote revalidation path calls this: when a source URL serves
+	 * new bytes, the shared attachment keeps its id — and therefore every
+	 * post link — while its metadata describes the new content. Unknown ids
+	 * are a no-op.
+	 */
+	public function update(Attachment $attachment): void;
+
+	/**
+	 * Stores the validators and byte fingerprint of the last fetch of one
+	 * remote source URL. Keyed by the URL rather than the attachment id so a
+	 * replaced row keeps its revalidation state.
+	 */
+	public function recordRemoteSource(
+		string $sourceUrl,
+		?string $etag,
+		?string $lastModified,
+		string $fingerprint,
+	): void;
+
+	/**
+	 * The stored validators of one remote source URL, or null when nothing
+	 * was recorded yet.
+	 */
+	public function remoteSourceFor(string $sourceUrl): ?RemoteMediaSource;
+
+	/**
 	 * Removes metadata for an attachment whose blobs are cleaned separately.
 	 */
 	public function delete(string $id): void;

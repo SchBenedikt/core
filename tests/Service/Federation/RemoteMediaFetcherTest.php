@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Tests\Service\Federation;
 
+use AlohaSocial\Core\Domain\Media\MediaKind;
 use AlohaSocial\Core\Platform\Config\ArrayConfig;
 use AlohaSocial\Core\Platform\Http\HttpClientException;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
@@ -98,6 +99,41 @@ final class RemoteMediaFetcherTest extends TestCase
 		$result = $this->fetcher()->fetch('http://media.v6.example/image');
 
 		self::assertSame('1234', $result->body);
+	}
+
+	public function testAConditionalFetchForwardsValidatorsAndReportsNotModified(): void
+	{
+		$this->http->queueResponse(new HttpResponse(304));
+
+		$result = $this->fetcher()->fetch(
+			'http://media.remote.example/image',
+			MediaKind::Image,
+			'"abc123"',
+			'Mon, 01 Dec 2025 10:00:00 GMT',
+		);
+
+		self::assertTrue($result->notModified);
+		self::assertSame('', $result->body);
+		self::assertSame('"abc123"', $this->http->requests[0]['headers']['If-None-Match'] ?? null);
+		self::assertSame(
+			'Mon, 01 Dec 2025 10:00:00 GMT',
+			$this->http->requests[0]['headers']['If-Modified-Since'] ?? null,
+		);
+	}
+
+	public function testAFreshFetchReturnsTheValidatorsForTheNextConditionalRequest(): void
+	{
+		$this->http->queueResponse(new HttpResponse(200, [
+			'content-type' => 'image/png',
+			'etag' => '"v2"',
+			'last-modified' => 'Tue, 02 Dec 2025 10:00:00 GMT',
+		], '1234'));
+
+		$result = $this->fetcher()->fetch('http://media.remote.example/image');
+
+		self::assertFalse($result->notModified);
+		self::assertSame('"v2"', $result->etag);
+		self::assertSame('Tue, 02 Dec 2025 10:00:00 GMT', $result->lastModified);
 	}
 
 	/**
