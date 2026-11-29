@@ -33,6 +33,10 @@ use AlohaSocial\Core\Api\CreateStoryReplyHandler;
 use AlohaSocial\Core\Api\CustomEmojisHandler;
 use AlohaSocial\Core\Api\AccountDeletionStatusHandler;
 use AlohaSocial\Core\Api\AccountStatusesHandler;
+use AlohaSocial\Core\Api\ComposeTagHandler;
+use AlohaSocial\Core\Api\ComposeUntagMeHandler;
+use AlohaSocial\Core\Api\TaggedPostsHandler;
+use AlohaSocial\Core\Api\TeamsHandler;
 use AlohaSocial\Core\Api\AccountMoveStatusHandler;
 use AlohaSocial\Core\Api\DeleteAccountDataHandler;
 use AlohaSocial\Core\Api\DeleteStoryHandler;
@@ -1775,6 +1779,7 @@ final readonly class Application
 		// Peers that understand PeerTube Video objects get one per inbox; the
 		// choice is a cache read, never a fetch, so publishing stays fast.
 		$peerRepresentation = new PeerRepresentation($peerCapabilities, $config, $clock);
+		$teamService = new TeamService($teamRepository, $clock, $ids);
 		$postService = new PostService(
 			$posts,
 			$attachmentRepository,
@@ -1808,6 +1813,7 @@ final readonly class Application
 			linkCards: $linkCardService,
 			replyPolicies: $replyPolicyService,
 			peerRepresentation: $peerRepresentation,
+			teams: $teamService,
 		);
 		$postEngagement = new PostEngagementService(
 			$postService,
@@ -1822,7 +1828,6 @@ final readonly class Application
 			$localRelationships,
 			$mediaService,
 		);
-		$teamService = new TeamService($teamRepository, $clock, $ids);
 		$photoTagService = new PhotoTagService(
 			$photoTagRepository,
 			$posts,
@@ -1834,6 +1839,7 @@ final readonly class Application
 			localActors: $localActors,
 			notifications: $notificationService,
 			transactions: $transactions,
+			logger: $logger,
 		);
 		$mediaCollectionService ??= new MediaCollectionService(
 			$mediaCollectionRepository,
@@ -2248,6 +2254,10 @@ final readonly class Application
 			->with(InstanceHandler::class, static fn (): InstanceHandler => new InstanceHandler($instance))
 			->with(CapabilitiesHandler::class, static fn (): CapabilitiesHandler => new CapabilitiesHandler($capabilities))
 			->with(CreatePostHandler::class, static fn (): CreatePostHandler => new CreatePostHandler($postService, $mediaService, $userPreferenceService))
+			->with(TeamsHandler::class, static fn (): TeamsHandler => new TeamsHandler($teamService))
+			->with(ComposeTagHandler::class, static fn (): ComposeTagHandler => new ComposeTagHandler($photoTagService))
+			->with(ComposeUntagMeHandler::class, static fn (): ComposeUntagMeHandler => new ComposeUntagMeHandler($photoTagService))
+			->with(TaggedPostsHandler::class, static fn (): TaggedPostsHandler => new TaggedPostsHandler($photoTagService, $mediaService, $localActors, $mentionResolver))
 			->with(SubmitReportHandler::class, static fn (): SubmitReportHandler => new SubmitReportHandler($moderationService))
 			->with(ShowPostHandler::class, static fn (): ShowPostHandler => new ShowPostHandler($postService, $mediaService, $reactionService, $filterService, $activities))
 			->with(FiltersHandler::class, static fn (): FiltersHandler => new FiltersHandler($filterService))

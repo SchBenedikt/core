@@ -169,6 +169,7 @@ final class HeldPostService
 		$quotedPostId = $draft['quoted_post_id'] ?? null;
 		$language = $draft['language'] ?? null;
 		$replyRule = $draft['reply_rule'] ?? null;
+		$postAs = $draft['post_as'] ?? null;
 
 		if (!is_string($content) || !is_string($visibility)) {
 			throw new ValidationException(['content' => 'The held post has no usable content.']);
@@ -191,6 +192,7 @@ final class HeldPostService
 			quotedPostId: is_string($quotedPostId) && $quotedPostId !== '' ? $quotedPostId : null,
 			language: is_string($language) && $language !== '' ? $language : null,
 			replyRule: is_string($replyRule) && $replyRule !== '' ? $replyRule : null,
+			postAs: is_string($postAs) && $postAs !== '' ? $postAs : null,
 		);
 	}
 

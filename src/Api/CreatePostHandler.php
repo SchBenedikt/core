@@ -11,6 +11,8 @@ namespace AlohaSocial\Core\Api;
 
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\Visibility;
+use AlohaSocial\Core\Domain\Team\TeamAccessDeniedException;
+use AlohaSocial\Core\Domain\Team\TeamNotFoundException;
 use AlohaSocial\Core\Exceptions\ConfigurationException;
 use AlohaSocial\Core\Http\ApiVersion;
 use AlohaSocial\Core\Http\Handler;
@@ -122,6 +124,11 @@ final class CreatePostHandler implements Handler
 			throw HttpException::validationFailed(['reply_policy' => 'reply_policy must be a string or null.']);
 		}
 
+		$postAs = $body['post_as'] ?? null;
+		if ($postAs !== null && !is_string($postAs)) {
+			throw HttpException::validationFailed(['post_as' => 'post_as must be a string or null.']);
+		}
+
 		$rawVisibility = $body['visibility']
 			?? $preference?->postingVisibility?->value
 			?? Visibility::Public->value;
@@ -151,6 +158,7 @@ final class CreatePostHandler implements Handler
 			quotedPostId: $quotedPostId,
 			language: $language,
 			replyRule: $replyPolicy,
+			postAs: $postAs,
 		);
 
 		try {
@@ -160,6 +168,10 @@ final class CreatePostHandler implements Handler
 				'held' => true,
 				'held_post' => $exception->heldPost->toArray(),
 			], 202);
+		} catch (TeamNotFoundException|TeamAccessDeniedException) {
+			// An unknown team and a team the writer may not post as get the
+			// same answer, so the route is not a membership oracle.
+			throw HttpException::notFound('Team account not found.');
 		} catch (ValidationException $exception) {
 			throw HttpException::validationFailed($exception->fields(), $exception->getMessage());
 		} catch (ConfigurationException $exception) {
