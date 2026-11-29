@@ -357,6 +357,33 @@ final class RemotePostFactoryTest extends TestCase
 		self::assertSame(30, $post->metadata?->media?->durationSeconds);
 	}
 
+	public function testAVerifiedTargetOutranksTheEmbeddedAnnounceCopy(): void
+	{
+		$target = $this->factory->fromCreate(self::ACTOR, $this->create([
+			'id' => 'https://peer.example/notes/1',
+			'type' => 'Note',
+			'content' => 'canonical content',
+			'attributedTo' => self::ACTOR,
+		]));
+
+		$post = $this->factory->fromAnnounce('https://other.example/users/dave', [
+			'id' => 'https://other.example/announces/1',
+			'type' => 'Announce',
+			'object' => [
+				'id' => 'https://peer.example/notes/1',
+				'type' => 'Note',
+				'content' => 'forged embedded copy',
+				'attributedTo' => 'https://other.example/users/dave',
+			],
+			'published' => '2026-11-11T11:00:00Z',
+		], $target);
+
+		// The stored canonical row is the reconciled truth: a boost snapshot
+		// never prefers the announcer's embedded claims over it.
+		self::assertSame('canonical content', $post->content);
+		self::assertSame(self::ACTOR, $post->objectAuthorId);
+	}
+
 	public function testAnUpdateKeepsTheStoredTypeAndMetadata(): void
 	{
 		$target = $this->factory->fromCreate(self::ACTOR, $this->create([
