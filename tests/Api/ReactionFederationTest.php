@@ -618,8 +618,9 @@ final class ReactionFederationTest extends TestCase
 		));
 		self::assertSame(200, $like->status, (string) json_encode($like->decodedBody()));
 		self::assertTrue($like->decodedBody()['favourited']);
-		// The viewer's own favourite is not the post's engagement total.
-		self::assertSame(0, $like->decodedBody()['favourites_count']);
+		// The stored outbound like is reported as the observed count; the
+		// remote side's own total is not tracked.
+		self::assertSame(1, $like->decodedBody()['favourites_count']);
 		self::assertSame($objectId, $like->decodedBody()['uri']);
 		self::assertStringContainsString('&lt;script&gt;', $like->decodedBody()['content']);
 
@@ -668,7 +669,7 @@ final class ReactionFederationTest extends TestCase
 		));
 		self::assertSame(200, $reblog->status, (string) json_encode($reblog->decodedBody()));
 		self::assertTrue($reblog->decodedBody()['reblogged']);
-		self::assertSame(0, $reblog->decodedBody()['reblogs_count']);
+		self::assertSame(1, $reblog->decodedBody()['reblogs_count']);
 		self::assertNotNull($this->reactions->find(
 			ReactionDirection::Out,
 			'alice',
