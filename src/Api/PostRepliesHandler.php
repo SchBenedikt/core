@@ -16,6 +16,7 @@ use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
+use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\InvalidCursorException;
 use AlohaSocial\Core\Service\MediaService;
@@ -41,8 +42,9 @@ final class PostRepliesHandler implements Handler
 		private readonly PostService $posts,
 		private readonly ?MediaService $media = null,
 		?FilterService $filters = null,
+		private readonly ?AiContentService $aiContent = null,
 	) {
-		$this->presenter = $filters === null ? null : new PostFilterPresenter($filters, $media);
+		$this->presenter = $filters === null ? null : new PostFilterPresenter($filters, $media, $aiContent);
 	}
 
 	public function handle(Request $request): Response
@@ -76,6 +78,18 @@ final class PostRepliesHandler implements Handler
 	}
 
 	/**
+	 * @param array<string, mixed> $row
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function decorate(array $row, string $content): array
+	{
+		$row['ai_generated'] = $this->aiContent?->isAiGenerated($content) ?? false;
+
+		return $row;
+	}
+
+	/**
 	 * @param list<Post> $replies
 	 *
 	 * @return list<array<string, mixed>>
@@ -84,9 +98,14 @@ final class PostRepliesHandler implements Handler
 	{
 		$userId = $request->userId;
 		if ($this->presenter === null || $userId === null) {
-			return $this->media === null
-				? array_map(static fn (Post $post): array => $post->toArray(), $replies)
-				: $this->media->presentPosts($replies);
+			if ($this->media === null) {
+				return array_map(
+					fn (Post $post): array => $this->decorate($post->toArray(), $post->content),
+					$replies,
+				);
+			}
+
+			return $this->media->presentPosts($replies, $userId);
 		}
 
 		return $this->presenter->present(

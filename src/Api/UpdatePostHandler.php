@@ -19,6 +19,7 @@ use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
+use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\PostService;
 use AlohaSocial\Core\Service\UpdatePost;
@@ -44,6 +45,7 @@ final class UpdatePostHandler implements Handler
 	public function __construct(
 		private readonly PostService $posts,
 		private readonly ?MediaService $media = null,
+		private readonly ?AiContentService $aiContent = null,
 	) {
 	}
 
@@ -166,8 +168,22 @@ final class UpdatePostHandler implements Handler
 
 	private function respond(Post $post): Response
 	{
-		$shape = $this->media === null ? $post->toArray() : $this->media->presentPost($post);
+		$shape = $this->media === null
+			? $this->decorate($post->toArray(), $post->content)
+			: $this->media->presentPost($post, $post->authorId);
 
 		return Response::json(['post' => $shape]);
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function decorate(array $row, string $content): array
+	{
+		$row['ai_generated'] = $this->aiContent?->isAiGenerated($content) ?? false;
+
+		return $row;
 	}
 }

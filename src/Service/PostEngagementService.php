@@ -77,6 +77,7 @@ final class PostEngagementService
 		private readonly ?LocalAccountService $accounts = null,
 		private readonly ?LocalRelationshipService $relationships = null,
 		private readonly ?MediaService $media = null,
+		private readonly ?AiContentService $aiContent = null,
 	) {
 	}
 
@@ -452,8 +453,8 @@ final class PostEngagementService
 			}
 			if (isset($row['post'])) {
 				$posts[] = $this->media === null
-					? $row['post']->toArray()
-					: $this->media->presentPost($row['post']);
+					? $this->decorate($row['post'])
+					: $this->media->presentPost($row['post'], $viewerId);
 				$last = ['at' => $row['at'], 'key' => $row['key']];
 			} elseif (($row['remote'] ?? null) instanceof RemotePost) {
 				$posts[] = $row['remote']->toArray();
@@ -607,6 +608,19 @@ final class PostEngagementService
 			'url' => $id,
 			'relationship' => null,
 		];
+	}
+
+	/**
+	 * The plain post row plus the AI-content label the media path adds.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function decorate(Post $post): array
+	{
+		$row = $post->toArray();
+		$row['ai_generated'] = $this->aiContent?->isAiGenerated($post->content) ?? false;
+
+		return $row;
 	}
 
 	private function remoteHandle(string $actorId): string

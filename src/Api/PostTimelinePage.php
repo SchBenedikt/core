@@ -12,6 +12,7 @@ namespace AlohaSocial\Core\Api;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Http\Response;
+use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Support\Time;
 
@@ -92,7 +93,7 @@ final class PostTimelinePage
 	 *
 	 * @return list<array<string, mixed>>
 	 */
-	public static function presentRows(?MediaService $media, array $posts): array
+	public static function presentRows(?MediaService $media, array $posts, ?AiContentService $aiContent = null): array
 	{
 		$local = [];
 		$remote = [];
@@ -119,7 +120,9 @@ final class PostTimelinePage
 		$localAt = 0;
 		$remoteAt = 0;
 		foreach ($posts as $post) {
-			$rows[] = $post instanceof Post ? $localRows[$localAt++] : $remoteRows[$remoteAt++];
+			$row = $post instanceof Post ? $localRows[$localAt++] : $remoteRows[$remoteAt++];
+			$row['ai_generated'] = $aiContent?->isAiGenerated($post->content) ?? false;
+			$rows[] = $row;
 		}
 
 		return $rows;

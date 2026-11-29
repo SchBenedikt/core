@@ -43,7 +43,8 @@
                         "quote_request_id": null,
                         "archived_at": null,
                         "recipient_ids": [],
-                        "reply_policy": "everyone"
+                        "reply_policy": "everyone",
+                        "ai_generated": false
                     }
                 }
             }
@@ -90,7 +91,8 @@
                         "quote_request_id": null,
                         "archived_at": null,
                         "recipient_ids": [],
-                        "reply_policy": "everyone"
+                        "reply_policy": "everyone",
+                        "ai_generated": false
                     }
                 }
             }
@@ -137,7 +139,8 @@
                         "quote_request_id": null,
                         "archived_at": null,
                         "recipient_ids": [],
-                        "reply_policy": "everyone"
+                        "reply_policy": "everyone",
+                        "ai_generated": false
                     }
                 }
             }
@@ -189,7 +192,8 @@
                         "recipient_ids": [
                             "alice"
                         ],
-                        "reply_policy": "everyone"
+                        "reply_policy": "everyone",
+                        "ai_generated": false
                     }
                 }
             }
@@ -261,7 +265,8 @@
                             "published_at": "2026-11-11T10:00:03Z",
                             "kind": "post",
                             "boosted_by": null,
-                            "in_reply_to_id": null
+                            "in_reply_to_id": null,
+                            "ai_generated": false
                         },
                         {
                             "id": "{{alice_followers_post}}",
@@ -274,7 +279,8 @@
                             "published_at": "2026-11-11T10:00:02Z",
                             "kind": "post",
                             "boosted_by": null,
-                            "in_reply_to_id": null
+                            "in_reply_to_id": null,
+                            "ai_generated": false
                         },
                         {
                             "id": "{{alice_post}}",
@@ -287,7 +293,8 @@
                             "published_at": "2026-11-11T10:00:01Z",
                             "kind": "post",
                             "boosted_by": null,
-                            "in_reply_to_id": null
+                            "in_reply_to_id": null,
+                            "ai_generated": false
                         },
                         {
                             "id": "{{bob_post}}",
@@ -300,7 +307,8 @@
                             "published_at": "2026-11-11T10:00:00Z",
                             "kind": "post",
                             "boosted_by": null,
-                            "in_reply_to_id": null
+                            "in_reply_to_id": null,
+                            "ai_generated": false
                         }
                     ],
                     "has_more": false,
@@ -335,7 +343,8 @@
                             "published_at": "2026-11-11T10:00:03Z",
                             "kind": "post",
                             "boosted_by": null,
-                            "in_reply_to_id": null
+                            "in_reply_to_id": null,
+                            "ai_generated": false
                         },
                         {
                             "id": "{{bob_post}}",
@@ -348,7 +357,8 @@
                             "published_at": "2026-11-11T10:00:00Z",
                             "kind": "post",
                             "boosted_by": null,
-                            "in_reply_to_id": null
+                            "in_reply_to_id": null,
+                            "ai_generated": false
                         }
                     ],
                     "has_more": false,
@@ -394,6 +404,7 @@
                             "archived_at": null,
                             "recipient_ids": [],
                             "reply_policy": "everyone",
+                            "ai_generated": false,
                             "source": "local"
                         }
                     ],
@@ -442,6 +453,7 @@
                             "archived_at": null,
                             "recipient_ids": [],
                             "reply_policy": "everyone",
+                            "ai_generated": false,
                             "source": "local"
                         }
                     ],
@@ -488,6 +500,7 @@
                             "archived_at": null,
                             "recipient_ids": [],
                             "reply_policy": "everyone",
+                            "ai_generated": false,
                             "source": "local"
                         }
                     ],
@@ -576,6 +589,7 @@
                                 "alice"
                             ],
                             "reply_policy": "everyone",
+                            "ai_generated": false,
                             "source": "local",
                             "conversation_id": "{{bob_direct_post}}",
                             "unread": true,

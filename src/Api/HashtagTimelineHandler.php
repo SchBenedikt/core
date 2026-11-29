@@ -16,6 +16,7 @@ use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
+use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\FeedMarkerService;
 use AlohaSocial\Core\Service\FeedPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
@@ -43,8 +44,9 @@ final class HashtagTimelineHandler implements Handler
 		private readonly ?FeedPreferenceService $feedPreferences = null,
 		private readonly ?FeedMarkerService $feedMarkers = null,
 		private readonly ?TimelinePageBudget $pageBudget = null,
+		private readonly ?AiContentService $aiContent = null,
 	) {
-		$this->presenter = $filters === null ? null : new PostFilterPresenter($filters, $media);
+		$this->presenter = $filters === null ? null : new PostFilterPresenter($filters, $media, $aiContent);
 	}
 
 	public function handle(Request $request): Response
@@ -85,7 +87,7 @@ final class HashtagTimelineHandler implements Handler
 					scope: $scope,
 				),
 				$anonymous
-					? fn (array $posts): array => PostTimelinePage::presentRows($this->media, $posts)
+					? fn (array $posts): array => PostTimelinePage::presentRows($this->media, $posts, $this->aiContent)
 					: fn (array $posts): array => $presenter->present(
 						(string) $userId,
 						FilterContext::Public,

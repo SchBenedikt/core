@@ -19,6 +19,7 @@ use AlohaSocial\Core\Domain\Post\PostNotFoundException;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
+use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\LocalRelationshipService;
 use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\PostService;
@@ -55,6 +56,7 @@ final class MediaCollectionService
 		private readonly IdGenerator $ids,
 		private readonly ?MediaService $media = null,
 		private readonly ?LocalRelationshipService $relationships = null,
+		private readonly ?AiContentService $aiContent = null,
 	) {
 	}
 
@@ -303,7 +305,12 @@ final class MediaCollectionService
 	 */
 	private function presentItem(Post $post, MediaCollectionItem $item): array
 	{
-		$data = $this->media?->presentPost($post) ?? $post->toArray();
+		if ($this->media !== null) {
+			$data = $this->media->presentPost($post, $post->authorId);
+		} else {
+			$data = $post->toArray();
+			$data['ai_generated'] = $this->aiContent?->isAiGenerated($post->content) ?? false;
+		}
 
 		return [
 			'post' => $data,

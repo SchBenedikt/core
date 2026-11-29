@@ -56,9 +56,18 @@ final class UserPreferenceService
 	) {
 	}
 
+	/**
+	 * Resolved preferences by user id for this service instance. A read path
+	 * consults the same reader's preference once per presented row, so the
+	 * lookup is memoised; {@see update()} rewrites the entry it just saved.
+	 *
+	 * @var array<string, UserPreference>
+	 */
+	private array $resolved = [];
+
 	public function preference(string $userId): UserPreference
 	{
-		return $this->preferences->preference($userId)
+		return $this->resolved[$userId] ??= $this->preferences->preference($userId)
 			?? UserPreference::defaults($userId, Time::toSecondPrecision($this->clock->now()));
 	}
 
@@ -171,6 +180,7 @@ final class UserPreferenceService
 			Time::toSecondPrecision($this->clock->now()),
 		);
 		$this->preferences->savePreference($preference);
+		$this->resolved[$userId] = $preference;
 
 		return $preference;
 	}
