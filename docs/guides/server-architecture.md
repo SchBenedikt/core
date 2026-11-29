@@ -238,10 +238,14 @@ flowchart TD
   `repost()/undoRepost()` from the favourite/boost handlers **after** the local
   row is committed. The local action must not fail because the remote mirror
   failed; log the stable reason and keep the local state.
-- Timeline: `$app->atprotoTimeline->getTimeline($account, $limit, $cursor)`.
-  Map `author.did` to a local user when the DID is linked, otherwise render a
-  read-only external author; cache the page if needed. A failure is shown as a
-  temporary error, never as an empty timeline.
+- Timeline: `$app->atprotoTimelines->timeline($userId, $limit, $cursor)`
+  applies the host moderation policy and the viewer's label verdicts
+  (fail-closed on labelled items without a viewer context); the raw
+  `$app->atprotoTimeline->getTimeline($account, $limit, $cursor)` port stays
+  available for unfiltered reads. Map `author.did` to a local user when the
+  DID is linked, otherwise render a read-only external author; cache the page
+  if needed. A failure is shown as a temporary error, never as an empty
+  timeline.
 
 ## 9. Worker and scheduler
 
