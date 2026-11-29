@@ -6,7 +6,7 @@
             "repository": "SchBenedikt/core",
             "package_version": "0.8.0",
             "method": "derived: Routes::manifest() and the CapabilityManifest of Application::inMemory() at generation time",
-            "route_manifest_sha256": "fe2fd164a709adc1b005d72734f5b32d37cf1d2731b3c48769294f21954bb9bc",
+            "route_manifest_sha256": "d32547f38f937132a78132e97f15137a1e7807e8be79566b432589f3569ebc9f",
             "capability_manifest_sha256": "b465c94a61f2158d405787775772d8c46e284f627797b6af4ad787a76c2b5396"
         },
         "nextcloud": {
@@ -225,9 +225,39 @@
                         "rate_limit": "120/60",
                         "required_scopes": [],
                         "summary": "OrderedCollection of a local account's public posts as Create activities."
+                    },
+                    {
+                        "name": "actors.post.replies",
+                        "method": "GET",
+                        "path": "/@{handle}/{token}/replies",
+                        "handler": "AlohaSocial\\Core\\Api\\PostEngagementCollectionsHandler",
+                        "requires_auth": false,
+                        "rate_limit": "120/60",
+                        "required_scopes": [],
+                        "summary": "Cursor-paged OrderedCollection of a local post's direct replies as note ids, under the author's actor path."
+                    },
+                    {
+                        "name": "actors.post.likes",
+                        "method": "GET",
+                        "path": "/@{handle}/{token}/likes",
+                        "handler": "AlohaSocial\\Core\\Api\\PostEngagementCollectionsHandler",
+                        "requires_auth": false,
+                        "rate_limit": "120/60",
+                        "required_scopes": [],
+                        "summary": "Cursor-paged OrderedCollection of the actors observed liking a local post; peer-reported totals are not enumerated."
+                    },
+                    {
+                        "name": "actors.post.shares",
+                        "method": "GET",
+                        "path": "/@{handle}/{token}/shares",
+                        "handler": "AlohaSocial\\Core\\Api\\PostEngagementCollectionsHandler",
+                        "requires_auth": false,
+                        "rate_limit": "120/60",
+                        "required_scopes": [],
+                        "summary": "Cursor-paged OrderedCollection of the actors observed sharing a local post through Announce activities."
                     }
                 ],
-                "route_count": 9,
+                "route_count": 12,
                 "verbs": [
                     "GET",
                     "POST"

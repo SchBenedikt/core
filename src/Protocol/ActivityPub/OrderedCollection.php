@@ -86,6 +86,98 @@ final class OrderedCollection
 		return $document;
 	}
 
+	/**
+	 * The root of a cursor-paged collection.
+	 *
+	 * Unlike {@see root()} this shape claims no `totalItems`: the per-post
+	 * engagement collections list only what this instance observed, so an
+	 * exact total is not knowable without scanning every source. `first`
+	 * always carries the limit so the page URL cannot be mistaken for the
+	 * root itself.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function cursorRoot(string $id, int $limit = self::DEFAULT_LIMIT, ?string $summary = null): array
+	{
+		$document = [
+			'@context' => ActivityFactory::CONTEXT,
+			'id' => $id,
+			'type' => 'OrderedCollection',
+			'first' => self::cursorUrl($id, null, null, $limit),
+		];
+
+		if ($summary !== null) {
+			$document['summary'] = $summary;
+		}
+
+		return $document;
+	}
+
+	/**
+	 * One page of a cursor-paged collection.
+	 *
+	 * There is no `prev`: the continuation cursor only walks forward, so a
+	 * page cannot honestly name the one before it. `$pageId` is the
+	 * canonical URL of this page — the same cursor parameters the request
+	 * carried, normalized — and `$next` is null on the last page.
+	 *
+	 * @param list<mixed> $items
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function cursorPage(
+		string $id,
+		string $pageId,
+		?string $next,
+		array $items,
+		?string $summary = null,
+	): array {
+		$document = [
+			'@context' => ActivityFactory::CONTEXT,
+			'id' => $pageId,
+			'type' => 'OrderedCollectionPage',
+			'partOf' => $id,
+			'orderedItems' => array_values($items),
+		];
+
+		if ($next !== null) {
+			$document['next'] = $next;
+		}
+
+		if ($summary !== null) {
+			$document['summary'] = $summary;
+		}
+
+		return $document;
+	}
+
+	/**
+	 * The canonical URL of one cursor page.
+	 *
+	 * The first page carries only the limit; a continuation carries the
+	 * `before`/`before_id` pair the REST engagement collections use, so a
+	 * peer can follow `next` without translating cursor dialects.
+	 */
+	public static function cursorUrl(
+		string $id,
+		?string $before,
+		?string $beforeId,
+		int $limit = self::DEFAULT_LIMIT,
+	): string {
+		$limit = self::clampLimit($limit);
+		$query = '';
+
+		if ($before !== null && trim($before) !== '') {
+			$query .= 'before=' . rawurlencode(trim($before));
+			if ($beforeId !== null && trim($beforeId) !== '') {
+				$query .= '&before_id=' . rawurlencode(trim($beforeId));
+			}
+			$query .= '&';
+		}
+
+		return $id . '?' . $query . 'limit=' . $limit;
+	}
+
 	public static function pageUrl(string $id, int $page, int $limit = self::DEFAULT_LIMIT): string
 	{
 		$page = self::clampPage($page);
