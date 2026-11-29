@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Domain\Timeline;
 
 use DateTimeImmutable;
 
+use function count;
 use function strcmp;
 
 /** In-memory feed read anchors for tests and the demo assembly. */
@@ -22,6 +23,18 @@ final class InMemoryFeedMarkerRepository implements FeedMarkerRepository
 	public function find(string $userId, string $feed): ?FeedMarker
 	{
 		return $this->markers[FeedMarker::idFor($userId, $feed)] ?? null;
+	}
+
+	public function countForUser(string $userId): int
+	{
+		$feeds = [];
+		foreach ($this->markers as $marker) {
+			if ($marker->userId === $userId) {
+				$feeds[$marker->feed] = true;
+			}
+		}
+
+		return count($feeds);
 	}
 
 	public function save(FeedMarker $marker): void
