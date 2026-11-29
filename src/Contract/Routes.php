@@ -15,6 +15,8 @@ use AlohaSocial\Core\Api\BlocksHandler;
 use AlohaSocial\Core\Api\ClearNotificationsHandler;
 use AlohaSocial\Core\Api\ConversationMuteStatusHandler;
 use AlohaSocial\Core\Api\DismissConversationHandler;
+use AlohaSocial\Core\Api\DomainHidesHandler;
+use AlohaSocial\Core\Api\HideDomainHandler;
 use AlohaSocial\Core\Api\MarkConversationReadHandler;
 use AlohaSocial\Core\Api\BoostPostHandler;
 use AlohaSocial\Core\Api\ActorCollectionsHandler;
@@ -125,6 +127,7 @@ use AlohaSocial\Core\Api\QuoteAuthorizationHandler;
 use AlohaSocial\Core\Api\RevokeQuoteAuthorizationHandler;
 use AlohaSocial\Core\Api\UnreactFromRemotePostHandler;
 use AlohaSocial\Core\Api\UnfollowHashtagHandler;
+use AlohaSocial\Core\Api\UnhideDomainHandler;
 use AlohaSocial\Core\Api\UploadMediaHandler;
 use AlohaSocial\Core\Api\UnfollowHandler;
 use AlohaSocial\Core\Api\SearchHandler;
@@ -780,6 +783,30 @@ final class Routes
 				handler: UnfollowHashtagHandler::class,
 				requiresAuth: true,
 				summary: 'Unfollow a hashtag; an absent follow is a successful no-op.',
+			),
+			new Route(
+				name: 'domain_hides.list',
+				method: 'GET',
+				path: $base . '/domain_hides',
+				handler: DomainHidesHandler::class,
+				requiresAuth: true,
+				summary: 'The signed-in account\'s personal domain hides, newest first.',
+			),
+			new Route(
+				name: 'domain_hides.hide',
+				method: 'POST',
+				path: $base . '/domain_hides',
+				handler: HideDomainHandler::class,
+				requiresAuth: true,
+				summary: 'Hide a whole domain for the signed-in account; idempotent per domain.',
+			),
+			new Route(
+				name: 'domain_hides.unhide',
+				method: 'DELETE',
+				path: $base . '/domain_hides/{domain}',
+				handler: UnhideDomainHandler::class,
+				requiresAuth: true,
+				summary: 'Remove a personal domain hide; an absent hide is a successful no-op.',
 			),
 			new Route(
 				name: 'recommendations.get',

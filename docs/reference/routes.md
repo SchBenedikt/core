@@ -7,7 +7,7 @@ and versioned under `/api/v1` except the liveness probe, the protocol
 endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
-defaults to `/api/mastodon/v1`). There are 257 routes in total; 61 use the
+defaults to `/api/mastodon/v1`). There are 260 routes in total; 61 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -81,6 +81,9 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `followed_tags.list` | `GET` | `/api/v1/followed_tags` | yes | — |
 | `followed_tags.follow` | `POST` | `/api/v1/followed_tags` | yes | — |
 | `followed_tags.unfollow` | `DELETE` | `/api/v1/followed_tags/{tag}` | yes | — |
+| `domain_hides.list` | `GET` | `/api/v1/domain_hides` | yes | — |
+| `domain_hides.hide` | `POST` | `/api/v1/domain_hides` | yes | — |
+| `domain_hides.unhide` | `DELETE` | `/api/v1/domain_hides/{domain}` | yes | — |
 | `recommendations.get` | `GET` | `/api/v1/recommendations` | yes | — |
 | `recommendations.preferences.get` | `GET` | `/api/v1/recommendations/preferences` | yes | — |
 | `recommendations.preferences.update` | `PATCH` | `/api/v1/recommendations/preferences` | yes | — |
@@ -760,6 +763,31 @@ followed tags appears once. Followers-only, direct and deleted posts never
 appear. With no followed tags the page is empty rather than an error. A
 malformed `before` is `400 invalid_cursor`; a malformed tag or `before_tag` is
 `400 invalid_tag`.
+
+### Domain hides
+
+```http
+GET /api/v1/domain_hides?limit=50&before=2026-11-11T10:00:00Z&before_domain=bad.example
+POST /api/v1/domain_hides
+Content-Type: application/json
+
+{"domain": "https://Bad.Example./"}
+
+DELETE /api/v1/domain_hides/bad.example
+```
+
+A domain hide is a private per-reader rule persisted in `social_domain_hide`:
+content authored on the domain disappears from the owner's home timeline,
+including as the author of a boosted post. It is not an instance moderation
+block — federation, other readers and public surfaces are unaffected, and
+subdomains are not implied (`bad.example` does not hide `sub.bad.example`).
+`POST` normalizes the input (bare host or URL, lower case, no port or
+trailing dot) and answers `201` for a new row or `200` for an existing one;
+a malformed domain is `422 validation_failed`. `DELETE` is idempotent and
+answers `{"removed": true|false}`. `GET` returns the caller's hides newest
+first in `{"hides": [{"domain": "…", "created_at": "…"}]}`; `limit`
+defaults to 50 and is clamped to 1–200, `before` is the exclusive
+`created_at` and `before_domain` breaks an equal-timestamp tie.
 
 ## Followers
 
