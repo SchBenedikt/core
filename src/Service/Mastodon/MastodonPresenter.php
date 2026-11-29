@@ -14,6 +14,7 @@ use AlohaSocial\Core\Domain\Federation\LocalActorProfile;
 use AlohaSocial\Core\Domain\Federation\LocalActorProfileProvider;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
+use AlohaSocial\Core\Domain\LinkCard\LinkCard;
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Notification\Notification;
 use AlohaSocial\Core\Domain\Post\BookmarkRepository;
@@ -37,6 +38,7 @@ use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
 use AlohaSocial\Core\Service\Federation\RemotePostAccess;
 use AlohaSocial\Core\Service\InstanceInfo;
 use AlohaSocial\Core\Service\LocalRelationshipService;
+use AlohaSocial\Core\Service\LinkCard\LinkCardService;
 use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\MuteService;
 use AlohaSocial\Core\Service\ReactionService;
@@ -70,6 +72,7 @@ final class MastodonPresenter
 		private readonly ?PostPinRepository $pins = null,
 		private readonly ?RemotePostRepository $remotePosts = null,
 		private readonly ?RemotePostAccess $remoteAccess = null,
+		private readonly ?LinkCardService $linkCards = null,
 	) {
 	}
 
@@ -162,6 +165,8 @@ final class MastodonPresenter
 		?bool $reblogged = null,
 		?bool $bookmarked = null,
 		?bool $muted = null,
+		?LinkCard $linkCard = null,
+		bool $linkCardLoaded = false,
 	): array {
 		$attachments = [];
 		$presented = $this->media === null ? [] : ($this->media->presentPost($post)['attachments'] ?? []);
@@ -202,7 +207,7 @@ final class MastodonPresenter
 			'mentions' => $this->mentions($post),
 			'tags' => $this->tags($post->content),
 			'emojis' => [],
-			'card' => null,
+			'card' => $this->statusCard($post, $linkCard, $linkCardLoaded),
 			'poll' => $this->poll($post, $viewerId, $viewerVote, $viewerVoteLoaded),
 			'quote' => $this->quote($post, $viewerId),
 			'favourited' => $favourited
@@ -331,9 +336,11 @@ final class MastodonPresenter
 				$pollVotes = [];
 			}
 		}
+		$linkCards = $this->linkCards?->cardsForPosts($postIds) ?? [];
 
-		return array_map(
-			fn (Post $post): array => $this->status(
+		$result = [];
+		foreach ($posts as $post) {
+			$result[] = $this->status(
 				$post,
 				$viewerId,
 				$counts[$post->id] ?? 0,
@@ -345,9 +352,74 @@ final class MastodonPresenter
 				$reblogged[$post->id] ?? false,
 				$bookmarked[$post->id] ?? false,
 				isset($muted[$post->authorId]),
-			),
-			$posts,
-		);
+				$linkCards[$post->id] ?? null,
+				true,
+			);
+		}
+
+		return $result;
+	}
+
+	/**
+	 * The Mastodon link card entity for one post, or null.
+	 *
+	 * The image is the local media URL of the imported preview attachment:
+	 * clients load our route, never the origin server that published the
+	 * page, so rendering a timeline cannot leak the reader's IP to it.
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	private function statusCard(Post $post, ?LinkCard $linkCard, bool $loaded): ?array
+	{
+		$card = $loaded ? $linkCard : $this->linkCards?->cardForPost($post);
+		if ($card === null) {
+			return null;
+		}
+
+		$image = null;
+		if ($card->imageAttachmentId !== null && $this->media !== null) {
+			$attachment = $this->media->find($card->imageAttachmentId);
+			if ($attachment !== null) {
+				$image = $this->media->present($attachment)['url'] ?? null;
+			}
+		}
+
+		return [
+			'url' => $card->url,
+			'title' => $card->title,
+			'description' => $card->description,
+			'image' => $image,
+		];
+	}
+
+	/**
+	 * The card of a remote post reuses its signed, already-validated object
+	 * metadata. Nothing is fetched for a remote link: the peer's title is
+	 * the only card data that exists, exactly like the native projection.
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	private function remoteCard(RemotePost $post): ?array
+	{
+		if ($post->isBoost() || $post->deletedAt !== null) {
+			return null;
+		}
+
+		if ($post->audience !== null && !$post->audience->isPubliclyVisible()) {
+			return null;
+		}
+
+		$title = $post->metadata?->title;
+		if ($title === null) {
+			return null;
+		}
+
+		return [
+			'url' => $post->objectId,
+			'title' => $title,
+			'description' => null,
+			'image' => null,
+		];
 	}
 
 	/**
@@ -415,7 +487,7 @@ final class MastodonPresenter
 			'mentions' => [],
 			'tags' => $this->tags($post->content),
 			'emojis' => [],
-			'card' => null,
+			'card' => $this->remoteCard($post),
 			'poll' => null,
 			'quote' => $this->remoteQuote($post, $viewerId, $quoteDepth),
 			'favourited' => $favourited,

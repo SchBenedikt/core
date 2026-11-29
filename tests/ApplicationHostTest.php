@@ -46,6 +46,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteObjectTombstoneSchema;
 use AlohaSocial\Core\Domain\Federation\RemotePostSchema;
 use AlohaSocial\Core\Domain\Federation\RemoteThreadPost;
 use AlohaSocial\Core\Domain\Federation\RemoteThreadSchema;
+use AlohaSocial\Core\Domain\LinkCard\LinkCardSchema;
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Media\AttachmentSchema;
 use AlohaSocial\Core\Domain\Moderation\HeldPostSchema;
@@ -1452,6 +1453,7 @@ final class ApplicationHostTest extends TestCase
 		RemoteObjectTombstoneSchema::create($database);
 		PostDeliverySchema::create($database);
 		RemoteThreadSchema::create($database);
+		LinkCardSchema::create($database);
 		BlockSchema::create($database);
 	\AlohaSocial\Core\Domain\Federation\InboundBlockSchema::create($database);
 		MuteSchema::create($database);

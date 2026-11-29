@@ -52,6 +52,13 @@ final class JobType
 	public const ACCOUNT_ERASURE_BLOB_RETRY = 'account.erasure.blob_retry';
 
 	/**
+	 * Fetches OpenGraph metadata for the first link of one post revision.
+	 * The payload carries the post id, revision and normalized URL; the
+	 * handler re-verifies all three before any network access.
+	 */
+	public const LINK_PREVIEW = 'link.preview';
+
+	/**
 	 * Publishes one due scheduled post. The payload carries the schedule id,
 	 * not a copy of the content, so a reschedule is honoured.
 	 */

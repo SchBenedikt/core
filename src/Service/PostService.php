@@ -49,6 +49,7 @@ use AlohaSocial\Core\Platform\Events\StreamEventDraft;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
 use AlohaSocial\Core\Service\Atproto\AtprotoPublishService;
 use AlohaSocial\Core\Service\Federation\RemotePostAccess;
+use AlohaSocial\Core\Service\LinkCard\LinkCardService;
 use AlohaSocial\Core\Service\LocalRelationshipService;
 use AlohaSocial\Core\Service\Search\SearchIndexer;
 use AlohaSocial\Core\Support\IdGenerator;
@@ -112,6 +113,7 @@ final class PostService
 		private readonly ?RemotePostImporter $remoteImporter = null,
 		private readonly ?PostDeliveryRepository $deliveries = null,
 		private readonly ?DirectMessagePolicy $directMessagePolicy = null,
+		private readonly ?LinkCardService $linkCards = null,
 	) {
 	}
 
@@ -213,6 +215,7 @@ final class PostService
 				fn (): array => $this->activities->createNote($post),
 				$mentionTargets,
 			);
+			$this->linkCards?->schedule($post);
 		});
 
 		$this->searchIndexer?->indexPost($post);
@@ -591,6 +594,7 @@ final class PostService
 				Time::format($deletedAt),
 			));
 			$this->pins?->removeForPost($postId);
+			$this->linkCards?->removeForPost($postId);
 			$this->atproto?->scheduleDelete($post);
 
 			$this->enqueueDelivery($post, fn (): array => $this->activities->deleteNote($post, $deletedAt));
@@ -723,6 +727,9 @@ final class PostService
 				));
 			}
 			$this->revisions?->add($snapshot);
+			// The card is keyed by revision: the old preview is dropped and a
+			// new fetch is queued only when the edited post stays public.
+			$this->linkCards?->schedule($edited);
 			if (!$edited->visibility->mayListPublicly()) {
 				// AT Protocol records are public. If this post was mirrored while
 				// public, remove that record in the same durable transaction as
