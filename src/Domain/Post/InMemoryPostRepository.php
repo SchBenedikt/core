@@ -323,6 +323,56 @@ final class InMemoryPostRepository implements PostRepository, PostSearchReposito
 		return $related;
 	}
 
+	public function linkTimeline(
+		string $url,
+		int $limit,
+		?DateTimeImmutable $before = null,
+		?string $beforeId = null,
+		bool $hideReplies = false,
+	): array {
+		return $this->slice(
+			array_values(array_filter(
+				$this->posts,
+				static fn (Post $post): bool => !$post->isDeleted()
+					&& !$post->isArchived()
+					&& $post->visibility->mayListPublicly()
+					&& (!$hideReplies || $post->replyParentRef() === null)
+					&& in_array($url, Links::extract($post->content), true),
+			)),
+			$limit,
+			$before,
+			$beforeId,
+		);
+	}
+
+	public function trendingLinks(DateTimeImmutable $since, int $limit, int $offset): array
+	{
+		$counts = [];
+		foreach ($this->posts as $post) {
+			if ($post->isDeleted() || $post->isArchived()
+				|| !$post->visibility->mayListPublicly()
+				|| $post->publishedAt < $since) {
+				continue;
+			}
+			foreach (Links::extract($post->content) as $url) {
+				$counts[$url] = ($counts[$url] ?? 0) + 1;
+			}
+		}
+
+		$ordered = array_keys($counts);
+		usort(
+			$ordered,
+			static fn (string $a, string $b): int => ($counts[$b] <=> $counts[$a]) ?: strcmp($a, $b),
+		);
+
+		$links = [];
+		foreach (array_slice($ordered, max(0, $offset), max(1, $limit)) as $url) {
+			$links[$url] = $counts[$url];
+		}
+
+		return $links;
+	}
+
 	public function authorTimeline(
 		string $userId,
 		int $limit,

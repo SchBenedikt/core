@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Domain\Post;
 
 use AlohaSocial\Core\Platform\Db\Connection;
+use AlohaSocial\Core\Platform\Db\SchemaUpgrade;
 
 /**
  * The canonical schema of the post table.
@@ -28,6 +29,16 @@ final class PostSchema
 	public const RECIPIENT_TABLE = 'social_post_recipient';
 
 	public const HASHTAG_TABLE = 'social_post_hashtag';
+
+	/**
+	 * Normalized links extracted from post content, one row per distinct URL.
+	 *
+	 * The link feed and trending links read this index instead of scanning
+	 * post text; like the hashtag rows it is derived data rebuilt on write.
+	 */
+	public const LINK_TABLE = 'social_post_link';
+
+	public const LINK_INDEX = 'social_post_link_url';
 
 	/**
 	 * Superseded versions of a post, written by an edit.
@@ -61,6 +72,24 @@ final class PostSchema
 			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN in_reply_to_remote_object_id VARCHAR(512) NULL',
 			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN in_reply_to_remote_author VARCHAR(512) NULL',
 		];
+	}
+
+	/**
+	 * Adds the post link index to an installation created before link feeds.
+	 *
+	 * Idempotent through the catalogue helpers, so a host may call it from the
+	 * same migration step on every deploy; the backfill of existing posts is
+	 * the host's choice — new writes index their links either way.
+	 */
+	public static function upgradeLinks(Connection $connection): void
+	{
+		SchemaUpgrade::createTableIfMissing($connection, self::LINK_TABLE, self::linkTableStatement());
+		SchemaUpgrade::createIndexIfMissing(
+			$connection,
+			self::LINK_TABLE,
+			self::LINK_INDEX,
+			'url, post_id',
+		);
 	}
 
 	/**
@@ -116,6 +145,8 @@ final class PostSchema
 			. ' PRIMARY KEY (post_id, hashtag)'
 			. ')',
 			'CREATE INDEX ' . self::HASHTAG_TABLE . '_tag ON ' . self::HASHTAG_TABLE . ' (hashtag, post_id)',
+			self::linkTableStatement(),
+			self::linkIndexStatement(),
 			'CREATE TABLE ' . self::REVISION_TABLE . ' ('
 			. ' post_id VARCHAR(64) NOT NULL,'
 			. ' revision INTEGER NOT NULL,'
@@ -136,5 +167,20 @@ final class PostSchema
 		foreach (self::statements() as $statement) {
 			$connection->execute($statement);
 		}
+	}
+
+	private static function linkTableStatement(): string
+	{
+		return 'CREATE TABLE ' . self::LINK_TABLE . ' ('
+			. ' post_id VARCHAR(64) NOT NULL,'
+			. ' url VARCHAR(1024) NOT NULL,'
+			. ' position INTEGER NOT NULL,'
+			. ' PRIMARY KEY (post_id, url)'
+			. ')';
+	}
+
+	private static function linkIndexStatement(): string
+	{
+		return 'CREATE INDEX ' . self::LINK_INDEX . ' ON ' . self::LINK_TABLE . ' (url, post_id)';
 	}
 }

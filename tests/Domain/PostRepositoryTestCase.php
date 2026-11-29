@@ -632,6 +632,67 @@ abstract class PostRepositoryTestCase extends TestCase
 		self::assertSame([], $repository->relatedHashtags('missing', 10));
 	}
 
+	public function testLinkTimelineIsExactPublicAndCursorAware(): void
+	{
+		$repository = $this->repository();
+		$url = 'https://example.com/story';
+		$repository->insert($this->post('l1', 'alice', Visibility::Public, '2026-11-11T10:00:00Z', content: 'Read ' . $url));
+		$repository->insert($this->post('l2', 'bob', Visibility::Unlisted, '2026-11-11T10:01:00Z', content: 'unlisted ' . $url));
+		$repository->insert($this->post('l3', 'carol', Visibility::Followers, '2026-11-11T10:02:00Z', content: 'followers ' . $url));
+		$repository->insert($this->post('l4', 'dave', Visibility::Direct, '2026-11-11T10:03:00Z', content: 'direct ' . $url, recipientIds: ['alice']));
+		$repository->insert($this->post('l5', 'alice', Visibility::Public, '2026-11-11T10:04:00Z', content: 'deleted ' . $url));
+		$repository->insert($this->post('l6', 'alice', Visibility::Public, '2026-11-11T10:05:00Z', content: 'other https://example.com/other'));
+		$repository->softDelete('l5', Time::parse('2026-11-11T11:00:00Z'));
+
+		self::assertSame(
+			['l1'],
+			array_column($repository->linkTimeline($url, 10), 'id'),
+		);
+		self::assertSame(
+			['l1'],
+			array_column($repository->linkTimeline($url, 10, Time::parse('2026-11-11T10:01:00Z'), 'l2'), 'id'),
+		);
+		self::assertSame(['l1'], array_column($repository->linkTimeline($url, 1), 'id'));
+		self::assertSame([], $repository->linkTimeline('https://example.com/missing', 10));
+	}
+
+	public function testLinkTimelineMatchesNormalizedSpellingOnly(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->post('n1', 'alice', Visibility::Public, '2026-11-11T10:00:00Z', content: 'HTTPS://EXAMPLE.COM:443/a?x=1#frag'));
+		$repository->insert($this->post('n2', 'bob', Visibility::Public, '2026-11-11T10:01:00Z', content: 'https://example.com/a?x=1'));
+		$repository->insert($this->post('n3', 'carol', Visibility::Public, '2026-11-11T10:02:00Z', content: 'https://example.com/a?x=2'));
+
+		// Scheme and host case, the default port and the fragment collapse;
+		// the query stays part of the identity, so n2 and n3 are other links.
+		self::assertSame(
+			['n1'],
+			array_column($repository->linkTimeline('https://example.com/a?x=1#frag', 10), 'id'),
+		);
+	}
+
+	public function testTrendingLinksCountDistinctPublicPostsInWindow(): void
+	{
+		$repository = $this->repository();
+		$hot = 'https://example.com/hot';
+		$cold = 'https://example.com/cold';
+		$repository->insert($this->post('w1', 'alice', Visibility::Public, '2026-11-11T10:00:00Z', content: $hot . ' and ' . $cold));
+		$repository->insert($this->post('w2', 'bob', Visibility::Public, '2026-11-11T10:01:00Z', content: 'again ' . $hot));
+		$repository->insert($this->post('w3', 'carol', Visibility::Unlisted, '2026-11-11T10:02:00Z', content: $hot));
+		$repository->insert($this->post('w4', 'dave', Visibility::Public, '2026-11-11T10:03:00Z', content: $hot));
+		$repository->softDelete('w4', Time::parse('2026-11-11T11:00:00Z'));
+		$repository->insert($this->post('w5', 'erin', Visibility::Public, '2026-11-10T09:00:00Z', content: 'old ' . $cold . ' ' . $cold));
+
+		$since = Time::parse('2026-11-11T00:00:00Z');
+		self::assertSame(
+			[$hot => 2, $cold => 1],
+			$repository->trendingLinks($since, 10, 0),
+		);
+		self::assertSame([$hot => 2], $repository->trendingLinks($since, 1, 0));
+		self::assertSame([$cold => 1], $repository->trendingLinks($since, 10, 1));
+		self::assertSame([], $repository->trendingLinks(Time::parse('2026-11-12T00:00:00Z'), 10, 0));
+	}
+
 	public function testFollowedHashtagTimelineMatchesAnyTagOnceAndUsesTheSharedCursor(): void
 	{
 		$repository = $this->repository();

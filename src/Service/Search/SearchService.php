@@ -21,6 +21,7 @@ use AlohaSocial\Core\Domain\Search\SearchIndex;
 use AlohaSocial\Core\Domain\Search\SearchKind;
 use AlohaSocial\Core\Domain\Search\SearchRecord;
 use AlohaSocial\Core\Domain\Search\SearchSource;
+use AlohaSocial\Core\Domain\Post\PostRepository;
 use AlohaSocial\Core\Domain\Search\TrendRepository;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Service\LocalRelationshipService;
@@ -75,6 +76,7 @@ final class SearchService
 		private readonly ?MuteService $mutes = null,
 		private readonly ?ModerationPolicy $moderation = null,
 		private readonly ?HiddenDomainRepository $hiddenDomains = null,
+		private readonly ?PostRepository $posts = null,
 	) {
 	}
 
@@ -196,6 +198,39 @@ final class SearchService
 				$this->trends->top($since, $limit),
 			),
 		];
+	}
+
+	/**
+	 * Links most attached to live public posts in the window, most shared
+	 * first. The corpus is already public-only; hosts the moderation policy
+	 * disallows are dropped here, the same filter the reference
+	 * TrendReviewService applies to link trends.
+	 *
+	 * @return array{window_seconds: int, links: list<array{url: string, shares: int}>}
+	 */
+	public function trendingLinks(int $limit, int $offset, int $windowSeconds = self::DEFAULT_TREND_WINDOW_SECONDS): array
+	{
+		$limit = max(1, min(self::MAX_LIMIT, $limit));
+		$offset = max(0, $offset);
+		$windowSeconds = max(60, min(self::MAX_TREND_WINDOW_SECONDS, $windowSeconds));
+		if ($this->posts === null) {
+			return ['window_seconds' => $windowSeconds, 'links' => []];
+		}
+
+		$since = Time::toSecondPrecision($this->clock->now()->modify('-' . $windowSeconds . ' seconds'));
+		$links = [];
+		foreach ($this->posts->trendingLinks($since, $limit, $offset) as $url => $shares) {
+			$host = parse_url($url, PHP_URL_HOST);
+			if ($this->moderation !== null
+				&& is_string($host)
+				&& !$this->moderation->allowsDomain($host)) {
+				continue;
+			}
+
+			$links[] = ['url' => $url, 'shares' => $shares];
+		}
+
+		return ['window_seconds' => $windowSeconds, 'links' => $links];
 	}
 
 	/**

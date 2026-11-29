@@ -1,0 +1,96 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Aloha Social contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace AlohaSocial\Core\Api;
+
+use AlohaSocial\Core\Domain\Filter\FilterContext;
+use AlohaSocial\Core\Domain\Post\Links;
+use AlohaSocial\Core\Domain\Post\Post;
+use AlohaSocial\Core\Http\Handler;
+use AlohaSocial\Core\Http\HttpException;
+use AlohaSocial\Core\Http\Request;
+use AlohaSocial\Core\Http\Response;
+use AlohaSocial\Core\Service\FeedPreferenceService;
+use AlohaSocial\Core\Service\FilterService;
+use AlohaSocial\Core\Service\InvalidCursorException;
+use AlohaSocial\Core\Service\MediaService;
+use AlohaSocial\Core\Service\TimelineService;
+
+/**
+ * `GET /api/v1/timelines/link?url=&limit=&before=&before_id=&include_filtered=`
+ *
+ * A public link timeline: posts carrying exactly one normalized URL. The
+ * reference `/timelines/link` answers an empty page for a missing or unknown
+ * URL; normalization here gives the same result — a URL no post could have
+ * indexed matches nothing. Followers-only and direct posts are never
+ * included, so the route needs no viewer and cannot leak a restricted post
+ * through a guessed link.
+ */
+final class LinkTimelineHandler implements Handler
+{
+	private readonly ?PostFilterPresenter $presenter;
+
+	public function __construct(
+		private readonly TimelineService $timelines,
+		private readonly ?MediaService $media = null,
+		?FilterService $filters = null,
+		private readonly ?FeedPreferenceService $feedPreferences = null,
+	) {
+		$this->presenter = $filters === null ? null : new PostFilterPresenter($filters, $media);
+	}
+
+	public function handle(Request $request): Response
+	{
+		$rawUrl = (string) $request->queryParam('url', '');
+		$limit = $request->queryInt('limit', TimelineService::DEFAULT_LIMIT, 1, TimelineService::MAX_LIMIT);
+		$batchSize = min(TimelineService::MAX_LIMIT, $limit * 2);
+
+		$anonymous = $this->presenter === null || $request->userId === null;
+		$presenter = $this->presenter;
+		$userId = $request->userId;
+		$includeFiltered = FilterRequestParser::includeFiltered($request);
+		$hideRepliesParam = $request->queryParam('hide_replies');
+		$hideReplies = $hideRepliesParam !== null
+			? !in_array(strtolower($hideRepliesParam), ['0', 'false', 'no'], true)
+			: $userId !== null && ($this->feedPreferences?->preference($userId)->hideReplies ?? true);
+
+		try {
+			$page = PostTimelinePage::collect(
+				$limit,
+				$batchSize,
+				fn (?string $before, ?string $beforeId): array => $this->timelines->links(
+					$rawUrl,
+					$batchSize,
+					$before,
+					$beforeId,
+					hideReplies: $hideReplies,
+					viewerId: $userId,
+				),
+				$anonymous
+					? fn (array $posts): array => $this->media === null
+					? array_map(static fn (Post $post): array => $post->toArray(), $posts)
+					: $this->media->presentPosts($posts)
+					: fn (array $posts): array => $presenter->present(
+						(string) $userId,
+						FilterContext::Public,
+						$posts,
+						$includeFiltered,
+					),
+				$request->queryParam('before'),
+				$request->queryParam('before_id'),
+			);
+		} catch (InvalidCursorException $exception) {
+			throw HttpException::badRequest('invalid_cursor', $exception->getMessage());
+		}
+
+		return PostTimelinePage::response($page['source'], $page['presented'], $limit, $page['more'], [
+			'url' => Links::normalize($rawUrl) ?? '',
+		]);
+	}
+}
