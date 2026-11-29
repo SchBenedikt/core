@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Feed read boundaries:** the native home, public and tag timeline
+  responses now carry `read_boundary` — the signed-in account's stored read
+  anchor for the matching feed (`home`, `public`, `tag:{tag}`) — so clients
+  can draw the "new since last read" divider without a second request.
+  Fetching a timeline still never marks posts read.
+- **Feed marker hardening:** an account keeps at most 16 distinct feed
+  markers (`FeedMarkerService::MAX_FEEDS_PER_USER`); a marker whose anchor
+  post was deleted recovers with reset semantics instead of pointing at
+  nothing, while anchors the core never stored (notification ids,
+  filtered-out posts) are preserved. Part of #171.
+
 - **Follow delivery diagnostics and retry:** outgoing follow edges now carry
   their transport state (`waiting`/`sending`/`failing`/`delivered`/
   `abandoned`, attempts and the sanitized last error) separately from the

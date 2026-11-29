@@ -217,6 +217,23 @@ wants everything to be new again sends `reset`. A marker is an anchor, not a
 count: it stores the last post the reader saw, and the host compares it with
 the timeline page to draw the unread boundary.
 
+An account keeps at most `FeedMarkerService::MAX_FEEDS_PER_USER` (16)
+distinct feed markers; advancing a new feed past the cap is refused while
+existing feeds stay writable and `reset` frees a slot. When the post an
+anchor points at is deleted — locally or as an imported remote activity —
+the marker recovers with reset semantics: the row is cleared on the next
+read or advance so the feed is unread again instead of pointing at nothing.
+Anchors the core cannot prove were deleted (notification ids, posts it never
+stored) are kept.
+
+The native timeline responses carry the boundary for the signed-in reader:
+`GET /api/v1/timelines/home` reports the `home` marker, `…/timelines/public`
+the `public` marker and `…/timelines/tag/{tag}` the `tag:{tag}` marker as
+`read_boundary: {feed, anchor_post_id, anchor_at}` or `null`. Fetching a
+timeline never moves the marker — only an explicit `PUT` does. New-item
+counts are deliberately not computed: filters and visibility can hide rows,
+so the boundary stays an anchor the client compares against the page.
+
 ## Remote deletes
 
 A remote `Delete` soft-deletes the stored post or boost by activity id or object
