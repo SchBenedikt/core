@@ -2068,7 +2068,7 @@ final class Routes
 				requiresAuth: true,
 				rateLimit: '30/900',
 				requiredScopes: ['write:lists'],
-				summary: 'Create a private named list of local accounts.',
+				summary: 'Create a private named list of accounts the owner follows.',
 			),
 			new Route(
 				name: 'mastodon.lists.show',
@@ -2108,7 +2108,7 @@ final class Routes
 				requiresAuth: true,
 				rateLimit: '60/60',
 				requiredScopes: ['read:lists'],
-				summary: 'List the local accounts in one owned list, newest first.',
+				summary: 'List the accounts in one owned list, newest first.',
 			),
 			new Route(
 				name: 'mastodon.lists.accounts.add',
@@ -2118,7 +2118,7 @@ final class Routes
 				requiresAuth: true,
 				rateLimit: '30/900',
 				requiredScopes: ['write:lists'],
-				summary: 'Add local accounts to one owned list; existing membership is idempotent.',
+				summary: 'Add followed local or remote accounts to one owned list; existing membership is idempotent.',
 			),
 			new Route(
 				name: 'mastodon.lists.accounts.remove',
@@ -2128,7 +2128,7 @@ final class Routes
 				requiresAuth: true,
 				rateLimit: '30/900',
 				requiredScopes: ['write:lists'],
-				summary: 'Remove local accounts from one owned list; absent membership is a no-op.',
+				summary: 'Remove accounts from one owned list; absent membership is a no-op.',
 			),
 			new Route(
 				name: 'mastodon.timelines.list',
@@ -2138,7 +2138,7 @@ final class Routes
 				requiresAuth: true,
 				rateLimit: '60/60',
 				requiredScopes: ['read:lists'],
-				summary: 'Statuses from the local accounts in one owned list, newest first.',
+				summary: 'Statuses from the accounts in one owned list, newest first.',
 			),
 			new Route(
 				name: 'mastodon.polls.show',
