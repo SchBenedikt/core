@@ -31,6 +31,7 @@ final class FeedPreferenceSchema
 			. ' hide_replies SMALLINT NOT NULL DEFAULT 1,'
 			. ' hide_boosts SMALLINT NOT NULL DEFAULT 0,'
 			. ' thread_sort VARCHAR(20) NOT NULL DEFAULT \'oldest\','
+			. ' reply_mode VARCHAR(20) NULL,'
 			. ' updated_at VARCHAR(20) NOT NULL'
 			. ')',
 		];
@@ -46,6 +47,9 @@ final class FeedPreferenceSchema
 	{
 		return [
 			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN thread_sort VARCHAR(20) NOT NULL DEFAULT \'oldest\'',
+			// NULL keeps rows written before reply modes existed on the legacy
+			// derivation: the reader falls back to hide_replies.
+			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN reply_mode VARCHAR(20) NULL',
 		];
 	}
 
@@ -65,6 +69,12 @@ final class FeedPreferenceSchema
 			self::TABLE,
 			'thread_sort',
 			'VARCHAR(20) NOT NULL DEFAULT \'oldest\'',
+		);
+		SchemaUpgrade::addColumnIfMissing(
+			$connection,
+			self::TABLE,
+			'reply_mode',
+			'VARCHAR(20) NULL',
 		);
 	}
 

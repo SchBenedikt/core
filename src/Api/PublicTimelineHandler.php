@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Api;
 
 use AlohaSocial\Core\Domain\Filter\FilterContext;
 use AlohaSocial\Core\Domain\Media\MediaKind;
+use AlohaSocial\Core\Domain\Timeline\FeedPreference;
 use AlohaSocial\Core\Domain\Timeline\TimelineScope;
 use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
@@ -22,6 +23,7 @@ use AlohaSocial\Core\Service\FeedPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\InvalidCursorException;
 use AlohaSocial\Core\Service\MediaService;
+use AlohaSocial\Core\Service\ReplyAudienceService;
 use AlohaSocial\Core\Service\TimelinePageBudget;
 use AlohaSocial\Core\Service\TimelineService;
 
@@ -44,6 +46,7 @@ final class PublicTimelineHandler implements Handler
 		private readonly ?FeedMarkerService $feedMarkers = null,
 		private readonly ?TimelinePageBudget $pageBudget = null,
 		private readonly ?AiContentService $aiContent = null,
+		private readonly ?ReplyAudienceService $replyAudience = null,
 	) {
 		$this->presenter = $filters === null ? null : new PostFilterPresenter($filters, $media, $aiContent);
 	}
@@ -65,11 +68,16 @@ final class PublicTimelineHandler implements Handler
 		$includeFiltered = FilterRequestParser::includeFiltered($request);
 		// Signed-in readers get the same reply control as the home timeline:
 		// an explicit query parameter wins, then the stored preference, then
-		// the historical hide. Anonymous reads are unchanged.
-		$hideRepliesParam = $request->queryParam('hide_replies');
-		$hideReplies = $hideRepliesParam !== null
-			? !in_array(strtolower($hideRepliesParam), ['0', 'false', 'no'], true)
-			: $userId !== null && ($this->feedPreferences?->preference($userId)->hideReplies ?? true);
+		// the historical hide. Anonymous reads are unchanged. The `followed`
+		// mode drops replies by authors the reader does not follow inside the
+		// page-fill loop, so pagination still advances past them.
+		$replyMode = FeedReplyMode::resolve(
+			$request,
+			$userId === null ? null : $this->feedPreferences?->preference($userId),
+			$userId !== null,
+		);
+		$hideReplies = $replyMode === FeedPreference::REPLY_MODE_NONE;
+		$followedReplies = FeedReplyMode::followedSet($replyMode, $userId, $this->replyAudience);
 
 		$scope = TimelineScope::Local;
 		$scopeParam = $request->queryParam('scope');
@@ -94,11 +102,15 @@ final class PublicTimelineHandler implements Handler
 					scope: $scope,
 				),
 				$anonymous
-					? fn (array $posts): array => PostTimelinePage::presentRows($this->media, $posts, $this->aiContent)
+					? fn (array $posts): array => PostTimelinePage::presentRows(
+						$this->media,
+						ReplyAudienceService::visiblePosts($posts, $followedReplies),
+						$this->aiContent,
+					)
 					: fn (array $posts): array => $presenter->present(
 						(string) $userId,
 						FilterContext::Public,
-						$posts,
+						ReplyAudienceService::visiblePosts($posts, $followedReplies),
 						$includeFiltered,
 					),
 				$request->queryParam('before'),

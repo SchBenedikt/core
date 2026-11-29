@@ -12,6 +12,7 @@ namespace AlohaSocial\Core\Api;
 use AlohaSocial\Core\Domain\Filter\FilterContext;
 use AlohaSocial\Core\Domain\Post\Links;
 use AlohaSocial\Core\Domain\Post\Post;
+use AlohaSocial\Core\Domain\Timeline\FeedPreference;
 use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
@@ -21,6 +22,7 @@ use AlohaSocial\Core\Service\FeedPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\InvalidCursorException;
 use AlohaSocial\Core\Service\MediaService;
+use AlohaSocial\Core\Service\ReplyAudienceService;
 use AlohaSocial\Core\Service\TimelinePageBudget;
 use AlohaSocial\Core\Service\TimelineService;
 
@@ -45,6 +47,7 @@ final class LinkTimelineHandler implements Handler
 		private readonly ?FeedPreferenceService $feedPreferences = null,
 		private readonly ?TimelinePageBudget $pageBudget = null,
 		private readonly ?AiContentService $aiContent = null,
+		private readonly ?ReplyAudienceService $replyAudience = null,
 	) {
 		$this->presenter = $filters === null ? null : new PostFilterPresenter($filters, $media, $aiContent);
 	}
@@ -59,10 +62,13 @@ final class LinkTimelineHandler implements Handler
 		$presenter = $this->presenter;
 		$userId = $request->userId;
 		$includeFiltered = FilterRequestParser::includeFiltered($request);
-		$hideRepliesParam = $request->queryParam('hide_replies');
-		$hideReplies = $hideRepliesParam !== null
-			? !in_array(strtolower($hideRepliesParam), ['0', 'false', 'no'], true)
-			: $userId !== null && ($this->feedPreferences?->preference($userId)->hideReplies ?? true);
+		$replyMode = FeedReplyMode::resolve(
+			$request,
+			$userId === null ? null : $this->feedPreferences?->preference($userId),
+			$userId !== null,
+		);
+		$hideReplies = $replyMode === FeedPreference::REPLY_MODE_NONE;
+		$followedReplies = FeedReplyMode::followedSet($replyMode, $userId, $this->replyAudience);
 
 		try {
 			$page = PostTimelinePage::collect(
@@ -78,12 +84,15 @@ final class LinkTimelineHandler implements Handler
 				),
 				$anonymous
 					? fn (array $posts): array => $this->media === null
-					? array_map(fn (Post $post): array => $this->decorate($post->toArray(), $post->content), $posts)
-					: $this->media->presentPosts($posts, $userId)
+					? array_map(
+						fn (Post $post): array => $this->decorate($post->toArray(), $post->content),
+						ReplyAudienceService::visiblePosts($posts, $followedReplies),
+					)
+					: $this->media->presentPosts(ReplyAudienceService::visiblePosts($posts, $followedReplies), $userId)
 					: fn (array $posts): array => $presenter->present(
 						(string) $userId,
 						FilterContext::Public,
-						$posts,
+						ReplyAudienceService::visiblePosts($posts, $followedReplies),
 						$includeFiltered,
 					),
 				$request->queryParam('before'),
