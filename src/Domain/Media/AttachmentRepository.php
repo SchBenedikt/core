@@ -39,6 +39,38 @@ interface AttachmentRepository
 	public function updateFocus(string $id, ?float $focusX, ?float $focusY): void;
 
 	/**
+	 * Persists one processing lifecycle transition. The caller has already
+	 * validated the transition against {@see MediaProcessingState}; unknown
+	 * ids are a no-op.
+	 */
+	public function updateProcessing(
+		string $id,
+		MediaProcessingState $state,
+		?string $error,
+		int $attempts,
+	): void;
+
+	/**
+	 * Points the attachment at its generated preview. Only the poster path of
+	 * the processing pipeline calls this; an image's thumbnail is written at
+	 * upload and never changes. Unknown ids are a no-op.
+	 */
+	public function updateThumbnailKey(string $id, string $thumbnailKey): void;
+
+	/**
+	 * Stores the caption track location a processor wrote. Both values travel
+	 * together; null clears them. Unknown ids are a no-op.
+	 */
+	public function updateCaptions(string $id, ?string $captionsKey, ?string $captionLanguage): void;
+
+	/**
+	 * Bytes of video one owner already stores, counted from `byte_size` of
+	 * its video rows. The per-owner quota check runs on upload, so remote
+	 * imports that never pass through it do not distort the number.
+	 */
+	public function videoBytesForOwner(string $ownerId): int;
+
+	/**
 	 * Finds an attachment imported from a remote URL, so the same media is
 	 * fetched and stored at most once.
 	 */

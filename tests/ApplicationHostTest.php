@@ -10,13 +10,9 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Tests;
 
 use AlohaSocial\Core\Application;
-use AlohaSocial\Core\Domain\Account\AccountDeletionSchema;
 use AlohaSocial\Core\Domain\Account\PdoAccountDataRepository;
-use AlohaSocial\Core\Domain\Federation\ActivityLogSchema;
 use AlohaSocial\Core\Domain\Federation\ActorResolver;
-use AlohaSocial\Core\Domain\Federation\BlockSchema;
 use AlohaSocial\Core\Domain\Federation\FollowedActor;
-use AlohaSocial\Core\Domain\Federation\AccountMoveSchema;
 use AlohaSocial\Core\Domain\Federation\Follower;
 use AlohaSocial\Core\Domain\Federation\FollowerSchema;
 use AlohaSocial\Core\Domain\Federation\FollowingSchema;
@@ -24,64 +20,37 @@ use AlohaSocial\Core\Domain\Federation\PdoFollowerRepository;
 use AlohaSocial\Core\Domain\Federation\FollowState;
 use AlohaSocial\Core\Domain\Federation\InMemoryActorDirectory;
 use AlohaSocial\Core\Domain\Federation\InboxResolver;
-use AlohaSocial\Core\Domain\Federation\HiddenDomainSchema;
 use AlohaSocial\Core\Domain\Federation\MuteSchema;
 use AlohaSocial\Core\Domain\Federation\PdoActivityLog;
 use AlohaSocial\Core\Domain\Federation\PdoFollowingRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoAccount;
 use AlohaSocial\Core\Domain\Atproto\AtprotoAccountResolver;
-use AlohaSocial\Core\Domain\Atproto\AtprotoFeedSubscriptionSchema;
-use AlohaSocial\Core\Domain\Atproto\AtprotoFollowSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoInteractionTargetPolicy;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPostProjection;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationSchema;
 use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoAccountResolver;
 use AlohaSocial\Core\Domain\Federation\PdoRemotePostRepository;
-use AlohaSocial\Core\Domain\Federation\PendingRemoteUpdateSchema;
-use AlohaSocial\Core\Domain\Federation\PostDeliverySchema;
 use AlohaSocial\Core\Domain\Federation\PdoRemoteThreadRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
-use AlohaSocial\Core\Domain\Federation\RemoteObjectTombstoneSchema;
 use AlohaSocial\Core\Domain\Federation\RemotePostSchema;
 use AlohaSocial\Core\Domain\Federation\RemoteThreadPost;
 use AlohaSocial\Core\Domain\Federation\RemoteThreadSchema;
-use AlohaSocial\Core\Domain\LinkCard\LinkCardSchema;
-use AlohaSocial\Core\Domain\Emoji\EmojiSchema;
-use AlohaSocial\Core\Domain\Federation\RemoteEmojiSchema;
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Media\AttachmentSchema;
-use AlohaSocial\Core\Domain\Moderation\HeldPostSchema;
-use AlohaSocial\Core\Domain\Moderation\ModerationActionSchema;
-use AlohaSocial\Core\Domain\Moderation\ReportSchema;
+
 use AlohaSocial\Core\Domain\Media\PdoAttachmentRepository;
 use AlohaSocial\Core\Domain\Notification\Notification;
-use AlohaSocial\Core\Domain\Notification\ConversationMuteSchema;
-use AlohaSocial\Core\Domain\Notification\NotificationPolicySchema;
 use AlohaSocial\Core\Domain\Search\SearchIndexSchema;
-use AlohaSocial\Core\Domain\Search\TrendSchema;
 use AlohaSocial\Core\Domain\Notification\NotificationSchema;
-use AlohaSocial\Core\Domain\Notification\NotificationSenderSchema;
 use AlohaSocial\Core\Domain\Notification\NotificationType;
 use AlohaSocial\Core\Domain\Notification\PdoNotificationRepository;
 use AlohaSocial\Core\Domain\Timeline\AccountListSchema;
-use AlohaSocial\Core\Domain\Timeline\FeedMarkerSchema;
-use AlohaSocial\Core\Domain\Timeline\FeedPreferenceSchema;
 use AlohaSocial\Core\Domain\Timeline\FollowedHashtagSchema;
 use AlohaSocial\Core\Domain\Post\BookmarkSchema;
-use AlohaSocial\Core\Domain\Post\BoostSchema;
-use AlohaSocial\Core\Domain\Interaction\ReactionSchema;
-use AlohaSocial\Core\Domain\Federation\RemotePollSchema;
-use AlohaSocial\Core\Domain\Post\QuoteGrantSchema;
-use AlohaSocial\Core\Domain\Filter\FilterSchema;
-use AlohaSocial\Core\Domain\Recommendation\RecommendationSchema;
-use AlohaSocial\Core\Domain\Scheduling\ScheduledPostSchema;
-use AlohaSocial\Core\Domain\Story\StorySchema;
 use AlohaSocial\Core\Domain\Post\FavouriteSchema;
 use AlohaSocial\Core\Domain\Post\PollSchema;
-use AlohaSocial\Core\Domain\Collection\MediaCollectionSchema;
-use AlohaSocial\Core\Domain\Post\PostPinSchema;
 use AlohaSocial\Core\Domain\Post\PostSchema;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Jobs\JobQueue;
@@ -94,7 +63,6 @@ use AlohaSocial\Core\Platform\Storage\InMemoryBlobStore;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
 use AlohaSocial\Core\Platform\Config\ArrayConfig;
 use AlohaSocial\Core\Platform\Db\Connection;
-use AlohaSocial\Core\Platform\Db\PdoConnection;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
 use AlohaSocial\Core\Protocol\ActivityPub\HttpActorResolver;
 use AlohaSocial\Core\Protocol\ActivityPub\HttpSignature;
@@ -108,7 +76,7 @@ use AlohaSocial\Core\Tests\Support\FixedInboxResolver;
 use AlohaSocial\Core\Tests\Support\InMemoryActorResolver;
 use AlohaSocial\Core\Tests\Support\RejectingJobQueue;
 use AlohaSocial\Core\Tests\Support\RemoteActors;
-use PDO;
+use AlohaSocial\Core\Tests\Support\TestDatabase;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -146,7 +114,7 @@ final class ApplicationHostTest extends TestCase
 		$http = new FakeHttpClient();
 		$app = $this->host($database, $http);
 
-		self::assertCount(302, $app->routes->routes());
+		self::assertCount(318, $app->routes->routes());
 
 		$post = $app->handle(new Request(
 			method: 'POST',
@@ -1425,58 +1393,7 @@ final class ApplicationHostTest extends TestCase
 
 	private function database(): Connection
 	{
-		$database = new PdoConnection(new PDO('sqlite::memory:'));
-		PostSchema::create($database);
-		PostPinSchema::create($database);
-		MediaCollectionSchema::create($database);
-		AttachmentSchema::create($database);
-		PollSchema::create($database);
-		BookmarkSchema::create($database);
-		BoostSchema::create($database);
-		FavouriteSchema::create($database);
-		ReactionSchema::create($database);
-		ScheduledPostSchema::create($database);
-		FilterSchema::create($database);
-		RecommendationSchema::create($database);
-		StorySchema::create($database);
-		RemotePollSchema::create($database);
-		QuoteGrantSchema::create($database);
-		NotificationSchema::create($database);
-		NotificationPolicySchema::create($database);
-		NotificationSenderSchema::create($database);
-		ConversationMuteSchema::create($database);
-		HiddenDomainSchema::create($database);
-		SearchIndexSchema::create($database);
-		TrendSchema::create($database);
-		FollowerSchema::create($database);
-		FollowingSchema::create($database);
-		AtprotoFollowSchema::create($database);
-		AccountMoveSchema::create($database);
-		RemotePostSchema::create($database);
-		PendingRemoteUpdateSchema::create($database);
-		RemoteObjectTombstoneSchema::create($database);
-		PostDeliverySchema::create($database);
-		RemoteThreadSchema::create($database);
-		LinkCardSchema::create($database);
-		EmojiSchema::create($database);
-		RemoteEmojiSchema::create($database);
-		BlockSchema::create($database);
-	\AlohaSocial\Core\Domain\Federation\InboundBlockSchema::create($database);
-		MuteSchema::create($database);
-		AccountListSchema::create($database);
-		FollowedHashtagSchema::create($database);
-		FeedMarkerSchema::create($database);
-		FeedPreferenceSchema::create($database);
-		JobSchema::create($database);
-		AccountDeletionSchema::create($database);
-		ActivityLogSchema::create($database);
-		AtprotoPublicationSchema::create($database);
-		AtprotoFeedSubscriptionSchema::create($database);
-		ReportSchema::create($database);
-		ModerationActionSchema::create($database);
-		HeldPostSchema::create($database);
-
-		return $database;
+		return TestDatabase::create();
 	}
 
 	/**

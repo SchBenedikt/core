@@ -583,6 +583,19 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 		return $links;
 	}
 
+	public function publicPostsSince(DateTimeImmutable $since, int $limit): array
+	{
+		$sql = 'SELECT ' . self::COLUMNS . ' FROM ' . PostSchema::TABLE . ' p'
+			. ' WHERE p.deleted_at IS NULL AND p.archived_at IS NULL AND p.visibility = :public'
+			. ' AND p.published_at >= :since'
+			. ' ORDER BY p.published_at DESC, p.id DESC LIMIT ' . $this->limit($limit);
+
+		return $this->hydrateAll($this->db->fetchAll($sql, [
+			'public' => Visibility::Public->value,
+			'since' => Time::format($since),
+		]));
+	}
+
 	public function authorTimeline(
 		string $userId,
 		int $limit,
@@ -719,20 +732,48 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 		return $this->hydrateAll($this->db->fetchAll($sql, $parameters));
 	}
 
-	public function repliesTo(string $postId, int $limit, ?DateTimeImmutable $before = null): array
+	public function repliesTo(string $postId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
 	{
 		$sql = 'SELECT ' . self::COLUMNS . ' FROM ' . PostSchema::TABLE
 			. ' WHERE deleted_at IS NULL AND in_reply_to_id = :post_id';
 		$parameters = ['post_id' => $postId];
 
-		if ($before !== null) {
-			$sql .= ' AND published_at < :before';
-			$parameters['before'] = Time::format($before);
-		}
-
+		$this->appendKeysetCursor($sql, $parameters, $before);
 		$sql .= ' ORDER BY published_at DESC, id DESC LIMIT ' . $this->limit($limit);
 
 		return $this->hydrateAll($this->db->fetchAll($sql, $parameters));
+	}
+
+	public function quotesFor(string $objectId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
+	{
+		$sql = 'SELECT ' . self::COLUMNS . ' FROM ' . PostSchema::TABLE
+			. ' WHERE deleted_at IS NULL AND quoted_object_id = :object_id'
+			. " AND quote_state = 'accepted'";
+		$parameters = ['object_id' => $objectId];
+
+		$this->appendKeysetCursor($sql, $parameters, $before);
+		$sql .= ' ORDER BY published_at DESC, id DESC LIMIT ' . $this->limit($limit);
+
+		return $this->hydrateAll($this->db->fetchAll($sql, $parameters));
+	}
+
+	/**
+	 * Appends the shared (published_at DESC, id DESC) keyset filter used by
+	 * every bounded collection page.
+	 *
+	 * @param array<string, string> $parameters
+	 */
+	private function appendKeysetCursor(string &$sql, array &$parameters, DateTimeImmutable|TimelineCursor|null $before): void
+	{
+		if ($before instanceof TimelineCursor) {
+			$sql .= ' AND (published_at < :before_time OR (published_at = :before_equal_time AND id < :before_id))';
+			$parameters['before_time'] = Time::format($before->publishedAt);
+			$parameters['before_equal_time'] = Time::format($before->publishedAt);
+			$parameters['before_id'] = $before->id;
+		} elseif ($before !== null) {
+			$sql .= ' AND published_at < :before';
+			$parameters['before'] = Time::format($before);
+		}
 	}
 
 	public function replyCount(string $postId): int

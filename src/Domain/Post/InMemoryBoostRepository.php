@@ -106,6 +106,26 @@ final class InMemoryBoostRepository implements BoostRepository
 		return $result;
 	}
 
+	public function forPostPage(string $postId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
+	{
+		$boosts = array_values(array_filter(
+			$this->boosts,
+			static fn (Boost $boost): bool => $boost->postId === $postId
+				&& ($before === null || ($before instanceof TimelineCursor
+					? ($boost->createdAt < $before->publishedAt
+						|| ($boost->createdAt == $before->publishedAt && strcmp($boost->userId, $before->id) < 0))
+					: $boost->createdAt < $before)),
+		));
+
+		usort(
+			$boosts,
+			static fn (Boost $a, Boost $b): int => $b->createdAt <=> $a->createdAt
+				?: strcmp($b->userId, $a->userId),
+		);
+
+		return array_slice($boosts, 0, max(1, $limit));
+	}
+
 	public function countsForPosts(array $postIds): array
 	{
 		$counts = array_fill_keys(array_values($postIds), 0);

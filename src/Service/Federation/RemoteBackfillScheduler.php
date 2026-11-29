@@ -40,6 +40,9 @@ use function trim;
  * applies its backoff. Every other `RemoteBackfillException` reason is
  * permanent for this run — the checkpoint is marked failed with the stable
  * reason and the job completes, so a poisoned outbox cannot burn attempts.
+ * A checkpoint that has already consumed `maxTotalPages` collection pages
+ * fails with `page_budget_exceeded`, so a cyclic `next` chain cannot
+ * requeue forever.
  */
 final class RemoteBackfillScheduler
 {
@@ -56,13 +59,24 @@ final class RemoteBackfillScheduler
 
 	private const MAX_URL_LENGTH = 2048;
 
+	/**
+	 * Total collection pages one checkpoint may consume across all batches.
+	 * Per-batch limits bound each job, but a cyclic `next` chain could
+	 * otherwise requeue forever; the cumulative cap fails the run instead.
+	 */
+	private const DEFAULT_MAX_TOTAL_PAGES = 500;
+
 	public function __construct(
 		private readonly RemoteOutboxBackfill $backfill,
 		private readonly RemoteBackfillCheckpointStore $checkpoints,
 		private readonly JobQueue $queue,
 		private readonly Clock $clock,
 		private readonly LoggerInterface $logger = new NullLogger(),
+		private readonly int $maxTotalPages = self::DEFAULT_MAX_TOTAL_PAGES,
 	) {
+		if ($maxTotalPages < 1) {
+			throw new InvalidArgumentException('The total page budget must be at least one.');
+		}
 	}
 
 	/**
@@ -131,6 +145,18 @@ final class RemoteBackfillScheduler
 	{
 		$checkpoint = $this->checkpoints->find($actorId);
 		if ($checkpoint === null || $checkpoint->state !== RemoteBackfillState::Running) {
+			return;
+		}
+
+		if ($checkpoint->pages >= $this->maxTotalPages) {
+			// A `next` chain that never ends (or an outbox too large to be a
+			// useful backfill) stops here instead of requeueing forever.
+			$this->checkpoints->save($checkpoint->fail('page_budget_exceeded', $this->clock->now()));
+			$this->logger->warning('Remote outbox backfill stopped.', [
+				'actor_id' => $actorId,
+				'reason' => 'page_budget_exceeded',
+			]);
+
 			return;
 		}
 

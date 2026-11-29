@@ -11,6 +11,8 @@ namespace AlohaSocial\Core\Tests\Domain;
 
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Media\AttachmentRepository;
+use AlohaSocial\Core\Domain\Media\MediaKind;
+use AlohaSocial\Core\Domain\Media\MediaProcessingState;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Support\Time;
 use PHPUnit\Framework\TestCase;
@@ -131,6 +133,69 @@ abstract class AttachmentRepositoryTestCase extends TestCase
 		self::assertSame([], $repository->unattachedBefore(Time::parse('2026-11-11T10:00:00Z'), 10));
 	}
 
+	public function testProcessingColumnsRoundTrip(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->video('v1', 'alice'));
+
+		$repository->updateProcessing('v1', MediaProcessingState::Processing, null, 2);
+		$stored = $repository->find('v1');
+		self::assertNotNull($stored);
+		self::assertSame(MediaProcessingState::Processing, $stored->processingState);
+		self::assertNull($stored->processingError);
+		self::assertSame(2, $stored->processingAttempts);
+
+		$repository->updateProcessing('v1', MediaProcessingState::Failed, 'media_processing_failed', 5);
+		$stored = $repository->find('v1');
+		self::assertNotNull($stored);
+		self::assertSame(MediaProcessingState::Failed, $stored->processingState);
+		self::assertSame('media_processing_failed', $stored->processingError);
+		self::assertSame(5, $stored->processingAttempts);
+
+		// An unknown id must not create a row or throw.
+		$repository->updateProcessing('missing', MediaProcessingState::Ready, null, 0);
+		self::assertNull($repository->find('missing'));
+	}
+
+	public function testThumbnailAndCaptionKeysRoundTrip(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->video('v1', 'alice'));
+
+		$repository->updateThumbnailKey('v1', 'media/v1/poster.jpg');
+		$repository->updateCaptions('v1', 'media/v1/captions.vtt', 'en');
+
+		$stored = $repository->find('v1');
+		self::assertNotNull($stored);
+		self::assertSame('media/v1/poster.jpg', $stored->thumbnailKey);
+		self::assertSame('media/v1/captions.vtt', $stored->captionsKey);
+		self::assertSame('en', $stored->captionLanguage);
+
+		$repository->updateCaptions('v1', null, null);
+		$stored = $repository->find('v1');
+		self::assertNotNull($stored);
+		self::assertNull($stored->captionsKey);
+		self::assertNull($stored->captionLanguage);
+	}
+
+	public function testVideoBytesForOwnerSumsOnlyThatOwnersVideos(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->video('v1', 'alice'));
+		$repository->insert($this->video('v2', 'bob'));
+		$repository->insert($this->attachment('a1', 'alice'));
+
+		self::assertSame(
+			$this->video('x', 'x')->byteSize,
+			$repository->videoBytesForOwner('alice'),
+		);
+		self::assertSame(
+			$this->video('x', 'x')->byteSize,
+			$repository->videoBytesForOwner('bob'),
+		);
+		self::assertSame(0, $repository->videoBytesForOwner('carol'));
+	}
+
 	public function testADuplicateIdIsRefused(): void
 	{
 		$repository = $this->repository();
@@ -139,6 +204,24 @@ abstract class AttachmentRepositoryTestCase extends TestCase
 		$this->expectException(DatabaseException::class);
 
 		$repository->insert($this->attachment('a1', 'bob'));
+	}
+
+	protected function video(string $id, string $ownerId): Attachment
+	{
+		return new Attachment(
+			id: $id,
+			ownerId: $ownerId,
+			storageKey: 'media/' . $id . '/original.mp4',
+			thumbnailKey: '',
+			mimeType: 'video/mp4',
+			width: 640,
+			height: 360,
+			byteSize: 4096,
+			altText: null,
+			createdAt: Time::parse('2026-11-11T10:00:00Z'),
+			kind: MediaKind::Video,
+			durationSeconds: 2,
+		);
 	}
 
 	protected function attachmentAt(string $id, string $createdAt): Attachment
