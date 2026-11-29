@@ -400,6 +400,40 @@ final class InboundTimelineTest extends TestCase
 		self::assertSame('edited text', $this->feed($app)->decodedBody()['posts'][0]['content']);
 	}
 
+	public function testStreamRecipientsSkipFollowersWhoHidTheAuthorsDomain(): void
+	{
+		$published = [];
+		$broker = $this->createMock(EventBroker::class);
+		$broker->method('publish')->willReturnCallback(
+			static function (StreamEventDraft $event) use (&$published): void { $published[] = $event; },
+		);
+		$hides = new InMemoryHiddenDomainRepository();
+		$hides->save(new HiddenDomain('dave', 'remote.example', $this->clock->now()));
+		$this->following->insert(new FollowedActor(
+			'f-dave',
+			'dave',
+			self::BOB,
+			self::BOB_INBOX,
+			Time::parse('2026-11-11T09:30:00Z'),
+		));
+		$app = $this->app(events: $broker, hiddenDomains: $hides);
+
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-hidden-domain',
+			self::NOTE_1,
+			'hidden domain post',
+			'2026-11-11T10:01:00Z',
+		))->status);
+
+		$created = array_values(array_filter(
+			$published,
+			static fn (StreamEventDraft $event): bool => $event->name === 'status.created',
+		));
+		self::assertCount(1, $created);
+		// Alice still follows Bob; Dave follows him too but hid remote.example.
+		self::assertSame(['alice'], $created[0]->recipientIds);
+	}
+
 	public function testRemoteBoostNotificationsRespectLocalBlocksAndNotificationMutes(): void
 	{
 		$blocks = new InMemoryBlockRepository();
