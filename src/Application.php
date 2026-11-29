@@ -49,6 +49,7 @@ use AlohaSocial\Core\Api\ScheduledPostsHandler;
 use AlohaSocial\Core\Api\ShowFilterHandler;
 use AlohaSocial\Core\Api\ShowScheduledPostHandler;
 use AlohaSocial\Core\Api\RemotePollHandler;
+use AlohaSocial\Core\Api\RetryFollowHandler;
 use AlohaSocial\Core\Api\UpdateFilterHandler;
 use AlohaSocial\Core\Api\VoteRemotePollHandler;
 use AlohaSocial\Core\Api\QuoteAuthorizationHandler;
@@ -422,6 +423,7 @@ use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
 use AlohaSocial\Core\Http\RouteManifest;
 use AlohaSocial\Core\Http\Router;
+use AlohaSocial\Core\Jobs\CompositeJobLifecycleObserver;
 use AlohaSocial\Core\Jobs\InMemoryJobQueue;
 use AlohaSocial\Core\Jobs\JobHandlerRegistry;
 use AlohaSocial\Core\Jobs\JobQueue;
@@ -478,6 +480,7 @@ use AlohaSocial\Core\Service\Federation\ActorOutboxService;
 use AlohaSocial\Core\Service\Federation\ActorProfileUpdateService;
 use AlohaSocial\Core\Service\Federation\FederationDeliveryHandler;
 use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
+use AlohaSocial\Core\Service\Federation\FollowDeliveryTracker;
 use AlohaSocial\Core\Service\Federation\FollowingDeliveryHandler;
 use AlohaSocial\Core\Service\Federation\InboxService;
 use AlohaSocial\Core\Service\Federation\RemoteFetcher;
@@ -1408,6 +1411,7 @@ final readonly class Application
 			$remoteActors,
 			$actorInboxResolver,
 			hiddenDomains: $hiddenDomainRepository,
+			transactions: $transactions,
 		);
 		$blockService = new BlockService(
 			$blockRepository,
@@ -1911,6 +1915,7 @@ final readonly class Application
 			->with(UnfollowHandler::class, static fn (): UnfollowHandler => new UnfollowHandler($followerService))
 			->with(FollowRemoteActorHandler::class, static fn (): FollowRemoteActorHandler => new FollowRemoteActorHandler($followingService, $remoteActors))
 			->with(UnfollowRemoteActorHandler::class, static fn (): UnfollowRemoteActorHandler => new UnfollowRemoteActorHandler($followingService))
+			->with(RetryFollowHandler::class, static fn (): RetryFollowHandler => new RetryFollowHandler($followingService))
 			->with(ShowLocalAccountHandler::class, static fn (): ShowLocalAccountHandler => new ShowLocalAccountHandler($localAccounts))
 			->with(FollowLocalAccountHandler::class, static fn (): FollowLocalAccountHandler => new FollowLocalAccountHandler($localAccounts))
 			->with(UnfollowLocalAccountHandler::class, static fn (): UnfollowLocalAccountHandler => new UnfollowLocalAccountHandler($localAccounts))
@@ -2094,7 +2099,10 @@ final readonly class Application
 				$logger,
 				$accountDataRepository,
 				$accountData,
-				new PostDeliveryTracker($postDeliveries, $clock),
+				new CompositeJobLifecycleObserver([
+					new PostDeliveryTracker($postDeliveries, $clock),
+					new FollowDeliveryTracker($followingRepository, $clock),
+				]),
 			),
 			$queue,
 			$followingService,

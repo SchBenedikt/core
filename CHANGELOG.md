@@ -6,8 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Follow delivery diagnostics and retry:** outgoing follow edges now carry
+  their transport state (`waiting`/`sending`/`failing`/`delivered`/
+  `abandoned`, attempts and the sanitized last error) separately from the
+  relationship state, advanced by a worker lifecycle observer. The follow
+  response reports `delivery` and `retryable`, and
+  `POST /api/v1/following/{id}/retry` queues the identical Follow activity
+  again after the queue abandoned it — same activity id, so a Follow that
+  secretly landed is deduplicated and a late Accept/Reject still matches.
+  Existing installations add the four `delivery_*` columns with the
+  idempotent `FollowingSchema::upgrade()`.
+
 ### Fixed
 
+- Remote-post interaction counts on the neutral API now report the observed
+  outbound likes, boosts and emoji reactions across all local accounts
+  instead of echoing the requesting viewer's own 0/1 state; the viewer's
+  personal state stays under `viewer`. Part of #160.
 - Personal domain hides now reach every Mastodon read surface and the
   inbound stream: the public timeline filters posts whose author or remote
   parent author sits on a hidden domain for the signed-in reader, the

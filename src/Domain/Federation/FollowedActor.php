@@ -34,6 +34,7 @@ final readonly class FollowedActor
 		public DateTimeImmutable $followedAt,
 		public FollowState $state = FollowState::Accepted,
 		public ?string $followActivityId = null,
+		public ?FollowDelivery $delivery = null,
 	) {
 		if ($id === '') {
 			throw new InvalidArgumentException('A followed actor needs an id.');
@@ -65,6 +66,7 @@ final readonly class FollowedActor
 			$this->followedAt,
 			$this->state,
 			$this->followActivityId,
+			$this->delivery,
 		);
 	}
 
@@ -78,6 +80,24 @@ final readonly class FollowedActor
 			$this->followedAt,
 			$state,
 			$this->followActivityId,
+			$this->delivery,
+		);
+	}
+
+	/**
+	 * The same edge with updated transport diagnostics.
+	 */
+	public function withDelivery(?FollowDelivery $delivery): self
+	{
+		return new self(
+			$this->id,
+			$this->localUserId,
+			$this->actorId,
+			$this->inboxUrl,
+			$this->followedAt,
+			$this->state,
+			$this->followActivityId,
+			$delivery,
 		);
 	}
 
@@ -92,6 +112,7 @@ final readonly class FollowedActor
 			'inbox' => $this->inboxUrl,
 			'followed_at' => Time::format($this->followedAt),
 			'state' => $this->state->value,
+			'delivery' => $this->delivery?->toArray(),
 		];
 	}
 }
