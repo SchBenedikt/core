@@ -190,6 +190,51 @@ final class ApplicationHostTest extends TestCase
 		self::assertSame(1, count($timeline['posts']));
 	}
 
+	public function testPublicTimelineFiltersPostsByMediaKind(): void
+	{
+		$database = $this->database();
+		$app = $this->host($database, new FakeHttpClient());
+
+		foreach ([
+			['txt', '2026-11-16T10:00:00Z'],
+			['img', '2026-11-16T10:01:00Z'],
+			['vid', '2026-11-16T10:02:00Z'],
+			['mix', '2026-11-16T10:03:00Z'],
+		] as [$id, $publishedAt]) {
+			$database->execute(
+				'INSERT INTO ' . PostSchema::TABLE . ' (id, author_id, content, visibility, published_at)'
+				. " VALUES ('" . $id . "', 'alice', 'post " . $id . "', 'public', '" . $publishedAt . "')",
+			);
+		}
+		foreach ([['a-img', 'image', 'image/png'], ['a-vid', 'video', 'video/mp4']] as [$id, $kind, $mime]) {
+			$database->execute(
+				'INSERT INTO ' . AttachmentSchema::TABLE
+				. ' (id, owner_id, storage_key, thumbnail_key, mime_type, width, height, byte_size,'
+				. ' alt_text, created_at, source_url, media_kind, duration_seconds, animated, focus_x, focus_y)'
+				. " VALUES ('" . $id . "', 'alice', 'k/" . $id . "', 't/" . $id . "', '" . $mime . "',"
+				. " 100, 100, 1024, NULL, '2026-11-16T09:00:00Z', NULL, '" . $kind . "', 0, 0, NULL, NULL)",
+			);
+		}
+		foreach ([['img', 'a-img', 0], ['vid', 'a-vid', 0], ['mix', 'a-img', 0], ['mix', 'a-vid', 1]] as [$post, $attachment, $position]) {
+			$database->execute(
+				'INSERT INTO ' . PostSchema::ATTACHMENT_TABLE . ' (post_id, attachment_id, position)'
+				. " VALUES ('" . $post . "', '" . $attachment . "', " . $position . ')',
+			);
+		}
+
+		$ids = static fn (string $media): array => array_column(
+			$app->handle(new Request('GET', '/api/v1/timelines/public', ['media' => $media]))->decodedBody()['posts'],
+			'id',
+		);
+
+		self::assertSame(['mix', 'img'], $ids('image'));
+		self::assertSame(['mix', 'vid'], $ids('video'));
+		self::assertSame([], $ids('audio'));
+
+		$refused = $app->handle(new Request('GET', '/api/v1/timelines/public', ['media' => 'hologram']));
+		self::assertSame(422, $refused->status, $refused->body);
+	}
+
 	public function testForHostWiresAccountExportAndErasureToTheSqlTables(): void
 	{
 		$database = $this->database();

@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Domain\Post;
 
+use AlohaSocial\Core\Domain\Media\AttachmentSchema;
+use AlohaSocial\Core\Domain\Media\MediaKind;
 use AlohaSocial\Core\Platform\Db\Connection;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Support\Time;
@@ -348,6 +350,7 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 		?DateTimeImmutable $after = null,
 		?string $afterId = null,
 		bool $hideReplies = false,
+		?MediaKind $mediaKind = null,
 	): array {
 		// Unlisted posts are readable by link but never enumerated; only
 		// public rows belong in the public timeline.
@@ -358,6 +361,13 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 		];
 		if ($hideReplies) {
 			$sql .= ' AND in_reply_to_id IS NULL AND in_reply_to_remote_object_id IS NULL';
+		}
+		if ($mediaKind !== null) {
+			$sql .= ' AND EXISTS (SELECT 1 FROM ' . PostSchema::ATTACHMENT_TABLE . ' pa'
+				. ' INNER JOIN ' . AttachmentSchema::TABLE . ' a ON a.id = pa.attachment_id'
+				. ' WHERE pa.post_id = ' . PostSchema::TABLE . '.id'
+				. ' AND a.media_kind = :media_kind)';
+			$parameters['media_kind'] = $mediaKind->value;
 		}
 
 		if ($before !== null) {

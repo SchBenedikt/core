@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Service;
 
+use AlohaSocial\Core\Domain\Media\MediaKind;
 use AlohaSocial\Core\Domain\Post\Hashtags;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Moderation\ModerationPolicy;
@@ -117,6 +118,7 @@ final class TimelineService
 		?string $before = null,
 		?string $beforeId = null,
 		bool $hideReplies = false,
+		?MediaKind $mediaKind = null,
 	): array
 	{
 		$cursor = $this->cursor($before, $beforeId);
@@ -126,6 +128,7 @@ final class TimelineService
 			$cursor instanceof TimelineCursor ? $cursor->publishedAt : $cursor,
 			$cursor instanceof TimelineCursor ? $cursor->id : null,
 			hideReplies: $hideReplies,
+			mediaKind: $mediaKind,
 		));
 	}
 
