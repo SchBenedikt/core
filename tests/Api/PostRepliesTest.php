@@ -112,6 +112,24 @@ final class PostRepliesTest extends TestCase
 		self::assertSame(404, $this->replies('alice', 'no-such-post')->status);
 	}
 
+	public function testAReplyPolicyIsStoredAndEnforcedOnReplies(): void
+	{
+		$parent = $this->createPost('bob', 'no replies', 'public', null, null, 'nobody');
+		self::assertSame(201, $parent->status, (string) json_encode($parent->decodedBody()));
+		$parentBody = $parent->decodedBody();
+		assert(is_array($parentBody) && is_array($parentBody['post']));
+		self::assertSame('nobody', $parentBody['post']['reply_policy']);
+		$parentId = (string) $parentBody['post']['id'];
+
+		$refused = $this->createPost('alice', 'hi', 'public', $parentId);
+		self::assertSame(422, $refused->status);
+		self::assertArrayHasKey('in_reply_to_id', $refused->decodedBody()['error']['fields']);
+
+		// The author is never locked out of their own thread.
+		$own = $this->createPost('bob', 'a note to self', 'public', $parentId);
+		self::assertSame(201, $own->status, (string) json_encode($own->decodedBody()));
+	}
+
 	public function testRepliesPageWithAStableCursor(): void
 	{
 		$parentId = $this->createPostId($this->createPost('bob', 'parent', 'public'));
@@ -160,7 +178,7 @@ final class PostRepliesTest extends TestCase
 		));
 	}
 
-	private function createPost(string $authorId, string $content, string $visibility, ?string $inReplyToId = null, ?array $recipients = null): Response
+	private function createPost(string $authorId, string $content, string $visibility, ?string $inReplyToId = null, ?array $recipients = null, ?string $replyPolicy = null): Response
 	{
 		return $this->app->handle(new Request(
 			'POST',
@@ -171,6 +189,7 @@ final class PostRepliesTest extends TestCase
 				'visibility' => $visibility,
 				'in_reply_to_id' => $inReplyToId,
 				'recipient_ids' => $recipients,
+				'reply_policy' => $replyPolicy,
 			], JSON_THROW_ON_ERROR),
 			userId: $authorId,
 		));

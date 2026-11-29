@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Service;
 
 use AlohaSocial\Core\Domain\Post\Poll;
 use AlohaSocial\Core\Domain\Post\Post;
+use AlohaSocial\Core\Domain\Post\ReplyRule;
 use AlohaSocial\Core\Domain\Post\Visibility;
 
 use function count;
@@ -41,6 +42,12 @@ final readonly class CreatePost
 		public ?string $inReplyToId = null,
 		public ?string $quotedPostId = null,
 		public ?string $language = null,
+		/**
+		 * Who may reply to this post, in the small rule language of
+		 * {@see \AlohaSocial\Core\Domain\Post\ReplyRule}. Only the author can
+		 * set it; null keeps the `everyone` default.
+		 */
+		public ?string $replyRule = null,
 	) {
 	}
 
@@ -79,6 +86,7 @@ final readonly class CreatePost
 			|| $post->contentWarning !== $warning
 			|| $post->attachmentIds !== $this->attachmentIds
 			|| $post->language !== $language
+			|| ReplyRule::normalize($this->replyRule ?? ReplyRule::EVERYONE) !== $post->replyRule
 		) {
 			return false;
 		}
