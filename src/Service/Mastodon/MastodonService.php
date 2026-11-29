@@ -60,6 +60,8 @@ use AlohaSocial\Core\Domain\Timeline\AccountList;
 use AlohaSocial\Core\Domain\Timeline\AccountListMemberNotEligibleException;
 use AlohaSocial\Core\Domain\Timeline\AccountListNotFoundException;
 use AlohaSocial\Core\Domain\Timeline\FeedMarker;
+use AlohaSocial\Core\Domain\Timeline\FeedPreference;
+use AlohaSocial\Core\Domain\Timeline\FeedPreferenceRepository;
 use AlohaSocial\Core\Domain\Timeline\FollowedHashtagRepository;
 use AlohaSocial\Core\Domain\Timeline\ListRepliesPolicy;
 use AlohaSocial\Core\Domain\Timeline\TimelineEntry;
@@ -190,6 +192,7 @@ final class MastodonService
 		private readonly ?FeaturedTagService $featuredTags = null,
 		private readonly ?FollowedHashtagRepository $followedHashtags = null,
 		private readonly ?AtprotoFollowRepository $atprotoFollows = null,
+		private readonly ?FeedPreferenceRepository $feedPreferences = null,
 	) {
 	}
 
@@ -223,6 +226,7 @@ final class MastodonService
 			$beforeId,
 			$after,
 			$afterId,
+			hideReplies: $this->feedPreference($userId)?->hideReplies ?? false,
 		);
 
 		return $this->presenter->statuses($this->withoutHiddenDomains($posts, $userId), $userId);
@@ -252,6 +256,7 @@ final class MastodonService
 				$this->clamp($limit),
 				$before?->format('Y-m-d\\TH:i:s\\Z'),
 				$beforeId,
+				hideReplies: $this->feedPreference($userId)?->hideReplies ?? false,
 				viewerId: $userId,
 			);
 		} catch (\AlohaSocial\Core\Service\InvalidHashtagException $exception) {
@@ -292,12 +297,16 @@ final class MastodonService
 		// The compatibility timeline gets the same bounded scan as the native
 		// one: a page may come back short when moderation rejects a long run,
 		// and the Link header still lets the client continue from the last
-		// visible status.
+		// visible status. A stored feed preference steers replies and boosts;
+		// without one the historical Mastodon surface keeps showing both.
+		$preference = $this->feedPreference($userId);
 		$entries = $this->homeTimelines->homePage(
 			$userId,
 			$this->clamp($limit),
 			$cursorTime?->format('Y-m-d\\TH:i:s\\Z'),
 			$cursorId,
+			hideReplies: $preference?->hideReplies ?? false,
+			hideBoosts: $preference?->hideBoosts ?? false,
 			scanLimit: TimelinePageBudget::fromConfig($this->config)->homeScanLimit,
 		)->entries;
 
@@ -387,6 +396,20 @@ final class MastodonService
 		}
 
 		return $statuses;
+	}
+
+	/**
+	 * The reader's stored feed display preference, or null when none was ever
+	 * saved. These are display choices only — visibility, blocks and content
+	 * warnings are applied downstream exactly as without them.
+	 */
+	private function feedPreference(?string $userId): ?FeedPreference
+	{
+		if ($userId === null || $userId === '' || $this->feedPreferences === null) {
+			return null;
+		}
+
+		return $this->feedPreferences->preference($userId);
 	}
 
 	/**
