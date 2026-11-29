@@ -98,6 +98,8 @@ Each table's definition lives next to its repository or adapter:
 - `src/Domain/Moderation/ReportSchema.php` → `social_report` (pending, reviewing, resolved and rejected reports, with the reporter, canonical target and bounded evidence JSON; the service reuses an open report per reporter and target)
 - `src/Domain/Moderation/ModerationActionSchema.php` → `social_moderation_action` (auditable actor, post and domain actions with an optional reversal note; active rows are never deleted)
 - `src/Domain/Moderation/HeldPostSchema.php` → `social_held_post` (the pending first-post draft, its JSON payload, hold reason and the published post id once approved)
+- `src/Domain/Team/TeamSchema.php` → `social_team_account` (the shared team actor identity), `social_team_membership` (live role rows per team and user), `social_team_audit` (append-only member and delegation history) and `social_post_delegation` (the human author behind a post the team published)
+- `src/Domain/Tagging/PhotoTagSchema.php` → `social_photo_tag` (whole-list photo tags per post and subject, keyed by post and subject, covering local users and remote actors alike)
 
 `social_account_deletion` keeps one row per deletion request: `user_id`, the
 `state` (`frozen`, `erasing` or `erased`), `requested_at`/`updated_at`/
