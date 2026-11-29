@@ -231,6 +231,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `mastodon.accounts.verify_credentials` | `GET` | `/api/mastodon/v1/accounts/verify_credentials` | yes, `read:accounts` | 60 / 60 s |
 | `mastodon.notifications.list` | `GET` | `/api/mastodon/v1/notifications` | yes, `read:notifications` | 60 / 60 s |
 | `mastodon.notifications.grouped` | `GET` | `/api/mastodon/v2/notifications` | yes, `read:notifications` | 60 / 60 s |
+| `mastodon.notifications.grouped_unread_count` | `GET` | `/api/mastodon/v2/notifications/unread_count` | yes, `read:notifications` | 60 / 60 s |
 | `mastodon.notifications.unread_count` | `GET` | `/api/mastodon/v1/notifications/unread_count` | yes, `read:notifications` | 60 / 60 s |
 | `mastodon.notifications.dismiss` | `POST` | `/api/mastodon/v1/notifications/{id}/dismiss` | yes, `write:notifications` | 30 / 900 s |
 | `mastodon.notifications.clear` | `POST` | `/api/mastodon/v1/notifications/clear` | yes, `write:notifications` | 30 / 900 s |

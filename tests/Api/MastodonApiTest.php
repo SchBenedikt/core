@@ -1710,6 +1710,65 @@ final class MastodonApiTest extends TestCase
 		);
 	}
 
+	public function testGroupedUnreadCountCountsDistinctGroups(): void
+	{
+		$app = $this->app(actors: ['alice', 'bob', 'carol', 'dave']);
+		$status = $this->createStatus($app, ['status' => 'counted target'], userId: 'alice')->decodedBody();
+		$this->favourite($app, $status['id'], 'favourite', userId: 'bob');
+		$this->favourite($app, $status['id'], 'favourite', userId: 'carol');
+		$this->followAccount($app, 'alice', userId: 'dave');
+
+		$v2Prefix = substr(MastodonApiConfig::DEFAULT_PREFIX, 0, -1) . '2';
+		$count = $app->handle(new Request(
+			method: 'GET',
+			path: $v2Prefix . '/notifications/unread_count',
+			userId: 'alice',
+			scopes: ['read:notifications'],
+		));
+		self::assertSame(200, $count->status);
+		// Two favourites on one post collapse into a single group next to
+		// the follow group.
+		self::assertSame(2, $count->decodedBody()['count']);
+
+		// grouped_types restricts which types collapse; favourites stay
+		// ungrouped and count individually.
+		$followsOnly = $app->handle(new Request(
+			method: 'GET',
+			path: $v2Prefix . '/notifications/unread_count',
+			query: ['grouped_types' => ['follow']],
+			userId: 'alice',
+			scopes: ['read:notifications'],
+		));
+		self::assertSame(200, $followsOnly->status);
+		self::assertSame(3, $followsOnly->decodedBody()['count']);
+
+		// Dismissing one favourite keeps the group alive through the other.
+		$notifications = $this->notifications($app, userId: 'alice')->decodedBody();
+		$favouriteId = null;
+		foreach ($notifications as $notification) {
+			if ($notification['type'] === 'favourite') {
+				$favouriteId = $notification['id'];
+				break;
+			}
+		}
+		$this->dismissNotification($app, $favouriteId, userId: 'alice');
+		$after = $app->handle(new Request(
+			method: 'GET',
+			path: $v2Prefix . '/notifications/unread_count',
+			userId: 'alice',
+			scopes: ['read:notifications'],
+		));
+		self::assertSame(2, $after->decodedBody()['count']);
+
+		$anonymous = $app->handle(new Request(
+			method: 'GET',
+			path: $v2Prefix . '/notifications/unread_count',
+			userId: null,
+			scopes: [],
+		));
+		self::assertSame(401, $anonymous->status);
+	}
+
 	public function testGroupedNotificationsRequireAuthAndScope(): void
 	{
 		$app = $this->app(actors: ['alice', 'bob']);
