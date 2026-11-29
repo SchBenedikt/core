@@ -1594,6 +1594,7 @@ final readonly class Application
 			$activities,
 			$clock,
 			$ids,
+			$transactions,
 		);
 		$boostService = new BoostService(
 			$postService,
