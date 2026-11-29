@@ -276,6 +276,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteThreadRepository;
 use AlohaSocial\Core\Domain\Media\AttachmentRepository;
 use AlohaSocial\Core\Domain\Media\InMemoryAttachmentRepository;
 use AlohaSocial\Core\Domain\Media\PdoAttachmentRepository;
+use AlohaSocial\Core\Domain\Notification\AcceptAllNotificationTypes;
 use AlohaSocial\Core\Domain\Notification\InMemoryNotificationRepository;
 use AlohaSocial\Core\Domain\Notification\ConversationMuteRepository;
 use AlohaSocial\Core\Domain\Notification\InMemoryConversationMuteRepository;
@@ -292,6 +293,7 @@ use AlohaSocial\Core\Domain\Notification\NotificationRepository;
 use AlohaSocial\Core\Domain\Notification\NotificationSenderAge;
 use AlohaSocial\Core\Domain\Notification\NotificationSenderRepository;
 use AlohaSocial\Core\Domain\Notification\NotificationThreadResolver;
+use AlohaSocial\Core\Domain\Notification\NotificationTypePolicy;
 use AlohaSocial\Core\Domain\Notification\NullNotificationEventSink;
 use AlohaSocial\Core\Domain\Notification\NullNotificationRelationships;
 use AlohaSocial\Core\Domain\Notification\PdoConversationMuteRepository;
@@ -600,6 +602,7 @@ final readonly class Application
 		?FollowPolicy $followPolicy = null,
 		?DirectMessagePolicy $directMessagePolicy = null,
 		?QuotePolicy $quotePolicy = null,
+		?NotificationTypePolicy $notificationTypePolicy = null,
 		?AttachmentRepository $attachmentRepository = null,
 		?FavouriteRepository $favouriteRepository = null,
 		?ReactionRepository $reactionRepository = null,
@@ -758,6 +761,7 @@ final readonly class Application
 			followPolicy: $followPolicy,
 			directMessagePolicy: $directMessagePolicy,
 			quotePolicy: $quotePolicy,
+			notificationTypePolicy: $notificationTypePolicy,
 			attachmentRepository: $attachmentRepository,
 			favouriteRepository: $favouriteRepository,
 			reactionRepository: $reactionRepository,
@@ -877,6 +881,7 @@ final readonly class Application
 		?FollowPolicy $followPolicy = null,
 		?DirectMessagePolicy $directMessagePolicy = null,
 		?QuotePolicy $quotePolicy = null,
+		?NotificationTypePolicy $notificationTypePolicy = null,
 		?AttachmentRepository $attachmentRepository = null,
 		?FavouriteRepository $favouriteRepository = null,
 		?ReactionRepository $reactionRepository = null,
@@ -977,6 +982,7 @@ final readonly class Application
 			followPolicy: $followPolicy,
 			directMessagePolicy: $directMessagePolicy,
 			quotePolicy: $quotePolicy,
+			notificationTypePolicy: $notificationTypePolicy,
 			attachmentRepository: $attachmentRepository ?? new PdoAttachmentRepository($database),
 			favouriteRepository: $favouriteRepository ?? new PdoFavouriteRepository($database),
 			reactionRepository: $reactionRepository ?? new PdoReactionRepository($database),
@@ -1081,6 +1087,7 @@ final readonly class Application
 		?FollowPolicy $followPolicy,
 		?DirectMessagePolicy $directMessagePolicy,
 		?QuotePolicy $quotePolicy,
+		?NotificationTypePolicy $notificationTypePolicy,
 		AttachmentRepository $attachmentRepository,
 		FavouriteRepository $favouriteRepository,
 		ReactionRepository $reactionRepository,
@@ -1249,6 +1256,7 @@ final readonly class Application
 			$moderationPolicy,
 			$notificationDefaultPolicy,
 		);
+		$notificationTypePolicy ??= new AcceptAllNotificationTypes();
 		$notificationService = new NotificationService(
 			$notificationRepository,
 			$clock,
@@ -1257,6 +1265,7 @@ final readonly class Application
 			$notificationEventSink,
 			$notificationThreadResolver,
 			$eventBroker,
+			typePolicy: $notificationTypePolicy,
 		);
 		$muteService = new MuteService($muteRepository, $clock);
 		$accountListService = new AccountListService($accountListRepository, $clock, $ids);
