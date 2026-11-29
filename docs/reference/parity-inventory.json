@@ -6,8 +6,8 @@
             "repository": "SchBenedikt/core",
             "package_version": "0.8.0",
             "method": "derived: Routes::manifest() and the CapabilityManifest of Application::inMemory() at generation time",
-            "route_manifest_sha256": "74a117749625229394654085920a88cebb042b7000d9a0a93e48de23c313aa75",
-            "capability_manifest_sha256": "b1f6ca957d6098f9f14ae9d0864ed14f2b18e8ddab00ca02312273ee10db2ce2"
+            "route_manifest_sha256": "12a72cfe5ea6c55a1ada812558197848ecfcbe4d4a28e503ec0c2f0a8de267e9",
+            "capability_manifest_sha256": "5bf1bb6543b15af75400bcb9f0d027df30cc2f5585c2cac69235f9194d3b95c0"
         },
         "nextcloud": {
             "label": "Nextcloud Social app",
@@ -2826,7 +2826,8 @@
                     "atproto_feeds",
                     "atproto_sync",
                     "atproto_pds",
-                    "atproto_migrations"
+                    "atproto_migrations",
+                    "atproto_labelers"
                 ],
                 "routes": [
                     {
@@ -2998,6 +2999,66 @@
                         "rate_limit": "6/3600",
                         "required_scopes": [],
                         "summary": "Confirm receipt of a verified move-out export package."
+                    },
+                    {
+                        "name": "atproto.labelers.list",
+                        "method": "GET",
+                        "path": "/api/v1/atproto/labelers",
+                        "handler": "AlohaSocial\\Core\\Api\\AtprotoLabelerHandler",
+                        "requires_auth": true,
+                        "rate_limit": "120/60",
+                        "required_scopes": [],
+                        "summary": "List the signed-in user's subscribed AT Protocol labelers."
+                    },
+                    {
+                        "name": "atproto.labelers.subscribe",
+                        "method": "POST",
+                        "path": "/api/v1/atproto/labelers",
+                        "handler": "AlohaSocial\\Core\\Api\\AtprotoLabelerHandler",
+                        "requires_auth": true,
+                        "rate_limit": "30/900",
+                        "required_scopes": [],
+                        "summary": "Subscribe the linked AT identity to one labeler DID."
+                    },
+                    {
+                        "name": "atproto.labelers.unsubscribe",
+                        "method": "DELETE",
+                        "path": "/api/v1/atproto/labelers",
+                        "handler": "AlohaSocial\\Core\\Api\\AtprotoLabelerHandler",
+                        "requires_auth": true,
+                        "rate_limit": "30/900",
+                        "required_scopes": [],
+                        "summary": "Stop subscribing the linked AT identity to a labeler DID."
+                    },
+                    {
+                        "name": "atproto.labelPreferences.list",
+                        "method": "GET",
+                        "path": "/api/v1/atproto/label-preferences",
+                        "handler": "AlohaSocial\\Core\\Api\\AtprotoLabelerHandler",
+                        "requires_auth": true,
+                        "rate_limit": "120/60",
+                        "required_scopes": [],
+                        "summary": "List the signed-in user's hide/warn/ignore preferences for AT Protocol labels."
+                    },
+                    {
+                        "name": "atproto.labelPreferences.set",
+                        "method": "PUT",
+                        "path": "/api/v1/atproto/label-preferences",
+                        "handler": "AlohaSocial\\Core\\Api\\AtprotoLabelerHandler",
+                        "requires_auth": true,
+                        "rate_limit": "30/900",
+                        "required_scopes": [],
+                        "summary": "Set the hide, warn or ignore action for one AT Protocol label value."
+                    },
+                    {
+                        "name": "atproto.labelPreferences.remove",
+                        "method": "DELETE",
+                        "path": "/api/v1/atproto/label-preferences",
+                        "handler": "AlohaSocial\\Core\\Api\\AtprotoLabelerHandler",
+                        "requires_auth": true,
+                        "rate_limit": "30/900",
+                        "required_scopes": [],
+                        "summary": "Remove one AT Protocol label preference."
                     },
                     {
                         "name": "xrpc.identity.createDid",
@@ -3260,11 +3321,12 @@
                         "summary": "Page through the blobs of a public repository."
                     }
                 ],
-                "route_count": 43,
+                "route_count": 49,
                 "verbs": [
                     "DELETE",
                     "GET",
-                    "POST"
+                    "POST",
+                    "PUT"
                 ],
                 "authentication": "mixed",
                 "scopes": [],

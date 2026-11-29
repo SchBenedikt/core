@@ -10,14 +10,19 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Tests\Support;
 
 use AlohaSocial\Core\Domain\Atproto\AtprotoEventPage;
+use AlohaSocial\Core\Domain\Atproto\AtprotoEventProvenance;
 use AlohaSocial\Core\Domain\Atproto\AtprotoEventSource;
+use AlohaSocial\Core\Domain\Atproto\AtprotoProvenanceAware;
 use AlohaSocial\Core\Domain\Atproto\AtprotoSourceStatus;
 use Throwable;
 
 /**
  * A scripted source: each pull consumes the next page and records its cursor.
+ *
+ * Defaults to AppView provenance so ordering tests exercise the verified
+ * path; trust tests set `provenance` to `unverified` explicitly.
  */
-final class FakeAtprotoEventSource implements AtprotoEventSource
+final class FakeAtprotoEventSource implements AtprotoEventSource, AtprotoProvenanceAware
 {
 	/** @var list<array{cursor: ?string, limit: int}> */
 	public array $pulls = [];
@@ -25,6 +30,8 @@ final class FakeAtprotoEventSource implements AtprotoEventSource
 	public ?Throwable $failure = null;
 
 	public AtprotoSourceStatus $sourceStatus;
+
+	public AtprotoEventProvenance $provenance = AtprotoEventProvenance::AppView;
 
 	/**
 	 * @param list<AtprotoEventPage> $pages
@@ -54,6 +61,11 @@ final class FakeAtprotoEventSource implements AtprotoEventSource
 	public function status(): AtprotoSourceStatus
 	{
 		return $this->sourceStatus;
+	}
+
+	public function provenance(): AtprotoEventProvenance
+	{
+		return $this->provenance;
 	}
 
 	/**
