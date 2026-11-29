@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Personal domain hides now reach every Mastodon read surface and the
+  inbound stream: the public timeline filters posts whose author or remote
+  parent author sits on a hidden domain for the signed-in reader, the
+  hashtag timeline receives the viewer id so stored hides apply, and remote
+  status stream events no longer name followers who hid the author's
+  domain as recipients. Anonymous reads are unchanged — a hide is a
+  per-reader display rule, never an authorization change. Part of #185.
+
 ## [0.8.0] - 2026-11-24
 
 ### Added

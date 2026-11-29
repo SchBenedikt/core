@@ -1660,6 +1660,7 @@ final readonly class Application
 			$followRequestService,
 			$translationService,
 			$feedMarkerService,
+			$hiddenDomainRepository,
 		);
 		$blockedActors ??= new NoBlockedActors();
 		$followPolicy ??= new AcceptAllFollows();
