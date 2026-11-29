@@ -13,6 +13,8 @@ use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
 use AlohaSocial\Core\Service\Mastodon\MastodonService;
 
+use function trim;
+
 /**
  * `GET {mastodon.prefix}/notifications`
  *
@@ -32,6 +34,7 @@ final class MastodonNotificationsHandler extends MastodonHandler
 		));
 		$types = $this->listQuery($request, 'types');
 		$excludeTypes = $this->listQuery($request, 'exclude_types');
+		$accountId = $request->queryParam('account_id');
 
 		$notifications = $this->mastodon->notifications(
 			(string) $request->userId,
@@ -41,6 +44,7 @@ final class MastodonNotificationsHandler extends MastodonHandler
 			$request->queryParam('min_id'),
 			$types,
 			$excludeTypes,
+			$accountId === null ? null : trim($accountId),
 		);
 
 		$response = Response::json($notifications);
@@ -54,6 +58,9 @@ final class MastodonNotificationsHandler extends MastodonHandler
 		}
 		if ($excludeTypes !== []) {
 			$extra['exclude_types'] = $excludeTypes;
+		}
+		if ($accountId !== null && trim($accountId) !== '') {
+			$extra['account_id'] = trim($accountId);
 		}
 
 		return $response->withHeader('Link', $this->nextLink(
