@@ -4171,6 +4171,72 @@ final class MastodonApiTest extends TestCase
 		self::assertSame(404, $unknown->status);
 	}
 
+	public function testMarkersRoundTripThroughTheMastodonShape(): void
+	{
+		$app = $this->app(actors: ['alice', 'bob']);
+
+		$empty = $app->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/markers',
+			userId: 'alice',
+		));
+		self::assertSame(200, $empty->status, $empty->body);
+		self::assertSame(
+			['home' => null, 'notifications' => null, 'favourites' => null],
+			array_map(
+				static fn (array $marker): ?string => $marker['last_read_id'],
+				$empty->decodedBody(),
+			),
+		);
+
+		$updated = $app->handle(new Request(
+			'PUT',
+			MastodonApiConfig::DEFAULT_PREFIX . '/markers',
+			headers: ['Content-Type' => 'application/json'],
+			body: json_encode([
+				'home' => ['last_read_id' => 'status-123'],
+				'notifications' => ['last_read_id' => 'notification-9'],
+				'unknown_feed' => ['last_read_id' => 'ignored'],
+			], JSON_THROW_ON_ERROR),
+			userId: 'alice',
+		));
+		self::assertSame(200, $updated->status, $updated->body);
+		self::assertSame('status-123', $updated->decodedBody()['home']['last_read_id']);
+		self::assertSame('notification-9', $updated->decodedBody()['notifications']['last_read_id']);
+		self::assertNull($updated->decodedBody()['favourites']['last_read_id']);
+
+		// The native marker route sees the same anchors.
+		$native = $app->handle(new Request('GET', '/api/v1/markers/home', userId: 'alice'));
+		self::assertSame('status-123', $native->decodedBody()['marker']['anchor_post_id']);
+
+		$cleared = $app->handle(new Request(
+			'PUT',
+			MastodonApiConfig::DEFAULT_PREFIX . '/markers',
+			headers: ['Content-Type' => 'application/json'],
+			body: json_encode(['notifications' => ['last_read_id' => null]], JSON_THROW_ON_ERROR),
+			userId: 'alice',
+		));
+		self::assertNull($cleared->decodedBody()['notifications']['last_read_id']);
+		self::assertSame('status-123', $cleared->decodedBody()['home']['last_read_id']);
+
+		$bad = $app->handle(new Request(
+			'PUT',
+			MastodonApiConfig::DEFAULT_PREFIX . '/markers',
+			headers: ['Content-Type' => 'application/json'],
+			body: json_encode(['home' => 'status-1'], JSON_THROW_ON_ERROR),
+			userId: 'alice',
+		));
+		self::assertSame(422, $bad->status);
+
+		// Another account's markers stay isolated.
+		$other = $app->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/markers',
+			userId: 'bob',
+		));
+		self::assertNull($other->decodedBody()['home']['last_read_id']);
+	}
+
 	public function testEditingAStatusChangesTheTextAndTheSpoiler(): void
 	{
 		$app = $this->app();
