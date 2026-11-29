@@ -95,6 +95,15 @@ combines the caller's local and accepted-follow remote posts and boosts. It
 requires `read:statuses`, supports `limit`, `max_id` and `since_id`, and returns
 a `Link` next-page cursor; `min_id` is not supported on this route.
 
+The home, public and hashtag timelines honor the reader's stored feed
+preferences (`hide_replies`, `hide_boosts`, managed through
+`GET`/`PATCH /api/v1/feed/preferences` on the native API). A stored preference
+applies to the compatibility surface exactly as it does to the native one —
+including hiding a remote boost whose object is a reply — while a reader who
+never saved a preference keeps the historical Mastodon behaviour of showing
+replies and boosts. Preferences are display choices only: visibility, blocks,
+muting and content warnings are unaffected.
+
 The local routes cover public/unlisted/followers-only text posts, local poll
 creation, private bookmarks and mutes, private list bookkeeping and timelines,
 reply context, notifications, media, and local follow actions. Selected

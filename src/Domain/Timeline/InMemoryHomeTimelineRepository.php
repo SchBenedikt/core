@@ -23,11 +23,22 @@ use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Clock\SystemClock;
 use DateTimeImmutable;
 
+use function array_fill_keys;
+use function array_filter;
+use function array_slice;
+use function array_values;
+use function in_array;
+use function strcmp;
+use function usort;
+
 /**
  * The combined timeline in memory, for tests and the reference assembly.
  *
- * It reads both repositories whole and then applies one sort, so a tie on the
- * published second is broken by the same id rule as the SQL query.
+ * It reads both repositories whole, applies the canonical per-object
+ * representative rule to the complete eligible set and only then applies the
+ * cursor and the limit. Deduplicating after the slice would let a boost on
+ * one page and its original on a later page both render; deciding over the
+ * whole set keeps the answer identical on every page.
  */
 final class InMemoryHomeTimelineRepository implements HomeTimelineRepository
 {
@@ -51,14 +62,19 @@ final class InMemoryHomeTimelineRepository implements HomeTimelineRepository
 		DateTimeImmutable|TimelineCursor|null $before = null,
 		bool $hideReplies = false,
 		bool $hideBoosts = false,
+		array $visibleLocalAuthorIds = [],
 	): array {
 		$entries = [];
 		$muted = array_fill_keys(
 			$this->mutes?->actorIds($localUserId, ($this->clock ?? new SystemClock())->now()) ?? [],
 			true,
 		);
+		// Authors the followed-author merge will surface as originals anyway:
+		// their posts are guaranteed visible, so a boost of one is redundant
+		// no matter where the original lands in the pagination order.
+		$visibleAuthors = array_fill_keys($visibleLocalAuthorIds, true);
 
-		foreach ($this->posts->ownTimeline($localUserId, self::UNBOUNDED, $before) as $post) {
+		foreach ($this->posts->ownTimeline($localUserId, self::UNBOUNDED) as $post) {
 			if ($hideReplies && $post->replyParentRef() !== null) {
 				continue;
 			}
@@ -74,7 +90,7 @@ final class InMemoryHomeTimelineRepository implements HomeTimelineRepository
 		// timeline, matching the local-member rule in
 		// LocalFollowHomeTimelineRepository.
 		$exclusive = array_fill_keys($this->lists?->exclusiveActorIds($localUserId) ?? [], true);
-		$boostEntries = $hideBoosts ? [] : ($this->boosts?->timelineForUsers([$localUserId], self::UNBOUNDED, $before) ?? []);
+		$boostEntries = $hideBoosts ? [] : ($this->boosts?->timelineForUsers([$localUserId], self::UNBOUNDED) ?? []);
 		foreach ($boostEntries as $boost) {
 			$post = $this->posts->find($boost->postId);
 			if ($post === null
@@ -84,6 +100,7 @@ final class InMemoryHomeTimelineRepository implements HomeTimelineRepository
 				|| ($hideReplies && $post->replyParentRef() !== null)
 				|| isset($blocked[$post->authorId])
 				|| isset($muted[$post->authorId])
+				|| isset($visibleAuthors[$post->authorId])
 			) {
 				continue;
 			}
@@ -105,7 +122,6 @@ final class InMemoryHomeTimelineRepository implements HomeTimelineRepository
 		foreach ($this->remotePosts->timelineForActors(
 			$this->following->actorIds($localUserId),
 			self::UNBOUNDED,
-			$before,
 		) as $post) {
 			if (($hideReplies && $post->inReplyToId !== null)
 				|| ($hideBoosts && $post->kind === RemotePostKind::Boost)
@@ -136,7 +152,30 @@ final class InMemoryHomeTimelineRepository implements HomeTimelineRepository
 			return $byTime !== 0 ? $byTime : strcmp($b->id, $a->id);
 		});
 
-		return TimelineEntryDeduplicator::deduplicateBoosts(array_slice($entries, 0, max(1, $limit)));
+		$entries = TimelineEntryDeduplicator::canonicalize($entries);
+
+		// The cursor is applied only after canonicalization: suppression must
+		// see the whole eligible timeline, not the window behind the cursor,
+		// or a boost whose original sits on a later page would reappear.
+		if ($before !== null) {
+			$cursorTime = $before instanceof TimelineCursor ? $before->publishedAt : $before;
+			$cursorId = $before instanceof TimelineCursor ? $before->id : null;
+			$entries = array_values(array_filter(
+				$entries,
+				static function (TimelineEntry $entry) use ($cursorTime, $cursorId): bool {
+					if ($entry->publishedAt > $cursorTime) {
+						return false;
+					}
+					if ($entry->publishedAt < $cursorTime) {
+						return true;
+					}
+
+					return $cursorId !== null && strcmp($entry->id, $cursorId) < 0;
+				},
+			));
+		}
+
+		return array_slice($entries, 0, max(1, $limit));
 	}
 
 	private function fromRemotePost(RemotePost $post): TimelineEntry

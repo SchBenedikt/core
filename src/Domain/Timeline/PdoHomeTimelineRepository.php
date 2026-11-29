@@ -32,6 +32,16 @@ use DateTimeImmutable;
  * the limit is applied. Filtering sources separately and merging them in PHP
  * would let a page contain the wrong number of items at a cursor boundary.
  *
+ * Canonical deduplication happens inside the statement, before LIMIT: an
+ * entry is suppressed whenever a canonical sibling for the same object is
+ * visible anywhere in the reader's timeline, not just inside the fetched
+ * window. That is what keeps a boost on page one from reappearing next to its
+ * original on page three. The rule mirrors
+ * TimelineEntryDeduplicator::canonicalize — a non-boost always outranks a
+ * boost, and among entries of the same kind the first in timeline order
+ * wins — and the "exists" probes deliberately ignore the cursor so the
+ * answer cannot depend on where the page boundary falls.
+ *
  * The remote half scopes ActivityPub and AT Protocol follows to the reader,
  * so unfollowing immediately removes the actor's content without deleting
  * shared remote rows. A reader's `social_block` rows are
@@ -52,6 +62,7 @@ final class PdoHomeTimelineRepository implements HomeTimelineRepository
 		DateTimeImmutable|TimelineCursor|null $before = null,
 		bool $hideReplies = false,
 		bool $hideBoosts = false,
+		array $visibleLocalAuthorIds = [],
 	): array {
 		$localCursor = $before === null ? '' : ($before instanceof TimelineCursor
 			? ' AND (p.published_at < :local_before OR (p.published_at = :local_before_equal AND p.id < :local_before_id))'
@@ -68,8 +79,74 @@ final class PdoHomeTimelineRepository implements HomeTimelineRepository
 		$boostReplies = $hideReplies
 			? ' AND p.in_reply_to_id IS NULL AND p.in_reply_to_remote_object_id IS NULL'
 			: '';
+		$boostRepliesP2 = $hideReplies
+			? ' AND p2.in_reply_to_id IS NULL AND p2.in_reply_to_remote_object_id IS NULL'
+			: '';
 		$remoteReplies = $hideReplies ? ' AND r.in_reply_to_id IS NULL' : '';
 		$remoteBoosts = $hideBoosts ? ' AND r.kind <> :boost_kind_hidden' : '';
+		$remoteRepliesRd = $hideReplies ? ' AND rd.in_reply_to_id IS NULL' : '';
+		$remoteRepliesRo = $hideReplies ? ' AND ro.in_reply_to_id IS NULL' : '';
+
+		// Canonical suppression for the remote half. `rd` is a same-kind
+		// sibling that sorts before the row (newer, or same second with a
+		// larger activity id); `ro` is a visible non-boost original of the
+		// same object. Both probes reuse the full visibility predicate of the
+		// remote branch — follow scope, blocks, mutes and exclusive lists —
+		// but never the cursor, so the verdict is page independent.
+		$remoteCanonical = ' AND NOT EXISTS ('
+			. ' SELECT 1 FROM ' . RemotePostSchema::TABLE . ' rd'
+			. ' WHERE rd.object_id = r.object_id AND rd.kind = r.kind AND rd.deleted_at IS NULL'
+			. self::remoteEligibility('rd', 'remote_user', 'atproto_user', 'block_user', 'remote_mute_user', 'remote_mute_now', 'list_user')
+			. $remoteRepliesRd
+			. ' AND (rd.published_at > r.published_at'
+			. ' OR (rd.published_at = r.published_at AND rd.activity_id > r.activity_id))'
+			. ')'
+			. ' AND (r.kind <> :boost_kind_canonical OR NOT EXISTS ('
+			. ' SELECT 1 FROM ' . RemotePostSchema::TABLE . ' ro'
+			. ' WHERE ro.object_id = r.object_id AND ro.kind = :post_kind AND ro.deleted_at IS NULL'
+			. self::remoteEligibility('ro', 'remote_user', 'atproto_user', 'block_user', 'remote_mute_user', 'remote_mute_now', 'list_user')
+			. $remoteRepliesRo
+			. '))';
+
+		// Canonical suppression for local boosts. The boosted post's own
+		// entry is guaranteed to be in this reader's timeline when the author
+		// is the reader or one of the followed local authors the decorator
+		// merges in, so those boosts never render. A newer boost of the same
+		// post by the same reader outranks an older one everywhere, not just
+		// inside one fetched window.
+		$followedAuthors = array_values(array_unique(array_filter(
+			$visibleLocalAuthorIds,
+			static fn (string $authorId): bool => $authorId !== '',
+		)));
+		$followedClause = '';
+		$followedParams = [];
+		if ($followedAuthors !== []) {
+			$placeholders = [];
+			foreach ($followedAuthors as $index => $authorId) {
+				$placeholders[] = ':boost_followed_' . $index;
+				$followedParams['boost_followed_' . $index] = $authorId;
+			}
+			$followedClause = ' AND p.author_id NOT IN (' . implode(', ', $placeholders) . ')';
+		}
+		$localBoostCanonical = ' AND p.author_id <> :boost_self_user' . $followedClause
+			. ' AND NOT EXISTS ('
+			. ' SELECT 1 FROM ' . BoostSchema::TABLE . ' b2'
+			. ' JOIN ' . PostSchema::TABLE . ' p2 ON p2.id = b2.post_id'
+			. ' WHERE b2.post_id = b.post_id AND b2.user_id = b.user_id'
+			. ' AND (b2.created_at > b.created_at'
+			. ' OR (b2.created_at = b.created_at AND b2.id > b.id))'
+			. ' AND p2.deleted_at IS NULL AND p2.archived_at IS NULL'
+			. " AND p2.visibility IN ('public', 'unlisted')"
+			. ' AND NOT EXISTS ('
+			. ' SELECT 1 FROM ' . BlockSchema::TABLE . ' bb2'
+			. ' WHERE bb2.local_user_id = :boost_block_user AND bb2.actor_id = p2.author_id'
+			. ')'
+			. ' AND NOT EXISTS ('
+			. ' SELECT 1 FROM ' . MuteSchema::TABLE . ' bm2'
+			. ' WHERE bm2.user_id = :boost_mute_user AND bm2.actor_id = p2.author_id'
+			. ' AND (bm2.expires_at IS NULL OR bm2.expires_at > :boost_mute_now)'
+			. ')' . $boostRepliesP2 . ')';
+
 		$localBoosts = $hideBoosts ? '' : ' UNION ALL'
 			. ' SELECT b.id AS item_id, b.user_id AS author_id, p.id AS object_id, p.author_id AS object_author_id,'
 			. ' p.content AS content, p.content_warning AS content_warning, b.created_at AS published_at,'
@@ -86,7 +163,7 @@ final class PdoHomeTimelineRepository implements HomeTimelineRepository
 			. ' SELECT 1 FROM ' . MuteSchema::TABLE . ' bm'
 			. ' WHERE bm.user_id = :boost_mute_user AND bm.actor_id = p.author_id'
 			. ' AND (bm.expires_at IS NULL OR bm.expires_at > :boost_mute_now)'
-			. ')' . $boostReplies . $boostCursor;
+			. ')' . $boostReplies . $localBoostCanonical . $boostCursor;
 
 		$sql = 'SELECT item_id, author_id, object_id, object_author_id, content,'
 			. ' content_warning, published_at, visibility, boosted_by, in_reply_to_id'
@@ -143,7 +220,7 @@ final class PdoHomeTimelineRepository implements HomeTimelineRepository
 			. ' INNER JOIN ' . AccountListSchema::TABLE . ' ls ON ls.id = lm.list_id'
 			. ' WHERE ls.user_id = :list_user AND ls.exclusive = 1'
 			. ' AND (lm.account_id = r.actor_id OR lm.account_id = r.object_author_id)'
-			. ')' . $remoteReplies . $remoteBoosts . $remoteCursor
+			. ')' . $remoteReplies . $remoteBoosts . $remoteCanonical . $remoteCursor
 			. ') timeline'
 			. ' ORDER BY published_at DESC, item_id DESC'
 			. ' LIMIT ' . max(1, $limit);
@@ -160,6 +237,8 @@ final class PdoHomeTimelineRepository implements HomeTimelineRepository
 			'block_user' => $localUserId,
 			'list_user' => $localUserId,
 			'boost_kind' => RemotePostKind::Boost->value,
+			'post_kind' => RemotePostKind::Post->value,
+			'boost_kind_canonical' => RemotePostKind::Boost->value,
 			'local_mute_now' => $muteNow,
 			'remote_mute_now' => $muteNow,
 		];
@@ -168,9 +247,11 @@ final class PdoHomeTimelineRepository implements HomeTimelineRepository
 		// so the boost-only placeholders are added only when the UNION emits them.
 		if (!$hideBoosts) {
 			$parameters['boost_user'] = $localUserId;
+			$parameters['boost_self_user'] = $localUserId;
 			$parameters['boost_block_user'] = $localUserId;
 			$parameters['boost_mute_user'] = $localUserId;
 			$parameters['boost_mute_now'] = $muteNow;
+			$parameters += $followedParams;
 		} else {
 			$parameters['boost_kind_hidden'] = RemotePostKind::Boost->value;
 		}
@@ -199,6 +280,48 @@ final class PdoHomeTimelineRepository implements HomeTimelineRepository
 		return TimelineEntryDeduplicator::deduplicateBoosts(
 			array_map(fn (array $row): TimelineEntry => $this->hydrate($row), $rows),
 		);
+	}
+
+	/**
+	 * The visibility predicate every remote-timeline row must satisfy,
+	 * parameterized so canonical-dedup probes can reuse it for sibling rows.
+	 *
+	 * The probes deliberately contain no cursor clause: whether a canonical
+	 * sibling exists is a property of the whole timeline, not of the window
+	 * currently being fetched.
+	 */
+	private static function remoteEligibility(
+		string $alias,
+		string $followParam,
+		string $atprotoParam,
+		string $blockParam,
+		string $muteParam,
+		string $muteNowParam,
+		string $listParam,
+	): string {
+		return ' AND ('
+			. ' EXISTS (SELECT 1 FROM ' . FollowingSchema::TABLE . ' f'
+			. " WHERE f.actor_id = {$alias}.actor_id AND f.local_user_id = :{$followParam} AND f.state = 'accepted')"
+			. ' OR EXISTS (SELECT 1 FROM ' . AtprotoFollowSchema::TABLE . ' af'
+			. " WHERE af.subject_did = {$alias}.actor_id AND af.local_user_id = :{$atprotoParam} AND af.state = 'active')"
+			. ')'
+			. ' AND NOT EXISTS ('
+			. ' SELECT 1 FROM ' . BlockSchema::TABLE . ' b'
+			. " WHERE b.local_user_id = :{$blockParam}"
+			. " AND (b.actor_id = {$alias}.actor_id OR b.actor_id = {$alias}.object_author_id)"
+			. ')'
+			. ' AND NOT EXISTS ('
+			. ' SELECT 1 FROM ' . MuteSchema::TABLE . ' rm'
+			. " WHERE rm.user_id = :{$muteParam}"
+			. " AND (rm.actor_id = {$alias}.actor_id OR rm.actor_id = {$alias}.object_author_id)"
+			. " AND (rm.expires_at IS NULL OR rm.expires_at > :{$muteNowParam})"
+			. ')'
+			. ' AND NOT EXISTS ('
+			. ' SELECT 1 FROM ' . AccountListSchema::MEMBER_TABLE . ' lm'
+			. ' INNER JOIN ' . AccountListSchema::TABLE . ' ls ON ls.id = lm.list_id'
+			. " WHERE ls.user_id = :{$listParam} AND ls.exclusive = 1"
+			. " AND (lm.account_id = {$alias}.actor_id OR lm.account_id = {$alias}.object_author_id)"
+			. ')';
 	}
 
 	/**

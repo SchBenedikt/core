@@ -240,6 +240,171 @@ final class MastodonApiTest extends TestCase
 		))->status);
 	}
 
+	public function testHomePublicAndHashtagTimelinesHonorStoredFeedPreferences(): void
+	{
+		$carolId = 'https://remote.example/users/carol';
+		$following = new InMemoryFollowingRepository();
+		foreach (['bob', 'carol'] as $name) {
+			$following->insert(new FollowedActor(
+				id: 'follow-alice-' . $name,
+				localUserId: 'alice',
+				actorId: 'https://remote.example/users/' . $name,
+				inboxUrl: 'https://remote.example/users/' . $name . '/inbox',
+				followedAt: $this->clock->now(),
+				state: FollowState::Accepted,
+			));
+		}
+		$remotePosts = new InMemoryRemotePostRepository();
+		// Dave's objects exist so the boosts can be projected, but Dave is not
+		// followed, so the objects themselves never enter Alice's feed.
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/dave-reply',
+			objectId: 'https://remote.example/notes/dave-reply',
+			actorId: 'https://remote.example/users/dave',
+			kind: RemotePostKind::Post,
+			content: 'dave reply',
+			contentWarning: null,
+			publishedAt: $this->clock->now()->modify('-2 seconds'),
+			objectAuthorId: 'https://remote.example/users/dave',
+			inReplyToId: 'https://remote.example/notes/dave-root',
+		));
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/dave-plain',
+			objectId: 'https://remote.example/notes/dave-plain',
+			actorId: 'https://remote.example/users/dave',
+			kind: RemotePostKind::Post,
+			content: 'dave plain',
+			contentWarning: null,
+			publishedAt: $this->clock->now()->modify('-1 second'),
+			objectAuthorId: 'https://remote.example/users/dave',
+		));
+		// Carol boosts two of Dave's objects. Dave is not followed, so each
+		// boost is the only representation of its object in Alice's feed.
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/boost-reply',
+			objectId: 'https://remote.example/notes/dave-reply',
+			actorId: $carolId,
+			kind: RemotePostKind::Boost,
+			content: '',
+			contentWarning: null,
+			publishedAt: $this->clock->now()->modify('+2 seconds'),
+			objectAuthorId: 'https://remote.example/users/dave',
+			inReplyToId: 'https://remote.example/notes/dave-root',
+		));
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/boost-plain',
+			objectId: 'https://remote.example/notes/dave-plain',
+			actorId: $carolId,
+			kind: RemotePostKind::Boost,
+			content: '',
+			contentWarning: null,
+			publishedAt: $this->clock->now()->modify('+1 second'),
+			objectAuthorId: 'https://remote.example/users/dave',
+		));
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/bob-post',
+			objectId: 'https://remote.example/notes/bob-post',
+			actorId: 'https://remote.example/users/bob',
+			kind: RemotePostKind::Post,
+			content: 'bob #pref root',
+			contentWarning: null,
+			publishedAt: $this->clock->now(),
+			objectAuthorId: 'https://remote.example/users/bob',
+		));
+		$app = $this->app(
+			actors: ['alice'],
+			followingRepository: $following,
+			remotePostRepository: $remotePosts,
+		);
+
+		$homeIds = static function () use ($app): array {
+			$response = $app->handle(new Request(
+				method: 'GET',
+				path: MastodonApiConfig::DEFAULT_PREFIX . '/timelines/home',
+				userId: 'alice',
+				scopes: ['read:statuses'],
+			));
+			self::assertSame(200, $response->status);
+
+			return array_column($response->decodedBody(), 'id');
+		};
+
+		// Without a stored preference the compatibility surface keeps its
+		// historical behaviour: replies and boosts all render.
+		self::assertContains('https://remote.example/activities/boost-reply', $homeIds());
+		self::assertContains('https://remote.example/activities/boost-plain', $homeIds());
+
+		// hide_replies removes the boost of a reply even though the reply
+		// itself is not in the feed: the boost carries the reply marker.
+		$this->patchFeedPreference($app, ['hide_replies' => true]);
+		self::assertNotContains('https://remote.example/activities/boost-reply', $homeIds());
+		self::assertContains('https://remote.example/activities/boost-plain', $homeIds());
+
+		// hide_boosts removes every boost entry; the plain remote post stays.
+		$this->patchFeedPreference($app, ['hide_replies' => false, 'hide_boosts' => true]);
+		$ids = $homeIds();
+		self::assertNotContains('https://remote.example/activities/boost-reply', $ids);
+		self::assertNotContains('https://remote.example/activities/boost-plain', $ids);
+		self::assertContains('https://remote.example/notes/bob-post', $ids);
+
+		// The same stored preference steers the public and hashtag timelines:
+		// a local reply tagged #pref disappears when replies are hidden.
+		$this->patchFeedPreference($app, ['hide_replies' => true, 'hide_boosts' => false]);
+		$root = $this->createStatus($app, ['status' => 'tagged #pref root'])->decodedBody();
+		$reply = $this->createStatus($app, [
+			'status' => 'tagged #pref reply',
+			'in_reply_to_id' => $root['id'],
+		])->decodedBody();
+
+		$publicIds = static function () use ($app): array {
+			$response = $app->handle(new Request(
+				method: 'GET',
+				path: MastodonApiConfig::DEFAULT_PREFIX . '/timelines/public',
+				userId: 'alice',
+				scopes: ['read:statuses'],
+			));
+			self::assertSame(200, $response->status);
+
+			return array_column($response->decodedBody(), 'id');
+		};
+		$tagIds = static function () use ($app): array {
+			$response = $app->handle(new Request(
+				method: 'GET',
+				path: MastodonApiConfig::DEFAULT_PREFIX . '/timelines/tag/pref',
+				userId: 'alice',
+				scopes: ['read:statuses'],
+			));
+			self::assertSame(200, $response->status);
+
+			return array_column($response->decodedBody(), 'id');
+		};
+
+		self::assertNotContains($reply['id'], $publicIds());
+		self::assertNotContains($reply['id'], $tagIds());
+		self::assertContains($root['id'], $publicIds());
+		self::assertContains($root['id'], $tagIds());
+
+		$this->patchFeedPreference($app, ['hide_replies' => false]);
+		self::assertContains($reply['id'], $publicIds());
+		self::assertContains($reply['id'], $tagIds());
+	}
+
+	/**
+	 * @param array<string, mixed> $changes
+	 */
+	private function patchFeedPreference(Application $app, array $changes): void
+	{
+		$response = $app->handle(new Request(
+			method: 'PATCH',
+			path: '/api/v1/feed/preferences',
+			headers: ['Content-Type' => 'application/json'],
+			body: json_encode($changes, JSON_THROW_ON_ERROR),
+			userId: 'alice',
+			scopes: ['read', 'write'],
+		));
+		self::assertSame(200, $response->status, (string) json_encode($response->decodedBody()));
+	}
+
 	public function testRemoteStatusCountsStoredRemoteAnnouncesAsObservedBoosts(): void
 	{
 		$actorId = 'https://remote.example/users/bob';
