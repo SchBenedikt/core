@@ -230,6 +230,70 @@ final class MastodonApiTest extends TestCase
 		))->status);
 	}
 
+	public function testARemoteStatusProjectsItsAudienceAndImportedMedia(): void
+	{
+		$actorId = 'https://remote.example/users/bob';
+		$following = new InMemoryFollowingRepository();
+		$following->insert(new FollowedActor(
+			id: 'follow-alice-bob',
+			localUserId: 'alice',
+			actorId: $actorId,
+			inboxUrl: 'https://remote.example/users/bob/inbox',
+			followedAt: $this->clock->now(),
+			state: FollowState::Accepted,
+		));
+		$remoteId = 'https://remote.example/activities/media-1';
+		$remotePosts = new InMemoryRemotePostRepository();
+		$remotePosts->insert(new RemotePost(
+			activityId: $remoteId,
+			objectId: 'https://remote.example/notes/media-1',
+			actorId: $actorId,
+			kind: RemotePostKind::Post,
+			content: 'A remote picture',
+			contentWarning: null,
+			publishedAt: $this->clock->now(),
+			objectAuthorId: $actorId,
+			audience: Visibility::Followers,
+		));
+		$remotePosts->linkAttachments($remoteId, ['remote-att-1']);
+		$attachments = new InMemoryAttachmentRepository();
+		$attachments->insert(new Attachment(
+			id: 'remote-att-1',
+			ownerId: $actorId,
+			storageKey: 'media/remote-att-1/original.png',
+			thumbnailKey: 'media/remote-att-1/thumbnail.png',
+			mimeType: 'image/png',
+			width: 10,
+			height: 10,
+			byteSize: 100,
+			altText: 'Remote alt text',
+			createdAt: $this->clock->now(),
+			sourceUrl: 'https://media.remote.example/pic.png',
+		));
+		$app = $this->app(
+			actors: ['alice'],
+			followingRepository: $following,
+			remotePostRepository: $remotePosts,
+			attachments: $attachments,
+			blobs: new InMemoryBlobStore(),
+		);
+
+		$response = $app->handle(new Request(
+			method: 'GET',
+			path: MastodonApiConfig::DEFAULT_PREFIX . '/timelines/home',
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+
+		self::assertSame(200, $response->status);
+		$status = $response->decodedBody()[0];
+		// The stored audience is projected; the placeholder always said public.
+		self::assertSame('private', $status['visibility']);
+		self::assertCount(1, $status['media_attachments']);
+		self::assertSame('Remote alt text', $status['media_attachments'][0]['description']);
+		self::assertSame('image', $status['media_attachments'][0]['type']);
+	}
+
 	public function testTheSurfaceIsDisabledByDefaultAndWithTheFlagOff(): void
 	{
 		$app = $this->app(enabled: false);
