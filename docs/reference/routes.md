@@ -8,7 +8,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 303 routes in total; 72 use the
+`/api/mastodon/v2`). There are 304 routes in total; 72 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -20,6 +20,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | --- | --- | --- | --- | --- |
 | `health` | `GET` | `/healthz` | no | — |
 | `instance.get` | `GET` | `/api/v1/instance` | no | — |
+| `capabilities.get` | `GET` | `/api/v1/capabilities` | no | 120 / 60 s |
 | `media.upload` | `POST` | `/api/v1/media` | yes | 20 / 900 s |
 | `media.get` | `GET` | `/api/v1/media/{id}` | no | 240 / 60 s |
 | `emoji.catalog` | `GET` | `/api/v1/custom_emojis` | no | 120 / 60 s |

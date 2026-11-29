@@ -173,6 +173,7 @@ The object exposes the parts a host needs:
 | `$app->atproto` | AT Protocol publishing and remote-delete service; present even when disabled, but the route reports `503` until an account resolver and publisher are supplied |
 | `$app->atprotoSync` | Inbound importer, cached feed and status; `null` unless an `AtprotoEventSource` was supplied. It never opens a socket itself |
 | `$app->mastodon` | Mastodon compatibility service, including status creation with an optional poll, media upload/update/delete through the same `$app->media`, local follow/unfollow/relationship reads through `LocalRelationshipService`, private lists and list timelines through `AccountListService`, local notification listing/dismiss/clear/unread state through `NotificationService` and local status/actor search through the optional `PostSearchRepository`/`LocalActorSearch` capabilities; the routes are gated by `social/mastodon.api` and the host must pass token scopes on the request |
+| `$app->capabilities` | `CapabilityManifest` derived from the services this assembly actually wired; the same manifest is served at `GET /api/v1/capabilities`, which also echoes the viewer's authentication state and token scopes. A host that caches the response must key the cache by its config revision and invalidate it on configuration or role changes |
 
 `queue` and `activityLog` are required on purpose. An in-memory queue loses
 deliveries on restart, and an in-memory replay guard accepts the same activity

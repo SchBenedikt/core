@@ -15,6 +15,9 @@ import type {
 	NotificationPage,
 	Post,
 	Relationship,
+	UiCapabilitiesReport,
+	UiCapabilityReason,
+	UiFeatureCapability,
 	UiResponse,
 } from './types.js';
 
@@ -197,6 +200,56 @@ export class CoreApi {
 		}
 
 		return data.count;
+	}
+
+	/**
+	 * The instance feature manifest plus the viewer section. The endpoint is
+	 * public; an older core without it answers 404 and the caller treats the
+	 * manifest as unknown rather than as "everything off".
+	 */
+	async capabilities(): Promise<UiCapabilitiesReport> {
+		const data = await this.request<unknown>({
+			method: 'GET',
+			path: coreRoutes.capabilities,
+		});
+
+		if (!isRecord(data) || !isRecord(data.capabilities) || !isRecord(data.viewer)) {
+			throw new UiApiError(502, 'invalid_response', 'The capabilities response is incomplete.');
+		}
+
+		const manifest = data.capabilities;
+		const featuresRaw = manifest.features;
+		if (typeof manifest.version !== 'number' || !isRecord(featuresRaw)) {
+			throw new UiApiError(502, 'invalid_response', 'The capabilities response has no feature map.');
+		}
+
+		const features: Record<string, UiFeatureCapability> = {};
+		for (const [name, value] of Object.entries(featuresRaw)) {
+			if (!isRecord(value) || typeof value.enabled !== 'boolean') {
+				throw new UiApiError(502, 'invalid_response', `The capability "${name}" is malformed.`);
+			}
+
+			features[name] = {
+				enabled: value.enabled,
+				reason: typeof value.reason === 'string' ? value.reason as UiCapabilityReason : null,
+			};
+		}
+
+		const viewerRaw = data.viewer;
+		if (typeof viewerRaw.authenticated !== 'boolean' || !Array.isArray(viewerRaw.scopes)) {
+			throw new UiApiError(502, 'invalid_response', 'The capabilities viewer section is malformed.');
+		}
+
+		return {
+			capabilities: {
+				version: manifest.version,
+				features,
+			},
+			viewer: {
+				authenticated: viewerRaw.authenticated,
+				scopes: viewerRaw.scopes.filter((scope): scope is string => typeof scope === 'string'),
+			},
+		};
 	}
 
 	async createPost(input: CreatePostInput): Promise<Post> {

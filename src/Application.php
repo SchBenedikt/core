@@ -13,6 +13,7 @@ use AlohaSocial\Core\Api\ActorHandler;
 use AlohaSocial\Core\Api\BlockActorHandler;
 use AlohaSocial\Core\Api\BoostPostHandler;
 use AlohaSocial\Core\Api\BlocksHandler;
+use AlohaSocial\Core\Api\CapabilitiesHandler;
 use AlohaSocial\Core\Api\ClearNotificationsHandler;
 use AlohaSocial\Core\Api\ConversationDetailHandler;
 use AlohaSocial\Core\Api\ConversationMuteStatusHandler;
@@ -548,6 +549,8 @@ use AlohaSocial\Core\Service\Federation\RemoteThreadFetcher;
 use AlohaSocial\Core\Service\Federation\RemoteThreadService;
 use AlohaSocial\Core\Service\BlockService;
 use AlohaSocial\Core\Service\BoostService;
+use AlohaSocial\Core\Service\Capabilities\Capability;
+use AlohaSocial\Core\Service\Capabilities\CapabilityManifest;
 use AlohaSocial\Core\Service\Cleanup\CleanupJobHandler;
 use AlohaSocial\Core\Service\Cleanup\CleanupService;
 use AlohaSocial\Core\Service\ConversationGroupingService;
@@ -666,6 +669,7 @@ final readonly class Application
 		public ?AtprotoFeedService $atprotoFeeds = null,
 		public ?DiscoveryService $discovery = null,
 		public ?RemoteBackfillScheduler $backfillScheduler = null,
+		public CapabilityManifest $capabilities = new CapabilityManifest([]),
 	) {
 	}
 
@@ -2017,10 +2021,47 @@ final readonly class Application
 			new RemotePostAccess($followingRepository, $blockRepository, $inboundBlocks),
 		);
 
+		// The capability manifest reports what this assembly actually wired,
+		// using the same conditions the handlers 503 on, so a client never
+		// offers an action that can only fail.
+		$capabilities = new CapabilityManifest([
+			'posts' => Capability::enabled(),
+			'timelines' => Capability::enabled(),
+			'notifications' => Capability::enabled(),
+			'search' => Capability::enabled(),
+			'scheduled_posts' => Capability::enabled(),
+			'filters' => Capability::enabled(),
+			'pins' => Capability::enabled(),
+			'collections' => Capability::enabled(),
+			'boosts' => Capability::enabled(),
+			'reactions' => Capability::enabled(),
+			'emoji' => Capability::enabled(),
+			'discovery' => Capability::enabled(),
+			'media' => Capability::fromAvailability($mediaService !== null),
+			'remote_media' => Capability::fromAvailability($remoteMedia !== null),
+			'remote_threads' => Capability::fromAvailability($remoteThreadService !== null),
+			'outbox_backfill' => Capability::fromAvailability($backfill !== null),
+			'federation_inbox' => Capability::fromAvailability($inboxService !== null),
+			'federation_actor' => Capability::fromAvailability($actorDocuments !== null),
+			'federation_delivery' => Capability::fromAvailability($federationDelivery !== null),
+			'federation_remote_actors' => Capability::fromAvailability($remoteActors !== null),
+			'stories' => Capability::fromFlag($storyService->enabled()),
+			'recommendations' => Capability::fromFlag($recommendationService->enabled()),
+			'translation' => Capability::fromAvailability($translationService->enabled()),
+			'atproto_publish' => self::atprotoPublishCapability($atprotoService, $atprotoAccounts, $atprotoPublisher),
+			'atproto_feeds' => Capability::fromAvailability($atprotoFeeds !== null),
+			'atproto_sync' => Capability::fromAvailability($atprotoSync !== null),
+			'atproto_pds' => Capability::fromFlag(PdsConfig::enabled($config)),
+			'mastodon_api' => Capability::fromFlag(MastodonApiConfig::enabled($config)),
+			'account_data' => Capability::fromAvailability($accountData !== null),
+			'account_moves' => Capability::fromAvailability($accountMoveService !== null),
+		]);
+
 		$handlers = (new HandlerMap())
 			->with(HealthHandler::class, static fn (): HealthHandler => new HealthHandler())
 			->with(PdsXrpcHandler::class, static fn (): PdsXrpcHandler => new PdsXrpcHandler($pds))
 			->with(InstanceHandler::class, static fn (): InstanceHandler => new InstanceHandler($instance))
+			->with(CapabilitiesHandler::class, static fn (): CapabilitiesHandler => new CapabilitiesHandler($capabilities))
 			->with(CreatePostHandler::class, static fn (): CreatePostHandler => new CreatePostHandler($postService, $mediaService))
 			->with(SubmitReportHandler::class, static fn (): SubmitReportHandler => new SubmitReportHandler($moderationService))
 			->with(ShowPostHandler::class, static fn (): ShowPostHandler => new ShowPostHandler($postService, $mediaService, $reactionService, $filterService, $activities))
@@ -2384,7 +2425,24 @@ final readonly class Application
 			$atprotoFeeds,
 			$discoveryService,
 			$backfillScheduler,
+			$capabilities,
 		);
+	}
+
+	/**
+	 * Publishing needs both the config flag and the account/publisher ports;
+	 * report which of the two is missing instead of collapsing them.
+	 */
+	private static function atprotoPublishCapability(
+		AtprotoPublishService $service,
+		?AtprotoAccountResolver $accounts,
+		?AtprotoPublisher $publisher,
+	): Capability {
+		if (!$service->isEnabled()) {
+			return Capability::disabled(CapabilityManifest::REASON_DISABLED);
+		}
+
+		return Capability::fromAvailability($accounts !== null && $publisher !== null);
 	}
 
 	private static function assemblePds(
