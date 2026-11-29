@@ -60,6 +60,7 @@ use Throwable;
 
 use function array_fill_keys;
 use function array_filter;
+use function array_is_list;
 use function array_values;
 use function hash;
 use function in_array;
@@ -1072,6 +1073,19 @@ final class InboxService
 	 */
 	private function referenceTarget(mixed $value): ?string
 	{
+		// AS2 allows inReplyTo to carry a list of ancestor references; the
+		// first resolvable entry is the target, like the post factory.
+		if (is_array($value) && array_is_list($value)) {
+			foreach ($value as $entry) {
+				$id = $this->referenceTarget($entry);
+				if ($id !== null) {
+					return $id;
+				}
+			}
+
+			return null;
+		}
+
 		$id = is_array($value) ? ($value['id'] ?? $value['@id'] ?? $value['href'] ?? null) : $value;
 		if (!is_string($id)) {
 			return null;

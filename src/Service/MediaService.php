@@ -17,29 +17,47 @@ use AlohaSocial\Core\Domain\Media\AttachmentPresenter;
 use AlohaSocial\Core\Domain\Media\AttachmentRepository;
 use AlohaSocial\Core\Domain\Media\MediaKind;
 use AlohaSocial\Core\Domain\Media\MediaMetadataStripper;
+use AlohaSocial\Core\Domain\Media\MediaProcessingState;
+use AlohaSocial\Core\Domain\Media\MediaRendition;
+use AlohaSocial\Core\Domain\Media\MediaRenditionRepository;
 use AlohaSocial\Core\Domain\Media\NativeMediaProbe;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\PostRepository;
 use AlohaSocial\Core\Domain\Timeline\TimelineEntry;
+use AlohaSocial\Core\Jobs\JobQueue;
+use AlohaSocial\Core\Jobs\JobType;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Config\Config;
 use AlohaSocial\Core\Platform\Image\ImageProcessingException;
 use AlohaSocial\Core\Platform\Image\ImageProcessor;
+use AlohaSocial\Core\Platform\Media\MediaProcessingException;
 use AlohaSocial\Core\Platform\Media\MediaProbe;
+use AlohaSocial\Core\Platform\Media\MediaProcessor;
 use AlohaSocial\Core\Platform\Media\MediaTranscoder;
+use AlohaSocial\Core\Platform\Media\ProcessedMedia;
+use AlohaSocial\Core\Platform\Media\ProcessedRendition;
 use AlohaSocial\Core\Platform\Storage\BlobStore;
 use AlohaSocial\Core\Service\LinkCard\LinkCardService;
 use AlohaSocial\Core\Support\IdGenerator;
 use AlohaSocial\Core\Support\Time;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 
 use function array_map;
 use function array_unique;
 use function array_values;
+use function count;
+use function implode;
 use function in_array;
 use function is_array;
 use function max;
 use function min;
+use function preg_replace;
+use function str_ends_with;
+use function str_replace;
 use function strlen;
+use function substr;
+use function substr_count;
 use function trim;
 
 /**
@@ -65,6 +83,12 @@ final class MediaService implements AttachmentPresenter
 
 	public const DEFAULT_THUMBNAIL_MAX_DIMENSION = 640;
 
+	/**
+	 * Per-owner ceiling on stored video bytes; `0` means unlimited, which is
+	 * the default so upgrading never starts refusing established uploads.
+	 */
+	public const CONFIG_OWNER_VIDEO_QUOTA_BYTES = 'media.owner_video_quota_bytes';
+
 	public function __construct(
 		private readonly AttachmentRepository $attachments,
 		private readonly PostRepository $posts,
@@ -79,6 +103,10 @@ final class MediaService implements AttachmentPresenter
 		private readonly ?MediaMetadataStripper $stripper = null,
 		private readonly ?MediaBlobDeletion $blobDeletion = null,
 		private readonly ?LinkCardService $linkCards = null,
+		private readonly ?MediaProcessor $processor = null,
+		private readonly ?MediaRenditionRepository $renditions = null,
+		private readonly ?JobQueue $queue = null,
+		private readonly ?LoggerInterface $logger = null,
 	) {
 	}
 
@@ -206,6 +234,18 @@ final class MediaService implements AttachmentPresenter
 			$duration = $verified->durationSeconds;
 		}
 
+		if ($kind === MediaKind::Video) {
+			$this->assertVideoQuota($ownerId, strlen($bytes));
+		}
+
+		// Derived media is queued, never in the request: the original is
+		// already playable, so the upload answers `pending` and a worker
+		// fills in poster, renditions and captions. Without a processor the
+		// video is `ready` immediately — no ffmpeg is not an error.
+		$processing = $kind === MediaKind::Video && $this->processor !== null
+			? MediaProcessingState::Pending
+			: MediaProcessingState::Ready;
+
 		$id = $this->ids->generate();
 		$extension = Attachment::EXTENSIONS[$mimeType];
 		$storageKey = 'media/' . $id . '/original.' . $extension;
@@ -226,6 +266,7 @@ final class MediaService implements AttachmentPresenter
 			kind: $kind,
 			durationSeconds: $duration,
 			animated: $detected->animated,
+			processingState: $processing,
 		);
 
 		try {
@@ -254,6 +295,10 @@ final class MediaService implements AttachmentPresenter
 			}
 
 			throw $exception;
+		}
+
+		if ($processing === MediaProcessingState::Pending) {
+			$this->enqueueProcessing($attachment->id);
 		}
 
 		return $attachment;
@@ -317,6 +362,218 @@ final class MediaService implements AttachmentPresenter
 		return $updated;
 	}
 
+	/**
+	 * The polling shape a client reads while a video is processed.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function processingStatus(Attachment $attachment): array
+	{
+		$renditions = $this->renditions?->forAttachment($attachment->id) ?? [];
+
+		return [
+			'id' => $attachment->id,
+			'state' => $attachment->processingState->value,
+			'error' => $attachment->processingError,
+			'attempts' => $attachment->processingAttempts,
+			'renditions' => count($renditions),
+			'playlist_url' => $renditions === [] ? null : $this->mediaUrl($attachment, 'playlist'),
+			'captions_url' => $attachment->captionsKey === null
+				? null
+				: $this->mediaUrl($attachment, 'captions'),
+		];
+	}
+
+	/**
+	 * The HLS master playlist over the stored rungs, derived on read so it
+	 * can never name a rendition that is not there. Null when the attachment
+	 * has no renditions — a video without a processor simply has none.
+	 */
+	public function masterPlaylist(Attachment $attachment): ?string
+	{
+		if ($attachment->processingState !== MediaProcessingState::Ready || $this->renditions === null) {
+			return null;
+		}
+
+		$rungs = $this->renditions->forAttachment($attachment->id);
+		if ($rungs === []) {
+			return null;
+		}
+
+		$lines = ['#EXTM3U', '#EXT-X-VERSION:7'];
+
+		if ($attachment->captionsKey !== null) {
+			$language = $this->captionLanguage($attachment);
+			$lines[] = '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="' . $language . '",'
+				. 'DEFAULT=YES,AUTOSELECT=YES,LANGUAGE="' . $language . '",URI="'
+				. $this->mediaUrl($attachment, 'captions') . '"';
+		}
+
+		foreach ($rungs as $rung) {
+			$lines[] = '#EXT-X-STREAM-INF:BANDWIDTH=' . $rung->bandwidth
+				. ',RESOLUTION=' . $rung->width . 'x' . $rung->height
+				. ($attachment->captionsKey !== null ? ',SUBTITLES="subs"' : '');
+			$lines[] = $this->mediaUrl($attachment, 'renditions/' . $rung->ordinal);
+		}
+
+		return implode("\n", $lines) . "\n";
+	}
+
+	/**
+	 * The media playlist of one rung, with the stored `{media}` placeholder
+	 * already resolved to the authorized media URL.
+	 */
+	public function renditionPlaylist(Attachment $attachment, int $ordinal): ?string
+	{
+		$rendition = $this->rendition($attachment, $ordinal);
+		if ($rendition === null) {
+			return null;
+		}
+
+		return str_replace(
+			ProcessedRendition::MEDIA_URI_PLACEHOLDER,
+			$this->mediaUrl($attachment, 'renditions/' . $ordinal . '/media'),
+			$rendition->playlist,
+		);
+	}
+
+	public function rendition(Attachment $attachment, int $ordinal): ?MediaRendition
+	{
+		return $this->renditions?->find($attachment->id, $ordinal);
+	}
+
+	/**
+	 * A slice of one rung's media bytes for a byte-range request. The whole
+	 * blob is read because the BlobStore port has no range operation; hosts
+	 * with large renditions can back the store with a ranged reader later
+	 * without changing this contract.
+	 */
+	public function readRendition(MediaRendition $rendition, int $offset, int $length): string
+	{
+		$bytes = $this->blobs->read($rendition->storageKey);
+
+		return substr($bytes, $offset, max(0, $length));
+	}
+
+	/**
+	 * The stored WebVTT caption track, when the processor wrote one.
+	 */
+	public function readCaptions(Attachment $attachment): ?string
+	{
+		if ($attachment->captionsKey === null) {
+			return null;
+		}
+
+		return $this->blobs->read($attachment->captionsKey);
+	}
+
+	/**
+	 * Marks the attachment as being worked on. Only the job handler calls
+	 * this; the transition is validated so a replayed job cannot resurrect
+	 * a cancelled or finished upload.
+	 */
+	public function beginProcessing(Attachment $attachment, int $attempts): Attachment
+	{
+		$this->assertTransition($attachment, MediaProcessingState::Processing);
+
+		$updated = $attachment->withProcessing(MediaProcessingState::Processing, null, $attempts);
+		$this->attachments->updateProcessing($updated->id, $updated->processingState, null, $attempts);
+
+		return $updated;
+	}
+
+	/**
+	 * Stores everything the processor produced and marks the attachment
+	 * ready. Safe to run twice: derived objects from an earlier attempt are
+	 * removed before the new set is written, so a retried job converges on
+	 * exactly one ladder.
+	 *
+	 * @throws MediaProcessingException when a rendition is malformed
+	 * @throws \AlohaSocial\Core\Platform\Storage\StorageException when a blob cannot be written
+	 * @throws \AlohaSocial\Core\Platform\Db\DatabaseException when a row cannot be stored
+	 */
+	public function completeProcessing(
+		Attachment $attachment,
+		ProcessedMedia $processed,
+		int $attempts,
+	): void {
+		$this->assertTransition($attachment, MediaProcessingState::Ready);
+
+		$this->replaceDerivedMedia($attachment, $processed);
+		$this->attachments->updateProcessing(
+			$attachment->id,
+			MediaProcessingState::Ready,
+			null,
+			$attempts,
+		);
+	}
+
+	/**
+	 * Records a terminal processing failure. The reason is a bounded stable
+	 * string: it is shown to the owner on the status route, so it must never
+	 * carry decoder output, paths or payload fragments.
+	 */
+	public function failProcessing(Attachment $attachment, string $reason, int $attempts): void
+	{
+		$this->assertTransition($attachment, MediaProcessingState::Failed);
+
+		$reason = trim($reason);
+		if ($reason === '') {
+			$reason = 'media_processing_failed';
+		}
+		if (mb_strlen($reason) > 255) {
+			$reason = mb_substr($reason, 0, 255);
+		}
+
+		$this->attachments->updateProcessing(
+			$attachment->id,
+			MediaProcessingState::Failed,
+			$reason,
+			$attempts,
+		);
+	}
+
+	/**
+	 * Cancels queued or running processing. The stored original is untouched;
+	 * a job that already reserved the work re-checks the state and exits.
+	 */
+	public function cancelProcessing(Attachment $attachment): Attachment
+	{
+		$this->assertTransition($attachment, MediaProcessingState::Cancelled);
+
+		$updated = $attachment->withProcessing(
+			MediaProcessingState::Cancelled,
+			null,
+			$attachment->processingAttempts,
+		);
+		$this->attachments->updateProcessing(
+			$updated->id,
+			$updated->processingState,
+			null,
+			$updated->processingAttempts,
+		);
+
+		return $updated;
+	}
+
+	/**
+	 * Sends a failed or cancelled attachment back to `pending` and queues a
+	 * fresh processing job. The attempt counter restarts: a manual retry is
+	 * a new run, not another failure of the old one.
+	 */
+	public function retryProcessing(Attachment $attachment): void
+	{
+		$this->assertTransition($attachment, MediaProcessingState::Pending);
+
+		$this->attachments->updateProcessing(
+			$attachment->id,
+			MediaProcessingState::Pending,
+			null,
+			0,
+		);
+		$this->enqueueProcessing($attachment->id);
+	}
+
 	public function findBySourceUrl(string $sourceUrl): ?Attachment
 	{
 		return $this->attachments->findBySourceUrl($sourceUrl);
@@ -333,6 +590,8 @@ final class MediaService implements AttachmentPresenter
 			return;
 		}
 
+		$this->deleteRenditions($attachment);
+		$this->cleanup($attachment->captionsKey ?? '');
 		$this->cleanup($attachment->storageKey);
 		$this->cleanup($attachment->thumbnailKey);
 	}
@@ -457,6 +716,113 @@ final class MediaService implements AttachmentPresenter
 		}
 
 		return $presented;
+	}
+
+	/**
+	 * The `Video` projection of a post, when it is exactly one video.
+	 *
+	 * Strict video peers refuse an object without a playable duration and a
+	 * poster image, so either missing keeps the post a `Note`. The poster is
+	 * the attachment's thumbnail variant; its declared size is the geometry
+	 * the thumbnail pipeline produces, and its type comes from the stored
+	 * key's extension.
+	 *
+	 * @return array{
+	 *   media_type: string,
+	 *   url: string,
+	 *   width: int,
+	 *   height: int,
+	 *   size: int,
+	 *   duration_seconds: int,
+	 *   icon: array<string, mixed>,
+	 *   alt: ?string,
+	 * }|null
+	 */
+	public function presentActivityVideo(Post $post): ?array
+	{
+		if (!$post->visibility->isPubliclyVisible()) {
+			return null;
+		}
+
+		if (count($post->attachmentIds) !== 1) {
+			return null;
+		}
+
+		$attachments = $this->forIds($post->attachmentIds);
+		if (count($attachments) !== 1) {
+			return null;
+		}
+
+		$attachment = array_values($attachments)[0];
+		if ($attachment->kind !== MediaKind::Video
+			|| $attachment->durationSeconds < 1
+			|| $attachment->thumbnailKey === ''
+		) {
+			return null;
+		}
+
+		$iconType = self::thumbnailMimeType($attachment->thumbnailKey);
+		if ($iconType === null) {
+			return null;
+		}
+
+		[$iconWidth, $iconHeight] = $this->thumbnailDimensions($attachment);
+
+		return [
+			'media_type' => $attachment->mimeType,
+			'url' => $this->url($attachment),
+			'width' => $attachment->width,
+			'height' => $attachment->height,
+			'size' => $attachment->byteSize,
+			'duration_seconds' => $attachment->durationSeconds,
+			'icon' => [
+				'type' => 'Image',
+				'mediaType' => $iconType,
+				'url' => $this->url($attachment, true),
+				'width' => $iconWidth,
+				'height' => $iconHeight,
+			],
+			'alt' => $attachment->altText,
+		];
+	}
+
+	/**
+	 * The MIME type a thumbnail key's extension stands for, or null when the
+	 * key does not name a still image.
+	 */
+	private static function thumbnailMimeType(string $thumbnailKey): ?string
+	{
+		return match (true) {
+			str_ends_with($thumbnailKey, '.jpg'), str_ends_with($thumbnailKey, '.jpeg') => 'image/jpeg',
+			str_ends_with($thumbnailKey, '.png') => 'image/png',
+			str_ends_with($thumbnailKey, '.webp') => 'image/webp',
+			str_ends_with($thumbnailKey, '.gif') => 'image/gif',
+			default => null,
+		};
+	}
+
+	/**
+	 * The dimensions the thumbnail pipeline produces for this attachment:
+	 * aspect preserved, bounded by the configured maximum side, never
+	 * upscaled. An unprobed video reports 0, which peers accept as unknown.
+	 *
+	 * @return array{0: int, 1: int}
+	 */
+	private function thumbnailDimensions(Attachment $attachment): array
+	{
+		$width = $attachment->width;
+		$height = $attachment->height;
+		if ($width < 1 || $height < 1) {
+			return [0, 0];
+		}
+
+		$max = $this->thumbnailMaxDimension();
+		$scale = min(1.0, $max / $width, $max / $height);
+
+		return [
+			max(1, (int) round($width * $scale)),
+			max(1, (int) round($height * $scale)),
+		];
 	}
 
 	/**
@@ -779,6 +1145,172 @@ final class MediaService implements AttachmentPresenter
 		$path = '/api/v1/media/' . rawurlencode($attachment->id) . ($thumbnail ? '?variant=thumbnail' : '');
 
 		return $base . $path;
+	}
+
+	private function assertTransition(Attachment $attachment, MediaProcessingState $next): void
+	{
+		if (!$attachment->processingState->canTransitionTo($next)) {
+			throw new MediaProcessingException('media_processing_invalid_transition');
+		}
+	}
+
+	private function assertVideoQuota(string $ownerId, int $incomingBytes): void
+	{
+		$quota = $this->config->getInt(self::CONFIG_APP, self::CONFIG_OWNER_VIDEO_QUOTA_BYTES, 0);
+		if ($quota <= 0) {
+			return;
+		}
+
+		if ($this->attachments->videoBytesForOwner($ownerId) + $incomingBytes > $quota) {
+			throw new ValidationException(['file' => 'The account video storage quota is exhausted.']);
+		}
+	}
+
+	private function enqueueProcessing(string $attachmentId): void
+	{
+		if ($this->queue === null) {
+			return;
+		}
+
+		try {
+			$this->queue->push(JobType::MEDIA_PROCESS, ['attachment_id' => $attachmentId]);
+		} catch (\Throwable $exception) {
+			($this->logger ?? new NullLogger())->warning('Media processing job could not be queued.', [
+				'attachment_id' => $attachmentId,
+				'reason' => 'media_process_enqueue_failed',
+				'exception' => $exception,
+			]);
+		}
+	}
+
+	/**
+	 * Writes every derived blob first and only then touches metadata, so a
+	 * storage failure can never leave a row pointing at a missing object.
+	 * Rows are replaced wholesale: a retried run converges on one ladder.
+	 */
+	private function replaceDerivedMedia(Attachment $attachment, ProcessedMedia $processed): void
+	{
+		$this->deleteRenditions($attachment);
+
+		$writtenKeys = [];
+		$posterKey = null;
+		$captionKey = null;
+		$storedRenditions = [];
+
+		try {
+			if ($processed->posterBytes !== null && $processed->posterMimeType !== null) {
+				$extension = Attachment::EXTENSIONS[$processed->posterMimeType] ?? 'jpg';
+				$posterKey = 'media/' . $attachment->id . '/poster.' . $extension;
+				$this->blobs->put($posterKey, $processed->posterBytes);
+				$writtenKeys[] = $posterKey;
+			}
+
+			if ($processed->captions !== null) {
+				$captionKey = 'media/' . $attachment->id . '/captions.vtt';
+				$this->blobs->put($captionKey, $processed->captions);
+				$writtenKeys[] = $captionKey;
+			}
+
+			if ($this->renditions !== null) {
+				foreach ($processed->renditions as $ordinal => $rendition) {
+					$storedRenditions[] = $this->writeRendition($attachment, $ordinal, $rendition, $writtenKeys);
+				}
+
+				// Rows land before the metadata flips: a row without its blob
+				// is impossible (the blob was just written), and a blob
+				// without a row is cleaned up by the catch below.
+				foreach ($storedRenditions as $rendition) {
+					$this->renditions->insert($rendition);
+				}
+			}
+		} catch (\Throwable $exception) {
+			foreach ($writtenKeys as $key) {
+				$this->cleanup($key);
+			}
+			$this->renditions?->deleteForAttachment($attachment->id);
+
+			throw $exception;
+		}
+
+		if ($posterKey !== null) {
+			if ($attachment->thumbnailKey !== '' && $attachment->thumbnailKey !== $posterKey) {
+				$this->cleanup($attachment->thumbnailKey);
+			}
+			$this->attachments->updateThumbnailKey($attachment->id, $posterKey);
+		} elseif ($attachment->thumbnailKey !== '') {
+			$this->cleanup($attachment->thumbnailKey);
+			$this->attachments->updateThumbnailKey($attachment->id, '');
+		}
+
+		if ($captionKey !== null) {
+			if ($attachment->captionsKey !== null && $attachment->captionsKey !== $captionKey) {
+				$this->cleanup($attachment->captionsKey);
+			}
+			$this->attachments->updateCaptions($attachment->id, $captionKey, $processed->captionLanguage);
+		} elseif ($attachment->captionsKey !== null) {
+			$this->cleanup($attachment->captionsKey);
+			$this->attachments->updateCaptions($attachment->id, null, null);
+		}
+	}
+
+	/**
+	 * @param list<string> $writtenKeys collects blob keys for failure cleanup
+	 */
+	private function writeRendition(
+		Attachment $attachment,
+		int $ordinal,
+		ProcessedRendition $rendition,
+		array &$writtenKeys,
+	): MediaRendition {
+		if (substr_count($rendition->playlist, ProcessedRendition::MEDIA_URI_PLACEHOLDER) !== 1) {
+			throw new MediaProcessingException('media_rendition_playlist_invalid');
+		}
+
+		$extension = Attachment::EXTENSIONS[$rendition->mimeType] ?? 'mp4';
+		$key = 'media/' . $attachment->id . '/rendition-' . $ordinal . '.' . $extension;
+		$this->blobs->put($key, $rendition->bytes);
+		$writtenKeys[] = $key;
+
+		return new MediaRendition(
+			id: $this->ids->generate(),
+			attachmentId: $attachment->id,
+			ordinal: $ordinal,
+			storageKey: $key,
+			playlist: $rendition->playlist,
+			mimeType: $rendition->mimeType,
+			width: $rendition->width,
+			height: $rendition->height,
+			bandwidth: $rendition->bandwidth,
+			byteSize: strlen($rendition->bytes),
+			createdAt: Time::toSecondPrecision($this->clock->now()),
+		);
+	}
+
+	private function deleteRenditions(Attachment $attachment): void
+	{
+		if ($this->renditions === null) {
+			return;
+		}
+
+		foreach ($this->renditions->deleteForAttachment($attachment->id) as $rendition) {
+			$this->cleanup($rendition->storageKey);
+		}
+	}
+
+	private function captionLanguage(Attachment $attachment): string
+	{
+		$language = $attachment->captionLanguage ?? 'en';
+
+		// A playlist attribute is not a place for arbitrary processor text.
+		return preg_replace('/[^A-Za-z0-9-]/', '', $language) ?: 'en';
+	}
+
+	private function mediaUrl(Attachment $attachment, string $suffix): string
+	{
+		$base = trim((string) $this->config->get(self::CONFIG_APP, 'instance.url', ''));
+		$base = $base === '' ? '' : rtrim($base, '/');
+
+		return $base . '/api/v1/media/' . rawurlencode($attachment->id) . '/' . $suffix;
 	}
 
 	private function cleanup(string $key): void
