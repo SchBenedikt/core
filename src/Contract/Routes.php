@@ -151,7 +151,10 @@ use AlohaSocial\Core\Api\Mastodon\MastodonCreateFilterHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDeleteFilterHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDeleteScheduledStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonFiltersHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonGroupedNotificationHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonGroupedNotificationUnreadCountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonGroupedNotificationsHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonDismissGroupedNotificationHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonShowFilterHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateFilterHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonScheduledStatusHandler;
@@ -1899,6 +1902,49 @@ final class Routes
 				rateLimit: '60/60',
 				requiredScopes: ['read:notifications'],
 				summary: 'Grouped notifications for the signed-in local account in the Mastodon v2 shape.',
+			),
+			new Route(
+				name: 'mastodon.notifications.grouped_unread_count',
+				method: 'GET',
+				path: $mastodonV2 . '/notifications/unread_count',
+				handler: MastodonGroupedNotificationUnreadCountHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/60',
+				requiredScopes: ['read:notifications'],
+				summary: 'Count of unread notification groups for the signed-in local account.',
+			),
+			// The {group_key} routes must stay behind every literal
+			// /notifications/* path so `unread_count` and `clear` are never
+			// swallowed as a key.
+			new Route(
+				name: 'mastodon.notifications.grouped_show',
+				method: 'GET',
+				path: $mastodonV2 . '/notifications/{group_key}',
+				handler: MastodonGroupedNotificationHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/60',
+				requiredScopes: ['read:notifications'],
+				summary: 'One grouped notification group by its derived key.',
+			),
+			new Route(
+				name: 'mastodon.notifications.grouped_dismiss',
+				method: 'POST',
+				path: $mastodonV2 . '/notifications/{group_key}/dismiss',
+				handler: MastodonDismissGroupedNotificationHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				requiredScopes: ['write:notifications'],
+				summary: 'Mark every unread notification of one derived group key read.',
+			),
+			new Route(
+				name: 'mastodon.notifications.grouped_clear',
+				method: 'POST',
+				path: $mastodonV2 . '/notifications/clear',
+				handler: MastodonClearNotificationsHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				requiredScopes: ['write:notifications'],
+				summary: 'Mark every unread notification of the signed-in account read (v2 alias).',
 			),
 			new Route(
 				name: 'mastodon.notifications.unread_count',
