@@ -25,6 +25,7 @@ use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Config\Config;
 use AlohaSocial\Core\Platform\Db\TransactionRunner;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
+use AlohaSocial\Core\Protocol\ActivityPub\ActivityStreams;
 use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\ValidationException;
 use AlohaSocial\Core\Support\IdGenerator;
@@ -375,8 +376,8 @@ final class StoryService
 			throw new InboxRejectedException('invalid_story', 'An Add needs a Story object.');
 		}
 
-		$type = $object['type'] ?? null;
-		if (!is_string($type) || !in_array($type, ['Story', 'Note'], true)) {
+		$type = ActivityStreams::typeName($object['type'] ?? null);
+		if (!in_array($type, ['Story', 'Note'], true)) {
 			throw new InboxRejectedException('invalid_story', 'The Add object must be a Story.');
 		}
 
@@ -597,7 +598,10 @@ final class StoryService
 	private function containsPublic(mixed $value): bool
 	{
 		if (is_string($value)) {
-			return $value === ActivityFactory::PUBLIC_COLLECTION || str_ends_with($value, '#Public');
+			// The bounded public spellings plus the historical catch-all: any
+			// IRI ending in #Public still counts as a public claim here,
+			// because refusing a story is the fail-closed direction.
+			return ActivityStreams::isPublic($value) || str_ends_with($value, '#Public');
 		}
 
 		if (is_array($value)) {

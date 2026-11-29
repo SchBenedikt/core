@@ -19,6 +19,7 @@ use AlohaSocial\Core\Domain\Federation\InMemoryHiddenDomainRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryMuteRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
+use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Interaction\InMemoryReactionRepository;
@@ -71,6 +72,18 @@ final class FederationInteropTest extends TestCase
 
 	private const DAN_INBOX = 'https://pixelfed.example/users/dan/inbox';
 
+	private const ERIN = 'https://misskey.example/users/erin';
+
+	private const ERIN_KEY = 'https://misskey.example/users/erin#main-key';
+
+	private const ERIN_INBOX = 'https://misskey.example/users/erin/inbox';
+
+	private const FRANK = 'https://peertube.example/accounts/frank';
+
+	private const FRANK_KEY = 'https://peertube.example/accounts/frank#main-key';
+
+	private const FRANK_INBOX = 'https://peertube.example/accounts/frank/inbox';
+
 	private const LOCAL_ACTOR = 'https://localhost:8080/@alice';
 
 	private const FIXTURES = __DIR__ . '/../Fixtures';
@@ -78,6 +91,10 @@ final class FederationInteropTest extends TestCase
 	private static RsaKeyPair $carolKey;
 
 	private static RsaKeyPair $danKey;
+
+	private static RsaKeyPair $erinKey;
+
+	private static RsaKeyPair $frankKey;
 
 	private static RsaKeyPair $localKey;
 
@@ -97,6 +114,8 @@ final class FederationInteropTest extends TestCase
 	{
 		self::$carolKey = RsaKeyPair::generate();
 		self::$danKey = RsaKeyPair::generate();
+		self::$erinKey = RsaKeyPair::generate();
+		self::$frankKey = RsaKeyPair::generate();
 		self::$localKey = RsaKeyPair::generate();
 	}
 
@@ -308,6 +327,164 @@ final class FederationInteropTest extends TestCase
 		self::assertSame('https://pixelfed.example/users/dan/statuses/120000000000000011', $second->inReplyToId);
 	}
 
+	public function testMisskeyCreateStoresContentMapLanguageAndEmojiCatalog(): void
+	{
+		$this->follow('alice', self::ERIN);
+
+		$create = $this->fixture('misskey-create.json');
+		self::assertSame(202, $this->deliverErin($create)->status);
+
+		$stored = $this->remotePosts->findPostByObjectId('https://misskey.example/users/erin/notes/65f1a2b3c4d5e6f7');
+		self::assertNotNull($stored);
+		self::assertSame(RemoteObjectType::Note, $stored->objectType);
+		self::assertSame(Visibility::Public, $stored->audience);
+
+		$metadata = $stored->metadata;
+		self::assertNotNull($metadata);
+		// content is byte-identical to the "en" entry of contentMap.
+		self::assertSame('en', $metadata->language);
+		self::assertSame(
+			[['shortcode' => 'blob', 'url' => 'https://misskey.example/emoji/blob.png']],
+			$metadata->emojis,
+		);
+	}
+
+	public function testMisskeyLikeCarryingMisskeyReactionCountsAsEmojiNotLike(): void
+	{
+		$post = $this->post();
+		$noteUrl = $this->noteUrl($post->id);
+
+		$like = [
+			'@context' => [
+				'https://www.w3.org/ns/activitystreams',
+				'https://w3id.org/security/v1',
+				['misskey' => 'https://misskey-hub.net/'],
+			],
+			'id' => 'https://misskey.example/users/erin/activities/like-1',
+			'type' => 'Like',
+			'actor' => self::ERIN,
+			'object' => $noteUrl,
+			'_misskey_reaction' => ':blob:',
+		];
+
+		self::assertSame(202, $this->deliverErin($like)->status);
+
+		$counts = $this->reactions->countsForPosts([$post->id])[$post->id];
+		self::assertSame(0, $counts['likes']);
+		self::assertCount(1, $counts['emojis']);
+	}
+
+	public function testPeerTubeVideoCreateStoresTypedMediaMetadata(): void
+	{
+		$this->follow('alice', self::FRANK);
+
+		$create = $this->fixture('peertube-create-video.json');
+		self::assertSame(202, $this->deliverFrank($create)->status);
+
+		$stored = $this->remotePosts->findPostByObjectId(
+			'https://peertube.example/videos/watch/9c9de5e8-0a1e-484a-b099-e80766180a6d',
+		);
+		self::assertNotNull($stored);
+		self::assertSame(RemoteObjectType::Video, $stored->objectType);
+		self::assertSame(Visibility::Public, $stored->audience);
+		self::assertSame(self::FRANK, $stored->objectAuthorId);
+
+		$metadata = $stored->metadata;
+		self::assertNotNull($metadata);
+		self::assertSame('A PeerTube video about federation', $metadata->title);
+
+		$media = $metadata->media;
+		self::assertNotNull($media);
+		self::assertSame(330, $media->durationSeconds);
+		self::assertSame('https://peertube.example/static/previews/9c9de5e8.jpg', $media->thumbnailUrl);
+		self::assertSame('https://peertube.example/static/webseed/9c9de5e8-720.mp4', $media->sources['video/mp4']);
+		self::assertSame(
+			'https://peertube.example/static/torrents/9c9de5e8-720.torrent',
+			$media->sources['application/x-bittorrent'],
+		);
+	}
+
+	public function testCompactJsonLdFormsAreNormalizedAtTheInboxBoundary(): void
+	{
+		$post = $this->post();
+		$noteUrl = $this->noteUrl($post->id);
+
+		// Compact and expanded-ish forms real software emits: type as a list
+		// with an as:-prefixed entry, actor and attributedTo as objects, the
+		// public audience as as:Public, and a @context that is ignored rather
+		// than expanded — including one that tries to redefine our terms.
+		$activity = [
+			'@context' => [
+				'https://www.w3.org/ns/activitystreams',
+				[
+					'Create' => 'https://attacker.example/ns#Create',
+					'actor' => 'https://attacker.example/ns#actor',
+				],
+				'https://attacker.example/ns#ignored',
+			],
+			'id' => 'https://mastodon.example/users/carol/activities/compact-1',
+			'type' => ['as:Create'],
+			'actor' => ['id' => self::CAROL, 'type' => 'as:Person'],
+			'published' => '2026-11-11T10:02:00Z',
+			'to' => ['as:Public'],
+			'object' => [
+				'id' => 'https://mastodon.example/users/carol/statuses/compact-1',
+				'type' => 'https://www.w3.org/ns/activitystreams#Note',
+				'attributedTo' => ['id' => self::CAROL],
+				'content' => '<p>a compact-form reply</p>',
+				'inReplyTo' => $noteUrl,
+			],
+		];
+
+		// Carol is not followed; the reply is addressed to a local post.
+		self::assertSame(202, $this->deliverCarol($activity)->status);
+
+		$stored = $this->remotePosts->findPostByObjectId('https://mastodon.example/users/carol/statuses/compact-1');
+		self::assertNotNull($stored);
+		self::assertSame(Visibility::Public, $stored->audience);
+		self::assertSame($noteUrl, $stored->inReplyToId);
+	}
+
+	public function testActivityTypeArraysAndCompactFormsAreAcceptedForDispatch(): void
+	{
+		$post = $this->post();
+		$noteUrl = $this->noteUrl($post->id);
+
+		// A type list and an as:-prefixed IRI both name the same activity.
+		$activity = $this->fixture('mastodon-like.json', ['{{LOCAL_NOTE_URL}}' => $noteUrl]);
+		$activity['type'] = ['Like'];
+		self::assertSame(202, $this->deliverCarol($activity)->status);
+		self::assertSame(1, $this->likeCount($post));
+
+		$second = $this->post();
+		$secondUrl = $this->noteUrl($second->id);
+		$activity = $this->fixture('mastodon-like.json', ['{{LOCAL_NOTE_URL}}' => $secondUrl]);
+		$activity['id'] = 'https://mastodon.example/users/carol/activities/110000000000000099';
+		$activity['type'] = 'as:Like';
+		self::assertSame(202, $this->deliverCarol($activity)->status);
+		self::assertSame(1, $this->likeCount($second));
+	}
+
+	public function testUnknownAndForeignActivityTypesAreRefused(): void
+	{
+		$activity = [
+			'id' => 'https://mastodon.example/users/carol/activities/unknown-1',
+			'type' => 'https://example.com/ns#Follow',
+			'actor' => self::CAROL,
+			'object' => self::LOCAL_ACTOR,
+		];
+
+		$response = $this->deliverCarol($activity);
+		self::assertSame(400, $response->status);
+
+		$activity['type'] = 'Question';
+		$response = $this->deliverCarol([
+			...$activity,
+			'id' => 'https://mastodon.example/users/carol/activities/unknown-2',
+		]);
+		self::assertSame(400, $response->status);
+	}
+
 	private function app(): Application
 	{
 		return Application::inMemory(
@@ -330,6 +507,18 @@ final class FederationInteropTest extends TestCase
 					self::DAN_KEY,
 					self::DAN_INBOX,
 					self::$danKey->publicKeyPem(),
+				),
+				self::ERIN_KEY => new RemoteActor(
+					self::ERIN,
+					self::ERIN_KEY,
+					self::ERIN_INBOX,
+					self::$erinKey->publicKeyPem(),
+				),
+				self::FRANK_KEY => new RemoteActor(
+					self::FRANK,
+					self::FRANK_KEY,
+					self::FRANK_INBOX,
+					self::$frankKey->publicKeyPem(),
 				),
 			]),
 			activityLog: new InMemoryActivityLog(),
@@ -407,6 +596,22 @@ final class FederationInteropTest extends TestCase
 	private function deliverDan(array $activity, ?DateTimeImmutable $at = null): Response
 	{
 		return $this->deliverAs($activity, self::$danKey, self::DAN_KEY, $at);
+	}
+
+	/**
+	 * @param array<string, mixed> $activity
+	 */
+	private function deliverErin(array $activity, ?DateTimeImmutable $at = null): Response
+	{
+		return $this->deliverAs($activity, self::$erinKey, self::ERIN_KEY, $at);
+	}
+
+	/**
+	 * @param array<string, mixed> $activity
+	 */
+	private function deliverFrank(array $activity, ?DateTimeImmutable $at = null): Response
+	{
+		return $this->deliverAs($activity, self::$frankKey, self::FRANK_KEY, $at);
 	}
 
 	/**

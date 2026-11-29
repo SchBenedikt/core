@@ -64,6 +64,70 @@ object is never fetched from the network.
 the activity timestamp and then the server clock. An invalid timestamp is
 `invalid_activity`.
 
+## JSON-LD forms
+
+The inbox accepts the ActivityStreams spellings real peers emit. It does
+**not** run a JSON-LD processor: `@context` is never fetched or interpreted,
+and no remote context document is retrieved. Terms are recognized only from
+the fixed vocabulary below, so a peer cannot redefine `type`, `actor` or
+`to` through its own context — the activity is always read with the standard
+meanings.
+
+| Field | Accepted forms |
+| --- | --- |
+| `@context` | Ignored entirely: string, object or list, any content. It is not validated, expanded or fetched. |
+| `type` (activity) | A string or list. Each entry may be a bare name (`Create`), an `as:`/`toot:` compact IRI (`as:Create`, `toot:Emoji` for tags) or a full IRI in an ActivityStreams namespace (`https://www.w3.org/ns/activitystreams#Create`, the `http` variant, or the legacy `http://activitystreams.org/ns/activitystreams` namespace). The first entry that names a dispatched activity type wins. |
+| `type` (embedded object) | Same spellings, resolved to `note`, `article`, `page`, `question`, `event`, `audio`, `video`. Object types are more lenient than activity types: any IRI's local name may match (existing behaviour), and an unmatched type falls back to `note`. |
+| `actor`, `object`, `attributedTo`, `target`, embedded `actor`/`object` | A string IRI or an object with `id`, `@id` or `href`. Lists are not references. |
+| `to`, `cc`, `audience` | Strings, reference objects or lists of either. Public aliases — `https://www.w3.org/ns/activitystreams#Public`, `as:Public`, bare `Public`, the `http` and legacy-namespace variants — all normalize to the canonical Public IRI before the audience check. |
+
+Rejection is fail-closed:
+
+- A `type` that resolves to nothing dispatched — an unknown name, a foreign
+  IRI such as `https://example.com/ns#Follow`, or a non-string value — is
+  `400 invalid_activity` when no string candidate exists at all, or
+  `400 unsupported_activity` when candidates exist but none is a known
+  activity type.
+- A foreign-namespace `#Public` IRI is **not** the public audience: a `Create`
+  or `Announce` addressed only to unrecognized collections is refused
+  `400 unsupported_audience`.
+- Compact prefixes other than `as:`/`toot:` are not expanded; `schema:Article`
+  stays `schema:Article` and matches nothing.
+- `@context` cannot rescue an unknown type: since contexts are never read,
+  a term a peer defines privately has no effect.
+
+### Peer coverage
+
+| Peer | Fixture | Exercised forms |
+| --- | --- | --- |
+| Mastodon | `tests/Fixtures/mastodon-*.json` | Full `@context` array with inline term map, `contentMap`, `cc` follower collection, `Emoji`/`Hashtag` tags, embedded `Like`/`Announce` objects |
+| Pixelfed | `tests/Fixtures/pixelfed-*.json` | Same context shape, `attachment`/`inReplyTo` fields, story `Add`/`Delete` |
+| Misskey | `tests/Fixtures/misskey-create.json` | `contentMap` language detection, `emoji` shortcode→icon map, `_misskey_*` namespaced fields, `_misskey_reaction` on `Like` stored as an emoji reaction |
+| PeerTube | `tests/Fixtures/peertube-create-video.json` | `Video` object type with `url` Link lists (`mediaType`/`href`), `icon` thumbnail, ISO-8601 `duration`, `attributedTo` as a reference object |
+| Compact/expanded variants | inline in `FederationInteropTest` | `type` as list and `as:`-prefixed, `actor`/`attributedTo` as objects, `as:Public` audience, adversarial `@context` |
+
+Misskey drive `file`/`files` media, PeerTube `commentsEnabled`/licence
+metadata and other peer-private fields are parsed past, not imported: they
+have no stable contract here.
+
+## Signature interoperability
+
+The only signature scheme accepted and produced is
+**draft-cavage-http-signatures-12 with RSA-SHA256** (`algorithm="rsa-sha256"`).
+
+| Capability | Status |
+| --- | --- |
+| Legacy HTTP signatures (cavage-12) | Supported, both directions. Signed headers are `(request-target) host date` plus `digest` whenever a body is present; the digest must be signed or the request is refused. |
+| Signature parameters | `keyId`, `algorithm`, `headers`, `signature` parsed as `name="value"` pairs; unknown extra parameters are ignored. |
+| Algorithms | `rsa-sha256` only; a missing `algorithm` parameter is treated as `rsa-sha256`. `hmac-sha256`, `rsa-sha512` and anything else is `invalid_signature`. |
+| Freshness | `Date` must be within ±300 s of the server clock (`signature_expired` outside). |
+| Key resolution | `keyId` is split at `#`; the actor document is fetched (bounded cache, 300 s TTL) and must advertise exactly that `publicKey.id`/`publicKeyPem`. Only the document's single `publicKey` is honored — `assertionMethod` and multi-key documents are not read. |
+| Key rotation | Works when the actor document advertises the new `keyId`: the new fragment resolves on next fetch. The old key stops verifying once the cached document expires (≤ 300 s). A document that rotates its key without changing `keyId` is indistinguishable and keeps working until the PEM itself is checked — the signature simply fails if the PEM changed. |
+| Actor binding | The activity's `actor` must equal the actor the `keyId` resolves to (`actor_mismatch` otherwise). |
+| Signed GET / authorized fetch | **Not implemented.** Outbound fetches (`RemoteFetcher`, actor documents, media, threads) are unsigned GETs against public documents only; there is no `Signature` header on fetches and no private-content fetch. Peers requiring authorized fetch for followers-only objects will not deliver that content to this inbox — a documented deviation, not a bug. |
+| RFC 9421 (HTTP Message Signatures) | **Not implemented.** The `Signature-Input`/`Signature` pair and `@signature` embedded signatures are not recognized; requests carrying only RFC 9421 material are `signature_required`. |
+| Body integrity | `Digest: SHA-256=…` is required on every signed POST with a body and must match the raw bytes. |
+
 ## Refusals
 
 | Status | Code | When |
@@ -71,6 +135,7 @@ the activity timestamp and then the server clock. An invalid timestamp is
 | 400 | `invalid_json` | Body is not valid JSON or not an object |
 | 400 | `invalid_activity` | `id`, `type` or `actor` missing; the object, content, timestamp or content warning has the wrong shape |
 | 400 | `unsupported_activity` | A type other than Follow/Move/Accept/Reject/Undo/Create/Update/Delete/Announce |
+| 400 | `unsupported_audience` | A `Create`/`Announce` addresses recipients that are neither Public nor a followed author's followers collection |
 | 400 | `invalid_target` | A Move object is not an absolute `https` actor URL |
 | 400 | `move_target_moved` | The Move target document itself points at another actor |
 | 400 | `replayed_activity` | This non-Accept/Reject activity id was already accepted |

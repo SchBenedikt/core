@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Domain\Federation;
 
 use function is_array;
 use function is_string;
+use function str_contains;
 use function strrpos;
 use function strtolower;
 use function substr;
@@ -60,6 +61,10 @@ enum RemoteObjectType: string
 
 			if ($separator !== false) {
 				$name = substr($name, $separator + 1);
+			} elseif (str_contains($name, ':')) {
+				// A compact IRI such as `as:Note` or `toot:Emoji` names the
+				// same local term; only the part after the prefix counts.
+				$name = substr($name, strrpos($name, ':') + 1);
 			}
 
 			$type = self::tryFrom(strtolower($name));

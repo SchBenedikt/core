@@ -22,6 +22,7 @@ use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Federation\RemoteReplyPolicy;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Platform\Clock\Clock;
+use AlohaSocial\Core\Protocol\ActivityPub\ActivityStreams;
 use AlohaSocial\Core\Support\HttpUrl;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
@@ -130,19 +131,7 @@ final class RemotePostFactory
 		$followers = $this->followersCollection($actorId, $followersUrl);
 		$recipients = [];
 		foreach ([$activity, is_array($object) ? $object : []] as $document) {
-			$documentRecipients = [];
-			foreach (['to', 'cc', 'audience'] as $field) {
-				$value = $document[$field] ?? [];
-				if (is_string($value)) {
-					$documentRecipients[] = $value;
-				} elseif (is_array($value)) {
-					foreach ($value as $recipient) {
-						if (is_string($recipient)) {
-							$documentRecipients[] = $recipient;
-						}
-					}
-				}
-			}
+			$documentRecipients = $this->recipientIds($document);
 			if ($documentRecipients !== []
 				&& !in_array($public, $documentRecipients, true)
 				&& !in_array($followers, $documentRecipients, true)
@@ -220,13 +209,13 @@ final class RemotePostFactory
 		$recipients = [];
 		foreach (['to', 'cc', 'audience'] as $field) {
 			$value = $document[$field] ?? [];
-			if (is_string($value)) {
-				$recipients[] = $value;
-			} elseif (is_array($value)) {
-				foreach ($value as $recipient) {
-					if (is_string($recipient)) {
-						$recipients[] = $recipient;
-					}
+			// A recipient field is a string, a reference object or a list of
+			// either; JSON-LD also permits a single object without a list.
+			$entries = is_array($value) ? (array_is_list($value) ? $value : [$value]) : [$value];
+			foreach ($entries as $entry) {
+				$recipient = ActivityStreams::recipient($entry);
+				if ($recipient !== null) {
+					$recipients[] = $recipient;
 				}
 			}
 		}
@@ -882,7 +871,8 @@ final class RemotePostFactory
 	 */
 	private function objectAuthor(array $object, string $fallback): string
 	{
-		$author = $object['attributedTo'] ?? $fallback;
+		$author = $object['attributedTo'] ?? null;
+		$author = $author === null ? $fallback : ActivityStreams::reference($author);
 		if (!is_string($author) || $author === '') {
 			throw new InboxRejectedException('invalid_activity', 'The object author must be an actor id.');
 		}
@@ -904,6 +894,7 @@ final class RemotePostFactory
 			return null;
 		}
 
+		$author = ActivityStreams::reference($author);
 		if (!is_string($author) || $author === '') {
 			throw new InboxRejectedException('invalid_activity', 'The announced author must be an actor id.');
 		}
@@ -1141,7 +1132,7 @@ final class RemotePostFactory
 					break;
 				}
 
-				if (!is_array($tag) || ($tag['type'] ?? null) !== 'Emoji') {
+				if (!is_array($tag) || ActivityStreams::typeName($tag['type'] ?? null) !== 'Emoji') {
 					continue;
 				}
 

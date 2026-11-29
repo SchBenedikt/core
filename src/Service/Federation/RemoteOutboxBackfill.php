@@ -21,6 +21,7 @@ use AlohaSocial\Core\Platform\Clock\SystemClock;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Platform\Http\HttpClient;
 use AlohaSocial\Core\Platform\Http\HttpClientException;
+use AlohaSocial\Core\Protocol\ActivityPub\ActivityStreams;
 use InvalidArgumentException;
 use JsonException;
 use Psr\Log\LoggerInterface;
@@ -501,7 +502,7 @@ final class RemoteOutboxBackfill
 
 		// A Create may reference its object by URI instead of embedding it;
 		// the reference goes through the same origin and identity checks.
-		if (($document['type'] ?? null) === 'Create') {
+		if (ActivityStreams::activityType($document['type'] ?? null) === 'Create') {
 			$objectUri = $this->objectReferenceUri($document['object'] ?? null);
 			if ($objectUri !== null) {
 				// An entry needs at most two fetches: the activity itself and
@@ -849,8 +850,8 @@ final class RemoteOutboxBackfill
 	 */
 	private function importActivity(string $actorId, array $activity): string
 	{
-		$type = $activity['type'] ?? null;
-		if (!is_string($type)) {
+		$type = ActivityStreams::activityType($activity['type'] ?? null);
+		if ($type === null) {
 			return 'skipped';
 		}
 
