@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Domain\Account;
 
+use AlohaSocial\Core\Domain\Atproto\AtprotoFeedSubscriptionSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoFollowSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoInteractionSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationSchema;
@@ -356,6 +357,11 @@ final class PdoAccountDataRepository implements AccountDataRepository
 			'delete' => 'local_user_id = :user',
 			'order' => 'local_user_id, account_did, post_id',
 		],
+		AtprotoFeedSubscriptionSchema::TABLE => [
+			'export' => 'user_id = :user',
+			'delete' => 'user_id = :user',
+			'order' => 'user_id, account_did, feed_uri',
+		],
 		AtprotoFollowSchema::TABLE => [
 			'export' => 'local_user_id = :user',
 			'delete' => 'local_user_id = :user',
@@ -405,6 +411,7 @@ final class PdoAccountDataRepository implements AccountDataRepository
 		HeldPostSchema::TABLE,
 		SearchIndexSchema::TABLE,
 		ScheduledPostSchema::TABLE,
+		AtprotoFeedSubscriptionSchema::TABLE,
 		AtprotoFollowSchema::TABLE,
 		AtprotoInteractionSchema::TABLE,
 		AtprotoPublicationSchema::TABLE,
