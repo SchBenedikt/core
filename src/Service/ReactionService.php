@@ -15,6 +15,7 @@ use AlohaSocial\Core\Domain\Federation\InboundBlockRepository;
 use AlohaSocial\Core\Domain\Federation\FollowerRepository;
 use AlohaSocial\Core\Domain\Federation\FollowingRepository;
 use AlohaSocial\Core\Domain\Federation\FollowState;
+use AlohaSocial\Core\Domain\Federation\HiddenDomainRepository;
 use AlohaSocial\Core\Domain\Federation\InboxRejectedException;
 use AlohaSocial\Core\Domain\Federation\MuteRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
@@ -23,6 +24,7 @@ use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\UnknownActorException;
 use AlohaSocial\Core\Domain\Interaction\Reaction;
+use AlohaSocial\Core\Domain\Moderation\StoredModerationPolicy;
 use AlohaSocial\Core\Domain\Interaction\ReactionDirection;
 use AlohaSocial\Core\Domain\Interaction\ReactionKind;
 use AlohaSocial\Core\Domain\Interaction\ReactionRepository;
@@ -89,6 +91,7 @@ final class ReactionService
 		private readonly ?InboundBlockRepository $inboundBlocks = null,
 		private readonly ?RemoteActorFetcher $remoteActors = null,
 		private readonly ?ActorInboxResolver $actorInboxes = null,
+		private readonly ?HiddenDomainRepository $hiddenDomains = null,
 	) {
 	}
 
@@ -619,6 +622,22 @@ final class ReactionService
 	/**
 	 * @param array<string, mixed> $activity
 	 */
+	/**
+	 * Whether the post author personally hid the domain the reacting actor
+	 * lives on. A local account id has no host and can never match.
+	 */
+	private function domainHiddenFor(string $recipientId, string $actorId): bool
+	{
+		$hidden = $this->hiddenDomains?->domainsFor($recipientId) ?? [];
+		if ($hidden === []) {
+			return false;
+		}
+
+		$domain = StoredModerationPolicy::domainOf($actorId);
+
+		return $domain !== null && in_array($domain, $hidden, true);
+	}
+
 	private function storeInbound(
 		RemoteActor $actor,
 		array $activity,
@@ -682,9 +701,9 @@ final class ReactionService
 			$actor->actorId,
 			$this->mutes?->notificationActorIds($post->authorId, $this->clock->now()) ?? [],
 			true,
-		)) {
-			// A muted actor's reaction still counts; only its notification
-			// is suppressed, which is what a mute means.
+		) || $this->domainHiddenFor($post->authorId, $actor->actorId)) {
+			// A muted actor's or hidden domain's reaction still counts; only
+			// its notification is suppressed, which is what those rules mean.
 			return;
 		}
 

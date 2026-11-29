@@ -16,6 +16,8 @@ use AlohaSocial\Core\Domain\Federation\FollowedActor;
 use AlohaSocial\Core\Domain\Federation\InMemoryActivityLog;
 use AlohaSocial\Core\Domain\Federation\InMemoryBlockRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryFollowingRepository;
+use AlohaSocial\Core\Domain\Federation\HiddenDomain;
+use AlohaSocial\Core\Domain\Federation\InMemoryHiddenDomainRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryMuteRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\Mute;
@@ -326,6 +328,34 @@ final class InboundTimelineTest extends TestCase
 		$localNoteId = 'https://localhost:8080/api/v1/posts/' . rawurlencode($local->decodedBody()['post']['id']);
 		self::assertSame(202, $this->deliver($app, [
 			'id' => 'https://remote.example/activities/boost-private-local',
+			'type' => 'Announce',
+			'actor' => self::BOB,
+			'object' => $localNoteId,
+		])->status);
+
+		self::assertSame([], $app->handle(new Request(
+			'GET',
+			'/api/v1/notifications',
+			userId: 'alice',
+		))->decodedBody()['notifications']);
+	}
+
+	public function testAHiddenDomainActorDoesNotNotifyButStillBoosts(): void
+	{
+		$hidden = new InMemoryHiddenDomainRepository();
+		$hidden->save(new HiddenDomain('alice', 'remote.example', Time::parse('2026-11-11T09:00:00Z')));
+		$app = $this->app(hiddenDomains: $hidden);
+		$local = $app->handle(new Request(
+			method: 'POST',
+			path: '/api/v1/posts',
+			headers: ['Content-Type' => 'application/json'],
+			body: json_encode(['content' => 'boost me'], JSON_THROW_ON_ERROR),
+			userId: 'alice',
+		));
+		self::assertSame(201, $local->status, $local->body);
+		$localNoteId = 'https://localhost:8080/api/v1/posts/' . rawurlencode($local->decodedBody()['post']['id']);
+		self::assertSame(202, $this->deliver($app, [
+			'id' => 'https://remote.example/activities/boost-hidden-domain',
 			'type' => 'Announce',
 			'actor' => self::BOB,
 			'object' => $localNoteId,
@@ -1379,6 +1409,7 @@ final class InboundTimelineTest extends TestCase
 		?EventBroker $events = null,
 		?InMemoryBlockRepository $blockRepository = null,
 		?InMemoryMuteRepository $muteRepository = null,
+		?InMemoryHiddenDomainRepository $hiddenDomains = null,
 		?InMemoryRemotePostRepository $remotePosts = null,
 		?RemotePostImporter $remotePostImporter = null,
 	): Application {
@@ -1405,6 +1436,7 @@ final class InboundTimelineTest extends TestCase
 			blockedActors: $blockedActors,
 			blockRepository: $blockRepository,
 			muteRepository: $muteRepository,
+			hiddenDomainRepository: $hiddenDomains,
 			eventBroker: $events,
 			remotePostRepository: $remotePosts,
 			remotePostImporter: $remotePostImporter,

@@ -1399,6 +1399,7 @@ final readonly class Application
 			$inboundBlocks ?? new InMemoryInboundBlockRepository(),
 			$remoteActors,
 			$actorInboxResolver,
+			hiddenDomains: $hiddenDomainRepository,
 		);
 		$blockService = new BlockService(
 			$blockRepository,
@@ -1748,6 +1749,7 @@ final readonly class Application
 				posts: $posts,
 				blocks: $blockRepository,
 				mutes: $muteRepository,
+				hiddenDomains: $hiddenDomainRepository,
 				remoteImporter: $remotePostImporter,
 				remoteTombstones: $remoteObjectTombstones,
 			)
