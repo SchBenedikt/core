@@ -505,6 +505,7 @@ use AlohaSocial\Core\Service\Search\SearchService;
 use AlohaSocial\Core\Service\Search\WebFingerRemoteActorSearch;
 use AlohaSocial\Core\Service\Federation\LinkPreviewFetcher;
 use AlohaSocial\Core\Service\Federation\RemoteMediaFetcher;
+use AlohaSocial\Core\Service\Federation\RemoteMediaJobHandler;
 use AlohaSocial\Core\Service\Federation\RemoteMediaService;
 use AlohaSocial\Core\Service\Federation\RemoteOutboxBackfill;
 use AlohaSocial\Core\Service\Federation\RemotePollCloseHandler;
@@ -1746,6 +1747,7 @@ final readonly class Application
 				$mediaService,
 				$remotePosts,
 				$logger,
+				$queue,
 			);
 
 		// Preview documents use the same guarded transport as remote media;
@@ -2150,6 +2152,10 @@ final readonly class Application
 				$logger,
 				$remoteMediaFetcher,
 				$mediaService,
+			))
+			->with(JobType::REMOTE_MEDIA_IMPORT, new RemoteMediaJobHandler(
+				$remotePosts,
+				$remoteMedia,
 			));
 
 		$routes = Routes::manifest(MastodonApiConfig::prefix($config));

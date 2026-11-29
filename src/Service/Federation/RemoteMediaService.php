@@ -13,6 +13,8 @@ use AlohaSocial\Core\Domain\Federation\RemoteAttachment;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Media\Attachment;
+use AlohaSocial\Core\Jobs\JobQueue;
+use AlohaSocial\Core\Jobs\JobType;
 use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\ValidationException;
 use Psr\Log\LoggerInterface;
@@ -48,12 +50,69 @@ final class RemoteMediaService
 
 	private const MAX_INSPECTED_ATTACHMENTS = 64;
 
+	/**
+	 * Fetch failures worth another queue attempt; everything else is
+	 * permanent for this delivery. Mirrors the link-preview retry set.
+	 *
+	 * @var list<string>
+	 */
+	private const RETRYABLE_REASONS = [
+		'remote_media_timeout',
+		'remote_media_fetch_failed',
+		'remote_media_dns_failed',
+		'remote_media_http_error',
+	];
+
 	public function __construct(
 		private readonly RemoteMediaFetcher $fetcher,
 		private readonly MediaService $media,
 		private readonly RemotePostRepository $remotePosts,
 		private readonly LoggerInterface $logger,
+		private readonly JobQueue $queue,
 	) {
+	}
+
+	/**
+	 * Queues the media import for an accepted post instead of fetching
+	 * inline. Only the parsed candidates travel in the payload: they are
+	 * bounded (at most {@see MAX_ATTACHMENTS} entries of bounded strings),
+	 * so the job stays small and carries no copy of the ActivityPub object.
+	 *
+	 * The job is a hint, not an order: {@see RemoteMediaJobHandler}
+	 * re-validates the stored post before any network access, and the import
+	 * itself deduplicates by source URL, so a stale or repeated job converges
+	 * on the same links.
+	 *
+	 * @param mixed $object the embedded ActivityPub object; anything else schedules nothing
+	 */
+	public function schedule(RemotePost $post, mixed $object): void
+	{
+		if (!$this->fetcher->enabled()) {
+			return;
+		}
+
+		$candidates = $this->candidates($post, $object);
+		if ($candidates === []) {
+			return;
+		}
+
+		$attachments = [];
+		foreach ($candidates as $candidate) {
+			$entry = ['url' => $candidate->url];
+			if ($candidate->declaredMimeType !== null) {
+				$entry['mime_type'] = $candidate->declaredMimeType;
+			}
+			if ($candidate->altText !== null) {
+				$entry['alt_text'] = $candidate->altText;
+			}
+			$attachments[] = $entry;
+		}
+
+		$this->queue->push(JobType::REMOTE_MEDIA_IMPORT, [
+			'activity_id' => $post->activityId,
+			'object_id' => $post->objectId,
+			'attachments' => $attachments,
+		]);
 	}
 
 	/**
@@ -65,8 +124,27 @@ final class RemoteMediaService
 			return;
 		}
 
-		$candidates = $this->candidates($post, $object);
-		if ($candidates === []) {
+		$this->importCandidates($post, $this->candidates($post, $object));
+	}
+
+	/**
+	 * Fetches and links one bounded candidate list for a stored post.
+	 *
+	 * Used by the outbox backfill with candidates parsed from the delivered
+	 * object, and by {@see RemoteMediaJobHandler} with candidates carried in
+	 * the job payload. Import is additive: links from earlier revisions are
+	 * kept and every candidate resolves through the source-URL dedup, so a
+	 * job for an older revision still converges instead of clobbering newer
+	 * links.
+	 *
+	 * @param list<RemoteAttachment> $candidates
+	 *
+	 * @throws RemoteMediaException when a transient fetch failure remains after
+	 *         every candidate was attempted; the queue retries the job
+	 */
+	public function importCandidates(RemotePost $post, array $candidates): void
+	{
+		if (!$this->fetcher->enabled() || $candidates === []) {
 			return;
 		}
 
@@ -76,6 +154,7 @@ final class RemoteMediaService
 		$existingIds = $this->remotePosts->attachmentIdsFor([$post->activityId])[$post->activityId] ?? [];
 		$linkedIds = $existingIds;
 		$created = [];
+		$retryable = null;
 
 		foreach ($candidates as $candidate) {
 			try {
@@ -99,6 +178,9 @@ final class RemoteMediaService
 				$created[] = $attachment;
 			} catch (RemoteMediaException $exception) {
 				$this->skip($post, $candidate->url, $exception->reason, $exception->getMessage());
+				if ($retryable === null && in_array($exception->reason, self::RETRYABLE_REASONS, true)) {
+					$retryable = $exception;
+				}
 			} catch (ValidationException $exception) {
 				$this->skip($post, $candidate->url, 'remote_media_invalid_image', $exception->getMessage());
 			} catch (\Throwable $exception) {
@@ -108,7 +190,22 @@ final class RemoteMediaService
 
 		if ($linkedIds === []) {
 			// A post with no importable media is still a valid post. Do not
-			// replace links that an earlier successful import created.
+			// replace links that an earlier successful import created. A
+			// transient failure still propagates so the queue can retry.
+			if ($retryable !== null) {
+				throw $retryable;
+			}
+
+			return;
+		}
+
+		// The fetches took real time: a Delete may have landed while they
+		// ran. Re-validate before linking so a removed post never gains new
+		// attachments; blobs created by this attempt are discarded again.
+		$current = $this->remotePosts->findByActivityId($post->activityId);
+		if ($current === null || $current->deletedAt !== null) {
+			$this->discardCreated($post, $created);
+
 			return;
 		}
 
@@ -123,17 +220,29 @@ final class RemoteMediaService
 
 			// Only media created by this attempt is removed. An already
 			// existing local copy is kept for the next delivery to reuse.
-			foreach ($created as $attachment) {
-				try {
-					$this->media->discard($attachment);
-				} catch (\Throwable $cleanupException) {
-					$this->logger->error('A remote attachment could not be cleaned up after a link failure.', [
-						'activity_id' => $post->activityId,
-						'attachment_id' => $attachment->id,
-						'reason' => 'remote_media_cleanup_failed',
-						'error' => $cleanupException->getMessage(),
-					]);
-				}
+			$this->discardCreated($post, $created);
+		}
+
+		if ($retryable !== null) {
+			throw $retryable;
+		}
+	}
+
+	/**
+	 * @param list<Attachment> $created
+	 */
+	private function discardCreated(RemotePost $post, array $created): void
+	{
+		foreach ($created as $attachment) {
+			try {
+				$this->media->discard($attachment);
+			} catch (\Throwable $cleanupException) {
+				$this->logger->error('A remote attachment could not be cleaned up.', [
+					'activity_id' => $post->activityId,
+					'attachment_id' => $attachment->id,
+					'reason' => 'remote_media_cleanup_failed',
+					'error' => $cleanupException->getMessage(),
+				]);
 			}
 		}
 	}

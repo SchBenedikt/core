@@ -158,13 +158,28 @@ POST /inbox  or  POST /inbox/shared
           ├─ ActivityLog::claim              replay guard
           ├─ FollowingService::localUserIds  content authorization
           ├─ RemotePostRepository::insert    Create/Announce
-          ├─ RemoteMediaService::import       best-effort images after insert
-          │   ├─ RemoteMediaFetcher          HTTP, redirects, SSRF and size guard
-          │   ├─ MediaService::upload         existing validation + storage
-          │   └─ RemotePostRepository::linkAttachments
+          ├─ RemoteMediaService::schedule    queues remote.media.import
+          │   └─ JobQueue::push              inside the post transaction
           ├─ RemotePostRepository::softDelete Delete
           ├─ FollowerService::follow         Follow → edge + shared inbox
           └─ JobQueue::push                  Accept → individual inbox
+```
+
+Remote media never blocks the acknowledgement: the inbox parses the
+advertised attachments and pushes one bounded `remote.media.import` job per
+post inside the write transaction. The worker re-validates the stored post
+(exists, live, same object) before any network access, then runs the same
+guarded path:
+
+```
+RemoteMediaJobHandler::handle
+  ├─ RemotePostRepository::findByActivityId   re-verify before fetching
+  ├─ RemoteMediaService::importCandidates
+  │   ├─ RemoteMediaFetcher          HTTP, redirects, SSRF and size guard
+  │   ├─ MediaService::upload         existing validation + storage
+  │   ├─ RemotePostRepository::findByActivityId   re-check before linking
+  │   └─ RemotePostRepository::linkAttachments
+  └─ transient fetch failures rethrow        queue retry with backoff
 ```
 
 Every refusal is an `InboxRejectedException` with a stable reason; the handler
