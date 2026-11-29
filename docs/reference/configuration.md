@@ -53,6 +53,9 @@ the database — the core does not care.
 | `social` | `stories.ttl_hours` | no | Story lifetime in hours; defaults to 24 and is clamped to 1-24. Expiry is stored on each story and enforced by the query and the `story.expire` job |
 | `social` | `scheduling.minimum_lead_seconds` | no | Shortest accepted gap between creating a schedule and its publication time; defaults to 300 and is clamped to 0–one year |
 | `social` | `scheduling.daily_limit` | no | Scheduled posts one account may create per rolling day; defaults to 30 and is clamped to 1–1000. Cancelled rows count, because the limit bounds work, not retained rows |
+| `social` | `timeline.page_scan_limit` | no | Raw source posts one public/tag/link/followed-tag page request may scan while reader filters hide rows; defaults to 200, clamped to 1–10000. A filtered-heavy feed answers `has_more` with a continuation cursor instead of scanning further |
+| `social` | `timeline.filter_scan_limit` | no | Raw home-timeline rows one `/api/v1/timelines/home` request may examine across moderation and keyword filters; defaults to 200, clamped to 1–10000 |
+| `social` | `timeline.home_scan_limit` | no | Raw rows one home-timeline service call may scan while merging, deduplicating and applying instance moderation; defaults to 200, clamped to 1–10000. The home handler passes the smaller of this and its remaining request budget, and the Mastodon compatibility home timeline uses it directly |
 
 Stories add two keys. `stories.enabled` controls the whole feature; while it is
 off, local routes answer `503 stories_disabled` and inbound `Add` activities are
@@ -306,6 +309,10 @@ documented in [remote threads](../guides/remote-threads.md).
 | `MediaService::DEFAULT_THUMBNAIL_MAX_DIMENSION` | 640 | Default longest thumbnail side |
 | `TimelineService::DEFAULT_LIMIT` | 20 | Default page size |
 | `TimelineService::MAX_LIMIT` | 40 | Page size ceiling |
+| `PostTimelinePage::SCAN_LIMIT` | 200 | Default `timeline.page_scan_limit`: raw posts scanned per list page |
+| `TimelinePageBudget::DEFAULT_FILTER_SCAN_LIMIT` | 200 | Default `timeline.filter_scan_limit`: raw rows examined per home request |
+| `TimelinePageBudget::DEFAULT_HOME_SCAN_LIMIT` | 200 | Default `timeline.home_scan_limit`: raw rows scanned per home service call |
+| `TimelinePageBudget::MAX_SCAN_LIMIT` | 10000 | Hard ceiling every timeline scan budget clamps to |
 | `OrderedCollection::DEFAULT_LIMIT` | 20 | Default page size of an actor collection |
 | `OrderedCollection::MAX_LIMIT` | 40 | Page size ceiling of an actor collection |
 | `FollowerService::DEFAULT_LIMIT` | 20 | Default follower page |

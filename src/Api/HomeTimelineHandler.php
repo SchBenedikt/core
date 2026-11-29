@@ -24,6 +24,7 @@ use AlohaSocial\Core\Service\FeedPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\InvalidCursorException;
 use AlohaSocial\Core\Service\MediaService;
+use AlohaSocial\Core\Service\TimelinePageBudget;
 use AlohaSocial\Core\Service\TimelineService;
 use AlohaSocial\Core\Support\Time;
 
@@ -44,8 +45,6 @@ use AlohaSocial\Core\Support\Time;
  */
 final class HomeTimelineHandler implements Handler
 {
-	private const MAX_FILTER_SCAN = 200;
-
 	public function __construct(
 		private readonly TimelineService $timelines,
 		private readonly ?MediaService $media = null,
@@ -53,6 +52,7 @@ final class HomeTimelineHandler implements Handler
 		private readonly ?FeedPreferenceService $feedPreferences = null,
 		private readonly ?FeedMarkerService $feedMarkers = null,
 		private readonly ?ConversationGroupingService $grouping = null,
+		private readonly ?TimelinePageBudget $pageBudget = null,
 	) {
 	}
 
@@ -91,42 +91,54 @@ final class HomeTimelineHandler implements Handler
 		}
 		$kept = [];
 		$matches = [];
+		// `scanned` counts raw timeline rows examined by this request, across
+		// both the service-level moderation scan and the keyword filters, so
+		// the whole request stays inside the configured budget.
 		$scanned = 0;
+		$maxScan = $this->pageBudget?->filterScanLimit ?? TimelinePageBudget::DEFAULT_FILTER_SCAN_LIMIT;
+		$homeScan = $this->pageBudget?->homeScanLimit ?? TimelinePageBudget::DEFAULT_HOME_SCAN_LIMIT;
+		$fetchBefore = $before;
+		$fetchBeforeId = $beforeId;
+		$scanBefore = null;
+		$scanBeforeId = null;
 		$nextBefore = null;
 		$nextBeforeId = null;
+		$exhausted = false;
 		$hasMore = false;
 
 		try {
 			// A hidden run must not make a populated feed look empty. Bound one
 			// request's work; the returned cursor lets the client continue through
 			// long runs of hidden entries without repeating already scanned rows.
-			while ($scanned < self::MAX_FILTER_SCAN && count($kept) <= $limit) {
-				$posts = $this->timelines->home(
+			// The scan cursor is the raw position after the oldest row examined,
+			// so rows dropped by moderation are not rescanned; the response
+			// cursor only ever moves past entries this reader could see.
+			while ($scanned < $maxScan && count($kept) <= $limit) {
+				$page = $this->timelines->homePage(
 					$userId,
 					$fetch,
-					$before,
-					$beforeId,
+					$fetchBefore,
+					$fetchBeforeId,
 					hideReplies: $hideReplies,
 					hideBoosts: $hideBoosts,
+					scanLimit: min($homeScan, $maxScan - $scanned),
 				);
-				if ($posts === []) {
+				if ($page->scanned === 0) {
+					$exhausted = true;
 					break;
 				}
+				$scanned += $page->scanned;
+				$exhausted = $page->exhausted;
+				if ($page->cursor !== null) {
+					$scanBefore = Time::format($page->cursor->publishedAt);
+					$scanBeforeId = $page->cursor->id;
+					$fetchBefore = $scanBefore;
+					$fetchBeforeId = $scanBeforeId;
+				}
 
-				$exhausted = count($posts) < $fetch;
-				$continued = false;
-
-				foreach ($posts as $entry) {
-					++$scanned;
-					$nextBefore = Time::format($entry->publishedAt);
-					$nextBeforeId = $entry->id;
+				foreach ($page->entries as $entry) {
 					$match = $this->filters?->matchEntry($userId, FilterContext::Home, $entry);
 					if ($match?->action === FilterAction::Hide) {
-						if ($scanned >= self::MAX_FILTER_SCAN) {
-							$continued = true;
-							break;
-						}
-
 						continue;
 					}
 
@@ -136,33 +148,23 @@ final class HomeTimelineHandler implements Handler
 
 					$kept[] = $entry;
 					if (count($kept) > $limit) {
-						$continued = true;
-						break;
-					}
-					if ($scanned >= self::MAX_FILTER_SCAN) {
-						$continued = true;
 						break;
 					}
 				}
 
-				if (count($kept) > $limit) {
-					$hasMore = true;
-					$next = $kept[$limit - 1];
-					$nextBefore = Time::format($next->publishedAt);
-					$nextBeforeId = $next->id;
+				if (count($kept) > $limit || $exhausted) {
 					break;
 				}
+			}
 
-				if ($continued) {
-					$hasMore = true;
-					break;
-				}
-
-				if ($exhausted || $nextBefore === null || $nextBeforeId === null) {
-					break;
-				}
-				$before = $nextBefore;
-				$beforeId = $nextBeforeId;
+			$hasMore = count($kept) > $limit || !$exhausted;
+			if (count($kept) > $limit) {
+				$next = $kept[$limit - 1];
+				$nextBefore = Time::format($next->publishedAt);
+				$nextBeforeId = $next->id;
+			} elseif ($hasMore) {
+				$nextBefore = $scanBefore;
+				$nextBeforeId = $scanBeforeId;
 			}
 		} catch (InvalidCursorException $exception) {
 			throw HttpException::badRequest('invalid_cursor', $exception->getMessage());
