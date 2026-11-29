@@ -9,6 +9,9 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Tests\Domain;
 
+use AlohaSocial\Core\Domain\Media\Attachment;
+use AlohaSocial\Core\Domain\Media\AttachmentRepository;
+use AlohaSocial\Core\Domain\Media\MediaKind;
 use AlohaSocial\Core\Domain\Post\Poll;
 use AlohaSocial\Core\Domain\Post\PollOption;
 use AlohaSocial\Core\Domain\Post\Post;
@@ -32,6 +35,8 @@ abstract class PostRepositoryTestCase extends TestCase
 	abstract protected function repository(): PostRepository;
 
 	abstract protected function searchRepository(): PostSearchRepository;
+
+	abstract protected function attachmentRepository(): AttachmentRepository;
 
 	public function testInsertAndFind(): void
 	{
@@ -82,6 +87,43 @@ abstract class PostRepositoryTestCase extends TestCase
 		self::assertSame(
 			['cccc', 'bbb', 'aaa'],
 			array_map(static fn (Post $post): string => $post->id, $repository->publicTimeline(10)),
+		);
+	}
+
+	public function testPublicTimelineFiltersByMediaKind(): void
+	{
+		$repository = $this->repository();
+		$attachments = $this->attachmentRepository();
+		$attachments->insert($this->attachment('a-img', MediaKind::Image, 'image/png'));
+		$attachments->insert($this->attachment('a-vid', MediaKind::Video, 'video/mp4'));
+
+		$repository->insert($this->post('text', 'alice', Visibility::Public, '2026-11-11T10:00:00Z'));
+		$repository->insert($this->post('image', 'alice', Visibility::Public, '2026-11-11T10:01:00Z', attachmentIds: ['a-img']));
+		$repository->insert($this->post('video', 'alice', Visibility::Public, '2026-11-11T10:02:00Z', attachmentIds: ['a-vid']));
+		$repository->insert($this->post('mixed', 'alice', Visibility::Public, '2026-11-11T10:03:00Z', attachmentIds: ['a-img', 'a-vid']));
+
+		$ids = static fn (array $posts): array => array_map(
+			static fn (Post $post): string => $post->id,
+			$posts,
+		);
+
+		self::assertSame(
+			['mixed', 'image'],
+			$ids($repository->publicTimeline(10, mediaKind: MediaKind::Image)),
+		);
+		self::assertSame(
+			['mixed', 'video'],
+			$ids($repository->publicTimeline(10, mediaKind: MediaKind::Video)),
+		);
+		self::assertSame(
+			[],
+			$ids($repository->publicTimeline(10, mediaKind: MediaKind::Audio)),
+		);
+		// The filter keeps keyset paging intact: the cursor boundary applies
+		// to the filtered set, not the unfiltered one.
+		self::assertSame(
+			['image'],
+			$ids($repository->publicTimeline(10, Time::parse('2026-11-11T10:03:00Z'), mediaKind: MediaKind::Image)),
 		);
 	}
 
@@ -747,6 +789,23 @@ abstract class PostRepositoryTestCase extends TestCase
 			remoteParentObjectId: $remoteParentObjectId,
 			remoteParentAuthorId: $remoteParentAuthorId,
 			language: $language,
+		);
+	}
+
+	private function attachment(string $id, MediaKind $kind, string $mimeType): Attachment
+	{
+		return new Attachment(
+			id: $id,
+			ownerId: 'alice',
+			storageKey: 'store/' . $id,
+			thumbnailKey: $kind->needsThumbnail() ? 'thumb/' . $id : '',
+			mimeType: $mimeType,
+			width: 100,
+			height: 100,
+			byteSize: 1024,
+			altText: null,
+			createdAt: Time::parse('2026-11-11T09:00:00Z'),
+			kind: $kind,
 		);
 	}
 }
