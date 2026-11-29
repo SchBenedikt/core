@@ -128,3 +128,16 @@ The order matters: the contract first, then the core, then the hosts.
 - Prefer the real object over a mock. Mocks are for ports with a remote side
   (`HttpClient`); everything else has an in-memory implementation.
 - A bug fix starts with a failing test.
+
+### Alternate database drivers
+
+The suites run on `sqlite::memory:` by default. Setting
+`ALOHASOCIAL_WRITE_TESTS_DSN` to a DSN such as
+`pgsql:host=127.0.0.1;dbname=core_test;user=core;password=core` runs the
+PDO-backed worlds — the social-write invariants in
+`tests/Service/SocialWriteInvariantsTest.php` and the delivery-ledger stores
+in `tests/Domain/InteractionDeliveryRepositoryTest.php` and
+`tests/Domain/PostDeliveryRepositoryTest.php` — against that
+driver instead. Every world gets a private schema that is dropped when the
+test finishes, so worlds never share tables. CI exercises this in the
+`pgsql` job with a `postgres` service container.

@@ -85,6 +85,55 @@ use PDO;
  */
 final class TestDatabase
 {
+	/**
+	 * The environment variable that points the PDO-backed suites at a
+	 * non-SQLite driver, e.g. `pgsql:host=127.0.0.1;dbname=core_test;user=…`.
+	 */
+	public const DSN_ENV = 'ALOHASOCIAL_WRITE_TESTS_DSN';
+
+	/**
+	 * A PDO for the driver named by {@see DSN_ENV}, or null when the
+	 * variable is unset and the caller should fall back to `sqlite::memory:`.
+	 *
+	 * The suites build many worlds per run, so a shared PostgreSQL database
+	 * cannot host them all at once. Each call therefore gets a private
+	 * schema — `search_path` is set on the connection and unqualified table
+	 * names land inside it — and the caller drops it with
+	 * {@see dropSchema()} when the test finishes.
+	 *
+	 * @return array{pdo: PDO, schema: ?string}|null
+	 */
+	public static function dsnPdo(): ?array
+	{
+		$dsn = getenv(self::DSN_ENV);
+		if (!is_string($dsn) || $dsn === '') {
+			return null;
+		}
+
+		$pdo = new PDO($dsn);
+		$pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+
+		if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'pgsql') {
+			return ['pdo' => $pdo, 'schema' => null];
+		}
+
+		$schema = 'core_test_' . bin2hex(random_bytes(6));
+		$pdo->exec('CREATE SCHEMA ' . $schema);
+		$pdo->exec('SET search_path TO ' . $schema);
+
+		return ['pdo' => $pdo, 'schema' => $schema];
+	}
+
+	public static function dropSchema(PDO $pdo, string $schema): void
+	{
+		try {
+			$pdo->exec('DROP SCHEMA IF EXISTS ' . $schema . ' CASCADE');
+		} catch (\Throwable) {
+			// Cleanup is best-effort: a dead connection must not mask the
+			// test result that already ran.
+		}
+	}
+
 	public static function create(?PDO $pdo = null): PdoConnection
 	{
 		$database = new PdoConnection($pdo ?? new PDO('sqlite::memory:'));

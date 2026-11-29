@@ -15,15 +15,19 @@ use AlohaSocial\Core\Domain\Federation\FollowerSchema;
 use AlohaSocial\Core\Domain\Federation\FollowedActor;
 use AlohaSocial\Core\Domain\Federation\FollowingRepository;
 use AlohaSocial\Core\Domain\Federation\FollowingSchema;
+use AlohaSocial\Core\Domain\Federation\InteractionDeliveryRepository;
+use AlohaSocial\Core\Domain\Federation\InteractionDeliverySchema;
 use AlohaSocial\Core\Domain\Federation\InMemoryActorDirectory;
 use AlohaSocial\Core\Domain\Federation\InMemoryBlockRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryFollowerRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryFollowingRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryInboundBlockRepository;
+use AlohaSocial\Core\Domain\Federation\InMemoryInteractionDeliveryRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryMuteRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\PdoFollowerRepository;
 use AlohaSocial\Core\Domain\Federation\PdoFollowingRepository;
+use AlohaSocial\Core\Domain\Federation\PdoInteractionDeliveryRepository;
 use AlohaSocial\Core\Domain\Federation\PdoRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
 use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
@@ -145,6 +149,13 @@ final class SocialWriteWorld
 
 	private ?InMemoryJobQueue $memoryQueue = null;
 
+	/**
+	 * The throwaway PostgreSQL schema this world's tables live in, dropped
+	 * on destruction. Null on SQLite, where each world owns a private
+	 * in-memory database already.
+	 */
+	private ?string $isolatedSchema = null;
+
 	/** @var array<string, string> post id => author id, every post ever created */
 	private array $postAuthors = [];
 
@@ -165,6 +176,7 @@ final class SocialWriteWorld
 		public readonly BoostRepository $boosts,
 		public readonly FavouriteRepository $favourites,
 		public readonly ReactionRepository $reactions,
+		public readonly InteractionDeliveryRepository $interactionDeliveries,
 		public readonly PollVoteRepository $pollVotes,
 		public readonly FollowingRepository $following,
 		public readonly FollowerRepository $followers,
@@ -187,11 +199,13 @@ final class SocialWriteWorld
 	{
 		// SQLite in memory by default. Pointing
 		// ALOHASOCIAL_WRITE_TESTS_DSN at a PostgreSQL DSN runs the identical
-		// stream against that driver on hosts that provide one.
-		$dsn = getenv('ALOHASOCIAL_WRITE_TESTS_DSN');
-		$pdo = is_string($dsn) && $dsn !== ''
-			? new PDO($dsn)
-			: new PDO('sqlite::memory:');
+		// stream against that driver on hosts that provide one. A shared
+		// database cannot host every world at once — the suite builds one
+		// per replayed operation — so each world gets a private schema and
+		// drops it when it is collected.
+		$isolated = TestDatabase::dsnPdo();
+		$pdo = $isolated['pdo'] ?? new PDO('sqlite::memory:');
+		$schema = $isolated['schema'] ?? null;
 
 		$connection = new PdoConnection($pdo);
 		PostSchema::create($connection);
@@ -205,10 +219,28 @@ final class SocialWriteWorld
 		RemotePostSchema::create($connection);
 		JobSchema::create($connection);
 		NotificationSchema::create($connection);
+		InteractionDeliverySchema::create($connection);
 		// The link table is an additive upgrade on existing installations.
 		PostSchema::upgradeLinks($connection);
 
-		return self::assemble('pdo', $connection, null);
+		$world = self::assemble('pdo', $connection, null);
+		$world->isolatedSchema = $schema;
+
+		return $world;
+	}
+
+	public function __destruct()
+	{
+		if ($this->isolatedSchema === null || $this->connection === null) {
+			return;
+		}
+
+		try {
+			$this->connection->execute('DROP SCHEMA ' . $this->isolatedSchema . ' CASCADE');
+		} catch (\Throwable) {
+			// Cleanup is best-effort: a dead connection must not mask the
+			// test result that already ran.
+		}
 	}
 
 	public static function memory(): self
@@ -236,6 +268,7 @@ final class SocialWriteWorld
 			$boosts = new PdoBoostRepository($connection);
 			$favourites = new PdoFavouriteRepository($connection);
 			$reactions = new PdoReactionRepository($connection);
+			$interactionDeliveries = new PdoInteractionDeliveryRepository($connection);
 			$following = new PdoFollowingRepository($connection);
 			$followers = new PdoFollowerRepository($connection);
 			$remotePosts = new PdoRemotePostRepository($connection);
@@ -251,6 +284,7 @@ final class SocialWriteWorld
 			$boosts = new InMemoryBoostRepository();
 			$favourites = new InMemoryFavouriteRepository();
 			$reactions = new InMemoryReactionRepository();
+			$interactionDeliveries = new InMemoryInteractionDeliveryRepository();
 			$following = new InMemoryFollowingRepository();
 			$followers = new InMemoryFollowerRepository();
 			$pollVotes = new InMemoryPollVoteRepository($memoryPosts);
@@ -344,6 +378,7 @@ final class SocialWriteWorld
 			inboundBlocks: $inboundBlocks,
 			remoteActors: $remoteActors,
 			transactions: $transactions,
+			interactionDeliveries: $interactionDeliveries,
 		);
 
 		$mediaService = new MediaService(
@@ -366,6 +401,7 @@ final class SocialWriteWorld
 			boosts: $boosts,
 			favourites: $favourites,
 			reactions: $reactions,
+			interactionDeliveries: $interactionDeliveries,
 			pollVotes: $pollVotes,
 			following: $following,
 			followers: $followers,
@@ -941,6 +977,16 @@ final class SocialWriteWorld
 		}
 		sort($notifications);
 
+		$interactionDeliveries = [];
+		foreach (self::USERS as $userId) {
+			foreach ($this->interactionDeliveries->forSubject($userId, null, 500) as $delivery) {
+				$interactionDeliveries[] = $userId . '→' . $delivery->jobId . '|'
+					. $delivery->activityType . '|' . $delivery->state->value . '|'
+					. $delivery->attempts;
+			}
+		}
+		sort($interactionDeliveries);
+
 		return [
 			'posts' => $posts,
 			'boosts' => $boosts,
@@ -951,6 +997,7 @@ final class SocialWriteWorld
 			'poll_votes' => $pollVotes,
 			'attachments' => $attachments,
 			'notifications' => $notifications,
+			'interaction_deliveries' => $interactionDeliveries,
 			'jobs' => $this->jobTypes(),
 		];
 	}

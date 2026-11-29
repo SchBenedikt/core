@@ -117,3 +117,49 @@ jobs:
           name: routes-php-${{ matrix.php }}
           path: routes.json
           if-no-files-found: error
+
+  pgsql:
+    name: PostgreSQL transactional coverage
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: core
+          POSTGRES_PASSWORD: core
+          POSTGRES_DB: core_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U core -d core_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: openssl, pdo_pgsql, mbstring, curl
+          coverage: none
+          tools: composer:v2
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist
+
+      # The suites isolate every world in a private schema, so they share
+      # the service database safely. Without the DSN these files still run
+      # on sqlite::memory: inside composer check; this job proves the same
+      # transactional paths on PostgreSQL.
+      - name: Run the PostgreSQL-gated suites
+        env:
+          ALOHASOCIAL_WRITE_TESTS_DSN: pgsql:host=127.0.0.1;port=5432;dbname=core_test;user=core;password=core
+        run: |
+          php vendor/bin/phpunit tests/Service/SocialWriteInvariantsTest.php
+          php vendor/bin/phpunit tests/Domain/InteractionDeliveryRepositoryTest.php
+          php vendor/bin/phpunit tests/Domain/PostDeliveryRepositoryTest.php

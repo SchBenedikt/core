@@ -17,6 +17,7 @@ use AlohaSocial\Core\Domain\Federation\PostDeliverySchema;
 use AlohaSocial\Core\Domain\Federation\PostDeliveryState;
 use AlohaSocial\Core\Platform\Db\PdoConnection;
 use AlohaSocial\Core\Support\Time;
+use AlohaSocial\Core\Tests\Support\TestDatabase;
 use DateTimeImmutable;
 use PDO;
 use PHPUnit\Framework\TestCase;
@@ -28,10 +29,25 @@ use function array_map;
  *
  * Its guarantees — record-once semantics, per-job outcome transitions and
  * retention pruning — are the same in both adapters, so they are asserted
- * against both.
+ * against both. Setting ALOHASOCIAL_WRITE_TESTS_DSN to a PostgreSQL DSN
+ * adds a third store on that driver, each in a private schema dropped
+ * after the test.
  */
 final class PostDeliveryRepositoryTest extends TestCase
 {
+	/** @var list<array{PDO, ?string}> pdo handles and schemas to drop */
+	private array $cleanup = [];
+
+	protected function tearDown(): void
+	{
+		foreach ($this->cleanup as [$pdo, $schema]) {
+			if ($schema !== null) {
+				TestDatabase::dropSchema($pdo, $schema);
+			}
+		}
+		$this->cleanup = [];
+	}
+
 	public function testARecordedDeliveryStartsWaitingAndIsFoundByJobAndPost(): void
 	{
 		foreach ($this->stores() as $name => $store) {
@@ -151,13 +167,23 @@ final class PostDeliveryRepositoryTest extends TestCase
 	 */
 	private function stores(): array
 	{
+		$stores = [
+			'in-memory' => new InMemoryPostDeliveryRepository(),
+		];
+
+		$isolated = TestDatabase::dsnPdo();
+		if ($isolated !== null) {
+			$dsnConnection = new PdoConnection($isolated['pdo']);
+			PostDeliverySchema::create($dsnConnection);
+			$this->cleanup[] = [$isolated['pdo'], $isolated['schema']];
+			$stores['pdo-dsn'] = new PdoPostDeliveryRepository($dsnConnection);
+		}
+
 		$connection = new PdoConnection(new PDO('sqlite::memory:'));
 		PostDeliverySchema::create($connection);
+		$stores['sql'] = new PdoPostDeliveryRepository($connection);
 
-		return [
-			'in-memory' => new InMemoryPostDeliveryRepository(),
-			'sql' => new PdoPostDeliveryRepository($connection),
-		];
+		return $stores;
 	}
 
 	private function now(): DateTimeImmutable
