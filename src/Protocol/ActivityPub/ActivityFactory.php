@@ -16,6 +16,7 @@ use AlohaSocial\Core\Domain\Post\Boost;
 use AlohaSocial\Core\Domain\Federation\RemotePoll;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\QuoteGrant;
+use AlohaSocial\Core\Domain\Post\ReplyGrant;
 use AlohaSocial\Core\Domain\Post\ReplyRule;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Domain\Story\Story;
@@ -406,6 +407,72 @@ final class ActivityFactory
 			'attributedTo' => $grant->quotedActorId,
 			'interactingObject' => $grant->interactingObjectId,
 			'interactionTarget' => $grant->quotedObjectId,
+		];
+	}
+
+	/**
+	 * The dereferenceable authorization document id of a reply grant.
+	 */
+	public function replyAuthorizationId(string $grantId): string
+	{
+		return $this->baseUrl() . '/api/v1/reply-authorizations/' . rawurlencode($grantId);
+	}
+
+	/**
+	 * The post author's Accept of a gts:ReplyRequest. `result` is the
+	 * authorization URL the requester dereferences, matching what
+	 * GoToSocial's own servers send.
+	 *
+	 * @param array<string, mixed> $request
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function acceptReplyRequest(string $localUserId, array $request, ReplyGrant $grant): array
+	{
+		return [
+			'@context' => [self::CONTEXT],
+			'id' => $this->replyAuthorizationId($grant->id) . '/accept',
+			'type' => 'Accept',
+			'actor' => $this->actorId($localUserId),
+			'object' => $request,
+			'result' => $this->replyAuthorizationId($grant->id),
+			'to' => [$grant->replyActorId],
+		];
+	}
+
+	/**
+	 * The post author's Reject of a gts:ReplyRequest.
+	 *
+	 * @param array<string, mixed> $request
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function rejectReplyRequest(string $localUserId, array $request, string $targetActorId): array
+	{
+		return [
+			'@context' => [self::CONTEXT],
+			'id' => (string) ($request['id'] ?? $this->baseUrl()) . '/reject',
+			'type' => 'Reject',
+			'actor' => $this->actorId($localUserId),
+			'object' => $request,
+			'to' => [$targetActorId],
+		];
+	}
+
+	/**
+	 * The dereferenceable ReplyAuthorization document.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function replyAuthorization(ReplyGrant $grant): array
+	{
+		return [
+			'@context' => [self::CONTEXT],
+			'id' => $this->replyAuthorizationId($grant->id),
+			'type' => 'ReplyAuthorization',
+			'attributedTo' => $this->actorId($grant->authorId),
+			'interactingObject' => $grant->replyObjectId,
+			'interactionTarget' => $grant->targetObjectId,
 		];
 	}
 

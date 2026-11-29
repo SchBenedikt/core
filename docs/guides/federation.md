@@ -240,6 +240,50 @@ and `quoteAuthorization` only while the local quote is accepted. The Mastodon
 projection (`quoted_status_id` on create, `quote` object on a status) exposes
 the state and nests the target only when it is publicly visible.
 
+## Reply policies
+
+A post carries the author's reply rule in `reply_policy`: `everyone` (the
+default), `nobody`, or a comma-separated combination of `followers`,
+`following`, `mentioned` and up to five `list:<id>` parts naming the author's
+own account lists. The parts are alternatives — any one admits the replier —
+and the author always may reply to their own post. `POST /api/v1/posts` and
+`PATCH /api/v1/posts/{id}` accept `reply_policy`; an unknown rule is refused
+or normalized to `nobody` rather than silently widening.
+
+Enforcement is symmetric. A local reply is refused with the rule's reason. A
+signed remote reply is kept only when `ReplyPolicyService` admits the
+verified signer; a restricted parent otherwise rejects the reply activity
+with `reply_not_allowed`. A local reply to a remote post consults the remote
+`interactionPolicy.canReply` the peer published: `automaticApproval` entries
+naming the public collection, the actor or a followers/following collection
+grant; `manualApproval` grants nothing because this core cannot answer it.
+
+Publication carries the rule twice. The ActivityPub Note embeds
+`interactionPolicy.canReply.automaticApproval` with the snapshot of grantees
+taken when the rule was set (`reply_grantees`, capped at 200 actor ids), so a
+later follow does not retroactively widen an old post. An AT Protocol mirror
+adds an `app.bsky.feed.threadgate` record under the post's record key:
+`followers`, `following` and `mentioned` map to the lexicon's
+`followerRule`/`followingRule`/`mentionRule`, `nobody` writes `allow: []`,
+and `everyone` deletes any gate. `list:<id>` parts have no threadgate
+equivalent — core publishes no `app.bsky.graph.list` a remote gate could
+name — so they are dropped and a rule made only of lists closes the gate:
+narrower than intended, never wider. A post delete removes both records.
+
+A GoToSocial `ReplyRequest` (`type: ReplyRequest`, `object` the target post,
+`instrument` the reply) is answered for local public or unlisted posts only
+when the request's `to`/`cc`/`bcc` names the post's author, the embedded
+reply object's `attributedTo` is the signing actor, its `inReplyTo` is the
+target and its type is `Note`, `Article` or `Page`. A URI-only instrument
+cannot be verified and is rejected. An admitted actor gets a stored grant in
+`social_reply_grant` (id derived from target and reply object) and an `Accept`
+whose `result` is the authorization URL; anything else — a private target, a
+block, a rule that does not admit the actor — gets a signed `Reject`. The
+document at `GET /api/v1/reply-authorizations/{id}` is the dereferenceable
+`ReplyAuthorization`; it re-checks the post on every read, so a tightened
+rule, a deleted post or a policy mismatch answers 404 and withdraws the
+authorization without touching the grant row.
+
 ## Remote polls
 
 An ActivityPub `Question` is imported beside its `Create` activity. The store

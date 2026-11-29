@@ -156,6 +156,7 @@ use AlohaSocial\Core\Api\PostEngagementHandler;
 use AlohaSocial\Core\Api\PostHistoryHandler;
 use AlohaSocial\Core\Api\PostRepliesHandler;
 use AlohaSocial\Core\Api\RemotePostEngagementHandler;
+use AlohaSocial\Core\Api\ReplyAuthorizationHandler;
 use AlohaSocial\Core\Api\PostSourceHandler;
 use AlohaSocial\Core\Api\SubmitReportHandler;
 use AlohaSocial\Core\Api\StartAccountMoveHandler;
@@ -773,6 +774,15 @@ final class Routes
 				requiresAuth: true,
 				rateLimit: '30/900',
 				summary: 'Revoke a quote authorization as the quoted post author.',
+			),
+			new Route(
+				name: 'reply-authorizations.get',
+				method: 'GET',
+				path: $base . '/reply-authorizations/{id}',
+				handler: ReplyAuthorizationHandler::class,
+				requiresAuth: false,
+				rateLimit: '120/60',
+				summary: 'Dereference a reply authorization; a withdrawn or mismatched grant is not found.',
 			),
 			new Route(
 				name: 'remote-polls.vote',

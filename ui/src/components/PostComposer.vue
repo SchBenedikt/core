@@ -33,6 +33,16 @@ const showWarning = ref(false);
 const visibility = ref<PostVisibility>(
 	props.defaultVisibility === 'direct' ? 'public' : props.defaultVisibility,
 );
+// The core reply rule vocabulary: comma-free single parts plus the two
+// states. 'everyone' is the default and is left out of the request.
+const replyPolicy = ref<string>('everyone');
+const replyPolicyOptions = [
+	{ value: 'everyone', label: 'Everyone' },
+	{ value: 'followers', label: 'Followers' },
+	{ value: 'following', label: 'Accounts I follow' },
+	{ value: 'mentioned', label: 'Mentioned accounts' },
+	{ value: 'nobody', label: 'Nobody (author only)' },
+] as const;
 const success = ref(false);
 
 const contentLength = computed(() => Array.from(content.value).length);
@@ -88,6 +98,7 @@ async function onSubmit(): Promise<void> {
 		visibility: visibility.value,
 		contentWarning: showWarning.value ? contentWarning.value : null,
 		inReplyToId: props.inReplyToId,
+		replyPolicy: replyPolicy.value === 'everyone' ? null : replyPolicy.value,
 	});
 
 	if (post === null) {
@@ -164,6 +175,15 @@ function currentPath(): string {
 					<option value="public">Public</option>
 					<option value="unlisted">Unlisted</option>
 					<option value="followers">Followers only</option>
+				</select>
+			</div>
+
+			<div class="aloha-composer__field">
+				<label :for="`${fieldId}-reply-policy`">Who can reply</label>
+				<select :id="`${fieldId}-reply-policy`" v-model="replyPolicy">
+					<option v-for="option in replyPolicyOptions" :key="option.value" :value="option.value">
+						{{ option.label }}
+					</option>
 				</select>
 			</div>
 

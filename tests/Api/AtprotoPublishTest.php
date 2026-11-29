@@ -302,6 +302,7 @@ final class AtprotoPublishTest extends TestCase
 		self::assertNotNull($publication);
 
 		$this->http->queueResponse(new HttpResponse(200, [], '{}'));
+		$this->http->queueResponse(new HttpResponse(200, [], '{}'));
 		$deleted = $app->handle(new Request(
 			method: 'DELETE',
 			path: '/api/v1/posts/' . rawurlencode($post),
@@ -310,7 +311,7 @@ final class AtprotoPublishTest extends TestCase
 
 		self::assertSame(204, $deleted->status);
 		self::assertSame(1, $app->worker->runOnce());
-		self::assertCount(2, $this->http->requests);
+		self::assertCount(3, $this->http->requests);
 
 		$request = $this->http->requests[1];
 		self::assertSame('POST', $request['method']);
@@ -320,6 +321,16 @@ final class AtprotoPublishTest extends TestCase
 		self::assertSame('app.bsky.feed.post', $body['collection']);
 		self::assertSame($publication->rkey, $body['rkey']);
 		self::assertArrayNotHasKey('record', $body);
+
+		// The threadgate shares the post's record key and is deleted alongside
+		// it; the call is idempotent for posts that never had one.
+		$gate = $this->http->requests[2];
+		self::assertSame('POST', $gate['method']);
+		self::assertSame('https://pds.example/xrpc/com.atproto.repo.deleteRecord', $gate['url']);
+		$gateBody = json_decode($gate['body'], true, 64, JSON_THROW_ON_ERROR);
+		self::assertSame('did:plc:alice', $gateBody['repo']);
+		self::assertSame('app.bsky.feed.threadgate', $gateBody['collection']);
+		self::assertSame($publication->rkey, $gateBody['rkey']);
 
 		self::assertNull($this->publications->findForPost(self::ALICE, $post));
 		self::assertSame(0, $app->worker->runOnce(), 'A second delete must not create a second job.');
