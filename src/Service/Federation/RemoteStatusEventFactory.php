@@ -47,6 +47,34 @@ final class RemoteStatusEventFactory
 	}
 
 	/**
+	 * A Delete carries only an object reference, so there are no to/cc
+	 * addresses to fall back on: rows without a verified stored audience
+	 * stay silent rather than risk announcing a removal to viewers who
+	 * could never see the post.
+	 *
+	 * @param list<string> $recipientIds
+	 */
+	public function forDelete(RemotePost $post, array $recipientIds, string $occurredAt): ?StreamEventDraft
+	{
+		if ($post->kind !== RemotePostKind::Post
+			|| $recipientIds === []
+			|| $post->audience === null
+			|| $post->audience === Visibility::Direct
+		) {
+			return null;
+		}
+
+		return new StreamEventDraft(
+			name: 'status.deleted',
+			audience: StreamAudience::Followers,
+			actorId: $post->actorId,
+			recipientIds: array_values(array_unique($recipientIds)),
+			payload: ['status_id' => $post->objectId],
+			occurredAt: $occurredAt,
+		);
+	}
+
+	/**
 	 * @param array<string, mixed> $activity
 	 * @param list<string> $recipientIds
 	 */

@@ -53,6 +53,7 @@ use AlohaSocial\Core\Service\Moderation\ModerationService;
 use AlohaSocial\Core\Service\NotificationService;
 use AlohaSocial\Core\Service\ReactionService;
 use AlohaSocial\Core\Support\Time;
+use DateTimeImmutable;
 use Throwable;
 
 use function hash;
@@ -668,6 +669,7 @@ final class InboxService
 			// showing its snapshot. A deleted Announce is only its own row.
 			if ($byActivity->kind === RemotePostKind::Post) {
 				$this->remotePosts->softDeleteBoostsByObjectId($byActivity->objectId, $deletedAt);
+				$this->publishStatusDeleted($byActivity, $deletedAt);
 			}
 
 			$this->recordTombstones($actor, $activity, [$targetId, $byActivity->objectId, $byActivity->activityId]);
@@ -702,8 +704,25 @@ final class InboxService
 			$deletedAt,
 		);
 		$this->remotePosts->softDeleteBoostsByObjectId($targetId, $deletedAt);
+		$this->publishStatusDeleted($post, $deletedAt);
 
 		$this->recordTombstones($actor, $activity, [$targetId, $post->objectId, $post->activityId]);
+	}
+
+	private function publishStatusDeleted(RemotePost $post, DateTimeImmutable $deletedAt): void
+	{
+		if ($this->eventBroker === null) {
+			return;
+		}
+
+		$draft = (new RemoteStatusEventFactory())->forDelete(
+			$post,
+			$this->following->localUserIdsForActor($post->actorId),
+			Time::format($deletedAt),
+		);
+		if ($draft !== null) {
+			$this->eventBroker->publish($draft);
+		}
 	}
 
 	/**
