@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Service;
 
 use AlohaSocial\Core\Domain\Federation\LocalActorDirectory;
 use AlohaSocial\Core\Domain\Federation\MentionResolver;
+use AlohaSocial\Core\Domain\Federation\MentionTarget;
 use AlohaSocial\Core\Domain\Media\AttachmentRepository;
 use AlohaSocial\Core\Domain\Media\MediaKind;
 use AlohaSocial\Core\Domain\Post\Post;
@@ -24,8 +25,11 @@ use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
 use AlohaSocial\Core\Support\Time;
 use Closure;
 use DateTimeImmutable;
+use Psr\Log\LoggerInterface;
 use Throwable;
 
+use function array_pop;
+use function count;
 use function is_string;
 use function mb_strtolower;
 use function mb_strlen;
@@ -70,6 +74,7 @@ final class PhotoTagService
 		private readonly ?LocalActorDirectory $localActors = null,
 		private readonly ?NotificationService $notifications = null,
 		private readonly ?TransactionRunner $transactions = null,
+		private readonly ?LoggerInterface $logger = null,
 	) {
 	}
 
@@ -132,7 +137,9 @@ final class PhotoTagService
 		});
 
 		$added = [];
+		$current = [];
 		foreach ($photoTags as $tag) {
+			$current[$tag->subject] = true;
 			if (!isset($previous[$tag->subject])) {
 				$added[] = $tag;
 			}
@@ -142,6 +149,20 @@ final class PhotoTagService
 			if ($tag->localId !== null && $tag->localId !== $post->authorId) {
 				$this->notifications?->recordMention($tag->localId, $post->authorId, $postId);
 			}
+		}
+
+		// Peers only learn the tag list by seeing the note again, so any
+		// change — names added or dropped, even down to none — goes out as
+		// an Update carrying the full new mention set.
+		$removed = false;
+		foreach ($previous as $subject => $_) {
+			if (!isset($current[$subject])) {
+				$removed = true;
+				break;
+			}
+		}
+		if ($added !== [] || $removed) {
+			$this->resendTags($post);
 		}
 
 		return $photoTags;
@@ -158,7 +179,14 @@ final class PhotoTagService
 	 */
 	public function untagme(string $postId, string $viewerId): bool
 	{
-		return $this->tags->remove($postId, $viewerId);
+		$removed = $this->tags->remove($postId, $viewerId);
+		if ($removed) {
+			// The tagged person leaving stays silent on the wire; only the
+			// post's own author republishes the smaller tag list.
+			$this->resendWhenAuthor($postId, $viewerId);
+		}
+
+		return $removed;
 	}
 
 	/**
@@ -183,7 +211,12 @@ final class PhotoTagService
 			throw new PostNotFoundException($postId);
 		}
 
-		return $this->tags->remove($postId, $targetSubject);
+		$removed = $this->tags->remove($postId, $targetSubject);
+		if ($removed && $requesterId === $post->authorId) {
+			$this->resendTags($post);
+		}
+
+		return $removed;
 	}
 
 	/**
@@ -220,12 +253,6 @@ final class PhotoTagService
 	/**
 	 * The posts naming `$subject` that `$viewerId` may read, newest first.
 	 *
-	 * Each candidate goes through {@see PostService::getVisible()}, the same
-	 * check every other read uses, so a tag can never widen an audience: a
-	 * followers-only post tagged to a stranger stays invisible to them. A
-	 * page can be short — the tag cursor, not the post count, says whether
-	 * more rows exist.
-	 *
 	 * @return list<Post>
 	 */
 	public function taggedPosts(
@@ -235,8 +262,40 @@ final class PhotoTagService
 		?DateTimeImmutable $before = null,
 		?string $beforePostId = null,
 	): array {
+		return $this->taggedPage($subject, $viewerId, $limit, $before, $beforePostId)['posts'];
+	}
+
+	/**
+	 * One page of the "photos of you" read.
+	 *
+	 * Reads one tag row past the page size to learn whether more exist, then
+	 * hands every candidate to {@see PostService::getVisible()}, the same
+	 * check every other read uses, so a tag can never widen an audience: a
+	 * followers-only post tagged to a stranger stays invisible to them. A
+	 * page can be short — the tag cursor, not the post count, says whether
+	 * more rows exist — so `last_tag` is the last tag row consumed, visible
+	 * post or not, and `has_more` says whether the cursor has a successor.
+	 *
+	 * @return array{posts: list<Post>, last_tag: ?PhotoTag, has_more: bool}
+	 */
+	public function taggedPage(
+		string $subject,
+		?string $viewerId,
+		int $limit = 20,
+		?DateTimeImmutable $before = null,
+		?string $beforePostId = null,
+	): array {
+		$cap = min(self::MAX_TAGGED_PAGE, max(1, $limit));
+		$tags = $this->tags->tagsForSubject($subject, $cap + 1, $before, $beforePostId);
+		$hasMore = count($tags) > $cap;
+		if ($hasMore) {
+			array_pop($tags);
+		}
+
 		$posts = [];
-		foreach ($this->taggedTags($subject, $limit, $before, $beforePostId) as $tag) {
+		$lastTag = null;
+		foreach ($tags as $tag) {
+			$lastTag = $tag;
 			try {
 				$posts[] = $this->postService->getVisible($tag->postId, $viewerId);
 			} catch (PostNotFoundException) {
@@ -244,7 +303,7 @@ final class PhotoTagService
 			}
 		}
 
-		return $posts;
+		return ['posts' => $posts, 'last_tag' => $lastTag, 'has_more' => $hasMore];
 	}
 
 	/**
@@ -393,6 +452,78 @@ final class PhotoTagService
 		$port = parse_url($base, PHP_URL_PORT);
 
 		return is_int($port) && $host === $configured . ':' . $port;
+	}
+
+	/**
+	 * Sends the post again as an Update when `$actorId` turns out to be its
+	 * author; a missing or foreign post stays silent.
+	 */
+	private function resendWhenAuthor(string $postId, string $actorId): void
+	{
+		$post = $this->posts->find($postId);
+		if ($post === null || $post->deletedAt !== null || $post->authorId !== $actorId) {
+			return;
+		}
+
+		$this->resendTags($post);
+	}
+
+	/**
+	 * Republishes the post's current tag list to its audience.
+	 *
+	 * Federation is best-effort like every other outbound write: the tags
+	 * are already stored, so a failed resend loses the remote notification,
+	 * not the tag.
+	 */
+	private function resendTags(Post $post): void
+	{
+		try {
+			$this->postService->resendUpdate(
+				$post,
+				$this->mentionTargetsFor($this->tags->tagsForPost($post->id)),
+			);
+		} catch (Throwable $e) {
+			$this->logger?->warning('Photo tag update resend failed', [
+				'post_id' => $post->id,
+				'error' => $e->getMessage(),
+			]);
+		}
+	}
+
+	/**
+	 * Mention targets for the post's stored tags, for an Update resend.
+	 *
+	 * Remote inboxes are resolved best-effort: a tag whose actor document
+	 * cannot be fetched still federates to the followers through the
+	 * audience, just not as a direct delivery. Local tags carry their local
+	 * id so they join the mention set without an inbox.
+	 *
+	 * @param list<PhotoTag> $tags
+	 *
+	 * @return list<MentionTarget>
+	 */
+	private function mentionTargetsFor(array $tags): array
+	{
+		$targets = [];
+		foreach ($tags as $tag) {
+			$inboxUrl = null;
+			if ($tag->localId === null && $this->mentions !== null) {
+				try {
+					$inboxUrl = $this->mentions->resolve($tag->handle)?->inboxUrl;
+				} catch (Throwable) {
+					$inboxUrl = null;
+				}
+			}
+
+			$targets[] = new MentionTarget(
+				handle: $tag->handle,
+				actorId: $tag->actorId,
+				inboxUrl: $inboxUrl,
+				localId: $tag->localId,
+			);
+		}
+
+		return $targets;
 	}
 
 	/**

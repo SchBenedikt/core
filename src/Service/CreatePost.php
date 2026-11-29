@@ -48,6 +48,16 @@ final readonly class CreatePost
 		 * set it; null keeps the `everyone` default.
 		 */
 		public ?string $replyRule = null,
+		/**
+		 * The team account this post is published as, or null for the writer.
+		 *
+		 * `authorId` always stays the human who wrote the post: attachments,
+		 * the hold review and the delegation audit belong to them. The stored
+		 * post is attributed to the team, which is why membership is checked
+		 * again inside {@see PostService::create()} rather than trusted from
+		 * the request that carried it here.
+		 */
+		public ?string $postAs = null,
 	) {
 	}
 

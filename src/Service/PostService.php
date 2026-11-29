@@ -55,6 +55,7 @@ use AlohaSocial\Core\Service\Federation\RemotePostAccess;
 use AlohaSocial\Core\Service\LinkCard\LinkCardService;
 use AlohaSocial\Core\Service\LocalRelationshipService;
 use AlohaSocial\Core\Service\Search\SearchIndexer;
+use AlohaSocial\Core\Service\Team\TeamService;
 use AlohaSocial\Core\Support\IdGenerator;
 use AlohaSocial\Core\Support\TextLength;
 use AlohaSocial\Core\Support\Time;
@@ -126,6 +127,7 @@ final class PostService
 		private readonly ?LinkCardService $linkCards = null,
 		private readonly ?ReplyPolicyService $replyPolicies = null,
 		private readonly ?PeerRepresentation $peerRepresentation = null,
+		private readonly ?TeamService $teams = null,
 	) {
 	}
 
@@ -135,6 +137,32 @@ final class PostService
 			throw new ValidationException([
 				'account' => 'This account has moved and can no longer publish posts.',
 			]);
+		}
+
+		// A delegated publish names the team account the post is attributed
+		// to. The writer stays the command's author for everything that
+		// belongs to a person — attachments they uploaded, the hold review,
+		// the delegation audit — while the audience-facing checks (reply
+		// target visibility, reply rules, mentions of the author) run as the
+		// team, because that is the actor the post speaks for.
+		$writerId = $command->authorId;
+		$authorId = $writerId;
+		if ($command->postAs !== null) {
+			$teamId = trim($command->postAs);
+			if ($teamId === '') {
+				throw new ValidationException(['post_as' => 'post_as must name a team account.']);
+			}
+
+			if ($this->teams === null) {
+				throw new ValidationException([
+					'post_as' => 'Posting as a team is not configured on this instance.',
+				]);
+			}
+
+			// Live membership at write time: a member revoked after the
+			// composer loaded its team list is refused here, not at login.
+			$this->teams->requirePostAs($writerId, $teamId);
+			$authorId = $teamId;
 		}
 
 		$content = trim($command->content);
@@ -154,14 +182,14 @@ final class PostService
 
 		$remoteParent = null;
 		if ($inReplyToId !== null && $this->isRemoteParentRef($inReplyToId)) {
-			$remoteParent = $this->remoteParentFor($inReplyToId, $command->authorId);
+			$remoteParent = $this->remoteParentFor($inReplyToId, $authorId);
 			$inReplyToId = null;
 		}
 
-		$parent = $this->parentFor($inReplyToId, $command->authorId);
-		$recipientIds = $this->recipientsFor($command, $parent);
+		$parent = $this->parentFor($inReplyToId, $authorId);
+		$recipientIds = $this->recipientsFor($command, $parent, $authorId);
 
-		$this->validate($command, $content, $warning, $recipientIds, $parent, $remoteParent);
+		$this->validate($command, $content, $warning, $recipientIds, $parent, $remoteParent, $writerId, $authorId);
 
 		if ($applyHold) {
 			$this->holdIfNeeded($command, $content, $warning, $inReplyToId);
@@ -179,18 +207,18 @@ final class PostService
 				throw new ValidationException(['quoted_post_id' => 'Quote posts are not configured on this instance.']);
 			}
 
-			$quote = $this->quotes->prepare($command->authorId, $postId, $quotedPostId);
+			$quote = $this->quotes->prepare($authorId, $postId, $quotedPostId);
 		}
 
-		$mentionTargets = $this->resolveMentions($content, $command->authorId);
+		$mentionTargets = $this->resolveMentions($content, $authorId);
 		$mentionActorIds = [];
 		foreach ($mentionTargets as $target) {
 			$mentionActorIds[] = $target->actorId;
 		}
 
-		$replyRule = $this->replyPolicies?->ruleForAuthor($command->authorId, $command->replyRule)
+		$replyRule = $this->replyPolicies?->ruleForAuthor($authorId, $command->replyRule)
 			?? ReplyRule::forAuthor($command->replyRule);
-		$replyGrantees = $this->replyPolicies?->grantees($command->authorId, $replyRule, $mentionActorIds)
+		$replyGrantees = $this->replyPolicies?->grantees($authorId, $replyRule, $mentionActorIds)
 			// No snapshot service: the wire form still names the author through
 			// ActivityFactory's own fallback, so an empty list is honest here
 			// and avoids needing the instance URL this path may not have.
@@ -198,7 +226,7 @@ final class PostService
 
 		$post = new Post(
 			id: $postId,
-			authorId: $command->authorId,
+			authorId: $authorId,
 			content: $content,
 			visibility: $command->visibility,
 			publishedAt: Time::toSecondPrecision($this->clock->now()),
@@ -229,11 +257,18 @@ final class PostService
 		// Notifications remain best-effort by contract: a storage failure is
 		// logged by NotificationService and does not roll back the primary
 		// write, while a successful insert joins this transaction.
-		$this->runWrite(function () use ($post, $parent, $quote, $command, $mentionTargets): void {
+		$this->runWrite(function () use ($post, $parent, $quote, $command, $mentionTargets, $writerId): void {
 			$this->posts->insert($post);
 			$this->events?->publish($this->streamEventFor($post));
 			if ($quote !== null) {
-				$this->quotes?->commit($quote, $command->authorId);
+				$this->quotes?->commit($quote, $post->authorId);
+			}
+			if ($command->postAs !== null) {
+				// The delegation row and its audit event commit with the post:
+				// a stored team post without its trail would be unattributable.
+				// recordDelegation re-checks the membership, so a revocation
+				// between the check above and this write still refuses.
+				$this->teams?->recordDelegation($post->id, $post->authorId, $writerId);
 			}
 			$this->atproto?->schedule($post);
 			$this->recordMentions($post, $parent, $mentionTargets);
@@ -303,6 +338,7 @@ final class PostService
 				'quoted_post_id' => $command->quotedPostId,
 				'language' => $command->language,
 				'reply_rule' => $command->replyRule,
+				'post_as' => $command->postAs,
 			],
 			reason: trim($reason),
 			status: HeldPostStatus::Pending,
@@ -1021,7 +1057,7 @@ final class PostService
 	/**
 	 * @return list<string>
 	 */
-	private function recipientsFor(CreatePost $command, ?Post $parent): array
+	private function recipientsFor(CreatePost $command, ?Post $parent, string $authorId): array
 	{
 		$raw = $command->recipientIds;
 		$errors = [];
@@ -1038,7 +1074,7 @@ final class PostService
 			}
 
 			$recipientId = trim($recipientId);
-			if ($recipientId === $command->authorId) {
+			if ($recipientId === $authorId) {
 				$errors['recipient_ids'] = 'A direct post cannot address its own author.';
 				continue;
 			}
@@ -1059,12 +1095,12 @@ final class PostService
 			// A direct reply is part of the parent conversation. Keeping the
 			// parent author and participants makes it visible to the people
 			// who can already see the message it answers.
-			if ($parent->authorId !== $command->authorId) {
+			if ($parent->authorId !== $authorId) {
 				$recipients[$parent->authorId] = $parent->authorId;
 			}
 
 			foreach ($parent->recipientIds as $recipientId) {
-				if ($recipientId !== $command->authorId) {
+				if ($recipientId !== $authorId) {
 					$recipients[$recipientId] = $recipientId;
 				}
 			}
@@ -1084,7 +1120,7 @@ final class PostService
 
 			if ($this->directMessagePolicy !== null) {
 				foreach ($recipients as $recipientId) {
-					if (!$this->directMessagePolicy->allows($command->authorId, $recipientId)) {
+					if (!$this->directMessagePolicy->allows($authorId, $recipientId)) {
 						$errors['recipient_ids'] = 'This account does not accept direct messages from the sender.';
 						break;
 					}
@@ -1136,6 +1172,8 @@ final class PostService
 		array $recipientIds,
 		?Post $parent,
 		?RemotePost $remoteParent = null,
+		?string $writerId = null,
+		?string $authorId = null,
 	): void {
 		$errors = [];
 
@@ -1155,10 +1193,12 @@ final class PostService
 			$warning,
 			$command->attachmentIds !== [] || $command->poll !== null,
 		);
-		$errors += $this->attachmentErrors($command->attachmentIds, $command->authorId);
+		// Attachments belong to the person who uploaded them, which is the
+		// writer even when the post is published as a team.
+		$errors += $this->attachmentErrors($command->attachmentIds, $writerId ?? $command->authorId);
 		$errors += $this->parentErrors($parent, $command->visibility);
 		$errors += $this->remoteParentErrors($remoteParent, $command->visibility);
-		$errors += $this->replyPolicyErrors($parent, $remoteParent, $command->authorId);
+		$errors += $this->replyPolicyErrors($parent, $remoteParent, $authorId ?? $command->authorId);
 
 		if ($command->visibility === Visibility::Direct && $remoteParent !== null) {
 			$errors['in_reply_to_id'] = 'A direct reply needs a local parent.';
@@ -1482,6 +1522,47 @@ final class PostService
 		}
 
 		$this->transactions->transaction($write);
+	}
+
+	/**
+	 * Re-sends a live local post as an ActivityPub Update.
+	 *
+	 * Used when something peers should know changed without an edit of the
+	 * text — today that is the photo tag list, which remote servers can only
+	 * learn about by seeing the note again. The post row and its revision
+	 * history stay untouched; the activity id carries a fresh discriminator
+	 * so each resend is a new version to the peer rather than a retry of the
+	 * last Update. Content mentions are resolved again and merged with the
+	 * supplied targets, so the resent object keeps every `Mention` tag.
+	 *
+	 * @param list<MentionTarget> $mentionTargets people to add to the mention set
+	 */
+	public function resendUpdate(Post $post, array $mentionTargets = []): void
+	{
+		if ($post->isDeleted() || $post->visibility === Visibility::Direct) {
+			return;
+		}
+
+		$targets = $this->resolveMentions($post->content, $post->authorId);
+		$seen = [];
+		foreach ($targets as $target) {
+			$seen[$target->actorId] = true;
+		}
+		foreach ($mentionTargets as $target) {
+			if (!isset($seen[$target->actorId])) {
+				$seen[$target->actorId] = true;
+				$targets[] = $target;
+			}
+		}
+
+		$at = Time::toSecondPrecision($this->clock->now());
+		$discriminator = 'tags-' . $this->ids->generate();
+
+		$this->enqueueDelivery(
+			$post,
+			fn (bool $asVideo): array => $this->activities->updateNote($post, $at, $asVideo, $discriminator),
+			$targets,
+		);
 	}
 
 	/**

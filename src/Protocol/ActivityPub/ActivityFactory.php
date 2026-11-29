@@ -407,17 +407,20 @@ final class ActivityFactory
 	 *
 	 * The object keeps the id its Create used, and the activity id carries the
 	 * revision: a retried delivery of one edit is one activity for the peer,
-	 * while the next edit is a version it has not applied yet.
+	 * while the next edit is a version it has not applied yet. A resend that
+	 * is not an edit — the photo tag list changed — passes a discriminator so
+	 * its activity id stays unique instead of colliding with the last edit's.
 	 *
 	 * @return array<string, mixed>
 	 */
-	public function updateNote(Post $post, DateTimeImmutable $at, bool $asVideo = false): array
+	public function updateNote(Post $post, DateTimeImmutable $at, bool $asVideo = false, ?string $discriminator = null): array
 	{
 		$audience = $this->audience($post);
 
 		return [
 			'@context' => self::CONTEXT,
-			'id' => $this->noteId($post) . '/update/' . $post->revision,
+			'id' => $this->noteId($post) . '/update/' . $post->revision
+				. ($discriminator === null ? '' : '/' . $discriminator),
 			'type' => 'Update',
 			'actor' => $this->actorId($post->authorId),
 			'published' => Time::format($at),
