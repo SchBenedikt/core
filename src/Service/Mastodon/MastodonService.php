@@ -1779,6 +1779,7 @@ final class MastodonService
 		array $types = [],
 		array $excludeTypes = [],
 		string $expandAccounts = 'all',
+		array $groupedTypes = [],
 		?string &$oldestNotificationId = null,
 	): array {
 		$this->requireEnabled();
@@ -1794,6 +1795,7 @@ final class MastodonService
 			$excludeTypes,
 		);
 		$oldestNotificationId = $notifications === [] ? null : $notifications[array_key_last($notifications)]->id;
+		$groupableTypes = $this->notificationTypes($groupedTypes);
 
 		$envelope = [
 			'accounts' => [],
@@ -1807,7 +1809,7 @@ final class MastodonService
 
 		$groups = [];
 		foreach ($notifications as $notification) {
-			$groups[$this->notificationGroupKey($notification)][] = $notification;
+			$groups[$this->notificationGroupKey($notification, $groupableTypes)][] = $notification;
 		}
 
 		$statusEntities = [];
@@ -1935,16 +1937,20 @@ final class MastodonService
 		}
 	}
 
-	private function notificationGroupKey(Notification $notification): string
+	private function notificationGroupKey(Notification $notification, array $groupableTypes = []): string
 	{
 		$type = $notification->type;
 		$bucket = intdiv($notification->createdAt->getTimestamp(), 12 * 3600);
+		$groupable = $groupableTypes === []
+			? [NotificationType::Favourite, NotificationType::Reblog, NotificationType::Follow]
+			: $groupableTypes;
 		if (($type === NotificationType::Favourite || $type === NotificationType::Reblog)
 			&& $notification->postId !== null
+			&& in_array($type, $groupable, true)
 		) {
 			return $type->value . '-' . $notification->postId . '-' . $bucket;
 		}
-		if ($type === NotificationType::Follow) {
+		if ($type === NotificationType::Follow && in_array($type, $groupable, true)) {
 			return 'follow-' . $bucket;
 		}
 
@@ -2232,6 +2238,54 @@ final class MastodonService
 		}
 
 		return min(max(1, $limit), $count);
+	}
+
+	/**
+	 * Mastodon API v2 grouped unread count.
+	 *
+	 * Counts distinct derived group keys over the newest unread notifications,
+	 * bounded by `limit` like the reference API (default 100, max 1000). The
+	 * count is a lower bound when more unread notifications exist than the
+	 * bound, matching how the reference paginates groups by id range.
+	 *
+	 * @param list<string> $groupedTypes
+	 */
+	public function groupedNotificationUnreadCount(
+		string $userId,
+		int $limit,
+		array $groupedTypes = [],
+	): int {
+		$this->requireEnabled();
+		$this->requireLocalAccount($userId);
+		$service = $this->requireNotifications();
+
+		try {
+			$notifications = $service->listFor(
+				$userId,
+				max(1, min(1000, $limit)),
+				null,
+				null,
+				null,
+				null,
+				[],
+				[],
+				$this->mutes?->notificationActorIds($userId) ?? [],
+			);
+		} catch (DatabaseException) {
+			throw new MastodonRequestException(
+				503,
+				'notifications_unavailable',
+				'Notification storage is not available.',
+			);
+		}
+
+		$groupableTypes = $this->notificationTypes($groupedTypes);
+		$keys = [];
+		foreach ($notifications as $notification) {
+			$keys[$this->notificationGroupKey($notification, $groupableTypes)] = true;
+		}
+
+		return count($keys);
 	}
 
 	/**

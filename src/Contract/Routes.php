@@ -151,6 +151,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonCreateFilterHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDeleteFilterHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDeleteScheduledStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonFiltersHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonGroupedNotificationUnreadCountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonGroupedNotificationsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonShowFilterHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateFilterHandler;
@@ -1899,6 +1900,16 @@ final class Routes
 				rateLimit: '60/60',
 				requiredScopes: ['read:notifications'],
 				summary: 'Grouped notifications for the signed-in local account in the Mastodon v2 shape.',
+			),
+			new Route(
+				name: 'mastodon.notifications.grouped_unread_count',
+				method: 'GET',
+				path: $mastodonV2 . '/notifications/unread_count',
+				handler: MastodonGroupedNotificationUnreadCountHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/60',
+				requiredScopes: ['read:notifications'],
+				summary: 'Count of unread notification groups for the signed-in local account.',
 			),
 			new Route(
 				name: 'mastodon.notifications.unread_count',
