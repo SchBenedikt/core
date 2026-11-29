@@ -7,8 +7,7 @@ and versioned under `/api/v1` except the liveness probe, the protocol
 endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
-defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 271 routes in total; 64 use the
+defaults to `/api/mastodon/v1`). There are 273 routes in total; 65 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -189,6 +188,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `mastodon.timelines.home` | `GET` | `/api/mastodon/v1/timelines/home` | yes, `read:statuses` | 60 / 60 s |
 | `mastodon.timelines.public` | `GET` | `/api/mastodon/v1/timelines/public` | no | 60 / 60 s |
 | `mastodon.timelines.tag` | `GET` | `/api/mastodon/v1/timelines/tag/{tag}` | no | 60 / 60 s |
+| `mastodon.trends.tags` | `GET` | `/api/mastodon/v1/trends/tags` | no | 60 / 60 s |
 | `mastodon.statuses.delete` | `DELETE` | `/api/mastodon/v1/statuses/{id}` | yes, `write:statuses` | 30 / 900 s |
 | `mastodon.scheduled_statuses.list` | `GET` | `/api/mastodon/v1/scheduled_statuses` | yes, `read:statuses` | 60 / 60 s |
 | `mastodon.scheduled_statuses.show` | `GET` | `/api/mastodon/v1/scheduled_statuses/{id}` | yes, `read:statuses` | 120 / 60 s |
@@ -290,6 +290,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `compat.mastodon.accounts.followers` | `GET` | `/api/v1/accounts/{id}/followers` | no | 60 / 60 s |
 | `compat.mastodon.accounts.following` | `GET` | `/api/v1/accounts/{id}/following` | no | 60 / 60 s |
 | `compat.mastodon.accounts.verify_credentials` | `GET` | `/api/v1/accounts/verify_credentials` | yes, `read:accounts` | 60 / 60 s |
+| `compat.mastodon.trends.tags` | `GET` | `/api/v1/trends/tags` | no | 60 / 60 s |
 Auth and rate limits are **declared** here and enforced by the host. A host that
 ignores the declaration is a host bug; the manifest is what both hosts are
 checked against.

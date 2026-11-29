@@ -33,4 +33,15 @@ interface TrendRepository
 		int $limit,
 		?string $query = null,
 	): array;
+
+	/**
+	 * Per-day uses and distinct-author counts for the top hashtags.
+	 *
+	 * Only public records contribute, matching {@see self::top()}. Days
+	 * without activity are omitted; `day` is the UTC calendar date.
+	 *
+	 * @return list<array{hashtag: string, days: list<array{day: string, uses: int, accounts: int}>}>
+	 *         ranked by total uses descending, hashtag ascending on a tie
+	 */
+	public function daily(DateTimeImmutable $since, int $limit): array;
 }

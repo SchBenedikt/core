@@ -11,9 +11,16 @@ namespace AlohaSocial\Core\Domain\Search;
 
 use DateTimeImmutable;
 
+use AlohaSocial\Core\Domain\Post\Visibility;
+
+use function array_keys;
 use function array_slice;
+use function count;
+use function max;
 use function mb_stripos;
 use function mb_strtolower;
+use function min;
+use function sort;
 use function strcmp;
 use function trim;
 use function usort;
@@ -80,5 +87,51 @@ final class InMemoryTrendRepository implements TrendRepository
 		});
 
 		return array_slice($trends, 0, $limit);
+	}
+
+	public function daily(DateTimeImmutable $since, int $limit): array
+	{
+		$limit = max(1, min(100, $limit));
+
+		$days = [];
+		$totals = [];
+		foreach ($this->entries as $record) {
+			if ($record->publishedAt < $since || $record->visibility !== Visibility::Public) {
+				continue;
+			}
+
+			foreach ($record->hashtags as $hashtag) {
+				$day = $record->publishedAt->format('Y-m-d');
+				$days[$hashtag][$day]['uses'] = ($days[$hashtag][$day]['uses'] ?? 0) + 1;
+				if ($record->authorId !== null) {
+					$days[$hashtag][$day]['accounts'][$record->authorId] = true;
+				}
+				$totals[$hashtag] = ($totals[$hashtag] ?? 0) + 1;
+			}
+		}
+
+		$hashtags = array_keys($totals);
+		usort(
+			$hashtags,
+			static fn (string $a, string $b): int => ($totals[$b] <=> $totals[$a]) ?: strcmp($a, $b),
+		);
+
+		$result = [];
+		foreach (array_slice($hashtags, 0, $limit) as $hashtag) {
+			$history = [];
+			$dayKeys = array_keys($days[$hashtag]);
+			sort($dayKeys);
+			foreach ($dayKeys as $day) {
+				$bucket = $days[$hashtag][$day];
+				$history[] = [
+					'day' => $day,
+					'uses' => $bucket['uses'],
+					'accounts' => isset($bucket['accounts']) ? count($bucket['accounts']) : 0,
+				];
+			}
+			$result[] = ['hashtag' => $hashtag, 'days' => $history];
+		}
+
+		return $result;
 	}
 }
