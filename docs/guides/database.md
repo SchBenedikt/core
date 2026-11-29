@@ -81,6 +81,7 @@ Each table's definition lives next to its repository or adapter:
 - `src/Domain/LinkCard/LinkCardSchema.php` → `social_link_card` (one preview per post revision and normalized first link: bounded title/description text and the imported preview image's attachment id; `LinkCardSchema::upgrade()` adds the table and its image index to an older installation)
 - `src/Domain/Federation/BlockSchema.php` → `social_block`
 - `src/Domain/Federation/InboundBlockSchema.php` → `social_inbound_block` (remote actor blocks per local account, with the owning Block activity URI)
+- `src/Domain/Federation/RemoteBackfillCheckpointSchema.php` → `social_remote_backfill_checkpoint` (one durable row per remote actor for the queued outbox backfill: outbox URL, state, page cursor, batch limits, cumulative counters and the last failure reason)
 - `src/Jobs/JobSchema.php` → `social_job` (including the optional `subject_type`/`subject_id` envelope used to cancel one account's queued work)
 - `src/Domain/Account/AccountDeletionSchema.php` → `social_account_deletion` (the durable `frozen`/`erasing`/`erased` tombstone, requested/completed timestamps, deletion report and lease)
 - `src/Domain/Federation/ActivityLogSchema.php` → `social_activity_log`
