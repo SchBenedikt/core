@@ -477,6 +477,8 @@ final class InboxService
 				$post->contentWarning,
 				$updatedAt,
 				$post->audience,
+				$post->objectType,
+				$post->metadata,
 			);
 
 			$object = $activity['object'] ?? null;
@@ -524,6 +526,49 @@ final class InboxService
 			return;
 		}
 
+		if ($pending->revision !== null) {
+			// The held object carries the full revision — type, title, event
+			// and media — so it merges over the created post exactly like a
+			// late Update would. A widening audience claim is still dropped
+			// while the rest of the edit applies.
+			try {
+				$updated = $this->remotePostFactory->applyRevision(
+					$post,
+					$pending->revision,
+					$pending->updatedAt,
+					$pending->audience,
+				);
+			} catch (InboxRejectedException $exception) {
+				if ($exception->reason !== 'unsupported_audience' || $pending->audience === null) {
+					throw $exception;
+				}
+
+				$updated = $this->remotePostFactory->applyRevision(
+					$post,
+					$pending->revision,
+					$pending->updatedAt,
+					null,
+				);
+			}
+
+			$this->remotePosts->updatePostContent(
+				$post->objectId,
+				$actor->actorId,
+				$updated->content,
+				$updated->contentWarning,
+				$updated->updatedAt ?? $pending->updatedAt,
+				$updated->audience,
+				$updated->objectType,
+				$updated->metadata,
+			);
+
+			// Media the early edit advertised is imported like a live Update's;
+			// the importer deduplicates by source URL.
+			$this->remoteMedia?->import($updated, $pending->revision);
+
+			return;
+		}
+
 		// The held edit's audience claim is checked against the audience the
 		// Create established: a widening claim is dropped while the content
 		// edit still applies, matching what a late Update would do.
@@ -546,6 +591,8 @@ final class InboxService
 			$pending->contentWarning,
 			$pending->updatedAt,
 			$audience,
+			$post->objectType,
+			$post->metadata,
 		);
 	}
 
@@ -568,7 +615,7 @@ final class InboxService
 			$target = $this->importRemoteTarget($objectId);
 		}
 
-		$post = $this->remotePostFactory->fromAnnounce($actor->actorId, $activity, $target);
+		$post = $this->remotePostFactory->fromAnnounce($actor->actorId, $activity, $target, $actor->followersUrl);
 
 		// A boost must not smuggle back an object its author already deleted:
 		// the embedded author is verified content, so an owner-scoped
@@ -1171,35 +1218,54 @@ final class InboxService
 		}
 
 		$locked = $this->profiles?->profile($localUserId)?->locked ?? false;
-		$result = $this->followers->follow(
-			new FollowActor(
-				$localUserId,
-				$actor->actorId,
-				$actor->inboxUrl,
-				$actor->sharedInboxUrl,
-			),
-			requiresApproval: $locked,
-			followActivity: $activity,
-		);
 
-		// A pending request is not a follower yet: it must not receive
-		// content or a notification until the owner accepts it.
-		if ($result->follower->isPending()) {
-			return;
+		// The follower edge and its Accept commit together: a queue failure
+		// must not leave an accepted edge the peer never answered, because a
+		// peer retry would hit the existing-row path and never re-enqueue.
+		$accepted = false;
+		$work = function () use ($actor, $localUserId, $locked, $activity, &$accepted): void {
+			$result = $this->followers->follow(
+				new FollowActor(
+					$localUserId,
+					$actor->actorId,
+					$actor->inboxUrl,
+					$actor->sharedInboxUrl,
+				),
+				requiresApproval: $locked,
+				followActivity: $activity,
+			);
+
+			// A pending request is not a follower yet: it must not receive
+			// content or a notification until the owner accepts it.
+			if ($result->follower->isPending()) {
+				return;
+			}
+
+			$accepted = true;
+
+			// Record on every accepted Follow, not only the first edge: the
+			// deterministic id makes the write idempotent, and a retry after a
+			// notification-storage failure can heal the missing notification.
+			$this->notifications?->recordFollow($localUserId, $actor->actorId);
+
+			$accept = $this->activities->acceptFollow($localUserId, $result->follower->id, $activity);
+
+			$this->queue->push(JobType::FEDERATION_DELIVER, [
+				'inbox' => $actor->inboxUrl,
+				'activity' => $accept,
+				'key_id' => $this->activities->keyId($localUserId),
+			], subject: JobSubject::account($localUserId));
+		};
+
+		if ($this->transactions === null) {
+			$work();
+		} else {
+			$this->transactions->transaction($work);
 		}
 
-		// Record on every accepted Follow, not only the first edge: the
-		// deterministic id makes the write idempotent, and a retry after a
-		// notification-storage failure can heal the missing notification.
-		$this->notifications?->recordFollow($localUserId, $actor->actorId);
-
-		$accept = $this->activities->acceptFollow($localUserId, $result->follower->id, $activity);
-
-		$this->queue->push(JobType::FEDERATION_DELIVER, [
-			'inbox' => $actor->inboxUrl,
-			'activity' => $accept,
-			'key_id' => $this->activities->keyId($localUserId),
-		], subject: JobSubject::account($localUserId));
+		if (!$accepted) {
+			return;
+		}
 	}
 
 	/** @param array<string, mixed> $activity */

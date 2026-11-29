@@ -13,6 +13,14 @@ use AlohaSocial\Core\Domain\Federation\InvalidWebFingerResourceException;
 use AlohaSocial\Core\Domain\Federation\LocalActorDirectory;
 use AlohaSocial\Core\Domain\Federation\UnknownLocalActorException;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
+use AlohaSocial\Core\Support\HttpUrl;
+use InvalidArgumentException;
+
+use function is_string;
+use function rawurlencode;
+use function str_contains;
+use function str_replace;
+use function trim;
 
 /**
  * Resolves `acct:{handle}@{host}` to the local actor document.
@@ -28,12 +36,34 @@ final class WebFingerService
 
 	public const REL_SELF = 'self';
 
+	/** FEP-3b86: the link relation a remote server follows to offer a follow. */
+	public const REL_FOLLOW = 'https://schema.org/Follow';
+
 	public const TYPE_ACTIVITY_JSON = 'application/activity+json';
 
+	public const TYPE_TEXT_HTML = 'text/html';
+
+	/** The placeholder a follow-intent URL template replaces with the acct URI. */
+	public const INTENT_URI_PLACEHOLDER = '{uri}';
+
+	/**
+	 * @param ?string $followIntentUrl absolute http(s) URL template for the
+	 *        host's remote-follow confirmation page; `{uri}` is replaced by
+	 *        the canonical `acct:` subject. Null advertises no Follow relation.
+	 */
 	public function __construct(
 		private readonly ActivityFactory $activities,
 		private readonly LocalActorDirectory $actors,
+		private readonly ?string $followIntentUrl = null,
 	) {
+		if ($followIntentUrl !== null
+			&& (!HttpUrl::isHttpUrl($followIntentUrl)
+				|| !str_contains($followIntentUrl, self::INTENT_URI_PLACEHOLDER))
+		) {
+			throw new InvalidArgumentException(
+				'A follow intent URL must be an absolute http(s) URL containing {uri}.',
+			);
+		}
 	}
 
 	/**
@@ -51,15 +81,33 @@ final class WebFingerService
 			throw new UnknownLocalActorException($handle);
 		}
 
-		return [
-			'subject' => 'acct:' . $handle . '@' . $this->authority($base),
-			'links' => [
-				[
-					'rel' => self::REL_SELF,
-					'type' => self::TYPE_ACTIVITY_JSON,
-					'href' => $this->activities->actorId($handle),
-				],
+		$subject = 'acct:' . $handle . '@' . $this->authority($base);
+		$links = [
+			[
+				'rel' => self::REL_SELF,
+				'type' => self::TYPE_ACTIVITY_JSON,
+				'href' => $this->activities->actorId($handle),
 			],
+		];
+
+		if ($this->followIntentUrl !== null) {
+			// FEP-3b86: opening this link only reaches the confirmation page.
+			// Nothing here follows the account; the person confirms in the UI
+			// and the signed-in follow API performs the actual Follow.
+			$links[] = [
+				'rel' => self::REL_FOLLOW,
+				'type' => self::TYPE_TEXT_HTML,
+				'href' => str_replace(
+					self::INTENT_URI_PLACEHOLDER,
+					rawurlencode($subject),
+					$this->followIntentUrl,
+				),
+			];
+		}
+
+		return [
+			'subject' => $subject,
+			'links' => $links,
 		];
 	}
 

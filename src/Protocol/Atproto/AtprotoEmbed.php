@@ -17,7 +17,8 @@ use function in_array;
 use function mb_strlen;
 
 /**
- * Builds `app.bsky.embed.images` or `app.bsky.embed.video` from media input.
+ * Builds `app.bsky.embed.images`, `app.bsky.embed.gallery` or
+ * `app.bsky.embed.video` from media input.
  *
  * Everything is validated before the first upload: an unsupported type, an
  * oversized file, a mixed image/video post or a missing alt text refuses the
@@ -27,18 +28,30 @@ use function mb_strlen;
  * Decisions: images require an alt text, but an empty string is allowed and
  * means the image is decorative — a missing value is a refusal
  * (`embed_alt_missing`). A video's alt text is optional in the lexicon, so it
- * is omitted when absent. At most four images and at most one video, never
- * both. `aspectRatio` is only emitted when both dimensions are present.
+ * is omitted when absent. `app.bsky.embed.images` holds at most four images;
+ * five to ten images become an `app.bsky.embed.gallery`, whose lexicon
+ * requires an aspect ratio on every item — a gallery-sized post without
+ * dimensions is refused rather than emitting an invalid record. At most one
+ * video, never both. `aspectRatio` is only emitted when both dimensions are
+ * present, except inside a gallery where it is mandatory.
  */
 final class AtprotoEmbed
 {
 	public const IMAGES = 'app.bsky.embed.images';
+
+	public const GALLERY = 'app.bsky.embed.gallery';
 
 	public const VIDEO = 'app.bsky.embed.video';
 
 	public const RECORD = 'app.bsky.embed.record';
 
 	public const MAX_IMAGES = 4;
+
+	/**
+	 * The gallery lexicon allows twenty items at schema level but asks clients
+	 * to enforce a soft limit of ten; the core publishes at most ten.
+	 */
+	public const MAX_GALLERY_ITEMS = 10;
 
 	public const MAX_VIDEOS = 1;
 
@@ -105,10 +118,10 @@ final class AtprotoEmbed
 			);
 		}
 
-		if (count($images) > self::MAX_IMAGES) {
+		if (count($images) > self::MAX_GALLERY_ITEMS) {
 			throw new AtprotoEmbedException(
 				AtprotoEmbedException::TOO_MANY_IMAGES,
-				'A post can embed at most ' . self::MAX_IMAGES . ' images.',
+				'A post can embed at most ' . self::MAX_GALLERY_ITEMS . ' images.',
 			);
 		}
 
@@ -120,7 +133,9 @@ final class AtprotoEmbed
 		}
 
 		if ($images !== []) {
-			return $this->images($images, $account);
+			return count($images) > self::MAX_IMAGES
+				? $this->gallery($images, $account)
+				: $this->images($images, $account);
 		}
 
 		return $this->video($videos[0], $account);
@@ -162,6 +177,44 @@ final class AtprotoEmbed
 		return [
 			'$type' => self::IMAGES,
 			'images' => $embedded,
+		];
+	}
+
+	/**
+	 * @param list<AtprotoMedia> $images five to ten images; the gallery lexicon
+	 *                                   requires `aspectRatio` on every item
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function gallery(array $images, AtprotoAccount $account): array
+	{
+		$validated = [];
+		foreach ($images as $image) {
+			$this->assertSupportedImage($image);
+			$this->assertAlt($image, true);
+			// Like the images path, every rejectable field is checked before the
+			// first upload so a bad item cannot orphan earlier blobs.
+			if ($this->aspectRatio($image) === null) {
+				throw new AtprotoEmbedException(
+					AtprotoEmbedException::ASPECT_RATIO_INVALID,
+					'Every gallery image needs both a width and a height.',
+				);
+			}
+			$validated[] = $image;
+		}
+
+		$items = [];
+		foreach ($validated as $image) {
+			$items[] = [
+				'image' => $this->uploader->upload($account, $image)->toArray(),
+				'alt' => (string) $image->alt,
+				'aspectRatio' => $this->aspectRatio($image),
+			];
+		}
+
+		return [
+			'$type' => self::GALLERY,
+			'items' => $items,
 		];
 	}
 

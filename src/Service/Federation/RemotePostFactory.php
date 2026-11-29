@@ -20,16 +20,20 @@ use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Platform\Clock\Clock;
+use AlohaSocial\Core\Support\HttpUrl;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use Exception;
 
 use function array_is_list;
+use function array_key_exists;
+use function array_slice;
 use function count;
 use function html_entity_decode;
 use function in_array;
 use function is_array;
 use function is_string;
+use function json_encode;
 use function mb_strlen;
 use function parse_url;
 use function preg_match;
@@ -113,7 +117,7 @@ final class RemotePostFactory
 	{
 		$object = $activity['object'] ?? null;
 		$public = 'https://www.w3.org/ns/activitystreams#Public';
-		$followers = $followersUrl ?? rtrim($actorId, '/') . '/followers';
+		$followers = $this->followersCollection($actorId, $followersUrl);
 		$recipients = [];
 		foreach ([$activity, is_array($object) ? $object : []] as $document) {
 			$documentRecipients = [];
@@ -155,6 +159,24 @@ final class RemotePostFactory
 	}
 
 	/**
+	 * The followers collection an audience claim may name for this actor.
+	 *
+	 * Only a collection on the actor's own server counts: the actor-advertised
+	 * URL is honoured when it is, and the conventional `{actor}/followers`
+	 * URL is the fallback. A foreign claim is ignored, so one actor cannot
+	 * borrow another actor's private collection as its audience — a post
+	 * addressed to it then matches nothing and is refused.
+	 */
+	private function followersCollection(string $actorId, ?string $advertised): string
+	{
+		if ($advertised !== null && HttpUrl::sameServer($actorId, $advertised)) {
+			return $advertised;
+		}
+
+		return rtrim($actorId, '/') . '/followers';
+	}
+
+	/**
 	 * An Announce is often addressed publicly even when its embedded object is
 	 * not. The stored target's audience wins; otherwise the activity's own
 	 * recipients are the only available signal. Unknown stays unknown and
@@ -162,10 +184,10 @@ final class RemotePostFactory
 	 *
 	 * @param array<string, mixed> $activity
 	 */
-	private function optionalAudience(string $actorId, array $activity): ?Visibility
+	private function optionalAudience(string $actorId, array $activity, ?string $followersUrl = null): ?Visibility
 	{
 		$public = 'https://www.w3.org/ns/activitystreams#Public';
-		$followers = rtrim($actorId, '/') . '/followers';
+		$followers = $this->followersCollection($actorId, $followersUrl);
 		$recipients = $this->recipientIds($activity);
 
 		if (in_array($public, $recipients, true)) {
@@ -216,13 +238,13 @@ final class RemotePostFactory
 	 * @param array<string, mixed> $activity
 	 * @param array<string, mixed> $embedded
 	 */
-	private function announcedAudience(string $actorId, array $activity, array $embedded, ?RemotePost $target): ?Visibility
+	private function announcedAudience(string $actorId, array $activity, array $embedded, ?RemotePost $target, ?string $followersUrl): ?Visibility
 	{
 		$sawPublic = false;
 		$sawFollowers = false;
 		$sawRestricted = false;
 
-		[$embeddedClaimed, $embeddedAudience] = $this->embeddedAudience($embedded);
+		[$embeddedClaimed, $embeddedAudience] = $this->embeddedAudience($embedded, $actorId, $followersUrl);
 		if ($embeddedClaimed) {
 			if ($embeddedAudience === Visibility::Public) {
 				$sawPublic = true;
@@ -235,7 +257,7 @@ final class RemotePostFactory
 			}
 		}
 
-		foreach ([$target?->audience, $this->optionalAudience($actorId, $activity)] as $claim) {
+		foreach ([$target?->audience, $this->optionalAudience($actorId, $activity, $followersUrl)] as $claim) {
 			if ($claim === Visibility::Public) {
 				$sawPublic = true;
 			} elseif ($claim === Visibility::Followers) {
@@ -262,7 +284,7 @@ final class RemotePostFactory
 	 * @return array{0: bool, 1: ?Visibility} whether the object addresses
 	 *         anybody at all, and its verified audience when classifiable
 	 */
-	private function embeddedAudience(array $object): array
+	private function embeddedAudience(array $object, string $actorId, ?string $followersUrl): array
 	{
 		$public = 'https://www.w3.org/ns/activitystreams#Public';
 		$recipients = $this->recipientIds($object);
@@ -274,9 +296,15 @@ final class RemotePostFactory
 		}
 
 		$author = $object['attributedTo'] ?? null;
-		$followers = is_string($author) && $author !== ''
-			? rtrim($author, '/') . '/followers'
-			: null;
+		$followers = null;
+		if (is_string($author) && $author !== '') {
+			// The announcer's own advertised collection is verified metadata;
+			// for anybody else only the conventional URL derived from the
+			// author id is known, which fails closed when it is wrong.
+			$followers = rtrim($author, '/') === rtrim($actorId, '/')
+				? $this->followersCollection($actorId, $followersUrl)
+				: rtrim($author, '/') . '/followers';
+		}
 		if ($followers !== null && in_array($followers, $recipients, true)) {
 			return [true, Visibility::Followers];
 		}
@@ -287,7 +315,7 @@ final class RemotePostFactory
 	/**
 	 * @param array<string, mixed> $activity
 	 */
-	public function fromAnnounce(string $actorId, array $activity, ?RemotePost $target = null): RemotePost
+	public function fromAnnounce(string $actorId, array $activity, ?RemotePost $target = null, ?string $followersUrl = null): RemotePost
 	{
 		$activityId = $this->activityId($activity);
 		$object = $activity['object'] ?? null;
@@ -303,7 +331,7 @@ final class RemotePostFactory
 			?? RemoteObjectType::fromActivityType($embedded['type'] ?? null)
 			?? RemoteObjectType::Note;
 		$metadata = $target?->metadata ?? $this->metadata($embedded, $objectType);
-		$audience = $this->announcedAudience($actorId, $activity, $embedded, $target);
+		$audience = $this->announcedAudience($actorId, $activity, $embedded, $target, $followersUrl);
 
 		return new RemotePost(
 			activityId: $activityId,
@@ -356,11 +384,59 @@ final class RemotePostFactory
 	 * actor; the timestamp is the peer's version marker, used to refuse an
 	 * older update after a newer one has been applied.
 	 *
+	 * Mutable fields merge over the stored row: a field the revision does not
+	 * mention keeps its stored value, while a field it carries — even emptied —
+	 * replaces it, so an edit can clear a warning, a title or media. Identity
+	 * fields (object id, author, published time, quote and reply targets) are
+	 * immutable and always stay with the stored row.
+	 *
 	 * @param array<string, mixed> $activity
 	 */
 	public function fromUpdate(RemotePost $target, array $activity, ?string $followersUrl = null): RemotePost
 	{
-		$updated = $this->updatedObject($target->actorId, $activity);
+		$object = $activity['object'] ?? null;
+		if (!is_array($object)) {
+			throw new InboxRejectedException('invalid_activity', 'An Update needs an embedded object.');
+		}
+
+		return $this->revisionPost(
+			$target,
+			$object,
+			$this->updatedAt($object, $activity['published'] ?? null),
+			$this->updateAudienceClaim($target->actorId, $activity, $followersUrl),
+		);
+	}
+
+	/**
+	 * Re-applies a revision an Update claimed before its Create arrived.
+	 *
+	 * The held object is the same sanitized embedded object the inbox
+	 * validated when it buffered the edit, so it goes through the same merge
+	 * as a live Update — against the post the Create just stored.
+	 *
+	 * @param array<string, mixed> $revision
+	 */
+	public function applyRevision(
+		RemotePost $target,
+		array $revision,
+		DateTimeImmutable $updatedAt,
+		?Visibility $audienceClaim,
+	): RemotePost {
+		return $this->revisionPost($target, $revision, $updatedAt, $audienceClaim);
+	}
+
+	/**
+	 * The stored post with the revision's mutable fields merged in.
+	 *
+	 * @param array<string, mixed> $object
+	 */
+	private function revisionPost(
+		RemotePost $target,
+		array $object,
+		DateTimeImmutable $updatedAt,
+		?Visibility $audienceClaim,
+	): RemotePost {
+		$updated = $this->revision($target, $target->actorId, $object, $updatedAt, $audienceClaim);
 
 		if ($updated['objectId'] !== $target->objectId) {
 			throw new InboxRejectedException(
@@ -380,14 +456,11 @@ final class RemotePostFactory
 			objectAuthorId: $target->objectAuthorId,
 			deletedAt: $target->deletedAt,
 			updatedAt: $updated['updatedAt'],
-			objectType: $target->objectType,
-			metadata: $target->metadata,
+			objectType: $updated['objectType'],
+			metadata: $updated['metadata'],
 			quotedObjectId: $target->quotedObjectId,
 			inReplyToId: $target->inReplyToId,
-			audience: $this->resolveUpdateAudience(
-				$target->audience,
-				$this->updateAudienceClaim($target->actorId, $activity, $followersUrl),
-			),
+			audience: $updated['audience'],
 		);
 	}
 
@@ -431,7 +504,7 @@ final class RemotePostFactory
 	private function updateAudienceClaim(string $actorId, array $activity, ?string $followersUrl): ?Visibility
 	{
 		$public = 'https://www.w3.org/ns/activitystreams#Public';
-		$followers = $followersUrl ?? rtrim($actorId, '/') . '/followers';
+		$followers = $this->followersCollection($actorId, $followersUrl);
 		$recipients = [];
 		foreach ([$activity, is_array($activity['object'] ?? null) ? $activity['object'] : []] as $document) {
 			$recipients = [...$recipients, ...$this->recipientIds($document)];
@@ -461,7 +534,23 @@ final class RemotePostFactory
 		DateTimeImmutable $receivedAt,
 		?string $followersUrl = null,
 	): PendingRemoteUpdate {
-		$updated = $this->updatedObject($actorId, $activity);
+		$object = $activity['object'] ?? null;
+		if (!is_array($object)) {
+			throw new InboxRejectedException('invalid_activity', 'An Update needs an embedded object.');
+		}
+
+		// There is no stored post to merge over yet, so the revision is
+		// resolved against an empty base and validated like a Create: it must
+		// leave content or typed metadata to render. The sanitized object is
+		// held with the entry so the full revision — not just the text — is
+		// applied when the Create arrives.
+		$updated = $this->revision(
+			null,
+			$actorId,
+			$object,
+			$this->updatedAt($object, $activity['published'] ?? null),
+			$this->updateAudienceClaim($actorId, $activity, $followersUrl),
+		);
 		$activityId = $activity['id'] ?? null;
 
 		return new PendingRemoteUpdate(
@@ -472,24 +561,32 @@ final class RemotePostFactory
 			contentWarning: $updated['contentWarning'],
 			updatedAt: $updated['updatedAt'],
 			receivedAt: $receivedAt,
-			// There is no stored post to compare against yet; the widening
-			// check runs when the pending edit is applied to the created post.
-			audience: $this->updateAudienceClaim($actorId, $activity, $followersUrl),
+			// The widening check runs when the pending edit is applied to the
+			// created post; the claim is stored unresolved until then.
+			audience: $updated['audience'],
+			revision: $this->revisionPayload($object),
 		);
 	}
 
 	/**
-	 * @param array<string, mixed> $activity
+	 * The mutable fields an Update's embedded object resolves to.
 	 *
-	 * @return array{objectId: string, content: string, contentWarning: ?string, updatedAt: DateTimeImmutable}
+	 * `$base` is the stored post the revision merges over, or null when the
+	 * revision is validated before its post exists. A field absent from the
+	 * object keeps the base value; a field present — even emptied — replaces
+	 * it, which is how an edit clears a warning, a title or media.
+	 *
+	 * @param array<string, mixed> $object
+	 *
+	 * @return array{objectId: string, content: string, contentWarning: ?string, objectType: RemoteObjectType, metadata: ?RemoteObjectMetadata, updatedAt: DateTimeImmutable, audience: ?Visibility}
 	 */
-	private function updatedObject(string $actorId, array $activity): array
-	{
-		$object = $activity['object'] ?? null;
-		if (!is_array($object)) {
-			throw new InboxRejectedException('invalid_activity', 'An Update needs an embedded object.');
-		}
-
+	private function revision(
+		?RemotePost $base,
+		string $actorId,
+		array $object,
+		DateTimeImmutable $updatedAt,
+		?Visibility $audienceClaim,
+	): array {
 		$objectAuthor = $this->objectAuthor($object, $actorId);
 		if ($objectAuthor !== $actorId) {
 			throw new InboxRejectedException(
@@ -498,21 +595,79 @@ final class RemotePostFactory
 			);
 		}
 
-		$content = $object['content'] ?? null;
-		if (!is_string($content) || trim($content) === '') {
-			throw new InboxRejectedException('invalid_activity', 'An updated Note needs string content.');
+		$content = $this->optionalContent($object);
+		if ($content !== null && mb_strlen($content) > PendingRemoteUpdate::MAX_CONTENT_LENGTH) {
+			throw new InboxRejectedException('invalid_activity', 'The updated content is too long.');
 		}
 
-		if (mb_strlen($content) > PendingRemoteUpdate::MAX_CONTENT_LENGTH) {
-			throw new InboxRejectedException('invalid_activity', 'The updated content is too long.');
+		$type = RemoteObjectType::fromActivityType($object['type'] ?? null) ?? $base?->objectType ?? RemoteObjectType::Note;
+		$metadata = $this->updateMetadata($object, $type, $base?->metadata);
+		$newContent = $content ?? $base?->content ?? '';
+
+		// Like a Create, a revision must leave something to render: a media-only
+		// or typed object may have no body, but content and metadata cannot
+		// both end up empty.
+		if (trim($newContent) === '' && $metadata === null) {
+			throw new InboxRejectedException(
+				'invalid_activity',
+				'An updated object needs content or typed metadata.',
+			);
 		}
 
 		return [
 			'objectId' => $this->objectId($object, 'Update'),
-			'content' => $content,
-			'contentWarning' => $this->contentWarning($object),
-			'updatedAt' => $this->updatedAt($object, $activity['published'] ?? null),
+			'content' => $newContent,
+			'contentWarning' => array_key_exists('summary', $object) && $object['summary'] !== null
+				? $this->contentWarning($object)
+				: $base?->contentWarning,
+			'objectType' => $type,
+			'metadata' => $metadata,
+			'updatedAt' => $updatedAt,
+			'audience' => $this->resolveUpdateAudience($base?->audience, $audienceClaim),
 		];
+	}
+
+	/**
+	 * The embedded object reduced to the fields a later merge reads.
+	 *
+	 * Holding the sanitized object — rather than only the resolved text — is
+	 * what lets an early Update apply its full revision when the Create
+	 * arrives. Only whitelisted fields are kept, attachment lists are capped,
+	 * and an oversized payload degrades to the text-only behaviour instead of
+	 * growing the buffer.
+	 *
+	 * @param array<string, mixed> $object
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	private function revisionPayload(array $object): ?array
+	{
+		$fields = [
+			'id', 'type', 'attributedTo', 'content', 'summary', 'name',
+			'startTime', 'endTime', 'location', 'externalParticipationUrl',
+			'eventStatus', 'duration', 'icon', 'image', 'url', 'updated',
+			'attachments', 'attachment',
+		];
+
+		$payload = [];
+		foreach ($fields as $field) {
+			if (array_key_exists($field, $object)) {
+				$payload[$field] = $object[$field];
+			}
+		}
+
+		foreach (['attachments', 'attachment'] as $field) {
+			if (isset($payload[$field]) && is_array($payload[$field]) && count($payload[$field]) > 32) {
+				$payload[$field] = array_slice($payload[$field], 0, 32);
+			}
+		}
+
+		$json = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+		if (!is_string($json) || mb_strlen($json) > 65_536) {
+			return null;
+		}
+
+		return $payload;
 	}
 
 	/**
@@ -728,6 +883,86 @@ final class RemotePostFactory
 	}
 
 	/**
+	 * The metadata an Update claims, merged over the stored metadata.
+	 *
+	 * Each part keeps its stored value while the revision does not mention it
+	 * and is replaced — including cleared — once the revision carries the
+	 * field. An Event is replaced as a unit when any schedule field appears;
+	 * media merges per component so an edit can retitle a Video without
+	 * re-sending its sources.
+	 *
+	 * @param array<string, mixed> $object
+	 */
+	private function updateMetadata(array $object, RemoteObjectType $type, ?RemoteObjectMetadata $base): ?RemoteObjectMetadata
+	{
+		$title = array_key_exists('name', $object) ? $this->title($object) : $base?->title;
+
+		$event = null;
+		if ($type === RemoteObjectType::Event) {
+			$eventClaimed = false;
+			foreach (['startTime', 'endTime', 'location', 'externalParticipationUrl', 'eventStatus'] as $field) {
+				if (array_key_exists($field, $object)) {
+					$eventClaimed = true;
+					break;
+				}
+			}
+
+			if ($eventClaimed) {
+				$event = $this->event($object, $title ?? $base?->event?->name);
+			} elseif ($base?->event !== null) {
+				// A retitled event keeps its schedule; the card name follows
+				// the object's name like it did at creation.
+				$event = $base->event;
+				if (array_key_exists('name', $object)) {
+					$event = new RemoteEventMetadata(
+						name: $title ?? $event->name,
+						startsAt: $event->startsAt,
+						endsAt: $event->endsAt,
+						location: $event->location,
+						participationUrl: $event->participationUrl,
+						status: $event->status,
+					);
+				}
+			}
+		}
+
+		$media = $type->isMedia() ? $this->updateMedia($object, $base?->media) : null;
+
+		if ($title === null && $event === null && $media === null) {
+			return null;
+		}
+
+		return new RemoteObjectMetadata($title, $event, $media);
+	}
+
+	/**
+	 * The media metadata an Update claims, merged per component over the
+	 * stored media. `duration`, the thumbnail (`icon`/`image`) and the source
+	 * list (`url`) are independent claims: each present field replaces its
+	 * stored counterpart, each absent one keeps it.
+	 *
+	 * @param array<string, mixed> $object
+	 */
+	private function updateMedia(array $object, ?RemoteMediaMetadata $base): ?RemoteMediaMetadata
+	{
+		$duration = array_key_exists('duration', $object)
+			? $this->durationSeconds($object['duration'])
+			: $base?->durationSeconds;
+
+		$thumbnail = $base?->thumbnailUrl;
+		if (array_key_exists('icon', $object) || array_key_exists('image', $object)) {
+			$thumbnail = $this->url($object['icon'] ?? ($object['image'] ?? null), 'icon');
+		}
+
+		$sources = $base?->sources ?? [];
+		if (array_key_exists('url', $object)) {
+			$sources = $this->mediaSources($object);
+		}
+
+		return $this->buildMedia($duration, $thumbnail, $sources);
+	}
+
+	/**
 	 * @param array<string, mixed> $object
 	 */
 	private function metadata(array $object, RemoteObjectType $type): ?RemoteObjectMetadata
@@ -855,9 +1090,38 @@ final class RemotePostFactory
 	 */
 	private function media(array $object): ?RemoteMediaMetadata
 	{
-		$duration = $this->durationSeconds($object['duration'] ?? null);
-		$thumbnail = $this->url($object['icon'] ?? ($object['image'] ?? null), 'icon');
+		return $this->buildMedia(
+			$this->durationSeconds($object['duration'] ?? null),
+			$this->url($object['icon'] ?? ($object['image'] ?? null), 'icon'),
+			$this->mediaSources($object),
+		);
+	}
 
+	/**
+	 * @param array<string, string> $sources
+	 */
+	private function buildMedia(?int $duration, ?string $thumbnail, array $sources): ?RemoteMediaMetadata
+	{
+		if ($duration === null && $thumbnail === null && $sources === []) {
+			return null;
+		}
+
+		try {
+			return new RemoteMediaMetadata($duration, $thumbnail, $sources);
+		} catch (\InvalidArgumentException $exception) {
+			throw new InboxRejectedException('invalid_activity', $exception->getMessage());
+		}
+	}
+
+	/**
+	 * The playable sources of a media object, keyed by media type.
+	 *
+	 * @param array<string, mixed> $object
+	 *
+	 * @return array<string, string>
+	 */
+	private function mediaSources(array $object): array
+	{
 		$sources = [];
 		$rawSources = $object['url'] ?? null;
 		if (is_string($rawSources) || (is_array($rawSources) && !array_is_list($rawSources))) {
@@ -882,15 +1146,7 @@ final class RemotePostFactory
 			}
 		}
 
-		if ($duration === null && $thumbnail === null && $sources === []) {
-			return null;
-		}
-
-		try {
-			return new RemoteMediaMetadata($duration, $thumbnail, $sources);
-		} catch (\InvalidArgumentException $exception) {
-			throw new InboxRejectedException('invalid_activity', $exception->getMessage());
-		}
+		return $sources;
 	}
 
 	private function durationSeconds(mixed $value): ?int

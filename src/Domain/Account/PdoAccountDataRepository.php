@@ -29,6 +29,7 @@ use AlohaSocial\Core\Domain\Federation\PostDeliverySchema;
 use AlohaSocial\Core\Domain\Federation\RemotePollSchema;
 use AlohaSocial\Core\Domain\Filter\FilterSchema;
 use AlohaSocial\Core\Domain\Interaction\ReactionSchema;
+use AlohaSocial\Core\Domain\LinkCard\LinkCardSchema;
 use AlohaSocial\Core\Domain\Media\AttachmentSchema;
 use AlohaSocial\Core\Domain\Moderation\HeldPostSchema;
 use AlohaSocial\Core\Domain\Moderation\ReportSchema;
@@ -146,6 +147,11 @@ final class PdoAccountDataRepository implements AccountDataRepository
 			'export' => 'owner_id = :user',
 			'delete' => 'owner_id = :user',
 			'order' => 'owner_id, post_id',
+		],
+		LinkCardSchema::TABLE => [
+			'export' => 'post_id IN (SELECT id FROM ' . PostSchema::TABLE . ' WHERE author_id = :user)',
+			'delete' => 'post_id IN (SELECT id FROM ' . PostSchema::TABLE . ' WHERE author_id = :user)',
+			'order' => 'post_id, revision, url',
 		],
 		QuoteGrantSchema::TABLE => [
 			'export' => 'actor_id = :actor',
@@ -375,6 +381,7 @@ final class PdoAccountDataRepository implements AccountDataRepository
 		PostSchema::LINK_TABLE,
 		PostSchema::REVISION_TABLE,
 		PostDeliverySchema::TABLE,
+		LinkCardSchema::TABLE,
 		PollSchema::VOTE_TABLE,
 		PollSchema::OPTION_TABLE,
 		PollSchema::TABLE,
