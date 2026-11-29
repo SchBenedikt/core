@@ -17,6 +17,7 @@ use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\PostRepository;
 use AlohaSocial\Core\Domain\Post\QuoteGrant;
 use AlohaSocial\Core\Domain\Post\QuoteGrantRepository;
+use AlohaSocial\Core\Domain\Post\QuotePolicy;
 use AlohaSocial\Core\Domain\Post\QuoteState;
 use AlohaSocial\Core\Jobs\JobQueue;
 use AlohaSocial\Core\Jobs\JobSubject;
@@ -55,6 +56,7 @@ final class QuoteService
 		private readonly ?ActorInboxResolver $inboxes = null,
 		private readonly ?BlockService $blocks = null,
 		private readonly ?InboundBlockRepository $inboundBlocks = null,
+		private readonly ?QuotePolicy $quotePolicy = null,
 	) {
 	}
 
@@ -79,6 +81,12 @@ final class QuoteService
 			if ($local->isDeleted() || !$local->visibility->isPubliclyVisible()) {
 				throw new ValidationException([
 					'quoted_post_id' => 'Only a live public or unlisted post can be quoted.',
+				]);
+			}
+
+			if ($this->quotePolicy !== null && !$this->quotePolicy->allows($authorId, $local->authorId)) {
+				throw new ValidationException([
+					'quoted_post_id' => 'This account does not accept quotes.',
 				]);
 			}
 

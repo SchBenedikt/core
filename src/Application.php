@@ -300,6 +300,7 @@ use AlohaSocial\Core\Domain\Notification\PdoNotificationSenderRepository;
 use AlohaSocial\Core\Domain\Notification\UnknownNotificationSenderAge;
 use AlohaSocial\Core\Domain\Notification\PdoNotificationRepository;
 use AlohaSocial\Core\Domain\Post\AcceptAllDirectMessages;
+use AlohaSocial\Core\Domain\Post\AcceptAllQuotes;
 use AlohaSocial\Core\Domain\Post\BookmarkRepository;
 use AlohaSocial\Core\Domain\Post\DirectMessagePolicy;
 use AlohaSocial\Core\Domain\Post\BoostRepository;
@@ -321,6 +322,7 @@ use AlohaSocial\Core\Domain\Post\InMemoryPostRevisionRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryQuoteGrantRepository;
 use AlohaSocial\Core\Domain\Post\PdoQuoteGrantRepository;
 use AlohaSocial\Core\Domain\Post\QuoteGrantRepository;
+use AlohaSocial\Core\Domain\Post\QuotePolicy;
 use AlohaSocial\Core\Domain\Post\PdoPostRevisionRepository;
 use AlohaSocial\Core\Domain\Post\PostRevisionRepository;
 use AlohaSocial\Core\Domain\Post\PollVoteCounter;
@@ -597,6 +599,7 @@ final readonly class Application
 		?BlockRepository $blockRepository = null,
 		?FollowPolicy $followPolicy = null,
 		?DirectMessagePolicy $directMessagePolicy = null,
+		?QuotePolicy $quotePolicy = null,
 		?AttachmentRepository $attachmentRepository = null,
 		?FavouriteRepository $favouriteRepository = null,
 		?ReactionRepository $reactionRepository = null,
@@ -754,6 +757,7 @@ final readonly class Application
 			blockedActors: $blockedActors,
 			followPolicy: $followPolicy,
 			directMessagePolicy: $directMessagePolicy,
+			quotePolicy: $quotePolicy,
 			attachmentRepository: $attachmentRepository,
 			favouriteRepository: $favouriteRepository,
 			reactionRepository: $reactionRepository,
@@ -872,6 +876,7 @@ final readonly class Application
 		?BlockRepository $blockRepository = null,
 		?FollowPolicy $followPolicy = null,
 		?DirectMessagePolicy $directMessagePolicy = null,
+		?QuotePolicy $quotePolicy = null,
 		?AttachmentRepository $attachmentRepository = null,
 		?FavouriteRepository $favouriteRepository = null,
 		?ReactionRepository $reactionRepository = null,
@@ -971,6 +976,7 @@ final readonly class Application
 			blockedActors: $blockedActors,
 			followPolicy: $followPolicy,
 			directMessagePolicy: $directMessagePolicy,
+			quotePolicy: $quotePolicy,
 			attachmentRepository: $attachmentRepository ?? new PdoAttachmentRepository($database),
 			favouriteRepository: $favouriteRepository ?? new PdoFavouriteRepository($database),
 			reactionRepository: $reactionRepository ?? new PdoReactionRepository($database),
@@ -1074,6 +1080,7 @@ final readonly class Application
 		?BlockedActorPolicy $blockedActors,
 		?FollowPolicy $followPolicy,
 		?DirectMessagePolicy $directMessagePolicy,
+		?QuotePolicy $quotePolicy,
 		AttachmentRepository $attachmentRepository,
 		FavouriteRepository $favouriteRepository,
 		ReactionRepository $reactionRepository,
@@ -1376,6 +1383,7 @@ final readonly class Application
 			$followers,
 			new RemotePostAccess($followingRepository, $blockRepository, $inboundBlocks),
 		);
+		$quotePolicy ??= new AcceptAllQuotes();
 		$quoteService = new QuoteService(
 			$posts,
 			$remotePosts,
@@ -1386,6 +1394,7 @@ final readonly class Application
 			$actorInboxResolver,
 			$blockService,
 			$inboundBlocks,
+			quotePolicy: $quotePolicy,
 		);
 		$federationDelivery = ($httpClient !== null && $signingKey !== null)
 			? new FederationDeliveryHandler($httpClient, $signingKey, $clock, $targetGuard)

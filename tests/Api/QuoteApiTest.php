@@ -17,6 +17,7 @@ use AlohaSocial\Core\Domain\Federation\InMemoryRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
+use AlohaSocial\Core\Domain\Post\QuotePolicy;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
@@ -73,7 +74,12 @@ final class QuoteApiTest extends TestCase
 		$this->http = new FakeHttpClient();
 		$this->remotePosts = new InMemoryRemotePostRepository();
 		$this->inboundBlocks = new InMemoryInboundBlockRepository();
-		$this->app = Application::inMemory(
+		$this->app = $this->makeApp();
+	}
+
+	private function makeApp(?QuotePolicy $quotePolicy = null): Application
+	{
+		return Application::inMemory(
 			clock: $this->clock,
 			config: new ArrayConfig([InstanceInfo::CONFIG_APP => [
 				'instance.url' => self::BASE,
@@ -93,7 +99,22 @@ final class QuoteApiTest extends TestCase
 			activityLog: new InMemoryActivityLog(),
 			remotePostRepository: $this->remotePosts,
 			inboundBlocks: $this->inboundBlocks,
+			quotePolicy: $quotePolicy,
 		);
+	}
+
+	public function testAQuotePolicyCanRefuseALocalTarget(): void
+	{
+		$this->app = $this->makeApp(new class implements QuotePolicy {
+			public function allows(string $quoterId, string $quotedAuthorId): bool
+			{
+				return !($quoterId === 'bob' && $quotedAuthorId === 'alice');
+			}
+		});
+
+		$target = $this->post('alice', 'quoted words')->decodedBody()['post'];
+		self::assertSame(422, $this->post('bob', 'nope', quotedPostId: $target['id'])->status);
+		self::assertSame(201, $this->post('alice', 'self quote', quotedPostId: $target['id'])->status);
 	}
 
 	public function testALocalQuoteIsAcceptedSynchronouslyAndPublishesAnAuthorization(): void
