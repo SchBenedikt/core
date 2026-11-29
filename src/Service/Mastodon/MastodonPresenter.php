@@ -12,6 +12,7 @@ namespace AlohaSocial\Core\Service\Mastodon;
 use AlohaSocial\Core\Domain\Federation\LocalActorDirectory;
 use AlohaSocial\Core\Domain\Federation\LocalActorProfile;
 use AlohaSocial\Core\Domain\Federation\LocalActorProfileProvider;
+use AlohaSocial\Core\Domain\Federation\RemoteEventMetadata;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Media\Attachment;
@@ -52,6 +53,12 @@ use DateTimeImmutable;
  */
 final class MastodonPresenter
 {
+	/**
+	 * Upper bound on mention anchors projected from one remote object's
+	 * stored markup; the origin's own mention list is not persisted.
+	 */
+	private const MAX_REMOTE_MENTIONS = 20;
+
 	public function __construct(
 		private readonly InstanceInfo $instance,
 		private readonly ActivityFactory $activities,
@@ -352,44 +359,171 @@ final class MastodonPresenter
 
 	/**
 	 * Projects a cached, followed remote post for Mastodon status reads and
-	 * remote favourite actions. Remote counts and imported media are not
-	 * represented here; the local viewer's favourite state is exact.
+	 * remote favourite actions. Counts are the observed outbound lower
+	 * bound; the local viewer's favourite state is passed in exactly.
 	 *
 	 * @return array<string, mixed>
 	 */
 	public function remoteStatus(RemotePost $post, bool $favourited, bool $reblogged = false, ?string $viewerId = null, int $quoteDepth = 0): array
 	{
-		$attachments = [];
-		$attachmentIds = $this->remotePosts?->attachmentIdsFor([$post->activityId])[$post->activityId] ?? [];
-		$presented = $this->media === null ? [] : $this->media->presentAttachments($attachmentIds);
-		foreach ($presented as $attachment) {
-			if (!is_array($attachment)) {
-				continue;
-			}
+		$context = $this->remoteContext([$post], $viewerId, false);
 
-			$attachments[] = $this->mediaAttachment($attachment);
+		return $this->projectRemoteStatus($post, $viewerId, $quoteDepth, $context, $favourited, $reblogged);
+	}
+
+	/**
+	 * Projects several remote posts in one hydration pass.
+	 *
+	 * Attachments, reply counts, reply/quote parents and the observed
+	 * engagement are each loaded once for the whole page instead of once per
+	 * status, so a timeline of remote objects does not pay an N+1. The
+	 * viewer's own favourite/reblog state comes from the same batched
+	 * interaction read; counts stay the observed outbound lower bound.
+	 *
+	 * @param list<RemotePost> $posts
+	 *
+	 * @return array<string, array<string, mixed>> keyed by activity id
+	 */
+	public function remoteStatuses(array $posts, ?string $viewerId = null): array
+	{
+		$context = $this->remoteContext($posts, $viewerId, $viewerId !== null);
+
+		$result = [];
+		foreach ($posts as $post) {
+			$engagement = $context['engagement'][$post->objectId] ?? [];
+			$result[$post->activityId] = $this->projectRemoteStatus(
+				$post,
+				$viewerId,
+				0,
+				$context,
+				$engagement['viewer_favourited'] ?? false,
+				$engagement['viewer_reblogged'] ?? false,
+			);
 		}
 
-		// A remote reply to one of our posts carries that post's object IRI;
-		// when it resolves locally the parent account is known exactly.
-		// Anything else stays null rather than guessing at a remote author.
-		$replyParentId = $post->inReplyToId === null
-			? null
-			: $this->activities->postIdFromUrl($post->inReplyToId);
-		$replyParent = $replyParentId === null ? null : $this->posts?->find($replyParentId);
-		// Observed local engagement stored for this remote object; the
-		// remote side's own totals are not tracked, so the counts are a
-		// lower bound over imported reactions, never the peer's total.
-		$interactionCounts = $this->reactions?->remoteCountsFor($post->objectId)
-			?? ['likes' => 0, 'boosts' => 0];
+		return $result;
+	}
+
+	/**
+	 * Everything a remote status projection reads from storage, loaded once
+	 * for a page of posts.
+	 *
+	 * @param list<RemotePost> $posts
+	 *
+	 * @return array{
+	 *     attachments: array<string, list<array<string, mixed>>>,
+	 *     reply_counts: array<string, int>,
+	 *     local_posts: array<string, Post>,
+	 *     remote_posts: array<string, RemotePost>,
+	 *     engagement: array<string, array{likes: int, boosts: int, viewer_favourited: bool, viewer_reblogged: bool}>
+	 * }
+	 */
+	private function remoteContext(array $posts, ?string $viewerId, bool $withViewerInteractions): array
+	{
+		$activityIds = [];
+		$objectIds = [];
+		$localReferenceIds = [];
+		$remoteReferenceIds = [];
+		foreach ($posts as $post) {
+			$activityIds[$post->activityId] = true;
+			$objectIds[$post->objectId] = true;
+
+			foreach ([$post->inReplyToId, $post->quotedObjectId] as $reference) {
+				if ($reference === null) {
+					continue;
+				}
+
+				$localId = $this->activities->postIdFromUrl($reference);
+				if ($localId !== null) {
+					$localReferenceIds[$localId] = true;
+				} else {
+					$remoteReferenceIds[$reference] = true;
+				}
+			}
+		}
+
+		$attachments = [];
+		$attachmentIdsFor = $this->remotePosts?->attachmentIdsFor(array_keys($activityIds)) ?? [];
+		$allAttachmentIds = [];
+		foreach ($attachmentIdsFor as $ids) {
+			foreach ($ids as $id) {
+				$allAttachmentIds[$id] = true;
+			}
+		}
+		$presented = $this->media === null || $allAttachmentIds === []
+			? []
+			: $this->media->presentAttachments(array_keys($allAttachmentIds));
+		foreach ($attachmentIdsFor as $activityId => $ids) {
+			$list = [];
+			foreach ($ids as $id) {
+				$attachment = $presented[$id] ?? null;
+				if (is_array($attachment)) {
+					$list[] = $this->mediaAttachment($attachment);
+				}
+			}
+			$attachments[$activityId] = $list;
+		}
+
+		$objectIdList = array_keys($objectIds);
+		$engagement = [];
+		if ($withViewerInteractions && $viewerId !== null && $this->reactions !== null) {
+			$interactions = $this->reactions->remoteInteractionsForObjects($viewerId, $objectIdList);
+			foreach ($objectIdList as $objectId) {
+				$interaction = $interactions[$objectId] ?? [];
+				$engagement[$objectId] = [
+					'likes' => $interaction['favourites_count'] ?? 0,
+					'boosts' => $interaction['reblogs_count'] ?? 0,
+					'viewer_favourited' => $interaction['viewer']['favourited'] ?? false,
+					'viewer_reblogged' => $interaction['viewer']['reblogged'] ?? false,
+				];
+			}
+		} else {
+			$counts = $this->reactions?->remoteCountsForObjects($objectIdList) ?? [];
+			foreach ($objectIdList as $objectId) {
+				$count = $counts[$objectId] ?? ['likes' => 0, 'boosts' => 0];
+				$engagement[$objectId] = [
+					'likes' => $count['likes'],
+					'boosts' => $count['boosts'],
+					'viewer_favourited' => false,
+					'viewer_reblogged' => false,
+				];
+			}
+		}
+
+		$localPosts = [];
+		foreach ($this->posts?->findMany(array_keys($localReferenceIds)) ?? [] as $localPost) {
+			$localPosts[$localPost->id] = $localPost;
+		}
+
+		return [
+			'attachments' => $attachments,
+			'reply_counts' => $this->remotePosts?->replyCountsForObjects($objectIdList) ?? [],
+			'local_posts' => $localPosts,
+			'remote_posts' => $this->remotePosts?->findPostsByObjectIds(array_keys($remoteReferenceIds)) ?? [],
+			'engagement' => $engagement,
+		];
+	}
+
+	/**
+	 * @param array<string, mixed> $context the remoteContext() result
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function projectRemoteStatus(
+		RemotePost $post,
+		?string $viewerId,
+		int $quoteDepth,
+		array $context,
+		bool $favourited,
+		bool $reblogged,
+	): array {
+		$engagement = $context['engagement'][$post->objectId] ?? ['likes' => 0, 'boosts' => 0];
 
 		return [
 			'id' => $post->objectId,
 			'created_at' => $post->publishedAt->format('Y-m-d\\TH:i:s.000\\Z'),
 			'in_reply_to_id' => $post->inReplyToId,
-			'in_reply_to_account_id' => $replyParent !== null && !$replyParent->isDeleted()
-				? $replyParent->authorId
-				: null,
+			'in_reply_to_account_id' => $this->remoteReplyParentAccountId($post, $viewerId, $context),
 			'sensitive' => $post->contentWarning !== null,
 			'spoiler_text' => $post->contentWarning ?? '',
 			// The stored audience is authoritative; a post whose audience was
@@ -397,32 +531,203 @@ final class MastodonPresenter
 			'visibility' => $post->audience === null
 				? 'unlisted'
 				: $this->visibility($post->audience),
+			// The inbound pipeline does not store the origin's language tag,
+			// so the projection reports null instead of guessing from text.
 			'language' => null,
 			'uri' => $post->objectId,
 			'url' => $post->objectId,
 			// replies_count is the observed number of stored remote replies;
 			// favourites/reblogs report the observed outbound reactions. The
 			// viewer's own state lives in the dedicated flags below.
-			'replies_count' => $this->remotePosts?->replyCountsForObjects([$post->objectId])[$post->objectId] ?? 0,
-			'reblogs_count' => $interactionCounts['boosts'],
-			'favourites_count' => $interactionCounts['likes'],
+			'replies_count' => $context['reply_counts'][$post->objectId] ?? 0,
+			'reblogs_count' => $engagement['boosts'],
+			'favourites_count' => $engagement['likes'],
 			'edited_at' => $post->updatedAt?->format('Y-m-d\\TH:i:s.000\\Z'),
 			'content' => $this->html($post->content),
 			'reblog' => null,
 			'application' => null,
 			'account' => $this->actorAccount($post->objectAuthorId ?? $post->actorId),
-			'media_attachments' => $attachments,
-			'mentions' => [],
+			'media_attachments' => $context['attachments'][$post->activityId] ?? [],
+			'mentions' => $this->remoteMentions($post->content),
 			'tags' => $this->tags($post->content),
+			// Custom emoji are not stored for remote objects; reporting an
+			// empty list is honest where inventing shortcodes would not be.
 			'emojis' => [],
-			'card' => null,
+			'card' => $this->remoteCard($post),
 			'poll' => null,
-			'quote' => $this->remoteQuote($post, $viewerId, $quoteDepth),
+			'quote' => $this->remoteQuote($post, $viewerId, $quoteDepth, $context),
 			'favourited' => $favourited,
 			'reblogged' => $reblogged,
+			// Bookmarks only exist for local posts; a remote object has no
+			// stored bookmark row, so the flag stays false.
 			'bookmarked' => false,
 			'muted' => $viewerId !== null
 				&& ($this->mutes?->isMuted($viewerId, $post->objectAuthorId ?? $post->actorId) ?? false),
+		];
+	}
+
+	/**
+	 * The account id of a remote reply's parent, when the parent is stored
+	 * and the viewer may read it.
+	 *
+	 * A remote reply to one of our posts carries that post's object IRI and
+	 * resolves through the local store; a reply to another remote object
+	 * resolves through the remote store under the same read rule a status
+	 * fetch would apply. Anything unknown or unreadable stays null rather
+	 * than guessing at an author the viewer could not see.
+	 *
+	 * @param array<string, mixed> $context
+	 */
+	private function remoteReplyParentAccountId(RemotePost $post, ?string $viewerId, array $context): ?string
+	{
+		if ($post->inReplyToId === null) {
+			return null;
+		}
+
+		$localId = $this->activities->postIdFromUrl($post->inReplyToId);
+		if ($localId !== null) {
+			$parent = $context['local_posts'][$localId] ?? null;
+
+			return $parent !== null && !$parent->isDeleted() ? $parent->authorId : null;
+		}
+
+		$parent = $context['remote_posts'][$post->inReplyToId] ?? null;
+		if ($parent === null || $parent->deletedAt !== null || !$this->remoteParentVisible($parent, $viewerId)) {
+			return null;
+		}
+
+		return $parent->objectAuthorId ?? $parent->actorId;
+	}
+
+	/**
+	 * Whether the viewer may know a remote reply parent exists.
+	 *
+	 * The read rule is the same one status reads apply; without a configured
+	 * access policy only openly addressed audiences are safe to name.
+	 */
+	private function remoteParentVisible(RemotePost $parent, ?string $viewerId): bool
+	{
+		if ($this->remoteAccess !== null) {
+			return $this->remoteAccess->viewerMayRead($parent, $viewerId);
+		}
+
+		return $parent->audience === Visibility::Public || $parent->audience === Visibility::Unlisted;
+	}
+
+	/**
+	 * Mentions the stored ActivityPub markup actually carries.
+	 *
+	 * Remote objects keep the origin's HTML, and federated software marks a
+	 * mention anchor with a `mention` class or rel. Only those anchors are
+	 * projected — an ordinary link is never reported as a mention — and each
+	 * href resolves through the same account projection the status author
+	 * uses, so a local actor id becomes the local account and a remote one
+	 * stays a minimal remote account. The origin's structured `tag` array is
+	 * not stored, so markup is the only honest source.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	private function remoteMentions(string $content): array
+	{
+		if (!str_contains($content, '<a')) {
+			return [];
+		}
+
+		$matched = preg_match_all('/<a\b[^>]*>/i', $content, $tags);
+		if ($matched === false || $matched === 0) {
+			return [];
+		}
+
+		$mentions = [];
+		$seen = [];
+		foreach ($tags[0] as $tag) {
+			if (count($mentions) >= self::MAX_REMOTE_MENTIONS) {
+				break;
+			}
+
+			$href = $this->tagAttribute($tag, 'href');
+			if ($href === null
+				|| !$this->isMentionTag($tag)
+				|| isset($seen[$href])
+				|| mb_strlen($href) > RemoteEventMetadata::MAX_URL_LENGTH
+			) {
+				continue;
+			}
+
+			$scheme = parse_url($href, PHP_URL_SCHEME);
+			if (!is_string($scheme) || !in_array(strtolower($scheme), ['http', 'https'], true)) {
+				continue;
+			}
+
+			$seen[$href] = true;
+			$account = $this->actorAccount($href);
+			$mentions[] = [
+				'id' => $account['id'],
+				'username' => $account['username'],
+				'url' => $account['url'],
+				'acct' => $account['acct'],
+			];
+		}
+
+		return $mentions;
+	}
+
+	/**
+	 * One attribute of an HTML tag, or null when absent or unquoted.
+	 */
+	private function tagAttribute(string $tag, string $name): ?string
+	{
+		$matched = preg_match(
+			'/(?<![\\w-])' . $name . '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\')/i',
+			$tag,
+			$matches,
+		);
+
+		if ($matched !== 1) {
+			return null;
+		}
+
+		$value = $matches[1] !== '' ? $matches[1] : ($matches[2] ?? '');
+
+		return $value === '' ? null : html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+	}
+
+	/**
+	 * Whether an anchor tag is marked as a mention by its class or rel.
+	 */
+	private function isMentionTag(string $tag): bool
+	{
+		foreach (['class', 'rel'] as $attribute) {
+			$value = $this->tagAttribute($tag, $attribute);
+			if ($value !== null && preg_match('/\bmention\b/i', $value) === 1) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * The link-preview card a stored remote object justifies.
+	 *
+	 * Only an Event's participation URL is a real outbound link the core
+	 * stored; every other object reports null rather than inventing a card.
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	private function remoteCard(RemotePost $post): ?array
+	{
+		$event = $post->metadata?->event;
+		$url = $event?->participationUrl;
+		if ($url === null) {
+			return null;
+		}
+
+		return [
+			'url' => $url,
+			'title' => $event->name,
+			'description' => '',
+			'type' => 'link',
 		];
 	}
 
@@ -451,6 +756,7 @@ final class MastodonPresenter
 			'mentions' => [],
 			'tags' => [],
 			'emojis' => [],
+			'card' => null,
 			'poll' => null,
 			'favourited' => false,
 			'reblogged' => false,
@@ -796,16 +1102,20 @@ final class MastodonPresenter
 	 * never fetched, or already deleted — reports null rather than a
 	 * fabricated state. Nesting is bounded so quote cycles cannot recurse.
 	 *
+	 * @param array<string, mixed> $context the remoteContext() result
+	 *
 	 * @return array<string, mixed>|null
 	 */
-	private function remoteQuote(RemotePost $post, ?string $viewerId, int $depth): ?array
+	private function remoteQuote(RemotePost $post, ?string $viewerId, int $depth, array $context): ?array
 	{
 		if ($post->quotedObjectId === null) {
 			return null;
 		}
 
 		$localId = $this->activities->postIdFromUrl($post->quotedObjectId);
-		$local = $localId === null ? null : $this->posts?->find($localId);
+		$local = $localId === null
+			? null
+			: ($context['local_posts'][$localId] ?? $this->posts?->find($localId));
 		if ($local !== null) {
 			if ($local->isDeleted()) {
 				return ['state' => 'deleted', 'quoted_status' => null];
@@ -822,7 +1132,8 @@ final class MastodonPresenter
 			return null;
 		}
 
-		$remote = $this->remotePosts->findPostByObjectId($post->quotedObjectId);
+		$remote = $context['remote_posts'][$post->quotedObjectId]
+			?? $this->remotePosts->findPostByObjectId($post->quotedObjectId);
 		if ($remote === null) {
 			return null;
 		}
