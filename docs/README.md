@@ -42,6 +42,7 @@ one rule this repository has. Everything else goes deeper on one part.
 | [Native AT Protocol PDS](guides/atproto-repository.md) | DID/PLC keys and directory publication, DID documents, durable records, multi-layer MST, signed commits, CAR export/import, firehose, XRPC routes, rotation and the deliberate account-recovery boundary |
 | [Two protocols, one local model](guides/dual-protocol.md) | How ActivityPub and AT Protocol share one local post, what is and is not combined, and why this is not a new protocol |
 | [Mastodon-compatible API](guides/mastodon-api.md) | The disabled-by-default compatibility subset, instance metadata/statistics, scopes, local statuses and polls plus imported remote poll reads/votes, private lists, boosts/reblogs, remote follows, notifications, media, pagination and remaining unsupported endpoints |
+| [Parity baseline](guides/parity-baseline.md) | The executable cross-host feature/API inventory: derived core surface, curated host snapshots with SHA provenance, intentional exclusions and the CI drift check |
 | [Inbound federation](guides/inbound-federation.md) | `POST /inbox` and `/inbox/shared`, verification order, Follow/Undo, Create/Delete/Announce and remote-post storage |
 | [Shared inboxes](guides/shared-inboxes.md) | Actor-document discovery, the shared route, stored peer shared inboxes, delivery batching, fallback and migration |
 | [Remote outbox backfill](guides/remote-backfill.md) | Bounded catch-up of a followed actor's public `Create`/`Announce` outbox, including historical media |
@@ -68,6 +69,7 @@ one rule this repository has. Everything else goes deeper on one part.
 | [Actor document](reference/actor-document.md) | Every field of `GET /@{handle}` and its invariants |
 | [Error codes](reference/error-codes.md) | Every `error.code`, its status and when it appears |
 | [Configuration](reference/configuration.md) | The configuration keys the core reads, and its limits |
+| [Parity inventory](reference/parity-inventory.json) | The generated cross-host capability baseline; see the [parity baseline guide](guides/parity-baseline.md) |
 
 ## Operating
 

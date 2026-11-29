@@ -63,11 +63,14 @@
 		"migration:validate": "@php bin/validate-cutover",
 		"openapi:export": "@php bin/export-openapi",
 		"benchmark:feed": "@php bin/benchmark-feed",
+		"parity:inventory": "@php bin/parity-inventory",
+		"parity:check": "@php bin/parity-inventory --check",
 		"check": [
 			"@lint",
 			"@check:boundary",
 			"@check:attribution",
 			"@check:links",
+			"@parity:check",
 			"@test"
 		]
 	},
