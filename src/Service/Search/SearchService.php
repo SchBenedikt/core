@@ -9,7 +9,9 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Service\Search;
 
+use AlohaSocial\Core\Domain\Federation\HiddenDomainRepository;
 use AlohaSocial\Core\Domain\Moderation\ModerationPolicy;
+use AlohaSocial\Core\Domain\Moderation\StoredModerationPolicy;
 use AlohaSocial\Core\Domain\Search\InvalidSearchCursorException;
 use AlohaSocial\Core\Domain\Search\RemoteActorSearch;
 use AlohaSocial\Core\Domain\Search\RemoteHandle;
@@ -72,6 +74,7 @@ final class SearchService
 		private readonly ?LocalRelationshipService $relationships = null,
 		private readonly ?MuteService $mutes = null,
 		private readonly ?ModerationPolicy $moderation = null,
+		private readonly ?HiddenDomainRepository $hiddenDomains = null,
 	) {
 	}
 
@@ -130,9 +133,13 @@ final class SearchService
 
 		$page = $this->index->search($query, $kinds, $limit, $cursorValue, $excluded);
 
+		$hidden = $viewerId === null
+			? []
+			: array_fill_keys($this->hiddenDomains?->domainsFor($viewerId) ?? [], true);
+
 		$records = [];
 		foreach ($page->records as $record) {
-			if ($this->allowedByModeration($record)) {
+			if ($this->allowedByModeration($record) && !$this->domainHidden($hidden, $record)) {
 				$records[] = $record;
 			}
 		}
@@ -290,5 +297,23 @@ final class SearchService
 		$host = parse_url($record->authorId, PHP_URL_HOST);
 
 		return !is_string($host) || $this->moderation->allowsDomain($host);
+	}
+
+	/**
+	 * Personal domain hides suppress matching records for the signed-in
+	 * reader only; anonymous searches see everything. Author ids without a
+	 * host (local actors) can never match a hidden domain.
+	 *
+	 * @param array<string, true> $hidden
+	 */
+	private function domainHidden(array $hidden, SearchRecord $record): bool
+	{
+		if ($hidden === [] || $record->authorId === null) {
+			return false;
+		}
+
+		$domain = StoredModerationPolicy::domainOf($record->authorId);
+
+		return $domain !== null && isset($hidden[$domain]);
 	}
 }

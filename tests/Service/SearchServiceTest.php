@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Tests\Service;
 
+use AlohaSocial\Core\Domain\Federation\HiddenDomain;
+use AlohaSocial\Core\Domain\Federation\InMemoryHiddenDomainRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryMuteRepository;
 use AlohaSocial\Core\Domain\Search\InMemorySearchIndex;
 use AlohaSocial\Core\Domain\Search\InMemoryTrendRepository;
@@ -132,6 +134,24 @@ final class SearchServiceTest extends TestCase
 		));
 	}
 
+	public function testHiddenDomainsAreExcludedForTheSignedInViewerOnly(): void
+	{
+		$hiddenDomains = new InMemoryHiddenDomainRepository();
+		$hiddenDomains->save(new HiddenDomain('bob', 'blocked.example', Time::parse('2026-11-14T10:00:00Z')));
+		$service = $this->service(null, null, $hiddenDomains);
+		$this->index->upsert($this->record('post:remote', 'hello remote', 'https://blocked.example/users/carol', '2026-11-14T10:00:00Z'));
+		$this->index->upsert($this->record('post:other', 'hello other', 'https://fine.example/users/dave', '2026-11-14T09:59:00Z'));
+		$this->index->upsert($this->record('post:local', 'hello local', 'alice', '2026-11-14T09:58:00Z'));
+
+		$page = $service->search('bob', 'hello', 'statuses', 10, null);
+
+		self::assertSame(['post:other', 'post:local'], array_column($page['statuses'], 'id'));
+		self::assertSame(['post:remote', 'post:other', 'post:local'], array_column(
+			$service->search(null, 'hello', 'statuses', 10, null)['statuses'],
+			'id',
+		));
+	}
+
 	public function testTrendWindowAndInputValidationAreBounded(): void
 	{
 		$service = $this->service();
@@ -152,6 +172,7 @@ final class SearchServiceTest extends TestCase
 	private function service(
 		?RemoteActorSearch $remote = null,
 		?MuteService $mutes = null,
+		?InMemoryHiddenDomainRepository $hiddenDomains = null,
 	): SearchService {
 		return new SearchService(
 			$this->index,
@@ -160,6 +181,8 @@ final class SearchServiceTest extends TestCase
 			$this->trends,
 			null,
 			$mutes,
+			null,
+			$hiddenDomains,
 		);
 	}
 
