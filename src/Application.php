@@ -1420,6 +1420,7 @@ final readonly class Application
 			$queue,
 			$activities,
 			$actorInboxResolver,
+			$transactions,
 		);
 		$remotePollService = new RemotePollService(
 			$remotePollRepository ?? new InMemoryRemotePollRepository(),
