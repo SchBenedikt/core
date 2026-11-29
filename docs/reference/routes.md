@@ -8,7 +8,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 332 routes in total; 78 use the
+`/api/mastodon/v2`). There are 338 routes in total; 78 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -103,6 +103,12 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `timelines.direct` | `GET` | `/api/v1/timelines/direct` | yes | — |
 | `feed.preferences.get` | `GET` | `/api/v1/feed/preferences` | yes | — |
 | `feed.preferences.update` | `PATCH` | `/api/v1/feed/preferences` | yes | — |
+| `preferences.get` | `GET` | `/api/v1/preferences` | yes | — |
+| `preferences.update` | `PUT` | `/api/v1/preferences` | yes | — |
+| `social.ai_content.get` | `GET` | `/api/v1/social/ai-content` | yes | — |
+| `social.ai_content.update` | `PATCH` | `/api/v1/social/ai-content` | yes | — |
+| `social.counts.get` | `GET` | `/api/v1/social/counts` | yes | — |
+| `social.counts.update` | `PATCH` | `/api/v1/social/counts` | yes | — |
 | `markers.show` | `GET` | `/api/v1/markers/{feed}` | yes | — |
 | `markers.update` | `PUT` | `/api/v1/markers/{feed}` | yes | — |
 | `conversations.read` | `POST` | `/api/v1/conversations/{id}/read` | yes | — |
@@ -894,6 +900,58 @@ conversation grouping: verified reply chains collapse into a `conversation`
 payload on the newest member (canonical parent context or a neutral
 placeholder, participants, at most five member replies plus
 `collapsed_count`), and replies are always fetched for that request.
+
+### Preferences and reading controls
+
+```http
+GET /api/v1/preferences
+PUT /api/v1/preferences
+Content-Type: application/json
+
+{"default_visibility": "followers", "default_language": "de",
+ "default_sensitive": true, "expand_media": "hide_all",
+ "hide_ai": true, "hide_counts": false}
+```
+
+`GET` answers `{"preference": {"posting": {...}, "reading": {...}}}`. The
+`posting` defaults (`default_visibility`, `default_language`,
+`default_sensitive`) are `null`/`false` until the reader chooses — a composer
+that omits the field then falls back to the historical public, unlabelled
+start, and an explicit request value always wins over the stored default.
+`PUT` accepts any subset of those fields; an unknown visibility, a malformed
+language tag or a non-boolean is a `422`.
+
+The `reading` block reports the media policy in force. `expand_media` is the
+effective policy — the reader's `media_choice` when one is stored, the
+instance's `reading.media_policy` configuration otherwise — while
+`media_choice` echoes the stored choice (`""` for following the instance)
+and `media_instance` the configured default. `PUT`'s `expand_media` accepts
+`show_all`, `default`, `hide_all` or `""`: the empty string is not a fourth
+policy, it puts the account back to following the instance, so a later
+administrator change still reaches that reader. Anything else is a `422`.
+`hide_ai` and `hide_counts` are the same switches the two routes below
+answer.
+
+```http
+GET   /api/v1/social/ai-content
+PATCH /api/v1/social/ai-content
+PATCH /api/v1/social/counts
+```
+
+`GET /api/v1/social/ai-content` answers `{"hide": false}` until the reader
+turns it on; `PATCH` takes `{"hide": …}` with the boolean spellings
+`true`/`false`, `1`/`0`, `on`/`off`, `yes`/`no` and answers the new state —
+a missing or unclear value is a `422` and flips nothing. The switch hides
+posts that carry a declared AI label; it never inspects content itself.
+`GET`/`PATCH /api/v1/social/counts` is the same shape for the
+like/boost/follower numbers, hidden by default for every account.
+
+All six routes persist one row per reader in `social_user_preference`
+(`UserPreferenceSchema`), exported and erased with the rest of the account
+data. `PATCH /api/v1/feed/preferences` additionally accepts `thread_sort`
+(`oldest` default, `newest`, `most-likes`, `random`, `hotness` — the last
+currently falls back to `oldest`), persisted as the `thread_sort` column of
+`social_feed_preference`.
 
 ### Followed hashtags
 

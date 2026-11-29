@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Domain\Timeline;
 
 use AlohaSocial\Core\Platform\Db\Connection;
+use AlohaSocial\Core\Platform\Db\SchemaUpgrade;
 
 /**
  * Owner-scoped feed display preferences: one row per reader.
@@ -29,9 +30,42 @@ final class FeedPreferenceSchema
 			. ' user_id VARCHAR(255) NOT NULL PRIMARY KEY,'
 			. ' hide_replies SMALLINT NOT NULL DEFAULT 1,'
 			. ' hide_boosts SMALLINT NOT NULL DEFAULT 0,'
+			. ' thread_sort VARCHAR(20) NOT NULL DEFAULT \'oldest\','
 			. ' updated_at VARCHAR(20) NOT NULL'
 			. ')',
 		];
+	}
+
+	/**
+	 * Columns an existing installation has to add. The default keeps every
+	 * stored row reading as the historical oldest-first order.
+	 *
+	 * @return list<string>
+	 */
+	public static function upgradeStatements(): array
+	{
+		return [
+			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN thread_sort VARCHAR(20) NOT NULL DEFAULT \'oldest\'',
+		];
+	}
+
+	/**
+	 * Brings an existing installation's table forward, idempotently.
+	 */
+	public static function upgrade(Connection $connection): void
+	{
+		if (!SchemaUpgrade::tableExists($connection, self::TABLE)) {
+			self::create($connection);
+
+			return;
+		}
+
+		SchemaUpgrade::addColumnIfMissing(
+			$connection,
+			self::TABLE,
+			'thread_sort',
+			'VARCHAR(20) NOT NULL DEFAULT \'oldest\'',
+		);
 	}
 
 	public static function create(Connection $connection): void
