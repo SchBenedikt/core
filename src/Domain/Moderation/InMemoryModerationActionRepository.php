@@ -109,4 +109,9 @@ final class InMemoryModerationActionRepository implements ModerationActionReposi
 		return $this->findActive(ModerationActionKind::SilenceActor, $actorId) !== null
 			|| $this->findActive(ModerationActionKind::SuspendActor, $actorId) !== null;
 	}
+
+	public function isActorSuspended(string $actorId): bool
+	{
+		return $this->findActive(ModerationActionKind::SuspendActor, $actorId) !== null;
+	}
 }

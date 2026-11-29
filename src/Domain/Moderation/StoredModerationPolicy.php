@@ -52,6 +52,24 @@ final class StoredModerationPolicy implements ModerationPolicy
 		return $domain === null || $this->allowsDomain($domain);
 	}
 
+	public function allowsFederation(string $actorId): bool
+	{
+		$actorId = trim($actorId);
+		if ($actorId === '') {
+			return true;
+		}
+
+		// A silence hides the actor locally but keeps it federated; only a
+		// suspension (or a blocked domain) refuses ingest and delivery.
+		if ($this->actions->isActorSuspended($actorId)) {
+			return false;
+		}
+
+		$domain = self::domainOf($actorId);
+
+		return $domain === null || $this->allowsDomain($domain);
+	}
+
 	public function allowsDomain(string $domain): bool
 	{
 		$domain = self::normalizeDomain($domain);

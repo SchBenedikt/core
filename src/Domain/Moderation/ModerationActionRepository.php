@@ -44,5 +44,15 @@ interface ModerationActionRepository
 
 	public function isDomainBlocked(string $domain): bool;
 
+	/**
+	 * True when the actor is silenced or suspended: its content is withheld
+	 * from local audiences. A silence alone does not restrict federation.
+	 */
 	public function isActorRestricted(string $actorId): bool;
+
+	/**
+	 * True only for an active suspension. Suspension — unlike a silence —
+	 * refuses the actor's activities at ingest and outbound delivery.
+	 */
+	public function isActorSuspended(string $actorId): bool;
 }

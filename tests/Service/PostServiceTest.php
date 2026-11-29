@@ -31,6 +31,11 @@ use AlohaSocial\Core\Domain\Federation\RemoteReplyPolicy;
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Media\AttachmentPresenter;
 use AlohaSocial\Core\Domain\Media\InMemoryAttachmentRepository;
+use AlohaSocial\Core\Domain\Moderation\InMemoryModerationActionRepository;
+use AlohaSocial\Core\Domain\Moderation\ModerationAction;
+use AlohaSocial\Core\Domain\Moderation\ModerationActionKind;
+use AlohaSocial\Core\Domain\Moderation\ModerationPolicy;
+use AlohaSocial\Core\Domain\Moderation\StoredModerationPolicy;
 use AlohaSocial\Core\Domain\Post\InMemoryPostRepository;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\PostAccessDeniedException;
@@ -451,6 +456,63 @@ final class PostServiceTest extends TestCase
 		$note = $jobs[0]->payload['activity']['object'];
 		self::assertSame('https://remote.example/notes/1', $note['inReplyTo']);
 		self::assertContains('https://remote.example/users/bob', $note['cc']);
+	}
+
+	public function testAReplyToASuspendedRemoteParentIsNotDelivered(): void
+	{
+		$remotePosts = new InMemoryRemotePostRepository();
+		$remotePosts->insert($this->remoteParent());
+		$actions = new InMemoryModerationActionRepository();
+		$actions->insert(new ModerationAction(
+			'm1',
+			ModerationActionKind::SuspendActor,
+			'https://remote.example/users/bob',
+			null,
+			'admin',
+			null,
+			$this->clock->now(),
+		));
+
+		$post = $this->service(
+			remotePosts: $remotePosts,
+			remoteActors: $this->remoteActorFetcher(),
+			moderation: new StoredModerationPolicy($actions),
+		)->create(new CreatePost('alice', 'hi there', inReplyToId: 'https://remote.example/notes/1'));
+
+		self::assertSame('https://remote.example/users/bob', $post->remoteParentAuthorId);
+		$deliveries = array_values(array_filter(
+			$this->queue->pending(),
+			static fn ($job): bool => $job->type === JobType::FEDERATION_DELIVER,
+		));
+		self::assertSame([], $deliveries, 'A suspended author is refused outbound delivery.');
+	}
+
+	public function testAReplyToASilencedRemoteParentIsStillDelivered(): void
+	{
+		$remotePosts = new InMemoryRemotePostRepository();
+		$remotePosts->insert($this->remoteParent());
+		$actions = new InMemoryModerationActionRepository();
+		$actions->insert(new ModerationAction(
+			'm1',
+			ModerationActionKind::SilenceActor,
+			'https://remote.example/users/bob',
+			null,
+			'admin',
+			null,
+			$this->clock->now(),
+		));
+
+		$this->service(
+			remotePosts: $remotePosts,
+			remoteActors: $this->remoteActorFetcher(),
+			moderation: new StoredModerationPolicy($actions),
+		)->create(new CreatePost('alice', 'hi there', inReplyToId: 'https://remote.example/notes/1'));
+
+		$deliveries = array_values(array_filter(
+			$this->queue->pending(),
+			static fn ($job): bool => $job->type === JobType::FEDERATION_DELIVER,
+		));
+		self::assertCount(1, $deliveries, 'A silence hides the actor locally but does not refuse delivery.');
 	}
 
 	public function testRemoteReplyDeliversThroughTheInboxResolverWithoutAnActorKeyFetch(): void
@@ -949,6 +1011,7 @@ final class PostServiceTest extends TestCase
 		?ReplyPolicyService $replyPolicies = null,
 		?AttachmentPresenter $attachments = null,
 		?PeerRepresentation $peerRepresentation = null,
+		?ModerationPolicy $moderation = null,
 	): PostService {
 		return new PostService(
 			$this->repository,
@@ -972,6 +1035,7 @@ final class PostServiceTest extends TestCase
 			remoteImporter: $remoteImporter,
 			replyPolicies: $replyPolicies,
 			peerRepresentation: $peerRepresentation,
+			moderation: $moderation,
 		);
 	}
 

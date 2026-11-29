@@ -23,4 +23,9 @@ final class AllowsAllModeration implements ModerationPolicy
 	{
 		return true;
 	}
+
+	public function allowsFederation(string $actorId): bool
+	{
+		return true;
+	}
 }
