@@ -18,6 +18,7 @@ use AlohaSocial\Core\Jobs\JobSubject;
 use AlohaSocial\Core\Jobs\JobType;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
+use AlohaSocial\Core\Platform\Db\TransactionRunner;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
 use AlohaSocial\Core\Support\IdGenerator;
 use AlohaSocial\Core\Support\Time;
@@ -48,6 +49,7 @@ final class BlockService
 		private readonly ?JobQueue $queue = null,
 		private readonly ?ActivityFactory $activities = null,
 		private readonly ?ActorInboxResolver $inboxes = null,
+		private readonly ?TransactionRunner $transactions = null,
 	) {
 	}
 
@@ -84,12 +86,19 @@ final class BlockService
 			blockedAt: Time::toSecondPrecision($this->clock->now()),
 		);
 
+		$delivery = $this->deliveryPlan($block, false);
 		try {
-			$this->blocks->insert($block);
+			$this->write(function () use ($block, $delivery): void {
+				$this->blocks->insert($block);
+				if ($delivery !== null) {
+					$this->enqueueDelivery($delivery);
+				}
+			});
 		} catch (DatabaseException $exception) {
 			// Two requests may race between the lookup and the insert. The
 			// unique index is the authority; answer with the winner instead
-			// of turning an idempotent block into a 500.
+			// of turning an idempotent block into a 500. The read runs after
+			// the rollback so it works on every driver.
 			$winner = $this->blocks->findByActor($localUserId, $actorId);
 			if ($winner !== null) {
 				return new BlockResult($winner, false);
@@ -97,8 +106,6 @@ final class BlockService
 
 			throw $exception;
 		}
-
-		$this->queueActivity($block, false);
 
 		return new BlockResult($block, true);
 	}
@@ -116,11 +123,17 @@ final class BlockService
 			return false;
 		}
 
-		if (!$this->blocks->remove($id, $localUserId)) {
+		$delivery = $this->deliveryPlan($block, true);
+		$removed = false;
+		$this->write(function () use ($id, $localUserId, $delivery, &$removed): void {
+			$removed = $this->blocks->remove($id, $localUserId);
+			if ($removed && $delivery !== null) {
+				$this->enqueueDelivery($delivery);
+			}
+		});
+		if (!$removed) {
 			return false;
 		}
-
-		$this->queueActivity($block, true);
 
 		return true;
 	}
@@ -171,48 +184,77 @@ final class BlockService
 		}
 	}
 
+	private function write(callable $work): void
+	{
+		if ($this->transactions === null) {
+			$work();
+			return;
+		}
+
+		$this->transactions->transaction($work);
+	}
+
 	/**
-	 * Queues the signed Block or Undo(Block) when a remote inbox is known.
+	 * Resolves the target inbox and builds the Block/Undo(Block) activity
+	 * before the write transaction opens. Read and configuration failures
+	 * only skip the federation fan-out; they must not roll the local action
+	 * back. Local actors are skipped because their relationship is already
+	 * visible without a network hop.
 	 *
-	 * The local block is already committed: a peer that is offline or does
-	 * not publish an inbox must not make unblocking impossible. The delivery
-	 * queue owns the retries, exactly like post delivery. Local actors are
-	 * skipped because their relationship is already visible without a network
-	 * hop.
+	 * @return array{activity: array<string, mixed>, key_id: string, inbox: string, user_id: string}|null
 	 */
-	private function queueActivity(Block $block, bool $undo): void
+	private function deliveryPlan(Block $block, bool $undo): ?array
 	{
 		if ($this->queue === null || $this->activities === null || $this->inboxes === null) {
-			return;
+			return null;
 		}
 
 		try {
 			$localPrefix = rtrim($this->activities->baseUrl(), '/') . '/@';
 		} catch (ConfigurationException) {
-			return;
+			return null;
 		}
 
 		if (str_starts_with($block->actorId, $localPrefix)) {
-			return;
-		}
-
-		$inbox = $this->inboxes->inboxFor($block->actorId);
-		if ($inbox === null) {
-			return;
+			return null;
 		}
 
 		try {
-			$this->queue->push(JobType::FEDERATION_DELIVER, [
-				'inbox' => $inbox,
-				'activity' => $undo
-					? $this->activities->undoBlock($block)
-					: $this->activities->blockActor($block),
-				'key_id' => $this->activities->keyId($block->localUserId),
-			], subject: JobSubject::account($block->localUserId));
+			$inbox = $this->inboxes->inboxFor($block->actorId);
 		} catch (Throwable) {
-			// The local block is already committed. A queue outage must not
-			// turn a successful local block into an error or lose the row.
+			return null;
 		}
+		if ($inbox === null) {
+			return null;
+		}
+
+		try {
+			$activity = $undo
+				? $this->activities->undoBlock($block)
+				: $this->activities->blockActor($block);
+			$keyId = $this->activities->keyId($block->localUserId);
+		} catch (Throwable) {
+			return null;
+		}
+
+		return [
+			'activity' => $activity,
+			'key_id' => $keyId,
+			'inbox' => $inbox,
+			'user_id' => $block->localUserId,
+		];
+	}
+
+	/**
+	 * @param array{activity: array<string, mixed>, key_id: string, inbox: string, user_id: string} $delivery
+	 */
+	private function enqueueDelivery(array $delivery): void
+	{
+		$this->queue?->push(JobType::FEDERATION_DELIVER, [
+			'inbox' => $delivery['inbox'],
+			'activity' => $delivery['activity'],
+			'key_id' => $delivery['key_id'],
+		], subject: JobSubject::account($delivery['user_id']));
 	}
 
 	/**
