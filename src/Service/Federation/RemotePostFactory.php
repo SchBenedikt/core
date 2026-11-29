@@ -296,8 +296,13 @@ final class RemotePostFactory
 		$embedded = is_array($object) ? $object : [];
 		$content = $this->optionalContent($embedded);
 		$contentWarning = $this->contentWarning($embedded);
-		$objectType = RemoteObjectType::fromActivityType($embedded['type'] ?? null) ?? $target?->objectType ?? RemoteObjectType::Note;
-		$metadata = $this->metadata($embedded, $objectType) ?? $target?->metadata;
+		// A stored canonical row outranks the announcer's embedded copy: the
+		// boost snapshot reconciles to what the origin actually published,
+		// and the embedded document only fills what the store does not know.
+		$objectType = $target?->objectType
+			?? RemoteObjectType::fromActivityType($embedded['type'] ?? null)
+			?? RemoteObjectType::Note;
+		$metadata = $target?->metadata ?? $this->metadata($embedded, $objectType);
 		$audience = $this->announcedAudience($actorId, $activity, $embedded, $target);
 
 		return new RemotePost(
@@ -305,18 +310,18 @@ final class RemotePostFactory
 			objectId: $objectId,
 			actorId: $actorId,
 			kind: RemotePostKind::Boost,
-			content: $content ?? $target?->content ?? '',
-			contentWarning: $contentWarning ?? $target?->contentWarning,
+			content: $target?->content ?? $content ?? '',
+			contentWarning: $target?->contentWarning ?? $contentWarning,
 			publishedAt: $this->publishedAt(
 				$activity['published'] ?? null,
 				$embedded['published'] ?? null,
 				$target === null ? null : Time::format($target->publishedAt),
 			),
-			objectAuthorId: $this->announcedObjectAuthor($embedded) ?? $target?->objectAuthorId,
+			objectAuthorId: $target?->objectAuthorId ?? $this->announcedObjectAuthor($embedded),
 			objectType: $objectType,
 			metadata: $metadata,
-			quotedObjectId: $this->quotedObjectId($embedded) ?? $target?->quotedObjectId,
-			inReplyToId: $this->referenceId($embedded['inReplyTo'] ?? null) ?? $target?->inReplyToId,
+			quotedObjectId: $target?->quotedObjectId ?? $this->quotedObjectId($embedded),
+			inReplyToId: $target?->inReplyToId ?? $this->referenceId($embedded['inReplyTo'] ?? null),
 			audience: $audience,
 		);
 	}

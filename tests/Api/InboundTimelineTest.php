@@ -1140,6 +1140,70 @@ final class InboundTimelineTest extends TestCase
 		self::assertNull($stored->deletedAt);
 	}
 
+	public function testAFollowedBoostOfAnUncachedObjectIsReconciledThroughTheImporter(): void
+	{
+		$remotePosts = new InMemoryRemotePostRepository();
+		$app = $this->app(
+			remotePosts: $remotePosts,
+			remotePostImporter: $this->importer($remotePosts, Visibility::Public),
+		);
+
+		// Bob is followed, so no addressed-boost gate runs; the Announce still
+		// names an object the store does not know. The importer fetches the
+		// canonical object and the boost snapshot carries its verified
+		// content and author rather than the embedded claims.
+		$response = $this->deliver($app, [
+			'id' => 'https://remote.example/activities/boost-uncached',
+			'type' => 'Announce',
+			'actor' => self::BOB,
+			'object' => [
+				'id' => 'https://elsewhere.example/notes/uncached',
+				'type' => 'Note',
+				'content' => 'unverified embedded copy',
+				'attributedTo' => self::BOB,
+			],
+		]);
+
+		self::assertSame(202, $response->status, $response->body);
+		$boost = $remotePosts->findByActivityId('https://remote.example/activities/boost-uncached');
+		self::assertNotNull($boost);
+		self::assertSame('imported remote post', $boost->content);
+		self::assertSame(self::CAROL, $boost->objectAuthorId);
+	}
+
+	public function testAFollowedBoostOfALocalPostNeverTouchesTheImporter(): void
+	{
+		$remotePosts = new InMemoryRemotePostRepository();
+		$calls = 0;
+		$importer = new class ($calls) implements RemotePostImporter {
+			public function __construct(public int $calls)
+			{
+			}
+
+			public function ensure(string $objectId): ?RemotePost
+			{
+				$this->calls++;
+
+				return null;
+			}
+		};
+		$app = $this->app(remotePosts: $remotePosts, remotePostImporter: $importer);
+		$localNoteId = $this->localPost($app, 'public');
+
+		$response = $this->deliver($app, [
+			'id' => 'https://remote.example/activities/boost-local',
+			'type' => 'Announce',
+			'actor' => self::BOB,
+			'object' => $localNoteId,
+		]);
+
+		self::assertSame(202, $response->status, $response->body);
+		self::assertNotNull($remotePosts->findByActivityId('https://remote.example/activities/boost-local'));
+		// A local object id is resolved locally; fetching it over HTTP would
+		// be both wrong and a self-request.
+		self::assertSame(0, $importer->calls);
+	}
+
 	public function testASecondCreateForTheSameObjectIsAnIdempotentNoOp(): void
 	{
 		$remotePosts = new InMemoryRemotePostRepository();
