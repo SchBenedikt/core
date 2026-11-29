@@ -192,9 +192,16 @@ use AlohaSocial\Core\Api\RelatedTagsHandler;
 use AlohaSocial\Core\Api\ShowRemotePostHandler;
 use AlohaSocial\Core\Api\ShowAtprotoPublicationHandler;
 use AlohaSocial\Core\Api\ShowLocalAccountHandler;
+use AlohaSocial\Core\Api\CancelMediaProcessingHandler;
+use AlohaSocial\Core\Api\RetryMediaProcessingHandler;
+use AlohaSocial\Core\Api\ShowMediaCaptionsHandler;
 use AlohaSocial\Core\Api\ShowEmojiHandler;
 use AlohaSocial\Core\Api\ShowGifHandler;
 use AlohaSocial\Core\Api\ShowMediaHandler;
+use AlohaSocial\Core\Api\ShowMediaPlaylistHandler;
+use AlohaSocial\Core\Api\ShowMediaRenditionHandler;
+use AlohaSocial\Core\Api\ShowMediaRenditionMediaHandler;
+use AlohaSocial\Core\Api\ShowMediaStatusHandler;
 use AlohaSocial\Core\Api\ShowPostHandler;
 use AlohaSocial\Core\Api\PostEngagementHandler;
 use AlohaSocial\Core\Api\PostHistoryHandler;
@@ -330,7 +337,10 @@ use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteThreadRepository;
 use AlohaSocial\Core\Domain\Media\AttachmentRepository;
 use AlohaSocial\Core\Domain\Media\InMemoryAttachmentRepository;
+use AlohaSocial\Core\Domain\Media\InMemoryMediaRenditionRepository;
+use AlohaSocial\Core\Domain\Media\MediaRenditionRepository;
 use AlohaSocial\Core\Domain\Media\PdoAttachmentRepository;
+use AlohaSocial\Core\Domain\Media\PdoMediaRenditionRepository;
 use AlohaSocial\Core\Domain\Notification\AcceptAllNotificationTypes;
 use AlohaSocial\Core\Domain\Notification\InMemoryNotificationRepository;
 use AlohaSocial\Core\Domain\Notification\ConversationMuteRepository;
@@ -464,6 +474,12 @@ use AlohaSocial\Core\Domain\Post\InMemoryPostPinRepository;
 use AlohaSocial\Core\Domain\Post\PdoPostPinRepository;
 use AlohaSocial\Core\Domain\Post\PostPinRepository;
 use AlohaSocial\Core\Domain\Translation\TranslationProvider;
+use AlohaSocial\Core\Domain\Tagging\InMemoryPhotoTagRepository;
+use AlohaSocial\Core\Domain\Tagging\PhotoTagRepository;
+use AlohaSocial\Core\Domain\Tagging\PdoPhotoTagRepository;
+use AlohaSocial\Core\Domain\Team\InMemoryTeamRepository;
+use AlohaSocial\Core\Domain\Team\PdoTeamRepository;
+use AlohaSocial\Core\Domain\Team\TeamRepository;
 use AlohaSocial\Core\Service\Collection\MediaCollectionService;
 use AlohaSocial\Core\Service\PinService;
 use AlohaSocial\Core\Http\HandlerMap;
@@ -493,6 +509,7 @@ use AlohaSocial\Core\Platform\Http\BoundedHttpClient;
 use AlohaSocial\Core\Platform\Http\HttpClient;
 use AlohaSocial\Core\Platform\Image\GdImageProcessor;
 use AlohaSocial\Core\Platform\Media\MediaProbe;
+use AlohaSocial\Core\Platform\Media\MediaProcessor;
 use AlohaSocial\Core\Platform\Media\MediaTranscoder;
 use AlohaSocial\Core\Platform\Network\DnsHostResolver;
 use AlohaSocial\Core\Platform\Network\HostResolver;
@@ -606,6 +623,7 @@ use AlohaSocial\Core\Service\Mastodon\MastodonService;
 use AlohaSocial\Core\Service\MediaAccess;
 use AlohaSocial\Core\Service\LinkCard\LinkCardService;
 use AlohaSocial\Core\Service\LinkCard\LinkPreviewJobHandler;
+use AlohaSocial\Core\Service\MediaProcessingJobHandler;
 use AlohaSocial\Core\Service\EmojiService;
 use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\MuteService;
@@ -613,11 +631,13 @@ use AlohaSocial\Core\Platform\Moderation\AdminAuthorization;
 use AlohaSocial\Core\Platform\Moderation\NoAdministrators;
 use AlohaSocial\Core\Service\Moderation\HeldPostService;
 use AlohaSocial\Core\Service\Moderation\ModerationService;
+use AlohaSocial\Core\Service\PhotoTagService;
 use AlohaSocial\Core\Service\PostEngagementService;
 use AlohaSocial\Core\Service\PostService;
 use AlohaSocial\Core\Service\QuoteService;
 use AlohaSocial\Core\Service\TimelinePageBudget;
 use AlohaSocial\Core\Service\TimelineService;
+use AlohaSocial\Core\Service\Team\TeamService;
 use AlohaSocial\Core\Service\Translation\TranslationService;
 use AlohaSocial\Core\Security\OpenSslSecretBox;
 use AlohaSocial\Core\Security\SecretBox;
@@ -684,6 +704,8 @@ final readonly class Application
 		public ?PeerCapabilityRefresher $peerCapabilityRefresher = null,
 		public ?RemoteBackfillScheduler $backfillScheduler = null,
 		public ?GifService $gifs = null,
+		public ?TeamService $teams = null,
+		public ?PhotoTagService $photoTags = null,
 	) {
 	}
 
@@ -744,6 +766,8 @@ final readonly class Application
 		?QuoteGrantRepository $quoteGrantRepository = null,
 		?MediaProbe $mediaProbe = null,
 		?MediaTranscoder $mediaTranscoder = null,
+		?MediaProcessor $mediaProcessor = null,
+		?MediaRenditionRepository $mediaRenditions = null,
 		?ReportRepository $reportRepository = null,
 		?ModerationActionRepository $moderationActions = null,
 		?HeldPostRepository $heldPostRepository = null,
@@ -795,6 +819,8 @@ final readonly class Application
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
 		?PeerCapabilityStore $peerCapabilities = null,
 		?RemoteBackfillCheckpointStore $remoteBackfillCheckpoints = null,
+		?TeamRepository $teamRepository = null,
+		?PhotoTagRepository $photoTagRepository = null,
 	): self {
 		$clock ??= new SystemClock();
 		$config ??= new ArrayConfig([
@@ -839,6 +865,8 @@ final readonly class Application
 		$pendingRemoteUpdates ??= new InMemoryPendingRemoteUpdateStore();
 		$remoteObjectTombstones ??= new InMemoryRemoteObjectTombstoneStore();
 		$remoteBackfillCheckpoints ??= new InMemoryRemoteBackfillCheckpointStore();
+		$teamRepository ??= new InMemoryTeamRepository();
+		$photoTagRepository ??= new InMemoryPhotoTagRepository();
 		$postDeliveries ??= new InMemoryPostDeliveryRepository();
 		$discoverableAccounts ??= new InMemoryDiscoverableAccountSource();
 		$dismissedSuggestions ??= new InMemoryDismissedSuggestionRepository();
@@ -914,6 +942,8 @@ final readonly class Application
 			quoteGrantRepository: $quoteGrantRepository,
 			mediaProbe: $mediaProbe,
 			mediaTranscoder: $mediaTranscoder,
+			mediaProcessor: $mediaProcessor,
+			mediaRenditions: $mediaRenditions,
 			reportRepository: $reportRepository,
 			moderationActions: $moderationActions,
 			heldPostRepository: $heldPostRepository,
@@ -977,6 +1007,8 @@ final readonly class Application
 			remoteBackfillCheckpoints: $remoteBackfillCheckpoints,
 			discoverableAccounts: $discoverableAccounts,
 			dismissedSuggestions: $dismissedSuggestions,
+			teamRepository: $teamRepository,
+			photoTagRepository: $photoTagRepository,
 			peerCapabilities: $peerCapabilities,
 		);
 	}
@@ -1085,6 +1117,10 @@ final readonly class Application
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
 		?PeerCapabilityStore $peerCapabilities = null,
 		?RemoteBackfillCheckpointStore $remoteBackfillCheckpoints = null,
+		?TeamRepository $teamRepository = null,
+		?PhotoTagRepository $photoTagRepository = null,
+		?MediaProcessor $mediaProcessor = null,
+		?MediaRenditionRepository $mediaRenditions = null,
 	): self {
 		$clock ??= new SystemClock();
 		$pds = PdsConfig::enabled($config)
@@ -1112,6 +1148,8 @@ final readonly class Application
 		$remoteBackfillCheckpoints ??= new PdoRemoteBackfillCheckpointStore($database);
 		$postDeliveries ??= new PdoPostDeliveryRepository($database);
 		$dismissedSuggestions ??= new PdoDismissedSuggestionRepository($database);
+		$teamRepository ??= new PdoTeamRepository($database);
+		$photoTagRepository ??= new PdoPhotoTagRepository($database);
 		$peerCapabilities ??= new PdoPeerCapabilityStore($database);
 
 		return self::assemble(
@@ -1190,6 +1228,8 @@ final readonly class Application
 			remotePollRepository: new PdoRemotePollRepository($database),
 			remotePollVoteRepository: new PdoRemotePollVoteRepository($database),
 			quoteGrantRepository: new PdoQuoteGrantRepository($database),
+			mediaProcessor: $mediaProcessor,
+			mediaRenditions: $mediaRenditions ?? new PdoMediaRenditionRepository($database),
 			blobStore: $blobStore,
 			imageProcessor: $imageProcessor ?? new GdImageProcessor(),
 			hostResolver: $hostResolver,
@@ -1221,6 +1261,8 @@ final readonly class Application
 			remoteBackfillCheckpoints: $remoteBackfillCheckpoints,
 			discoverableAccounts: $discoverableAccounts,
 			dismissedSuggestions: $dismissedSuggestions,
+			teamRepository: $teamRepository,
+			photoTagRepository: $photoTagRepository,
 			peerCapabilities: $peerCapabilities,
 		);
 	}
@@ -1297,6 +1339,8 @@ final readonly class Application
 		?QuoteGrantRepository $quoteGrantRepository = null,
 		?MediaProbe $mediaProbe = null,
 		?MediaTranscoder $mediaTranscoder = null,
+		?MediaProcessor $mediaProcessor = null,
+		?MediaRenditionRepository $mediaRenditions = null,
 		?ReportRepository $reportRepository = null,
 		?ModerationActionRepository $moderationActions = null,
 		?HeldPostRepository $heldPostRepository = null,
@@ -1344,6 +1388,8 @@ final readonly class Application
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
 		?PeerCapabilityStore $peerCapabilities = null,
 		?RemoteBackfillCheckpointStore $remoteBackfillCheckpoints = null,
+		?TeamRepository $teamRepository = null,
+		?PhotoTagRepository $photoTagRepository = null,
 	): self {
 		// A delivery target requires something that can sign and something
 		// that can reach the peer. Failing here beats queueing a job that can
@@ -1359,6 +1405,7 @@ final readonly class Application
 		$pinRepository ??= new InMemoryPostPinRepository();
 		$mediaCollectionRepository ??= new InMemoryMediaCollectionRepository();
 		$linkCardRepository ??= new InMemoryLinkCardRepository();
+		$mediaRenditions ??= new InMemoryMediaRenditionRepository();
 		$emojiCatalog ??= new InMemoryEmojiCatalog();
 		$gifCatalog ??= new InMemoryGifCatalog();
 		$remoteEmojiRepository ??= new InMemoryRemoteEmojiRepository();
@@ -1380,6 +1427,8 @@ final readonly class Application
 		$hiddenDomainRepository ??= new InMemoryHiddenDomainRepository();
 		$discoverableAccounts ??= new InMemoryDiscoverableAccountSource();
 		$dismissedSuggestions ??= new InMemoryDismissedSuggestionRepository();
+		$teamRepository ??= new InMemoryTeamRepository();
+		$photoTagRepository ??= new InMemoryPhotoTagRepository();
 		$peerCapabilities ??= new InMemoryPeerCapabilityStore();
 		$notificationSenderAge ??= new UnknownNotificationSenderAge();
 		$notificationEventSink ??= new NullNotificationEventSink();
@@ -1405,6 +1454,10 @@ final readonly class Application
 				transcoder: $mediaTranscoder,
 				blobDeletion: $mediaBlobDeletion,
 				linkCards: $linkCardService,
+				processor: $mediaProcessor,
+				renditions: $mediaRenditions,
+				queue: $queue,
+				logger: $logger,
 			);
 		$emojiService = new EmojiService($config, $emojiCatalog, $mediaService);
 		$gifService = $mediaService === null
@@ -1423,6 +1476,7 @@ final readonly class Application
 			$logger,
 			$mediaBlobDeletion,
 			$linkCardRepository,
+			$mediaRenditions,
 			$remoteEmojiRepository,
 			$emojiCatalog,
 		);
@@ -1713,6 +1767,19 @@ final readonly class Application
 			$localAccounts,
 			$localRelationships,
 			$mediaService,
+		);
+		$teamService = new TeamService($teamRepository, $clock, $ids);
+		$photoTagService = new PhotoTagService(
+			$photoTagRepository,
+			$posts,
+			$attachmentRepository,
+			$postService,
+			$activities,
+			$clock,
+			mentions: $mentionResolver,
+			localActors: $localActors,
+			notifications: $notificationService,
+			transactions: $transactions,
 		);
 		$mediaCollectionService ??= new MediaCollectionService(
 			$mediaCollectionRepository,
@@ -2148,6 +2215,13 @@ final readonly class Application
 			->with(ShowRemoteThreadHandler::class, static fn (): ShowRemoteThreadHandler => new ShowRemoteThreadHandler($remoteThreadService))
 			->with(UploadMediaHandler::class, static fn (): UploadMediaHandler => new UploadMediaHandler($mediaService))
 			->with(ShowMediaHandler::class, static fn (): ShowMediaHandler => new ShowMediaHandler($mediaService, $mediaAccess))
+			->with(ShowMediaStatusHandler::class, static fn (): ShowMediaStatusHandler => new ShowMediaStatusHandler($mediaService, $mediaAccess))
+			->with(ShowMediaPlaylistHandler::class, static fn (): ShowMediaPlaylistHandler => new ShowMediaPlaylistHandler($mediaService, $mediaAccess))
+			->with(ShowMediaRenditionHandler::class, static fn (): ShowMediaRenditionHandler => new ShowMediaRenditionHandler($mediaService, $mediaAccess))
+			->with(ShowMediaRenditionMediaHandler::class, static fn (): ShowMediaRenditionMediaHandler => new ShowMediaRenditionMediaHandler($mediaService, $mediaAccess))
+			->with(ShowMediaCaptionsHandler::class, static fn (): ShowMediaCaptionsHandler => new ShowMediaCaptionsHandler($mediaService, $mediaAccess))
+			->with(RetryMediaProcessingHandler::class, static fn (): RetryMediaProcessingHandler => new RetryMediaProcessingHandler($mediaService))
+			->with(CancelMediaProcessingHandler::class, static fn (): CancelMediaProcessingHandler => new CancelMediaProcessingHandler($mediaService))
 			->with(CustomEmojisHandler::class, static fn (): CustomEmojisHandler => new CustomEmojisHandler($emojiService))
 			->with(ShowEmojiHandler::class, static fn (): ShowEmojiHandler => new ShowEmojiHandler($emojiCatalog, $mediaService, $mediaAccess))
 			->with(GifsHandler::class, static fn (): GifsHandler => new GifsHandler($gifService))
@@ -2344,6 +2418,19 @@ final readonly class Application
 				new MediaBlobDeleteHandler($blobStore),
 			);
 		}
+		if ($mediaService !== null && $blobStore !== null) {
+			$jobHandlers = $jobHandlers->with(
+				JobType::MEDIA_PROCESS,
+				new MediaProcessingJobHandler(
+					$attachmentRepository,
+					$blobStore,
+					$mediaService,
+					$mediaProcessor,
+					$mediaProbe,
+					$logger,
+				),
+			);
+		}
 		$jobHandlers = $jobHandlers
 			->with(JobType::ATPROTO_PUBLISH, new AtprotoPublishHandler($atprotoService, $logger))
 			->with(JobType::ATPROTO_DELETE, new AtprotoDeleteHandler($atprotoService, $logger))
@@ -2455,6 +2542,8 @@ final readonly class Application
 			$peerCapabilityRefresher,
 			$backfillScheduler,
 			$gifService,
+			$teamService,
+			$photoTagService,
 		);
 	}
 

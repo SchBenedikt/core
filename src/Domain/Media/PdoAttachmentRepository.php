@@ -29,7 +29,8 @@ use function array_map;
 final class PdoAttachmentRepository implements AttachmentRepository
 {
 	private const COLUMNS = 'id, owner_id, storage_key, thumbnail_key, mime_type, width, height, byte_size, alt_text,'
-		. ' created_at, source_url, media_kind, duration_seconds, animated, focus_x, focus_y';
+		. ' created_at, source_url, media_kind, duration_seconds, animated, focus_x, focus_y,'
+		. ' processing_state, processing_error, processing_attempts, captions_key, caption_language';
 
 	public function __construct(
 		private readonly Connection $db,
@@ -52,7 +53,9 @@ final class PdoAttachmentRepository implements AttachmentRepository
 			. ' (' . self::COLUMNS . ')'
 			. ' VALUES (:id, :owner_id, :storage_key, :thumbnail_key, :mime_type,'
 			. ' :width, :height, :byte_size, :alt_text, :created_at, :source_url,'
-			. ' :media_kind, :duration_seconds, :animated, :focus_x, :focus_y)',
+			. ' :media_kind, :duration_seconds, :animated, :focus_x, :focus_y,'
+			. ' :processing_state, :processing_error, :processing_attempts,'
+			. ' :captions_key, :caption_language)',
 			[
 				'id' => $attachment->id,
 				'owner_id' => $attachment->ownerId,
@@ -70,6 +73,11 @@ final class PdoAttachmentRepository implements AttachmentRepository
 				'animated' => $attachment->animated ? 1 : 0,
 				'focus_x' => $attachment->focusX,
 				'focus_y' => $attachment->focusY,
+				'processing_state' => $attachment->processingState->value,
+				'processing_error' => $attachment->processingError,
+				'processing_attempts' => $attachment->processingAttempts,
+				'captions_key' => $attachment->captionsKey,
+				'caption_language' => $attachment->captionLanguage,
 			],
 		);
 	}
@@ -97,6 +105,55 @@ final class PdoAttachmentRepository implements AttachmentRepository
 		$this->db->execute(
 			'UPDATE ' . AttachmentSchema::TABLE . ' SET focus_x = :focus_x, focus_y = :focus_y WHERE id = :id',
 			['id' => $id, 'focus_x' => $focusX, 'focus_y' => $focusY],
+		);
+	}
+
+	public function updateProcessing(
+		string $id,
+		MediaProcessingState $state,
+		?string $error,
+		int $attempts,
+	): void {
+		$this->db->execute(
+			'UPDATE ' . AttachmentSchema::TABLE
+			. ' SET processing_state = :state, processing_error = :error,'
+			. ' processing_attempts = :attempts WHERE id = :id',
+			[
+				'id' => $id,
+				'state' => $state->value,
+				'error' => $error,
+				'attempts' => $attempts,
+			],
+		);
+	}
+
+	public function updateThumbnailKey(string $id, string $thumbnailKey): void
+	{
+		$this->db->execute(
+			'UPDATE ' . AttachmentSchema::TABLE . ' SET thumbnail_key = :thumbnail_key WHERE id = :id',
+			['id' => $id, 'thumbnail_key' => $thumbnailKey],
+		);
+	}
+
+	public function updateCaptions(string $id, ?string $captionsKey, ?string $captionLanguage): void
+	{
+		$this->db->execute(
+			'UPDATE ' . AttachmentSchema::TABLE
+			. ' SET captions_key = :captions_key, caption_language = :caption_language WHERE id = :id',
+			[
+				'id' => $id,
+				'captions_key' => $captionsKey,
+				'caption_language' => $captionLanguage,
+			],
+		);
+	}
+
+	public function videoBytesForOwner(string $ownerId): int
+	{
+		return (int) $this->db->fetchValue(
+			'SELECT COALESCE(SUM(byte_size), 0) FROM ' . AttachmentSchema::TABLE
+			. " WHERE owner_id = :owner_id AND media_kind = 'video'",
+			['owner_id' => $ownerId],
 		);
 	}
 
@@ -215,6 +272,19 @@ final class PdoAttachmentRepository implements AttachmentRepository
 			animated: (int) ($row['animated'] ?? 0) === 1,
 			focusX: ($row['focus_x'] ?? null) === null ? null : (float) $row['focus_x'],
 			focusY: ($row['focus_y'] ?? null) === null ? null : (float) $row['focus_y'],
+			processingState: MediaProcessingState::fromStored(
+				isset($row['processing_state']) ? (string) $row['processing_state'] : null,
+			),
+			processingError: ($row['processing_error'] ?? null) === null
+				? null
+				: (string) $row['processing_error'],
+			processingAttempts: (int) ($row['processing_attempts'] ?? 0),
+			captionsKey: ($row['captions_key'] ?? null) === null
+				? null
+				: (string) $row['captions_key'],
+			captionLanguage: ($row['caption_language'] ?? null) === null
+				? null
+				: (string) $row['caption_language'],
 		);
 	}
 }
