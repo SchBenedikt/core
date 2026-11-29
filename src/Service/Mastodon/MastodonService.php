@@ -87,6 +87,7 @@ use AlohaSocial\Core\Service\MuteService;
 use AlohaSocial\Core\Service\PostService;
 use AlohaSocial\Core\Service\ReactionException;
 use AlohaSocial\Core\Service\ReactionService;
+use AlohaSocial\Core\Service\TimelinePageBudget;
 use AlohaSocial\Core\Service\TimelineService;
 use AlohaSocial\Core\Service\Translation\TranslationFailedException;
 use AlohaSocial\Core\Service\Translation\TranslationService;
@@ -274,12 +275,17 @@ final class MastodonService
 			[$after, $afterId] = $this->homeCursor($userId, $sinceId);
 		}
 
-		$entries = $this->homeTimelines->home(
+		// The compatibility timeline gets the same bounded scan as the native
+		// one: a page may come back short when moderation rejects a long run,
+		// and the Link header still lets the client continue from the last
+		// visible status.
+		$entries = $this->homeTimelines->homePage(
 			$userId,
 			$this->clamp($limit),
 			$cursorTime?->format('Y-m-d\\TH:i:s\\Z'),
 			$cursorId,
-		);
+			scanLimit: TimelinePageBudget::fromConfig($this->config)->homeScanLimit,
+		)->entries;
 
 		if ($after !== null && $afterId !== null) {
 			$entries = array_values(array_filter($entries, static fn (TimelineEntry $entry): bool =>
