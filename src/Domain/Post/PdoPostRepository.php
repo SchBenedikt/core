@@ -583,6 +583,19 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 		return $links;
 	}
 
+	public function publicPostsSince(DateTimeImmutable $since, int $limit): array
+	{
+		$sql = 'SELECT ' . self::COLUMNS . ' FROM ' . PostSchema::TABLE . ' p'
+			. ' WHERE p.deleted_at IS NULL AND p.archived_at IS NULL AND p.visibility = :public'
+			. ' AND p.published_at >= :since'
+			. ' ORDER BY p.published_at DESC, p.id DESC LIMIT ' . $this->limit($limit);
+
+		return $this->hydrateAll($this->db->fetchAll($sql, [
+			'public' => Visibility::Public->value,
+			'since' => Time::format($since),
+		]));
+	}
+
 	public function authorTimeline(
 		string $userId,
 		int $limit,

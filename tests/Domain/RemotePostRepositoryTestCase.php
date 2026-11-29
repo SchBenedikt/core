@@ -417,6 +417,36 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 		self::assertSame([], $repository->findByActivityIds([]));
 	}
 
+	public function testPublicPostsSinceIsWindowedPublicOnlyAndDeterministic(): void
+	{
+		$repository = $this->repository();
+		$public = Visibility::Public;
+		$repository->insert($this->remote('a1', 'o1', 'bob', '2026-11-11T10:00:00Z', audience: $public));
+		$repository->insert($this->remote('a2', 'o2', 'bob', '2026-11-11T10:00:00Z', audience: $public));
+		$repository->insert($this->remote('a3', 'o3', 'bob', '2026-11-11T10:01:00Z', audience: $public));
+		$repository->insert($this->remote('a4', 'o4', 'bob', '2026-11-11T10:02:00Z', audience: Visibility::Followers));
+		$repository->insert($this->remote('a5', 'o5', 'bob', '2026-11-11T10:03:00Z'));
+		$repository->insert($this->remote('a6', 'o6', 'bob', '2026-11-10T09:00:00Z', audience: $public));
+		$repository->insert($this->remote('a7', 'o7', 'bob', '2026-11-11T10:04:00Z', kind: RemotePostKind::Boost, audience: $public));
+		$repository->insert($this->remote('a8', 'o8', 'bob', '2026-11-11T10:05:00Z', audience: $public));
+		$repository->softDeleteByActivityId('a8', 'bob', Time::parse('2026-11-11T11:00:00Z'));
+
+		$since = Time::parse('2026-11-11T00:00:00Z');
+		$posts = $repository->publicPostsSince($since, 10);
+
+		// Newest first, activity id descending on a timestamp tie; followers,
+		// unknown, boosted, deleted and out-of-window rows never appear.
+		self::assertSame(['a3', 'a2', 'a1'], array_map(
+			static fn (RemotePost $post): string => $post->activityId,
+			$posts,
+		));
+		self::assertSame(['a3'], array_map(
+			static fn (RemotePost $post): string => $post->activityId,
+			$repository->publicPostsSince($since, 1),
+		));
+		self::assertSame([], $repository->publicPostsSince(Time::parse('2026-11-12T00:00:00Z'), 10));
+	}
+
 	public function testUpdatePostContentCanChangeTheAudience(): void
 	{
 		$repository = $this->repository();

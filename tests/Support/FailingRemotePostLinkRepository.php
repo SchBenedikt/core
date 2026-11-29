@@ -111,6 +111,14 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 		return $this->inner->timelineForActors($actorIds, $limit, $before);
 	}
 
+	/**
+	 * @return list<RemotePost>
+	 */
+	public function publicPostsSince(DateTimeImmutable $since, int $limit): array
+	{
+		return $this->inner->publicPostsSince($since, $limit);
+	}
+
 	public function linkAttachments(string $activityId, array $attachmentIds): void
 	{
 		throw new DatabaseException('The test link failure.');
