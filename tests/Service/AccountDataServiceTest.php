@@ -10,6 +10,8 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Tests\Service;
 
 use AlohaSocial\Core\Domain\Account\AccountDeletionSchema;
+use AlohaSocial\Core\Domain\Account\AccountEndorsementSchema;
+use AlohaSocial\Core\Domain\Account\AccountNoteSchema;
 use AlohaSocial\Core\Domain\Account\FeaturedTagSchema;
 use AlohaSocial\Core\Domain\Account\PdoAccountDataRepository;
 use AlohaSocial\Core\Jobs\InMemoryJobQueue;
@@ -150,6 +152,14 @@ final class AccountDataServiceTest extends TestCase
 		self::assertSame(['interaction-a'], array_column($archive['data']['social_atproto_interaction'], 'post_id'));
 		self::assertSame(['alice'], array_column($archive['data']['social_atproto_feed_subscription'], 'user_id'));
 		self::assertSame(
+			['alice'],
+			array_column($archive['data'][AccountNoteSchema::TABLE], 'user_id'),
+		);
+		self::assertSame(
+			['alice'],
+			array_column($archive['data'][AccountEndorsementSchema::TABLE], 'user_id'),
+		);
+		self::assertSame(
 			['did:plc:followed-by-alice'],
 			array_column($archive['data']['social_atproto_follow'], 'subject_did'),
 		);
@@ -238,6 +248,10 @@ final class AccountDataServiceTest extends TestCase
 			['suggestion-alice'],
 			array_column($this->rows(DismissedSuggestionSchema::TABLE), 'target_id'),
 		);
+		// Notes and endorsements die with the account in both directions:
+		// alice's own rows go, and so do bob's rows that name alice.
+		self::assertSame(['carol'], array_column($this->rows(AccountNoteSchema::TABLE), 'target_id'));
+		self::assertSame(['carol'], array_column($this->rows(AccountEndorsementSchema::TABLE), 'target_id'));
 
 		self::assertSame(['att-b'], array_column($this->rows(AttachmentSchema::TABLE), 'id'));
 		self::assertTrue($this->blobs->exists('media/att-b/original.jpg'));
@@ -588,6 +602,8 @@ final class AccountDataServiceTest extends TestCase
 		UserPreferenceSchema::create($this->database);
 		FollowedHashtagSchema::create($this->database);
 		FeaturedTagSchema::create($this->database);
+		AccountNoteSchema::create($this->database);
+		AccountEndorsementSchema::create($this->database);
 		DismissedSuggestionSchema::create($this->database);
 		AtprotoPublicationSchema::create($this->database);
 		AtprotoFeedSubscriptionSchema::create($this->database);
@@ -1054,7 +1070,34 @@ final class AccountDataServiceTest extends TestCase
 				'target_id' => 'suggestion-' . $other,
 				'created_at' => '2026-11-16T10:53:00Z',
 			]);
+			$this->insert(AccountNoteSchema::TABLE, [
+				'user_id' => $user,
+				'target_id' => $other,
+				'comment' => $user . ' note about ' . $other,
+				'created_at' => '2026-11-16T10:54:00Z',
+				'updated_at' => '2026-11-16T10:54:00Z',
+			]);
+			$this->insert(AccountEndorsementSchema::TABLE, [
+				'id' => 'endorsement-' . $user,
+				'user_id' => $user,
+				'target_id' => $other,
+				'endorsed_at' => '2026-11-16T10:55:00Z',
+			]);
 		}
+
+		$this->insert(AccountNoteSchema::TABLE, [
+			'user_id' => 'bob',
+			'target_id' => 'carol',
+			'comment' => 'bob note about carol',
+			'created_at' => '2026-11-16T10:56:00Z',
+			'updated_at' => '2026-11-16T10:56:00Z',
+		]);
+		$this->insert(AccountEndorsementSchema::TABLE, [
+			'id' => 'endorsement-bob-carol',
+			'user_id' => 'bob',
+			'target_id' => 'carol',
+			'endorsed_at' => '2026-11-16T10:57:00Z',
+		]);
 
 		$this->insert(AccountListSchema::MEMBER_TABLE, [
 			'list_id' => 'list-alice', 'account_id' => 'bob', 'created_at' => '2026-11-16T10:52:00Z',

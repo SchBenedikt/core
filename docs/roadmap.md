@@ -61,7 +61,7 @@ the host that serves it. See
 
 | Measure | Value |
 | --- | --- |
-| HTTP contract | 364 routes, 80 of them under the Mastodon prefix |
+| HTTP contract | 374 routes, 85 of them under the Mastodon prefix |
 | Persistence | 58 schema classes, in-memory and PDO adapters behind shared contract tests |
 | Tests | 243 PHP test files (3122 tests, 56712 assertions, 13 deprecations) and 11 UI test files (81 tests) |
 | Versions | core `0.8.0` / UI `0.8.0` / HostBridge contract `1` / HTTP `v1`; the `0.8.x` pair is enforced by tests ([matrix](guides/host-integration.md#compatibility)) |
@@ -188,11 +188,12 @@ owner or an accepted follower, and the authenticated media route applies the
   UI, credential storage, PDS selection and the event transport stay with the host. See
   [AT Protocol publishing](guides/atproto.md) and
   [two protocols, one model](guides/dual-protocol.md).
-- **Mastodon compatibility** — 52 local routes behind a configurable,
+- **Mastodon compatibility** — 83 local routes behind a configurable,
   disabled-by-default prefix: instance metadata/statistics, public and list
   timelines, status read/create/delete, reblogs, context, polls, favourites,
   bookmarks, mutes, lists, notifications, local search, media management,
-  account profiles, follower/following lists, featured hashtags, locked-account
+  account profiles, follower/following lists, featured hashtags, private
+  account notes, public account endorsements, familiar followers, locked-account
   follow requests and verify credentials.
 - **HTTP contract** — one route manifest, generic kernel, one error shape,
   OpenAPI 3.1 export and stable error codes. See [routes](reference/routes.md).

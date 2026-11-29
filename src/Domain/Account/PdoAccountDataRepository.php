@@ -282,6 +282,16 @@ final class PdoAccountDataRepository implements AccountDataRepository
 			'delete' => 'user_id = :user',
 			'order' => 'user_id, hashtag',
 		],
+		AccountNoteSchema::TABLE => [
+			'export' => 'user_id = :user',
+			'delete' => 'user_id = :user OR target_id = :user',
+			'order' => 'user_id, target_id',
+		],
+		AccountEndorsementSchema::TABLE => [
+			'export' => 'user_id = :user',
+			'delete' => 'user_id = :user OR target_id = :user',
+			'order' => 'user_id, endorsed_at, id',
+		],
 		FilterSchema::TABLE => [
 			'export' => 'user_id = :user',
 			'delete' => 'user_id = :user',
@@ -468,6 +478,8 @@ final class PdoAccountDataRepository implements AccountDataRepository
 		DismissedSuggestionSchema::TABLE,
 		FollowedHashtagSchema::TABLE,
 		FeaturedTagSchema::TABLE,
+		AccountNoteSchema::TABLE,
+		AccountEndorsementSchema::TABLE,
 		FilterSchema::TABLE,
 		RecommendationSchema::PREFERENCE_TABLE,
 		RecommendationSchema::FEEDBACK_TABLE,

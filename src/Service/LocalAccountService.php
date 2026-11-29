@@ -110,7 +110,7 @@ final class LocalAccountService
 	 * @throws UnknownLocalActorException
 	 * @throws ConfigurationException
 	 *
-	 * @return array{following: bool, followed_by: bool, blocking: bool, muting: bool}
+	 * @return array{following: bool, followed_by: bool, blocking: bool, muting: bool, endorsed: bool, note: string}
 	 */
 	public function relationship(string $viewerId, string $targetId): array
 	{
@@ -121,6 +121,8 @@ final class LocalAccountService
 			'followed_by' => $relationship['followed_by'],
 			'blocking' => $relationship['blocking'],
 			'muting' => $relationship['muting'],
+			'endorsed' => $relationship['endorsed'],
+			'note' => $relationship['note'],
 		];
 	}
 

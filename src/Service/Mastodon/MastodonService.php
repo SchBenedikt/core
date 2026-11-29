@@ -72,11 +72,14 @@ use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Platform\Http\HttpClientException;
 use AlohaSocial\Core\Platform\Storage\StorageException;
 use AlohaSocial\Core\Service\AccountListService;
+use AlohaSocial\Core\Service\AccountNoteService;
 use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\BoostService;
 use AlohaSocial\Core\Service\CreatePost;
 use AlohaSocial\Core\Service\ConversationService;
 use AlohaSocial\Core\Service\EmojiService;
+use AlohaSocial\Core\Service\EndorsementService;
+use AlohaSocial\Core\Service\FamiliarFollowersService;
 use AlohaSocial\Core\Service\FeaturedTagLimitException;
 use AlohaSocial\Core\Service\FeaturedTagService;
 use AlohaSocial\Core\Service\FeedMarkerService;
@@ -195,6 +198,9 @@ final class MastodonService
 		private readonly ?FollowedHashtagRepository $followedHashtags = null,
 		private readonly ?AtprotoFollowRepository $atprotoFollows = null,
 		private readonly ?FeedPreferenceRepository $feedPreferences = null,
+		private readonly ?AccountNoteService $accountNotes = null,
+		private readonly ?EndorsementService $endorsements = null,
+		private readonly ?FamiliarFollowersService $familiarFollowers = null,
 		private readonly ?UserPreferenceService $userPreferences = null,
 		private readonly ?AiContentService $aiContent = null,
 	) {
@@ -2966,6 +2972,212 @@ final class MastodonService
 	}
 
 	/**
+	 * `POST /accounts/{id}/note` — set or clear the signed-in account's
+	 * private note about another account. The note is owner-scoped: it is
+	 * readable only through the viewer's own relationship projections and
+	 * is never federated. An empty comment clears the note.
+	 *
+	 * @return array<string, mixed> the updated relationship
+	 */
+	public function setAccountNote(string $userId, string $targetId, mixed $comment): array
+	{
+		$this->requireEnabled();
+		$this->requireLocalAccount($userId);
+		$notes = $this->requireAccountNotes();
+		$targetId = $this->requireAccountTarget($targetId);
+
+		try {
+			$notes->set($userId, $targetId, $comment);
+		} catch (ValidationException $exception) {
+			throw new MastodonRequestException(422, 'validation_failed', $exception->getMessage());
+		}
+
+		return $this->accountRelationship($userId, $targetId);
+	}
+
+	/**
+	 * `POST /accounts/{id}/pin` — feature another account on the signed-in
+	 * account's profile. The target must be an account the viewer already
+	 * follows with an accepted edge; featuring twice keeps the first
+	 * endorsement.
+	 *
+	 * @return array<string, mixed> the updated relationship
+	 */
+	public function pinAccount(string $userId, string $targetId): array
+	{
+		$this->requireEnabled();
+		$this->requireLocalAccount($userId);
+		$endorsements = $this->requireEndorsements();
+		$targetId = $this->requireAccountTarget($targetId);
+
+		try {
+			$endorsements->endorse($userId, $targetId);
+		} catch (ValidationException $exception) {
+			throw new MastodonRequestException(422, 'validation_failed', $exception->getMessage());
+		}
+
+		return $this->accountRelationship($userId, $targetId);
+	}
+
+	/**
+	 * `POST /accounts/{id}/unpin` — stop featuring an account. Unfeaturing
+	 * one that was not featured is a successful no-op.
+	 *
+	 * @return array<string, mixed> the updated relationship
+	 */
+	public function unpinAccount(string $userId, string $targetId): array
+	{
+		$this->requireEnabled();
+		$this->requireLocalAccount($userId);
+		$endorsements = $this->requireEndorsements();
+		$targetId = $this->requireAccountTarget($targetId);
+
+		try {
+			$endorsements->unendorse($userId, $targetId);
+		} catch (ValidationException $exception) {
+			throw new MastodonRequestException(422, 'validation_failed', $exception->getMessage());
+		}
+
+		return $this->accountRelationship($userId, $targetId);
+	}
+
+	/**
+	 * `GET /endorsements` — the accounts the signed-in account features,
+	 * newest first. Only the viewer's own endorsements are listed.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	public function endorsements(string $userId, int $limit, int $offset = 0): array
+	{
+		$this->requireEnabled();
+		$this->requireLocalAccount($userId);
+		$endorsements = $this->requireEndorsements();
+
+		$limit = max(1, min($limit, 80));
+
+		$entities = [];
+		foreach ($endorsements->list($userId, $limit, $offset) as $endorsement) {
+			$targetId = $endorsement->targetId;
+			if ($this->localActors?->has($targetId) !== true && !$this->isRemoteActorId($targetId)) {
+				continue;
+			}
+
+			$entities[] = $this->presenter->actorAccount($targetId);
+		}
+
+		return $entities;
+	}
+
+	/**
+	 * `GET /accounts/familiar_followers` — for each requested account, the
+	 * accounts the viewer follows that also follow it, capped per target.
+	 *
+	 * @param list<string> $targetIds
+	 *
+	 * @return list<array{id: string, accounts: list<array<string, mixed>>}>
+	 */
+	public function familiarFollowers(string $userId, array $targetIds): array
+	{
+		$this->requireEnabled();
+		$this->requireLocalAccount($userId);
+		$familiar = $this->requireFamiliarFollowers();
+
+		$results = [];
+		foreach (array_slice($targetIds, 0, FamiliarFollowersService::MAX_TARGETS_PER_CALL) as $targetId) {
+			$targetId = trim($targetId);
+			if ($targetId === '') {
+				continue;
+			}
+
+			$accounts = [];
+			foreach ($familiar->familiarFor($userId, $targetId) as $accountId) {
+				$accounts[] = $this->presenter->actorAccount($accountId);
+			}
+
+			$results[] = ['id' => $targetId, 'accounts' => $accounts];
+		}
+
+		return $results;
+	}
+
+	/**
+	 * The relationship projection for one target, local or remote.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function accountRelationship(string $userId, string $targetId): array
+	{
+		if ($this->isRemoteActorTarget($targetId)) {
+			return $this->remoteRelationship($userId, $targetId);
+		}
+
+		$this->requireLocalAccount($targetId);
+
+		return $this->requireRelationships()->relationship($userId, $targetId);
+	}
+
+	/**
+	 * Accepts a local account id or an absolute remote actor URL for the
+	 * account-note and endorsement targets.
+	 */
+	private function requireAccountTarget(string $targetId): string
+	{
+		$targetId = trim($targetId);
+		if ($targetId === '' || mb_strlen($targetId) > Mute::MAX_ACTOR_LENGTH) {
+			throw new MastodonRequestException(404, 'not_found', 'Account not found.');
+		}
+
+		if ($this->localActors?->has($targetId) === true || $this->isRemoteActorId($targetId)) {
+			return $targetId;
+		}
+
+		if ($this->localActors !== null) {
+			throw new MastodonRequestException(404, 'not_found', 'Account not found.');
+		}
+
+		return $targetId;
+	}
+
+	private function requireAccountNotes(): AccountNoteService
+	{
+		if ($this->accountNotes === null) {
+			throw new MastodonRequestException(
+				503,
+				'account_notes_not_configured',
+				'Account note storage is not configured.',
+			);
+		}
+
+		return $this->accountNotes;
+	}
+
+	private function requireEndorsements(): EndorsementService
+	{
+		if ($this->endorsements === null) {
+			throw new MastodonRequestException(
+				503,
+				'endorsements_not_configured',
+				'Account endorsement storage is not configured.',
+			);
+		}
+
+		return $this->endorsements;
+	}
+
+	private function requireFamiliarFollowers(): FamiliarFollowersService
+	{
+		if ($this->familiarFollowers === null) {
+			throw new MastodonRequestException(
+				503,
+				'familiar_followers_not_configured',
+				'Familiar follower storage is not configured.',
+			);
+		}
+
+		return $this->familiarFollowers;
+	}
+
+	/**
 	 * @return array<string, mixed>
 	 */
 	public function verifyCredentials(string $userId): array
@@ -4093,8 +4305,8 @@ final class MastodonService
 			'muting_notifications' => false,
 			'requested' => $state === FollowState::Pending,
 			'domain_blocking' => false,
-			'endorsed' => false,
-			'note' => '',
+			'endorsed' => $this->endorsements?->isEndorsed($userId, $actorId) ?? false,
+			'note' => $this->accountNotes?->note($userId, $actorId)?->comment ?? '',
 		];
 	}
 
