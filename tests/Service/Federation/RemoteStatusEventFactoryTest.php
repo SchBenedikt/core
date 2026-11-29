@@ -152,6 +152,35 @@ final class RemoteStatusEventFactoryTest extends TestCase
 		));
 	}
 
+	public function testDeleteRequiresAVerifiedNonDirectAudience(): void
+	{
+		$occurredAt = '2026-11-25T00:02:00Z';
+
+		$event = $this->factory->forDelete(
+			$this->post(audience: Visibility::Public),
+			['alice'],
+			$occurredAt,
+		);
+
+		self::assertNotNull($event);
+		self::assertSame('status.deleted', $event->name);
+		self::assertSame(['status_id' => 'https://peer.example/posts/1'], $event->payload);
+		self::assertSame($occurredAt, $event->occurredAt);
+
+		// No stored audience means no to/cc to verify against: stay silent.
+		self::assertNull($this->factory->forDelete($this->post(), ['alice'], $occurredAt));
+		self::assertNull($this->factory->forDelete(
+			$this->post(audience: Visibility::Direct),
+			['alice'],
+			$occurredAt,
+		));
+		self::assertNull($this->factory->forDelete(
+			$this->post(audience: Visibility::Public),
+			[],
+			$occurredAt,
+		));
+	}
+
 	private function post(RemotePostKind $kind = RemotePostKind::Post, ?Visibility $audience = null): RemotePost
 	{
 		return new RemotePost(

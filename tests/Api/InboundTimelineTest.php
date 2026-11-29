@@ -370,6 +370,32 @@ final class InboundTimelineTest extends TestCase
 		self::assertSame('edited text', $this->feed($app)->decodedBody()['posts'][0]['content']);
 	}
 
+	public function testARemoteDeletePublishesADeleteEventToTheHomeAudience(): void
+	{
+		$published = [];
+		$broker = $this->createMock(EventBroker::class);
+		$broker->method('publish')->willReturnCallback(
+			static function (StreamEventDraft $event) use (&$published): void { $published[] = $event; },
+		);
+		$app = $this->app(events: $broker);
+
+		$create = $this->create(
+			'https://remote.example/activities/create-then-stream-delete',
+			'https://remote.example/notes/stream-deleted',
+			'doomed text',
+			'2026-11-11T10:01:00Z',
+		);
+		self::assertSame(202, $this->deliver($app, $create)->status);
+		self::assertSame(202, $this->deliver($app, $this->delete(
+			'https://remote.example/activities/delete-streamed',
+			'https://remote.example/notes/stream-deleted',
+		))->status);
+
+		self::assertSame(['status.created', 'status.deleted'], array_column($published, 'name'));
+		self::assertSame(['status_id' => 'https://remote.example/notes/stream-deleted'], $published[1]->payload);
+		self::assertSame(['alice'], $published[1]->recipientIds);
+	}
+
 	public function testRemoteBoostNotificationsRespectLocalBlocksAndNotificationMutes(): void
 	{
 		$blocks = new InMemoryBlockRepository();
