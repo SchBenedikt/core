@@ -295,14 +295,17 @@ final class RemotePostFactory
 		}
 
 		$author = $object['attributedTo'] ?? null;
+		$author = is_array($author) ? ActivityStreams::reference($author) : $author;
 		$followers = null;
-		if (is_string($author) && $author !== '') {
-			// The announcer's own advertised collection is verified metadata;
-			// for anybody else only the conventional URL derived from the
-			// author id is known, which fails closed when it is wrong.
-			$followers = rtrim($author, '/') === rtrim($actorId, '/')
-				? $this->followersCollection($actorId, $followersUrl)
-				: rtrim($author, '/') . '/followers';
+		if (is_string($author) && $author !== '' && rtrim($author, '/') === rtrim($actorId, '/')) {
+			// Only the announcer's own collection is verified metadata: the
+			// actor document was checked when the signature resolved. A
+			// third party's followers URL is unknown on this path, so a
+			// claim addressed to the conventional `{author}/followers`
+			// guess fails closed instead of borrowing it — otherwise an
+			// Announce could stretch a restricted object into an audience
+			// its author never addressed.
+			$followers = $this->followersCollection($actorId, $followersUrl);
 		}
 		if ($followers !== null && in_array($followers, $recipients, true)) {
 			return [true, Visibility::Followers];
