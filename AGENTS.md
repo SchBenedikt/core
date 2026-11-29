@@ -66,7 +66,8 @@ full documentation index is `docs/README.md`.
 - Every new behaviour needs a test that fails without it. Every new port
   implementation must pass the existing contract test (`BlobStoreTestCase`,
   `PostRepositoryTestCase`, `AttachmentRepositoryTestCase`,
-  `JobQueueTestCase`, `ActivityLogTestCase`, `SearchIndexRepositoryTestCase`);
+  `JobQueueTestCase`, `ActivityLogTestCase`, `SearchIndexRepositoryTestCase`,
+  `RecommendationRepositoryTestCase`);
   the optional instance-count capabilities are checked by the post and
   remote-post contracts.
 - Conventional Commits with a scope: `feat(posts): …`, `fix(signature): …`.

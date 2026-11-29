@@ -194,7 +194,7 @@ final class PdoRecommendationRepository implements RecommendationRepository
 
 	public function signalsFor(string $userId, int $limit = 1000): array
 	{
-		$limit = max(1, min(1000, $limit));
+		$limit = max(1, min(self::MAX_LIMIT, $limit));
 		$rows = $this->db->fetchAll(
 			'SELECT ' . self::SIGNAL_COLUMNS . ' FROM ' . RecommendationSchema::SIGNAL_TABLE
 			. ' WHERE user_id = :user_id ORDER BY created_at DESC, id DESC LIMIT ' . $limit,
