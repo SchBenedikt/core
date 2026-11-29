@@ -125,7 +125,9 @@ optional, reuse `HttpClient` (and the DPoP proof provider for an OAuth
 account), and are wired automatically by the standard assemblies.
 
 `Protocol\Atproto\AtprotoTimelineReader` is the AppView read port
-(`XrpcAtprotoTimelineReader` over the same client);
+(`XrpcAtprotoTimelineReader` over the same client); the raw port stays
+unfiltered while `Service\Atproto\AtprotoTimelineService` applies the host
+moderation policy and the viewer's label verdicts on top of it;
 `Service\Atproto\AtprotoProfileService` writes the `self` profile record through
 `AtprotoPublisher` and the blob uploader.
 
