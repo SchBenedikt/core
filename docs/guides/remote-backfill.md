@@ -83,16 +83,60 @@ fetched, an invalid document or a cross-origin pagination link raises
 | `invalid_document` | The page is not a JSON object or has malformed paging fields |
 | `pagination_scope` | `first`/`next` pointed at another origin |
 
+## Queued, resumable backfill
+
+`RemoteOutboxBackfill::backfill()` is the synchronous form. For large outboxes
+a host should instead schedule the job-based form, which `Application::forHost()`
+exposes as `$app->backfillScheduler` (`null` without an HTTP client, like
+`$app->backfill`):
+
+```php
+$app->backfillScheduler->schedule(
+    actorId: 'https://remote.example/users/bob',
+    outboxUrl: 'https://remote.example/users/bob/outbox',
+    maxItems: 50,   // items per batch, 1–200, default 50
+    maxPages: 5,    // page fetches per batch, 1–10, default 5
+);
+```
+
+Call it when a local account follows the actor, or from a maintenance command.
+`schedule()` writes a durable checkpoint row
+(`RemoteBackfillCheckpointSchema::TABLE`, one row per actor) and pushes one
+`federation.outbox.backfill` job whose payload carries only the actor id. Each
+worker run advances the checkpoint by at most the batch limits, then either
+marks it `completed` or queues its own continuation — so the backfill survives
+restarts and drains through the ordinary job queue. A host must create the
+checkpoint table (`RemoteBackfillCheckpointSchema::create()` for a fresh
+database, `::upgrade()` for an existing one, both idempotent) and register the
+handler, which `Application` already does.
+
+Resume semantics:
+
+- The checkpoint stores the page URL, an `embedded` flag for `first` pages
+  carried inside the outbox document, and an item offset, so a batch that ends
+  mid-page continues at the first unprocessed entry instead of restarting.
+- Replayed or duplicated jobs re-read the checkpoint before any network access
+  and resume at the stored cursor; stored activities deduplicate on their ids,
+  so overlapping runs cannot create a second post row.
+- `schedule()` on a still-running checkpoint keeps its cursor and limits and
+  only ensures a job is queued; on a `completed` or `failed` checkpoint it
+  starts a fresh run, which is also how an operator retries.
+- `fetch_failed` is rethrown so the queue retries with backoff. Every other
+  refusal (`not_followed`, `blocked_actor`, `invalid_outbox`,
+  `invalid_document`, `pagination_scope`) marks the checkpoint `failed` with
+  the stable reason and completes the job — a poisoned outbox cannot burn
+  attempts. Schedule again to restart once the cause is fixed.
+
 ## What it does not do
 
 This is not a complete mirror. It does not fetch replies, threads, context or
 `Delete` activities; those need separate fetching and retention rules. Media
 is imported only from the embedded object of an imported `Create` or
 `Announce`: a URI-only `Announce` has no attachment metadata to fetch, and
-skipped entries do not trigger a media fetch. Paging, retries and scheduling
-remain host concerns; run the service after a local follow or from a
-maintenance command. There is no automatic retry of a failed historical image
-beyond the next explicit backfill run.
+skipped entries do not trigger a media fetch. Draining the job queue and the
+checkpoint schema remain host concerns; call `schedule()` after a local
+follow or from a maintenance command. There is no automatic retry of a failed
+historical image beyond the next backfill batch.
 
 The inbox and the backfill share `RemotePostFactory` and
 `RemoteMediaService`, so the same object gets the same content, content
