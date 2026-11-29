@@ -61,7 +61,7 @@ the host that serves it. See
 
 | Measure | Value |
 | --- | --- |
-| HTTP contract | 332 routes, 78 of them under the Mastodon prefix |
+| HTTP contract | 336 routes, 78 of them under the Mastodon prefix |
 | Persistence | 57 schema classes, in-memory and PDO adapters behind shared contract tests |
 | Tests | 243 PHP test files (3095 tests, 56478 assertions, 13 deprecations) and 11 UI test files (81 tests) |
 | Versions | core `0.8.0` / UI `0.8.0` / HostBridge contract `1` / HTTP `v1`; the `0.8.x` pair is enforced by tests ([matrix](guides/host-integration.md#compatibility)) |
