@@ -142,6 +142,9 @@ final class RemoteMediaTest extends TestCase
 
 		self::assertSame(202, $response->status);
 
+		// Media import is queued, not inline: the worker performs the fetch.
+		$app->worker->runOnce(10);
+
 		$posts = $this->feed($app)->decodedBody()['posts'];
 		self::assertCount(1, $posts);
 		self::assertSame('with a remote picture', $posts[0]['content']);
@@ -200,6 +203,7 @@ final class RemoteMediaTest extends TestCase
 		$response = $this->deliver($app, $activity);
 
 		self::assertSame(202, $response->status);
+		$app->worker->runOnce(10);
 
 		$posts = $this->feed($app)->decodedBody()['posts'];
 		self::assertCount(1, $posts);
@@ -227,6 +231,7 @@ final class RemoteMediaTest extends TestCase
 		$response = $this->deliver($app, $activity);
 
 		self::assertSame(202, $response->status);
+		$app->worker->runOnce(10);
 
 		$posts = $this->feed($app)->decodedBody()['posts'];
 		self::assertCount(1, $posts);
@@ -253,6 +258,8 @@ final class RemoteMediaTest extends TestCase
 			));
 			self::assertSame(202, $response->status);
 		}
+
+		$app->worker->runOnce(10);
 
 		$posts = $this->feed($app)->decodedBody()['posts'];
 		self::assertCount(2, $posts);
@@ -289,6 +296,8 @@ final class RemoteMediaTest extends TestCase
 				'name' => 'Added by the edit',
 			]],
 		))->status);
+
+		$app->worker->runOnce(10);
 
 		$posts = $this->feed($app)->decodedBody()['posts'];
 		self::assertCount(1, $posts);
@@ -470,6 +479,8 @@ final class RemoteMediaTest extends TestCase
 			$expectedReasons[] = $reason;
 		}
 
+		$app->worker->runOnce(10);
+
 		$posts = $this->feed($app)->decodedBody()['posts'];
 		self::assertCount(count($cases), $posts);
 		foreach ($posts as $post) {
@@ -505,6 +516,7 @@ final class RemoteMediaTest extends TestCase
 		));
 
 		self::assertSame(202, $response->status);
+		$app->worker->runOnce(10);
 		$posts = $this->feed($app)->decodedBody()['posts'];
 		self::assertCount(1, $posts);
 		self::assertSame('post survives a link failure', $posts[0]['content']);
@@ -536,11 +548,160 @@ final class RemoteMediaTest extends TestCase
 		));
 
 		self::assertSame(202, $response->status);
+		$app->worker->runOnce(10);
 		$posts = $this->feed($app)->decodedBody()['posts'];
 		self::assertCount(1, $posts);
 		self::assertCount(10, $posts[0]['attachments']);
 		self::assertSame(10, $this->attachments->count());
 		self::assertContains('remote_media_attachment_limit', $this->logger->reasons());
+	}
+
+	public function testTheInboxAcknowledgesBeforeRemoteMediaIsFetched(): void
+	{
+		$app = $this->app();
+
+		$response = $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-deferred',
+			'https://remote.example/notes/deferred',
+			'a post whose picture arrives later',
+			'2026-11-11T10:01:00Z',
+			[[
+				'type' => 'Image',
+				'url' => self::MEDIA_HOST . '/image.png',
+				'mediaType' => 'image/png',
+				'name' => 'deferred image',
+			]],
+		));
+
+		self::assertSame(202, $response->status);
+
+		// The acknowledgement did not wait for the origin: no media request
+		// left the process and the post is stored without attachments.
+		self::assertSame([], $this->http->requests);
+		self::assertSame(1, $app->queue->pendingCount());
+
+		$posts = $this->feed($app)->decodedBody()['posts'];
+		self::assertCount(1, $posts);
+		self::assertArrayNotHasKey('attachments', $posts[0]);
+
+		self::assertSame(1, $app->worker->runOnce(10));
+
+		$posts = $this->feed($app)->decodedBody()['posts'];
+		self::assertCount(1, $posts[0]['attachments']);
+		self::assertCount(1, $this->http->requests);
+
+		// A repeated worker pass finds nothing left to do.
+		self::assertSame(0, $app->worker->runOnce(10));
+		self::assertCount(1, $this->http->requests);
+	}
+
+	public function testADeleteBeforeTheWorkerRunsSkipsTheMediaFetch(): void
+	{
+		$app = $this->app();
+
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-deleted',
+			'https://remote.example/notes/deleted',
+			'a post deleted before its picture arrived',
+			'2026-11-11T10:01:00Z',
+			[[
+				'type' => 'Image',
+				'url' => self::MEDIA_HOST . '/image.png',
+				'mediaType' => 'image/png',
+			]],
+		))->status);
+
+		self::assertSame(202, $this->deliver($app, [
+			'id' => 'https://remote.example/activities/delete-deleted',
+			'type' => 'Delete',
+			'actor' => self::BOB,
+			'object' => 'https://remote.example/notes/deleted',
+		])->status);
+
+		self::assertSame(1, $app->worker->runOnce(10));
+
+		// The queued job re-validated the post, saw the tombstone and never
+		// touched the network.
+		self::assertSame([], $this->http->requests);
+		self::assertSame(0, $this->attachments->count());
+		self::assertSame([], $this->blobs->list('media'));
+		self::assertSame(0, $app->queue->pendingCount());
+	}
+
+	public function testCreateAndEditJobsQueuedTogetherImportEveryAdvertisedImage(): void
+	{
+		$app = $this->app();
+
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-two-step',
+			'https://remote.example/notes/two-step',
+			'a post that gains a second picture',
+			'2026-11-11T10:01:00Z',
+			[[
+				'type' => 'Image',
+				'url' => self::MEDIA_HOST . '/image.png?first',
+				'mediaType' => 'image/png',
+				'name' => 'first picture',
+			]],
+		))->status);
+
+		self::assertSame(202, $this->deliver($app, $this->update(
+			'https://remote.example/activities/update-two-step',
+			'https://remote.example/notes/two-step',
+			'a post that gains a second picture',
+			'2026-11-11T10:05:00Z',
+			[
+				[
+					'type' => 'Image',
+					'url' => self::MEDIA_HOST . '/image.png?first',
+					'mediaType' => 'image/png',
+					'name' => 'first picture',
+				],
+				[
+					'type' => 'Image',
+					'url' => self::MEDIA_HOST . '/image.png?second',
+					'mediaType' => 'image/png',
+					'name' => 'second picture',
+				],
+			],
+		))->status);
+
+		self::assertSame(2, $app->queue->pendingCount());
+		$app->worker->runOnce(10);
+
+		$posts = $this->feed($app)->decodedBody()['posts'];
+		self::assertCount(1, $posts);
+		self::assertCount(2, $posts[0]['attachments']);
+		self::assertSame(2, $this->attachments->count());
+	}
+
+	public function testATransientMediaFailureIsRetriedByTheQueue(): void
+	{
+		$app = $this->app();
+
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-retry',
+			'https://remote.example/notes/retry',
+			'a post whose picture is temporarily gone',
+			'2026-11-11T10:01:00Z',
+			[[
+				'type' => 'Image',
+				'url' => self::MEDIA_HOST . '/missing',
+				'mediaType' => 'image/png',
+			]],
+		))->status);
+
+		// The fetch failure reschedules the job instead of completing it, so
+		// a peer that restores the image is picked up by a later attempt.
+		$app->worker->runOnce(10);
+		self::assertSame(1, $app->queue->pendingCount());
+		self::assertSame(0, $app->queue->deadLetterCount());
+		self::assertContains('remote_media_http_error', $this->logger->reasons());
+
+		$this->clock->advance(31);
+		$app->worker->runOnce(10);
+		self::assertSame(1, $app->queue->pendingCount());
+		self::assertSame(0, $app->queue->deadLetterCount());
 	}
 
 	private function app(

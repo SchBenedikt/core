@@ -29,6 +29,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
 use AlohaSocial\Core\Domain\Federation\RemoteEventMetadata;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectMetadata;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
+use AlohaSocial\Core\Domain\Federation\RemotePlaceMetadata;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostImporter;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
@@ -236,6 +237,84 @@ final class MastodonApiTest extends TestCase
 			userId: 'alice',
 			scopes: ['write:statuses'],
 		))->status);
+	}
+
+	public function testRemoteStatusCountsStoredRemoteAnnouncesAsObservedBoosts(): void
+	{
+		$actorId = 'https://remote.example/users/bob';
+		$objectId = 'https://remote.example/notes/counts-1';
+		$following = new InMemoryFollowingRepository();
+		$following->insert(new FollowedActor(
+			id: 'follow-alice-bob',
+			localUserId: 'alice',
+			actorId: $actorId,
+			inboxUrl: 'https://remote.example/users/bob/inbox',
+			followedAt: $this->clock->now(),
+			state: FollowState::Accepted,
+		));
+		$remotePosts = new InMemoryRemotePostRepository();
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/counts-1',
+			objectId: $objectId,
+			actorId: $actorId,
+			kind: RemotePostKind::Post,
+			content: 'A remote post with observed engagement',
+			contentWarning: null,
+			publishedAt: $this->clock->now(),
+			objectAuthorId: $actorId,
+		));
+		// Two remote actors announced the object; one announce was later
+		// deleted and must not be counted.
+		foreach (['carol', 'dave'] as $announcer) {
+			$remotePosts->insert(new RemotePost(
+				activityId: 'https://remote.example/activities/announce-' . $announcer,
+				objectId: $objectId,
+				actorId: 'https://' . $announcer . '.example/users/' . $announcer,
+				kind: RemotePostKind::Boost,
+				content: '',
+				contentWarning: null,
+				publishedAt: $this->clock->now(),
+			));
+		}
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/announce-erin',
+			objectId: $objectId,
+			actorId: 'https://erin.example/users/erin',
+			kind: RemotePostKind::Boost,
+			content: '',
+			contentWarning: null,
+			publishedAt: $this->clock->now(),
+		));
+		$remotePosts->softDeleteByActivityId(
+			'https://remote.example/activities/announce-erin',
+			'https://erin.example/users/erin',
+			$this->clock->now(),
+		);
+		$app = $this->app(
+			actors: ['alice'],
+			followingRepository: $following,
+			remotePostRepository: $remotePosts,
+		);
+
+		$shown = $app->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/statuses/' . rawurlencode($objectId),
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+		self::assertSame(200, $shown->status);
+		self::assertSame(2, $shown->decodedBody()['reblogs_count']);
+		self::assertFalse($shown->decodedBody()['reblogged']);
+
+		$timeline = $app->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/timelines/home',
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+		self::assertSame(200, $timeline->status);
+		self::assertSame($objectId, $timeline->decodedBody()[0]['id']);
+		self::assertSame(2, $timeline->decodedBody()[0]['reblogs_count']);
 	}
 
 	public function testStatusesProjectHashtagsDerivedFromTheirContent(): void
@@ -608,6 +687,11 @@ final class MastodonApiTest extends TestCase
 				event: new RemoteEventMetadata(
 					name: 'Community meetup',
 					startsAt: $this->clock->now(),
+					location: 'Town hall',
+					place: new RemotePlaceMetadata(
+						name: 'Town hall',
+						address: '1 Main St',
+					),
 					participationUrl: 'https://events.example/e/meetup-1',
 				),
 			),
@@ -632,6 +716,8 @@ final class MastodonApiTest extends TestCase
 		self::assertSame('link', $card['type']);
 		self::assertSame('https://events.example/e/meetup-1', $card['url']);
 		self::assertSame('Community meetup', $card['title']);
+		// The card description carries only the place the peer published.
+		self::assertSame('Town hall, 1 Main St', $card['description']);
 	}
 
 	public function testARemoteNoteWithoutAStoredLinkKeepsACardlessProjection(): void
@@ -2250,6 +2336,73 @@ final class MastodonApiTest extends TestCase
 			scopes: ['read:statuses'],
 		));
 		self::assertSame(403, $wrongScope->status);
+	}
+
+	public function testNotificationListsAndCountsFilterByAccountAndType(): void
+	{
+		$app = $this->app(actors: ['alice', 'bob', 'carol', 'dave']);
+		$status = $this->createStatus($app, ['status' => 'filtered target'], userId: 'alice')->decodedBody();
+		$this->favourite($app, $status['id'], 'favourite', userId: 'bob');
+		$this->favourite($app, $status['id'], 'favourite', userId: 'carol');
+		$this->followAccount($app, 'alice', userId: 'dave');
+
+		// The v1 list narrows to one sender like the reference API.
+		$bobsOnly = $this->notifications($app, ['account_id' => 'bob'], userId: 'alice');
+		self::assertSame(200, $bobsOnly->status);
+		self::assertCount(1, $bobsOnly->decodedBody());
+		self::assertSame('bob', $bobsOnly->decodedBody()[0]['account']['id']);
+		self::assertSame('favourite', $bobsOnly->decodedBody()[0]['type']);
+
+		$unknownSender = $this->notifications($app, ['account_id' => 'nobody'], userId: 'alice');
+		self::assertSame(200, $unknownSender->status);
+		self::assertSame([], $unknownSender->decodedBody());
+
+		$v2Prefix = substr(MastodonApiConfig::DEFAULT_PREFIX, 0, -1) . '2';
+
+		// The v2 grouped index applies the same sender filter before grouping.
+		$grouped = $app->handle(new Request(
+			method: 'GET',
+			path: $v2Prefix . '/notifications',
+			query: ['account_id' => 'bob'],
+			userId: 'alice',
+			scopes: ['read:notifications'],
+		));
+		self::assertSame(200, $grouped->status);
+		$groupedBody = $grouped->decodedBody();
+		self::assertCount(1, $groupedBody['notification_groups']);
+		self::assertSame('favourite', $groupedBody['notification_groups'][0]['type']);
+		self::assertSame(['bob'], array_column($groupedBody['accounts'], 'id'));
+
+		// The grouped unread count honours account and type filters.
+		$count = $app->handle(new Request(
+			method: 'GET',
+			path: $v2Prefix . '/notifications/unread_count',
+			query: ['account_id' => 'dave'],
+			userId: 'alice',
+			scopes: ['read:notifications'],
+		));
+		self::assertSame(200, $count->status);
+		self::assertSame(1, $count->decodedBody()['count']);
+
+		$favouritesOnly = $app->handle(new Request(
+			method: 'GET',
+			path: $v2Prefix . '/notifications/unread_count',
+			query: ['types' => ['favourite']],
+			userId: 'alice',
+			scopes: ['read:notifications'],
+		));
+		self::assertSame(200, $favouritesOnly->status);
+		self::assertSame(1, $favouritesOnly->decodedBody()['count']);
+
+		$withoutFollows = $app->handle(new Request(
+			method: 'GET',
+			path: $v2Prefix . '/notifications/unread_count',
+			query: ['exclude_types' => ['follow']],
+			userId: 'alice',
+			scopes: ['read:notifications'],
+		));
+		self::assertSame(200, $withoutFollows->status);
+		self::assertSame(1, $withoutFollows->decodedBody()['count']);
 	}
 
 	public function testFavouriteRequiresAuthAndWriteFavouritesScope(): void

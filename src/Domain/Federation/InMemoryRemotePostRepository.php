@@ -380,6 +380,26 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		return $result;
 	}
 
+	public function boostCountsForObjects(array $objectIds): array
+	{
+		$counts = array_fill_keys(array_values(array_unique($objectIds)), 0);
+		$seen = [];
+		foreach ($this->posts as $post) {
+			if ($post->kind !== RemotePostKind::Boost
+				|| $post->deletedAt !== null
+				|| !array_key_exists($post->objectId, $counts)
+				|| isset($seen[$post->objectId][$post->actorId])
+			) {
+				continue;
+			}
+
+			$seen[$post->objectId][$post->actorId] = true;
+			$counts[$post->objectId]++;
+		}
+
+		return $counts;
+	}
+
 	private function deleted(RemotePost $post, DateTimeImmutable $deletedAt): RemotePost
 	{
 		return new RemotePost(

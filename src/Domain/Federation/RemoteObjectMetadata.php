@@ -103,16 +103,20 @@ final readonly class RemoteObjectMetadata
 				$eventData = $data['event'];
 				$startsAt = self::parseTime($eventData['starts_at'] ?? null);
 				$endsAt = self::parseTime($eventData['ends_at'] ?? null);
+				$place = RemotePlaceMetadata::fromArray($eventData['place'] ?? null);
 				$event = new RemoteEventMetadata(
 					name: is_string($eventData['name'] ?? null) ? $eventData['name'] : '',
 					startsAt: $startsAt ?? new DateTimeImmutable('@0'),
 					endsAt: $endsAt,
-					location: isset($eventData['location']) && is_string($eventData['location']) ? $eventData['location'] : null,
+					// A structured place is canonical: rows written before
+					// places existed only carry the bare `location` name.
+					location: $place?->name ?? (isset($eventData['location']) && is_string($eventData['location']) ? $eventData['location'] : null),
 					participationUrl: isset($eventData['participation_url']) && is_string($eventData['participation_url'])
 						? $eventData['participation_url']
 						: null,
 					status: RemoteEventStatus::fromActivityValue($eventData['status'] ?? null),
 					allDay: ($eventData['all_day'] ?? false) === true,
+					place: $place,
 				);
 			}
 

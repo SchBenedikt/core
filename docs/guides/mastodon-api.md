@@ -128,10 +128,10 @@ author and neither side has blocked the other. They send ActivityPub
 reaction service; repeat actions are idempotent. `GET /statuses/{id}` can read
 the same cached remote status for that follower. The remote projection
 reports observed engagement counts — the local accounts' stored outbound
-likes, boosts and emoji reactions as a lower bound, never the peer's own
-total — alongside imported media; the viewer's personal favourite/reblog
-state stays in the dedicated flags. Public remote timelines remain outside
-this API slice.
+likes and boosts, the stored remote Announce rows, and emoji reactions, all
+as a lower bound and never the peer's own total — alongside imported media;
+the viewer's personal favourite/reblog state stays in the dedicated flags.
+Public remote timelines remain outside this API slice.
 
 The remote status projection reports only what the core actually stored:
 

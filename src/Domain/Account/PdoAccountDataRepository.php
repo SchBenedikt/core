@@ -17,6 +17,7 @@ use AlohaSocial\Core\Domain\Atproto\Pds\PdsEvent;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsSchema;
 use AlohaSocial\Core\Domain\Collection\MediaCollectionSchema;
 use AlohaSocial\Core\Domain\Conversation\ConversationMarkerSchema;
+use AlohaSocial\Core\Domain\Discovery\DismissedSuggestionSchema;
 use AlohaSocial\Core\Domain\Federation\AccountMoveSchema;
 use AlohaSocial\Core\Domain\Federation\BlockSchema;
 use AlohaSocial\Core\Domain\Federation\FollowedActor;
@@ -242,6 +243,11 @@ final class PdoAccountDataRepository implements AccountDataRepository
 			'delete' => 'user_id = :user',
 			'order' => 'user_id, domain',
 		],
+		DismissedSuggestionSchema::TABLE => [
+			'export' => 'user_id = :user',
+			'delete' => 'user_id = :user',
+			'order' => 'user_id, target_id',
+		],
 		AccountMoveSchema::TABLE => [
 			'export' => 'origin_actor_id = :actor',
 			'delete' => 'origin_actor_id = :actor',
@@ -427,6 +433,7 @@ final class PdoAccountDataRepository implements AccountDataRepository
 		InboundBlockSchema::TABLE,
 		MuteSchema::TABLE,
 		HiddenDomainSchema::TABLE,
+		DismissedSuggestionSchema::TABLE,
 		FollowedHashtagSchema::TABLE,
 		FilterSchema::TABLE,
 		RecommendationSchema::PREFERENCE_TABLE,

@@ -395,10 +395,6 @@ final class InboxService
 		$this->persistRemotePostAndStreamEvent($post, $activity, $replacePlaceholder, $actor->followersUrl);
 		$this->notifyForLocalReply($post, $actor);
 
-		// Import after the post is durable. The importer isolates every
-		// attachment, so a slow or broken image never discards the post.
-		$this->remoteMedia?->import($post, $activity['object'] ?? null);
-
 		// An Update that arrived before this Create is applied now, so the
 		// first version the timeline shows is the one the author last wrote.
 		$this->applyPendingUpdate($post, $actor);
@@ -458,11 +454,6 @@ final class InboxService
 		}
 
 		$this->persistRemotePostUpdateAndStreamEvent($updated, $activity, $actor->actorId, $actor->followersUrl);
-
-		// An edit can add attachments the Create never carried; the importer
-		// deduplicates by source URL, so re-running it is safe. Media an
-		// edit removes stays linked until revision-aware cleanup exists.
-		$this->remoteMedia?->import($updated, $activity['object'] ?? null);
 	}
 
 	/** @param array<string, mixed> $activity */
@@ -491,6 +482,12 @@ final class InboxService
 					$updatedAt,
 				);
 			}
+
+			// An edit can add attachments the Create never carried; the
+			// queued import deduplicates by source URL, so re-running it
+			// is safe. Media an edit removes stays linked until
+			// revision-aware cleanup exists.
+			$this->remoteMedia?->schedule($post, $object);
 
 			if ($this->eventBroker === null) {
 				return;
@@ -562,9 +559,9 @@ final class InboxService
 				$updated->metadata,
 			);
 
-			// Media the early edit advertised is imported like a live Update's;
-			// the importer deduplicates by source URL.
-			$this->remoteMedia?->import($updated, $pending->revision);
+			// Media the early edit advertised is queued like a live Update's;
+			// the import deduplicates by source URL.
+			$this->remoteMedia?->schedule($updated, $pending->revision);
 
 			return;
 		}
@@ -629,10 +626,21 @@ final class InboxService
 			return;
 		}
 
-		$this->insertRemotePost($post);
-		$this->notifyForLocalReblog($objectId, $actor);
+		$persist = function () use ($post, $activity): void {
+			$this->insertRemotePost($post);
 
-		$this->remoteMedia?->import($post, $activity['object'] ?? null);
+			// The media import job commits with the boost row, like the
+			// Create and Update paths.
+			$this->remoteMedia?->schedule($post, $activity['object'] ?? null);
+		};
+
+		if ($this->transactions === null) {
+			$persist();
+		} else {
+			$this->transactions->transaction($persist);
+		}
+
+		$this->notifyForLocalReblog($objectId, $actor);
 	}
 
 	private function notifyForLocalReply(RemotePost $reply, RemoteActor $actor): void
@@ -1048,6 +1056,12 @@ final class InboxService
 	{
 		$persist = function () use ($post, $activity, $replace, $followersUrl): void {
 			$this->insertRemotePost($post, $replace);
+
+			// Media import is queued inside the same transaction, so an
+			// accepted post can never be visible without its durable job.
+			// The worker re-validates the post before any network access.
+			$this->remoteMedia?->schedule($post, $activity['object'] ?? null);
+
 			if ($this->eventBroker === null) {
 				return;
 			}

@@ -61,8 +61,8 @@ the host that serves it. See
 
 | Measure | Value |
 | --- | --- |
-| HTTP contract | 294 routes, 70 of them under the Mastodon prefix |
-| Persistence | 40 schema classes, in-memory and PDO adapters behind shared contract tests |
+| HTTP contract | 297 routes, 70 of them under the Mastodon prefix |
+| Persistence | 49 schema classes, in-memory and PDO adapters behind shared contract tests |
 | Tests | 239 PHP test files (2065 tests, 11582 assertions, 11 deprecations) and 9 UI test files (69 tests) |
 | Versions | core `0.8.0` / UI `0.8.0` / HostBridge contract `1` / HTTP `v1`; the `0.8.x` pair is enforced by tests ([matrix](guides/host-integration.md#compatibility)) |
 | Release | `0.8.0` is the source release candidate, not tagged yet; the signed-tag GitHub workflow will publish the Composer archive, npm tarball and checksums ([artifacts](operations/release.md)) |
@@ -124,7 +124,9 @@ owner or an accepted follower, and the authenticated media route applies the
   `story.expire` job removes the row and its unlinked local media.
 - **Typed remote objects** — `Article`, `Page`, `Event`, `Question`, `Audio`
   and `Video` are stored with their bounded metadata (title, event schedule
-  including all-day dates, place, participation link, status, duration,
+  including all-day dates, place — a name plus only the address and
+  coordinates the peer explicitly published, never inferred — participation
+  link, status, duration,
   thumbnail and keyed sources) for both inbox delivery and outbox backfill.
   Media-only objects need no body, titles are stripped of HTML, event dates
   and every URL are validated, and an edit re-parses the metadata so a moved
