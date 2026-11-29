@@ -1,0 +1,269 @@
+{
+    "scenario": "notifications",
+    "exchanges": [
+        {
+            "name": "posts.seed",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/posts",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "content": "notify me",
+                    "visibility": "public"
+                },
+                "user": "bob"
+            },
+            "response": {
+                "status": 201,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Location": "/api/v1/posts/{{post}}"
+                },
+                "body": {
+                    "post": {
+                        "id": "{{post}}",
+                        "author_id": "bob",
+                        "content": "notify me",
+                        "content_warning": null,
+                        "language": null,
+                        "visibility": "public",
+                        "published_at": "2026-11-11T10:00:00Z",
+                        "edited_at": null,
+                        "revision": 1,
+                        "deleted_at": null,
+                        "poll": null,
+                        "in_reply_to_id": null,
+                        "remote_parent_object_id": null,
+                        "remote_parent_author_id": null,
+                        "quoted_object_id": null,
+                        "quote_state": null,
+                        "quote_authorization_id": null,
+                        "quote_request_id": null,
+                        "archived_at": null,
+                        "recipient_ids": [],
+                        "reply_policy": "everyone"
+                    }
+                }
+            }
+        },
+        {
+            "name": "accounts.follow",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/accounts/bob/follow",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "relationship": {
+                        "following": true,
+                        "followed_by": false,
+                        "blocking": false,
+                        "muting": false
+                    }
+                }
+            }
+        },
+        {
+            "name": "posts.reply",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/posts",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "content": "a reply",
+                    "in_reply_to_id": "{{post}}"
+                },
+                "user": "alice"
+            },
+            "response": {
+                "status": 201,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Location": "/api/v1/posts/«gen-1»"
+                },
+                "body": {
+                    "post": {
+                        "id": "«gen-1»",
+                        "author_id": "alice",
+                        "content": "a reply",
+                        "content_warning": null,
+                        "language": null,
+                        "visibility": "public",
+                        "published_at": "2026-11-11T10:00:02Z",
+                        "edited_at": null,
+                        "revision": 1,
+                        "deleted_at": null,
+                        "poll": null,
+                        "in_reply_to_id": "{{post}}",
+                        "remote_parent_object_id": null,
+                        "remote_parent_author_id": null,
+                        "quoted_object_id": null,
+                        "quote_state": null,
+                        "quote_authorization_id": null,
+                        "quote_request_id": null,
+                        "archived_at": null,
+                        "recipient_ids": [],
+                        "reply_policy": "everyone"
+                    }
+                }
+            }
+        },
+        {
+            "name": "notifications.anonymous",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/notifications"
+            },
+            "response": {
+                "status": 401,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "WWW-Authenticate": "Bearer"
+                },
+                "body": {
+                    "error": {
+                        "code": "authentication_required",
+                        "message": "Authentication is required."
+                    }
+                }
+            }
+        },
+        {
+            "name": "notifications.bob",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/notifications",
+                "user": "bob"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "notifications": [
+                        {
+                            "id": "notification-«gen-2»",
+                            "type": "mention",
+                            "actor_id": "alice",
+                            "post_id": "«gen-1»",
+                            "created_at": "2026-11-11T10:00:02Z",
+                            "read": false
+                        },
+                        {
+                            "id": "notification-«gen-3»",
+                            "type": "follow",
+                            "actor_id": "alice",
+                            "post_id": null,
+                            "created_at": "2026-11-11T10:00:01Z",
+                            "read": false
+                        }
+                    ],
+                    "unread_count": 2
+                }
+            }
+        },
+        {
+            "name": "notifications.unread_count",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/notifications/unread_count",
+                "user": "bob"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "count": 2
+                }
+            }
+        },
+        {
+            "name": "notifications.requests",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/notifications/requests",
+                "user": "bob"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "requests": [],
+                    "count": 0
+                }
+            }
+        },
+        {
+            "name": "notifications.policy.get",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/notifications/policy",
+                "user": "bob"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "policy": {
+                        "actions": {
+                            "mutual": "allow",
+                            "following": "allow",
+                            "follower": "allow",
+                            "new": "allow",
+                            "stranger": "allow"
+                        },
+                        "new_account_days": 7
+                    }
+                }
+            }
+        },
+        {
+            "name": "notifications.policy.update",
+            "request": {
+                "method": "PATCH",
+                "path": "/api/v1/notifications/policy",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "policy": "all"
+                },
+                "user": "bob"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "policy": {
+                        "actions": {
+                            "mutual": "allow",
+                            "following": "allow",
+                            "follower": "allow",
+                            "new": "allow",
+                            "stranger": "allow"
+                        },
+                        "new_account_days": 7
+                    }
+                }
+            }
+        }
+    ]
+}

@@ -45,6 +45,7 @@ final class InboxHandler implements Handler
 		'not_followed' => 403,
 		'not_authorized' => 403,
 		'follow_not_accepted' => 403,
+		'reply_not_allowed' => 403,
 		'move_not_reciprocated' => 403,
 		'move_target_moved' => 400,
 		'move_target_unknown' => 404,

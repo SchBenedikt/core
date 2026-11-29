@@ -19,6 +19,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
 use AlohaSocial\Core\Domain\Federation\RemotePlaceMetadata;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
+use AlohaSocial\Core\Domain\Federation\RemoteReplyPolicy;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Support\HttpUrl;
@@ -112,6 +113,7 @@ final class RemotePostFactory
 			quotedObjectId: $this->quotedObjectId($object),
 			inReplyToId: $this->referenceId($object['inReplyTo'] ?? null),
 			audience: $audience,
+			replyPolicy: RemoteReplyPolicy::fromObject($object),
 		);
 	}
 
@@ -359,6 +361,7 @@ final class RemotePostFactory
 			quotedObjectId: $target?->quotedObjectId ?? $this->quotedObjectId($embedded),
 			inReplyToId: $target?->inReplyToId ?? $this->referenceId($embedded['inReplyTo'] ?? null),
 			audience: $audience,
+			replyPolicy: $target?->replyPolicy ?? RemoteReplyPolicy::fromObject($embedded),
 		);
 	}
 
@@ -469,6 +472,9 @@ final class RemotePostFactory
 			quotedObjectId: $target->quotedObjectId,
 			inReplyToId: $target->inReplyToId,
 			audience: $updated['audience'],
+			// A revision that carries no policy keeps the stored one: an
+			// ambiguous edit must not silently drop a reply restriction.
+			replyPolicy: RemoteReplyPolicy::fromObject($object) ?? $target->replyPolicy,
 		);
 	}
 

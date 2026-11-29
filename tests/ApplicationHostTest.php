@@ -30,6 +30,7 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoInteractionTargetPolicy;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPostProjection;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationSchema;
 use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoAccountResolver;
+use AlohaSocial\Core\Domain\Federation\BlockSchema;
 use AlohaSocial\Core\Domain\Federation\PdoRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\PdoRemoteThreadRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
@@ -54,6 +55,7 @@ use AlohaSocial\Core\Domain\Post\BookmarkSchema;
 use AlohaSocial\Core\Domain\Post\FavouriteSchema;
 use AlohaSocial\Core\Domain\Post\PollSchema;
 use AlohaSocial\Core\Domain\Post\PostSchema;
+use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Jobs\JobQueue;
 use AlohaSocial\Core\Jobs\JobSchema;
@@ -116,7 +118,7 @@ final class ApplicationHostTest extends TestCase
 		$http = new FakeHttpClient();
 		$app = $this->host($database, $http);
 
-		self::assertCount(331, $app->routes->routes());
+		self::assertCount(332, $app->routes->routes());
 
 		$post = $app->handle(new Request(
 			method: 'POST',
@@ -835,6 +837,259 @@ final class ApplicationHostTest extends TestCase
 		self::assertSame(200, $deleted->status);
 		self::assertSame(0, (int) $database->fetchValue('SELECT COUNT(*) FROM ' . AccountListSchema::TABLE));
 		self::assertSame(0, (int) $database->fetchValue('SELECT COUNT(*) FROM ' . AccountListSchema::MEMBER_TABLE));
+	}
+
+	public function testForHostListsAcceptFollowedRemoteMembersAndScopeTheirTimeline(): void
+	{
+		$database = $this->database();
+		$app = $this->host($database, new FakeHttpClient(), mastodon: true, actors: ['alice', 'carol']);
+
+		$follow = $app->handle(new Request(
+			method: 'POST',
+			path: '/api/v1/following',
+			headers: ['Content-Type' => 'application/json'],
+			body: json_encode(['actor' => self::BOB, 'inbox' => self::BOB_INBOX], JSON_THROW_ON_ERROR),
+			userId: 'alice',
+		));
+		self::assertSame(201, $follow->status);
+
+		$remotePosts = new PdoRemotePostRepository($database);
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/list-1',
+			objectId: 'https://remote.example/notes/list-1',
+			actorId: self::BOB,
+			kind: RemotePostKind::Post,
+			content: 'remote list post',
+			contentWarning: null,
+			publishedAt: Time::parse('2026-11-16T10:00:00Z'),
+			objectAuthorId: self::BOB,
+			audience: Visibility::Public,
+		));
+		$remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/list-2',
+			objectId: 'https://remote.example/notes/list-2',
+			actorId: self::BOB,
+			kind: RemotePostKind::Post,
+			content: 'remote reply',
+			contentWarning: null,
+			publishedAt: Time::parse('2026-11-16T10:01:00Z'),
+			objectAuthorId: self::BOB,
+			inReplyToId: 'https://remote.example/notes/list-1',
+			audience: Visibility::Public,
+		));
+
+		$created = $app->handle(new Request(
+			method: 'POST',
+			path: '/api/mastodon/v1/lists',
+			headers: ['Content-Type' => 'application/x-www-form-urlencoded'],
+			body: http_build_query(['title' => 'Remote circle', 'replies_policy' => 'followed']),
+			userId: 'alice',
+			scopes: ['write:lists'],
+		));
+		self::assertSame(200, $created->status);
+		$listId = $created->decodedBody()['id'];
+
+		// A pending follow already makes the remote actor eligible; an
+		// actor nobody follows is refused with the same 404 as an unknown
+		// local account.
+		$denied = $app->handle(new Request(
+			method: 'POST',
+			path: '/api/mastodon/v1/lists/' . $listId . '/accounts',
+			headers: ['Content-Type' => 'application/x-www-form-urlencoded'],
+			body: http_build_query(['account_ids' => ['https://remote.example/users/dave']]),
+			userId: 'alice',
+			scopes: ['write:lists'],
+		));
+		self::assertSame(404, $denied->status);
+
+		$added = $app->handle(new Request(
+			method: 'POST',
+			path: '/api/mastodon/v1/lists/' . $listId . '/accounts',
+			headers: ['Content-Type' => 'application/x-www-form-urlencoded'],
+			body: http_build_query(['account_ids' => [self::BOB]]),
+			userId: 'alice',
+			scopes: ['write:lists'],
+		));
+		self::assertSame(200, $added->status);
+		$members = $app->handle(new Request(
+			method: 'GET',
+			path: '/api/mastodon/v1/lists/' . $listId . '/accounts',
+			userId: 'alice',
+			scopes: ['read:lists'],
+		));
+		self::assertSame(200, $members->status);
+		self::assertCount(1, $members->decodedBody());
+
+		// The pending follow is not enough for content: only an accepted
+		// edge surfaces remote posts, matching the home timeline gate.
+		$pendingTimeline = $app->handle(new Request(
+			method: 'GET',
+			path: '/api/mastodon/v1/timelines/list/' . $listId,
+			userId: 'alice',
+			scopes: ['read:lists'],
+		));
+		self::assertSame([], $pendingTimeline->decodedBody());
+
+		$stored = (new PdoFollowingRepository($database))->find('alice', self::BOB);
+		self::assertNotNull($stored);
+		(new PdoFollowingRepository($database))->updateState(
+			$stored->id,
+			FollowState::Pending,
+			FollowState::Accepted,
+		);
+
+		$timeline = $app->handle(new Request(
+			method: 'GET',
+			path: '/api/mastodon/v1/timelines/list/' . $listId,
+			userId: 'alice',
+			scopes: ['read:lists'],
+		));
+		self::assertSame(200, $timeline->status);
+		self::assertSame(
+			['https://remote.example/notes/list-2', 'https://remote.example/notes/list-1'],
+			array_column($timeline->decodedBody(), 'id'),
+		);
+
+		// Pagination resolves a remote cursor the same way as a local one.
+		$older = $app->handle(new Request(
+			method: 'GET',
+			path: '/api/mastodon/v1/timelines/list/' . $listId,
+			query: ['max_id' => 'https://remote.example/notes/list-2'],
+			userId: 'alice',
+			scopes: ['read:lists'],
+		));
+		self::assertSame(200, $older->status);
+		self::assertSame(
+			['https://remote.example/notes/list-1'],
+			array_column($older->decodedBody(), 'id'),
+		);
+
+		// The replies policy applies to remote parents too: 'none' drops the
+		// reply while the parent stays.
+		$app->handle(new Request(
+			method: 'PUT',
+			path: '/api/mastodon/v1/lists/' . $listId,
+			headers: ['Content-Type' => 'application/x-www-form-urlencoded'],
+			body: http_build_query(['replies_policy' => 'none']),
+			userId: 'alice',
+			scopes: ['write:lists'],
+		));
+		$noReplies = $app->handle(new Request(
+			method: 'GET',
+			path: '/api/mastodon/v1/timelines/list/' . $listId,
+			userId: 'alice',
+			scopes: ['read:lists'],
+		));
+		self::assertSame(
+			['https://remote.example/notes/list-1'],
+			array_column($noReplies->decodedBody(), 'id'),
+		);
+		$app->handle(new Request(
+			method: 'PUT',
+			path: '/api/mastodon/v1/lists/' . $listId,
+			headers: ['Content-Type' => 'application/x-www-form-urlencoded'],
+			body: http_build_query(['replies_policy' => 'followed']),
+			userId: 'alice',
+			scopes: ['write:lists'],
+		));
+
+		// A non-owner can neither read the timeline nor change membership.
+		$foreignTimeline = $app->handle(new Request(
+			method: 'GET',
+			path: '/api/mastodon/v1/timelines/list/' . $listId,
+			userId: 'carol',
+			scopes: ['read:lists'],
+		));
+		self::assertSame(404, $foreignTimeline->status);
+		$foreignAdd = $app->handle(new Request(
+			method: 'POST',
+			path: '/api/mastodon/v1/lists/' . $listId . '/accounts',
+			headers: ['Content-Type' => 'application/x-www-form-urlencoded'],
+			body: http_build_query(['account_ids' => ['carol']]),
+			userId: 'carol',
+			scopes: ['write:lists'],
+		));
+		self::assertSame(404, $foreignAdd->status);
+
+		// Exclusive lists hide remote members from the owner's home timeline.
+		$home = $app->handle(new Request('GET', '/api/v1/timelines/home', userId: 'alice'));
+		self::assertContains(
+			'https://remote.example/activities/list-1',
+			array_column($home->decodedBody()['posts'], 'id'),
+		);
+		$app->handle(new Request(
+			method: 'PUT',
+			path: '/api/mastodon/v1/lists/' . $listId,
+			headers: ['Content-Type' => 'application/x-www-form-urlencoded'],
+			body: http_build_query(['exclusive' => 'true']),
+			userId: 'alice',
+			scopes: ['write:lists'],
+		));
+		$home = $app->handle(new Request('GET', '/api/v1/timelines/home', userId: 'alice'));
+		self::assertNotContains(
+			'https://remote.example/activities/list-1',
+			array_column($home->decodedBody()['posts'], 'id'),
+		);
+
+		// Blocking the member hides the remote content without removing the
+		// membership row.
+		$app->handle(new Request(
+			method: 'PUT',
+			path: '/api/mastodon/v1/lists/' . $listId,
+			headers: ['Content-Type' => 'application/x-www-form-urlencoded'],
+			body: http_build_query(['exclusive' => 'false']),
+			userId: 'alice',
+			scopes: ['write:lists'],
+		));
+		$block = $app->handle(new Request(
+			method: 'POST',
+			path: '/api/v1/blocks',
+			headers: ['Content-Type' => 'application/json'],
+			body: json_encode(['actor' => self::BOB], JSON_THROW_ON_ERROR),
+			userId: 'alice',
+		));
+		self::assertSame(201, $block->status, $block->body);
+		$blockedTimeline = $app->handle(new Request(
+			method: 'GET',
+			path: '/api/mastodon/v1/timelines/list/' . $listId,
+			userId: 'alice',
+			scopes: ['read:lists'],
+		));
+		self::assertSame([], $blockedTimeline->decodedBody());
+		self::assertSame(1, (int) $database->fetchValue(
+			'SELECT COUNT(*) FROM ' . AccountListSchema::MEMBER_TABLE,
+		));
+
+		// Unfollowing keeps the membership but removes the content; an
+		// explicit removal then deletes the row.
+		$database->execute(
+			'DELETE FROM ' . BlockSchema::TABLE . ' WHERE local_user_id = :user_id',
+			['user_id' => 'alice'],
+		);
+		(new PdoFollowingRepository($database))->remove('alice', self::BOB);
+		$unfollowedTimeline = $app->handle(new Request(
+			method: 'GET',
+			path: '/api/mastodon/v1/timelines/list/' . $listId,
+			userId: 'alice',
+			scopes: ['read:lists'],
+		));
+		self::assertSame([], $unfollowedTimeline->decodedBody());
+		self::assertSame(1, (int) $database->fetchValue(
+			'SELECT COUNT(*) FROM ' . AccountListSchema::MEMBER_TABLE,
+		));
+
+		$removed = $app->handle(new Request(
+			method: 'DELETE',
+			path: '/api/mastodon/v1/lists/' . $listId . '/accounts',
+			headers: ['Content-Type' => 'application/x-www-form-urlencoded'],
+			body: http_build_query(['account_ids' => [self::BOB]]),
+			userId: 'alice',
+			scopes: ['write:lists'],
+		));
+		self::assertSame(200, $removed->status);
+		self::assertSame(0, (int) $database->fetchValue(
+			'SELECT COUNT(*) FROM ' . AccountListSchema::MEMBER_TABLE,
+		));
 	}
 
 	public function testForHostStoresAPollWithItsStatusOverSql(): void

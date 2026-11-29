@@ -118,6 +118,9 @@ final class InMemoryPostRepository implements PostRepository, PostSearchReposito
 			quoteRequestId: $post->quoteRequestId,
 			archivedAt: $post->archivedAt,
 			language: $post->language,
+			replyRule: $post->replyRule,
+			replyGrantees: $post->replyGrantees,
+			mentionActorIds: $post->mentionActorIds,
 		);
 	}
 
@@ -201,6 +204,9 @@ final class InMemoryPostRepository implements PostRepository, PostSearchReposito
 			quoteRequestId: $post->quoteRequestId,
 			archivedAt: $post->archivedAt,
 			language: $post->language,
+			replyRule: $post->replyRule,
+			replyGrantees: $post->replyGrantees,
+			mentionActorIds: $post->mentionActorIds,
 		);
 	}
 
@@ -720,6 +726,9 @@ final class InMemoryPostRepository implements PostRepository, PostSearchReposito
 			quoteRequestId: $post->quoteRequestId,
 			archivedAt: $post->archivedAt,
 			language: $post->language,
+			replyRule: $post->replyRule,
+			replyGrantees: $post->replyGrantees,
+			mentionActorIds: $post->mentionActorIds,
 		);
 	}
 

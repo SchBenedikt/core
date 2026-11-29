@@ -1,0 +1,383 @@
+{
+    "scenario": "remote-posts",
+    "exchanges": [
+        {
+            "name": "remote.get.anonymous",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/remote-posts/https%3A%2F%2Fremote.example%2Fnotes%2F1"
+            },
+            "response": {
+                "status": 401,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "WWW-Authenticate": "Bearer"
+                },
+                "body": {
+                    "error": {
+                        "code": "authentication_required",
+                        "message": "Authentication is required."
+                    }
+                }
+            }
+        },
+        {
+            "name": "remote.get.local",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/remote-posts/https%3A%2F%2Fremote.example%2Fnotes%2F1",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "post": {
+                        "activity_id": "https://remote.example/activities/1",
+                        "object_id": "https://remote.example/notes/1",
+                        "object_author_id": null,
+                        "actor_id": "https://remote.example/users/carol",
+                        "kind": "post",
+                        "object_type": "note",
+                        "metadata": null,
+                        "content": "a remote public post",
+                        "content_warning": null,
+                        "published_at": "2026-11-11T09:00:00Z",
+                        "quoted_object_id": null,
+                        "in_reply_to_id": null,
+                        "audience": "public",
+                        "updated_at": null,
+                        "deleted_at": null,
+                        "reply_policy": null
+                    },
+                    "interaction": {
+                        "favourites_count": 0,
+                        "reblogs_count": 0,
+                        "emoji_reactions": [],
+                        "viewer": {
+                            "favourited": false,
+                            "reblogged": false,
+                            "reactions": []
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "remote.get.unknown",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/remote-posts/https%3A%2F%2Fremote.example%2Fnotes%2Fmissing",
+                "user": "alice"
+            },
+            "response": {
+                "status": 404,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "error": {
+                        "code": "not_found",
+                        "message": "Remote post not found."
+                    }
+                }
+            }
+        },
+        {
+            "name": "remote.thread",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/remote-posts/https%3A%2F%2Fremote.example%2Fnotes%2F2/thread",
+                "user": "alice"
+            },
+            "response": {
+                "status": 404,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "error": {
+                        "code": "not_found",
+                        "message": "Remote post not found."
+                    }
+                }
+            }
+        },
+        {
+            "name": "remote.calendar.note",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/remote-posts/https%3A%2F%2Fremote.example%2Fnotes%2F1/calendar",
+                "user": "alice"
+            },
+            "response": {
+                "status": 404,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "error": {
+                        "code": "not_found",
+                        "message": "This remote post has no exportable event."
+                    }
+                }
+            }
+        },
+        {
+            "name": "remote.calendar.event",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/remote-posts/https%3A%2F%2Fremote.example%2Fevents%2F1/calendar",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "text/calendar; charset=utf-8",
+                    "Content-Disposition": "attachment; filename=\"event.ics\""
+                },
+                "body": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Aloha Social//Core//EN\r\nCALSCALE:GREGORIAN\r\nMETHOD:PUBLISH\r\nBEGIN:VEVENT\r\nUID:https://remote.example/events/1\r\nDTSTAMP:20261111T091000Z\r\nLAST-MODIFIED:20261111T091000Z\r\nDTSTART:20261201T180000Z\r\nDTEND:20261201T200000Z\r\nSUMMARY:Launch party\r\nLOCATION:Town hall\r\nURL:https://remote.example/events/1\r\nSTATUS:CONFIRMED\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+            }
+        },
+        {
+            "name": "remote.calendar.event.anonymous",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/remote-posts/https%3A%2F%2Fremote.example%2Fevents%2F1/calendar"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "text/calendar; charset=utf-8",
+                    "Content-Disposition": "attachment; filename=\"event.ics\""
+                },
+                "body": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Aloha Social//Core//EN\r\nCALSCALE:GREGORIAN\r\nMETHOD:PUBLISH\r\nBEGIN:VEVENT\r\nUID:https://remote.example/events/1\r\nDTSTAMP:20261111T091000Z\r\nLAST-MODIFIED:20261111T091000Z\r\nDTSTART:20261201T180000Z\r\nDTEND:20261201T200000Z\r\nSUMMARY:Launch party\r\nLOCATION:Town hall\r\nURL:https://remote.example/events/1\r\nSTATUS:CONFIRMED\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+            }
+        },
+        {
+            "name": "remote.likes",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/remote-posts/https%3A%2F%2Fremote.example%2Fnotes%2F1/likes",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "members": [],
+                    "has_more": false,
+                    "next_before": null,
+                    "next_before_id": null
+                }
+            }
+        },
+        {
+            "name": "remote.boosts",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/remote-posts/https%3A%2F%2Fremote.example%2Fnotes%2F1/boosts",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "members": [],
+                    "has_more": false,
+                    "next_before": null,
+                    "next_before_id": null
+                }
+            }
+        },
+        {
+            "name": "remote.quotes",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/remote-posts/https%3A%2F%2Fremote.example%2Fnotes%2F1/quotes",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "posts": [],
+                    "has_more": false,
+                    "next_before": null,
+                    "next_before_id": null
+                }
+            }
+        },
+        {
+            "name": "remote.like.anonymous",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/remote-posts/https%3A%2F%2Fremote.example%2Fnotes%2F1/like"
+            },
+            "response": {
+                "status": 401,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "WWW-Authenticate": "Bearer"
+                },
+                "body": {
+                    "error": {
+                        "code": "authentication_required",
+                        "message": "Authentication is required."
+                    }
+                }
+            }
+        },
+        {
+            "name": "remote.like",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/remote-posts/https%3A%2F%2Fremote.example%2Fnotes%2F1/like",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "interaction": {
+                        "favourites_count": 1,
+                        "reblogs_count": 0,
+                        "emoji_reactions": [],
+                        "viewer": {
+                            "favourited": true,
+                            "reblogged": false,
+                            "reactions": []
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "remote.like.repeat",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/remote-posts/https%3A%2F%2Fremote.example%2Fnotes%2F1/like",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "interaction": {
+                        "favourites_count": 1,
+                        "reblogs_count": 0,
+                        "emoji_reactions": [],
+                        "viewer": {
+                            "favourited": true,
+                            "reblogged": false,
+                            "reactions": []
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "remote.unlike",
+            "request": {
+                "method": "DELETE",
+                "path": "/api/v1/remote-posts/https%3A%2F%2Fremote.example%2Fnotes%2F1/like",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "interaction": {
+                        "favourites_count": 0,
+                        "reblogs_count": 0,
+                        "emoji_reactions": [],
+                        "viewer": {
+                            "favourited": false,
+                            "reblogged": false,
+                            "reactions": []
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "remote.react",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/remote-posts/https%3A%2F%2Fremote.example%2Fnotes%2F1/reactions",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "emoji": "🎉"
+                },
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "interaction": {
+                        "favourites_count": 0,
+                        "reblogs_count": 0,
+                        "emoji_reactions": [
+                            {
+                                "emoji": "🎉",
+                                "count": 1
+                            }
+                        ],
+                        "viewer": {
+                            "favourited": false,
+                            "reblogged": false,
+                            "reactions": [
+                                "🎉"
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "remote.unreact",
+            "request": {
+                "method": "DELETE",
+                "path": "/api/v1/remote-posts/https%3A%2F%2Fremote.example%2Fnotes%2F1/reactions/%F0%9F%8E%89",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "interaction": {
+                        "favourites_count": 0,
+                        "reblogs_count": 0,
+                        "emoji_reactions": [],
+                        "viewer": {
+                            "favourited": false,
+                            "reblogged": false,
+                            "reactions": []
+                        }
+                    }
+                }
+            }
+        }
+    ]
+}

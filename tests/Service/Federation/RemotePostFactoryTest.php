@@ -1105,6 +1105,87 @@ final class RemotePostFactoryTest extends TestCase
 		], $updated->metadata?->emojis);
 	}
 
+	public function testACreateKeepsTheInteractionPolicyReplyClause(): void
+	{
+		$post = $this->factory->fromCreate(self::ACTOR, $this->create([
+			'id' => 'https://peer.example/notes/gated',
+			'type' => 'Note',
+			'content' => 'followers only replies',
+			'attributedTo' => self::ACTOR,
+			'interactionPolicy' => [
+				'canReply' => [
+					'automaticApproval' => ['https://peer.example/users/bob/followers'],
+					'manualApproval' => ['https://peer.example/users/carol'],
+				],
+			],
+		]));
+
+		self::assertNotNull($post->replyPolicy);
+		self::assertSame(['https://peer.example/users/bob/followers'], $post->replyPolicy->automaticApproval);
+		self::assertSame(['https://peer.example/users/carol'], $post->replyPolicy->manualApproval);
+
+		// No clause at all is no policy: the post stays replyable.
+		$open = $this->factory->fromCreate(self::ACTOR, $this->create([
+			'id' => 'https://peer.example/notes/open',
+			'type' => 'Note',
+			'content' => 'anyone replies',
+			'attributedTo' => self::ACTOR,
+		]));
+		self::assertNull($open->replyPolicy);
+	}
+
+	public function testAnAnnounceKeepsTheEmbeddedReplyPolicy(): void
+	{
+		$post = $this->factory->fromAnnounce(self::ACTOR, [
+			'id' => 'https://peer.example/announces/gated',
+			'type' => 'Announce',
+			'actor' => self::ACTOR,
+			'object' => [
+				'id' => 'https://peer.example/notes/gated-embedded',
+				'type' => 'Note',
+				'content' => 'embedded gated',
+				'attributedTo' => self::ACTOR,
+				'interactionPolicy' => [
+					'canReply' => ['automaticApproval' => ['https://peer.example/users/bob']],
+				],
+			],
+			'published' => '2026-11-11T11:00:00Z',
+		]);
+
+		self::assertNotNull($post->replyPolicy);
+		self::assertSame(['https://peer.example/users/bob'], $post->replyPolicy->automaticApproval);
+	}
+
+	public function testAnUpdateKeepsTheStoredPolicyWhenTheRevisionOmitsIt(): void
+	{
+		$target = $this->factory->fromCreate(self::ACTOR, $this->create([
+			'id' => 'https://peer.example/notes/gated-revised',
+			'type' => 'Note',
+			'content' => 'before',
+			'attributedTo' => self::ACTOR,
+			'interactionPolicy' => [
+				'canReply' => ['automaticApproval' => ['https://peer.example/users/bob']],
+			],
+		]));
+
+		$updated = $this->factory->fromUpdate($target, [
+			'id' => 'https://peer.example/updates/gated-revised',
+			'type' => 'Update',
+			'object' => [
+				'id' => 'https://peer.example/notes/gated-revised',
+				'type' => 'Note',
+				'content' => 'after',
+				'updated' => '2026-11-11T11:30:00Z',
+				'attributedTo' => self::ACTOR,
+			],
+		]);
+
+		// The revision said nothing about replies, so the stored restriction
+		// must survive: an update is not proof the policy went away.
+		self::assertNotNull($updated->replyPolicy);
+		self::assertSame(['https://peer.example/users/bob'], $updated->replyPolicy->automaticApproval);
+	}
+
 	/**
 	 * @param array<string, mixed> $object
 	 *

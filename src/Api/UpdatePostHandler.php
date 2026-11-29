@@ -123,6 +123,14 @@ final class UpdatePostHandler implements Handler
 			throw HttpException::validationFailed(['language' => 'language must be a string or null.']);
 		}
 
+		$replyPolicy = null;
+		if (array_key_exists('reply_policy', $body)) {
+			$replyPolicy = $body['reply_policy'];
+			if ($replyPolicy !== null && !is_string($replyPolicy)) {
+				throw HttpException::validationFailed(['reply_policy' => 'reply_policy must be a string or null.']);
+			}
+		}
+
 		try {
 			$post = $this->posts->edit($userId, (string) $request->attribute('id', ''), new UpdatePost(
 				content: $content,
@@ -133,6 +141,7 @@ final class UpdatePostHandler implements Handler
 				expectedRevision: $expectedRevision,
 				language: $language,
 				languageProvided: $languageProvided,
+				replyRule: $replyPolicy,
 			));
 		} catch (PostNotFoundException) {
 			throw HttpException::notFound('Post not found.');

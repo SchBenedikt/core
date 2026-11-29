@@ -1,0 +1,512 @@
+{
+    "scenario": "lists-and-markers",
+    "exchanges": [
+        {
+            "name": "posts.seed",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/posts",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "content": "list member post",
+                    "visibility": "public"
+                },
+                "user": "bob"
+            },
+            "response": {
+                "status": 201,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Location": "/api/v1/posts/{{post}}"
+                },
+                "body": {
+                    "post": {
+                        "id": "{{post}}",
+                        "author_id": "bob",
+                        "content": "list member post",
+                        "content_warning": null,
+                        "language": null,
+                        "visibility": "public",
+                        "published_at": "2026-11-11T10:00:00Z",
+                        "edited_at": null,
+                        "revision": 1,
+                        "deleted_at": null,
+                        "poll": null,
+                        "in_reply_to_id": null,
+                        "remote_parent_object_id": null,
+                        "remote_parent_author_id": null,
+                        "quoted_object_id": null,
+                        "quote_state": null,
+                        "quote_authorization_id": null,
+                        "quote_request_id": null,
+                        "archived_at": null,
+                        "recipient_ids": [],
+                        "reply_policy": "everyone"
+                    }
+                }
+            }
+        },
+        {
+            "name": "lists.create.anonymous",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/lists",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "title": "x"
+                },
+                "scopes": [
+                    "write:lists"
+                ]
+            },
+            "response": {
+                "status": 401,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "WWW-Authenticate": "Bearer"
+                },
+                "body": {
+                    "error": {
+                        "code": "authentication_required",
+                        "message": "Authentication is required."
+                    }
+                }
+            }
+        },
+        {
+            "name": "lists.create",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/lists",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "title": "close friends"
+                },
+                "user": "alice",
+                "scopes": [
+                    "write:lists"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "id": "{{list}}",
+                    "title": "close friends",
+                    "replies_policy": "followed",
+                    "exclusive": false
+                }
+            }
+        },
+        {
+            "name": "lists.list",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/lists",
+                "user": "alice",
+                "scopes": [
+                    "read:lists"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": [
+                    {
+                        "id": "{{list}}",
+                        "title": "close friends",
+                        "replies_policy": "followed",
+                        "exclusive": false
+                    }
+                ]
+            }
+        },
+        {
+            "name": "lists.show",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/lists/{{list}}",
+                "user": "alice",
+                "scopes": [
+                    "read:lists"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "id": "{{list}}",
+                    "title": "close friends",
+                    "replies_policy": "followed",
+                    "exclusive": false
+                }
+            }
+        },
+        {
+            "name": "lists.accounts.add",
+            "request": {
+                "method": "POST",
+                "path": "/api/v1/lists/{{list}}/accounts",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "account_ids": [
+                        "bob"
+                    ]
+                },
+                "user": "alice",
+                "scopes": [
+                    "write:lists"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": []
+            }
+        },
+        {
+            "name": "lists.accounts.list",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/lists/{{list}}/accounts",
+                "user": "alice",
+                "scopes": [
+                    "read:lists"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Link": "<https://social.example/api/v1/lists/{{list}}/accounts?limit=40&max_id=bob>; rel=\"next\""
+                },
+                "body": [
+                    {
+                        "id": "bob",
+                        "username": "bob",
+                        "acct": "bob",
+                        "display_name": "bob",
+                        "locked": false,
+                        "bot": false,
+                        "discoverable": true,
+                        "group": false,
+                        "created_at": "1970-01-01T00:00:00.000Z",
+                        "note": "<p></p>",
+                        "url": "https://social.example/@bob",
+                        "avatar": "",
+                        "avatar_static": "",
+                        "header": "",
+                        "header_static": "",
+                        "followers_count": 0,
+                        "following_count": 0,
+                        "statuses_count": 0,
+                        "last_status_at": null,
+                        "noindex": false,
+                        "emojis": [],
+                        "fields": []
+                    }
+                ]
+            }
+        },
+        {
+            "name": "timelines.list",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/timelines/list/{{list}}",
+                "user": "alice",
+                "scopes": [
+                    "read:lists"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Link": "<https://social.example/api/v1/timelines/list/{{list}}?limit=20&max_id={{post}}>; rel=\"next\""
+                },
+                "body": [
+                    {
+                        "id": "{{post}}",
+                        "created_at": "2026-11-11T10:00:00.000Z",
+                        "in_reply_to_id": null,
+                        "in_reply_to_account_id": null,
+                        "sensitive": false,
+                        "spoiler_text": "",
+                        "visibility": "public",
+                        "language": null,
+                        "uri": "https://social.example/api/v1/posts/{{post}}",
+                        "url": "https://social.example/api/v1/posts/{{post}}",
+                        "replies_count": 0,
+                        "reblogs_count": 0,
+                        "favourites_count": 0,
+                        "edited_at": null,
+                        "content": "<p>list member post</p>",
+                        "reblog": null,
+                        "application": null,
+                        "account": {
+                            "id": "bob",
+                            "username": "bob",
+                            "acct": "bob",
+                            "display_name": "bob",
+                            "locked": false,
+                            "bot": false,
+                            "discoverable": true,
+                            "group": false,
+                            "created_at": "1970-01-01T00:00:00.000Z",
+                            "note": "<p></p>",
+                            "url": "https://social.example/@bob",
+                            "avatar": "",
+                            "avatar_static": "",
+                            "header": "",
+                            "header_static": "",
+                            "followers_count": 0,
+                            "following_count": 0,
+                            "statuses_count": 0,
+                            "last_status_at": null,
+                            "noindex": false,
+                            "emojis": [],
+                            "fields": []
+                        },
+                        "media_attachments": [],
+                        "mentions": [],
+                        "tags": [],
+                        "emojis": [],
+                        "card": null,
+                        "poll": null,
+                        "quote": null,
+                        "favourited": false,
+                        "reblogged": false,
+                        "muted": false,
+                        "bookmarked": false,
+                        "pinned": false
+                    }
+                ]
+            }
+        },
+        {
+            "name": "lists.accounts.remove",
+            "request": {
+                "method": "DELETE",
+                "path": "/api/v1/lists/{{list}}/accounts",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "account_ids": [
+                        "bob"
+                    ]
+                },
+                "user": "alice",
+                "scopes": [
+                    "write:lists"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": []
+            }
+        },
+        {
+            "name": "lists.update",
+            "request": {
+                "method": "PUT",
+                "path": "/api/v1/lists/{{list}}",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "title": "close friends v2"
+                },
+                "user": "alice",
+                "scopes": [
+                    "write:lists"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "id": "{{list}}",
+                    "title": "close friends v2",
+                    "replies_policy": "followed",
+                    "exclusive": false
+                }
+            }
+        },
+        {
+            "name": "lists.delete",
+            "request": {
+                "method": "DELETE",
+                "path": "/api/v1/lists/{{list}}",
+                "user": "alice",
+                "scopes": [
+                    "write:lists"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": []
+            }
+        },
+        {
+            "name": "markers.show.empty",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/markers/home",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "feed": "home",
+                    "marker": null
+                }
+            }
+        },
+        {
+            "name": "markers.update",
+            "request": {
+                "method": "PUT",
+                "path": "/api/v1/markers/home",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "anchor_post_id": "{{post}}",
+                    "anchor_at": "2026-11-11T10:00:00Z"
+                },
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "feed": "home",
+                    "marker": {
+                        "anchor_post_id": "{{post}}",
+                        "anchor_at": "2026-11-11T10:00:00Z",
+                        "updated_at": "2026-11-11T10:00:12Z"
+                    }
+                }
+            }
+        },
+        {
+            "name": "markers.show",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/markers/home",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "feed": "home",
+                    "marker": {
+                        "anchor_post_id": "{{post}}",
+                        "anchor_at": "2026-11-11T10:00:00Z",
+                        "updated_at": "2026-11-11T10:00:12Z"
+                    }
+                }
+            }
+        },
+        {
+            "name": "markers.list",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/markers",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "home": {
+                        "last_read_id": "{{post}}"
+                    },
+                    "notifications": {
+                        "last_read_id": null
+                    },
+                    "favourites": {
+                        "last_read_id": null
+                    }
+                }
+            }
+        },
+        {
+            "name": "markers.reset",
+            "request": {
+                "method": "PUT",
+                "path": "/api/v1/markers/home",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "reset": true
+                },
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "feed": "home",
+                    "marker": null
+                }
+            }
+        },
+        {
+            "name": "markers.show.after_reset",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/markers/home",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "feed": "home",
+                    "marker": null
+                }
+            }
+        }
+    ]
+}

@@ -55,6 +55,7 @@ use AlohaSocial\Core\Service\FollowingService;
 use AlohaSocial\Core\Service\Moderation\ModerationService;
 use AlohaSocial\Core\Service\NotificationService;
 use AlohaSocial\Core\Service\ReactionService;
+use AlohaSocial\Core\Service\ReplyPolicyService;
 use AlohaSocial\Core\Support\Time;
 use Throwable;
 
@@ -133,6 +134,7 @@ final class InboxService
 		private readonly ?HiddenDomainRepository $hiddenDomains = null,
 		private readonly ?RemotePostImporter $remoteImporter = null,
 		private readonly ?RemoteObjectTombstoneStore $remoteTombstones = null,
+		private readonly ?ReplyPolicyService $replyPolicies = null,
 	) {
 	}
 
@@ -346,6 +348,7 @@ final class InboxService
 		}
 
 		$post = $this->remotePostFactory->fromCreate($actor->actorId, $activity, $actor->followersUrl);
+		$this->requireReplyAllowed($post, $actor);
 
 		// A Delete that arrived before this Create — or a backfill surfacing
 		// an object the author already removed — must not resurrect it. The
@@ -471,6 +474,7 @@ final class InboxService
 				$post->audience,
 				$post->objectType,
 				$post->metadata,
+				$post->replyPolicy,
 			);
 
 			$object = $activity['object'] ?? null;
@@ -561,6 +565,7 @@ final class InboxService
 					$updated->audience,
 					$updated->objectType,
 					$updated->metadata,
+					$updated->replyPolicy,
 				);
 
 				// The held revision reconciles its attachments exactly like a
@@ -603,6 +608,7 @@ final class InboxService
 			$audience,
 			$post->objectType,
 			$post->metadata,
+			$post->replyPolicy,
 		);
 	}
 
@@ -1007,6 +1013,39 @@ final class InboxService
 		}
 
 		$this->requireFollowedContent($actor);
+	}
+
+	/**
+	 * The author's reply rule on a local parent, checked against the signed
+	 * remote actor.
+	 *
+	 * Only a reply to one of our own posts can hit a local rule; a reply into
+	 * a remote thread is governed by that origin's policy, which this inbox
+	 * does not re-decide. Without the policy service or the post store the
+	 * check is skipped — the addressed-reply gate has already run.
+	 */
+	private function requireReplyAllowed(RemotePost $reply, RemoteActor $actor): void
+	{
+		if ($this->posts === null || $this->replyPolicies === null || $reply->inReplyToId === null) {
+			return;
+		}
+
+		$postId = $this->activities->postIdFromUrl($reply->inReplyToId);
+		if ($postId === null) {
+			return;
+		}
+
+		$parent = $this->posts->find($postId);
+		if ($parent === null || $parent->isDeleted()) {
+			return;
+		}
+
+		if (!$this->replyPolicies->allowsRemoteReply($parent, $actor->actorId)) {
+			throw new InboxRejectedException(
+				'reply_not_allowed',
+				$this->replyPolicies->describe($parent->replyRule),
+			);
+		}
 	}
 
 	/**

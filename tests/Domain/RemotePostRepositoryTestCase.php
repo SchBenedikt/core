@@ -19,6 +19,7 @@ use AlohaSocial\Core\Domain\Federation\RemotePlaceMetadata;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
+use AlohaSocial\Core\Domain\Federation\RemoteReplyPolicy;
 use AlohaSocial\Core\Domain\Post\TimelineCursor;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
@@ -536,6 +537,55 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 		self::assertNotNull($found);
 		self::assertSame(RemoteObjectType::Video, $found->objectType);
 		self::assertNull($found->metadata);
+	}
+
+	public function testReplyPolicySurvivesStorageAndAnAmbiguousUpdateKeepsIt(): void
+	{
+		$repository = $this->repository();
+		$repository->insert(new RemotePost(
+			activityId: 'activity-1',
+			objectId: 'note-1',
+			actorId: 'bob',
+			kind: RemotePostKind::Post,
+			content: 'before',
+			contentWarning: null,
+			publishedAt: Time::parse('2026-11-11T10:00:00Z'),
+			objectAuthorId: 'bob',
+			replyPolicy: new RemoteReplyPolicy(automaticApproval: ['https://www.w3.org/ns/activitystreams#Public']),
+		));
+
+		$found = $repository->findPostByObjectId('note-1');
+		self::assertNotNull($found);
+		self::assertNotNull($found->replyPolicy);
+		self::assertSame(
+			['https://www.w3.org/ns/activitystreams#Public'],
+			$found->replyPolicy->automaticApproval,
+		);
+
+		// An update that says nothing about the policy keeps the stored one:
+		// removal of the clause on the wire is not proof the restriction went.
+		self::assertTrue($repository->updatePostContent(
+			'note-1',
+			'bob',
+			'after',
+			null,
+			Time::parse('2026-11-11T11:00:00Z'),
+		));
+		self::assertNotNull($repository->findPostByObjectId('note-1')?->replyPolicy);
+
+		// An explicit empty policy replaces it: present-but-empty grants
+		// nothing, which is a different statement than absent.
+		self::assertTrue($repository->updatePostContent(
+			'note-1',
+			'bob',
+			'after again',
+			null,
+			Time::parse('2026-11-11T12:00:00Z'),
+			replyPolicy: new RemoteReplyPolicy(),
+		));
+		$policy = $repository->findPostByObjectId('note-1')?->replyPolicy;
+		self::assertNotNull($policy);
+		self::assertSame([], $policy->automaticApproval);
 	}
 
 	public function testUpdatePostContentRefreshesLiveBoostSnapshots(): void

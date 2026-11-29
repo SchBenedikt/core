@@ -62,6 +62,7 @@ describe('route parity', () => {
 			['notifications.unread_count', 'GET', coreRoutes.notificationsUnreadCount],
 			['notifications.dismiss', 'POST', coreRoutes.notificationDismissPattern],
 			['notifications.clear', 'POST', coreRoutes.notificationsClear],
+			['capabilities.get', 'GET', coreRoutes.capabilities],
 			['posts.create', 'POST', coreRoutes.posts],
 		];
 

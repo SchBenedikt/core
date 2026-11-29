@@ -1,0 +1,203 @@
+{
+    "scenario": "account-data",
+    "exchanges": [
+        {
+            "name": "account.export.anonymous",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/account/export"
+            },
+            "response": {
+                "status": 401,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "WWW-Authenticate": "Bearer"
+                },
+                "body": {
+                    "error": {
+                        "code": "authentication_required",
+                        "message": "Authentication is required."
+                    }
+                }
+            }
+        },
+        {
+            "name": "account.export",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/account/export",
+                "user": "alice"
+            },
+            "response": {
+                "status": 503,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "error": {
+                        "code": "account_data_unavailable",
+                        "message": "Account data export requires the host SQL account-data adapter."
+                    }
+                }
+            }
+        },
+        {
+            "name": "account.deletion.status",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/account/deletion",
+                "user": "alice"
+            },
+            "response": {
+                "status": 503,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "error": {
+                        "code": "account_data_unavailable",
+                        "message": "Account deletion status requires the host SQL account-data adapter."
+                    }
+                }
+            }
+        },
+        {
+            "name": "account.data.delete.anonymous",
+            "request": {
+                "method": "DELETE",
+                "path": "/api/v1/account/data"
+            },
+            "response": {
+                "status": 401,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "WWW-Authenticate": "Bearer"
+                },
+                "body": {
+                    "error": {
+                        "code": "authentication_required",
+                        "message": "Authentication is required."
+                    }
+                }
+            }
+        },
+        {
+            "name": "recommendations.preferences.get",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/recommendations/preferences",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Cache-Control": "private, no-store"
+                },
+                "body": {
+                    "preference": {
+                        "enabled": true,
+                        "behavioral_consent": false,
+                        "interests": [],
+                        "languages": [],
+                        "updated_at": "2026-11-11T10:00:04Z"
+                    }
+                }
+            }
+        },
+        {
+            "name": "recommendations.preferences.update",
+            "request": {
+                "method": "PATCH",
+                "path": "/api/v1/recommendations/preferences",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "enabled": false
+                },
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Cache-Control": "private, no-store"
+                },
+                "body": {
+                    "preference": {
+                        "enabled": false,
+                        "behavioral_consent": false,
+                        "interests": [],
+                        "languages": [],
+                        "updated_at": "2026-11-11T10:00:05Z"
+                    }
+                }
+            }
+        },
+        {
+            "name": "recommendations.get",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/recommendations",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Cache-Control": "private, no-store"
+                },
+                "body": {
+                    "items": [],
+                    "next_cursor": null,
+                    "snapshot_id": null,
+                    "expires_at": null,
+                    "enabled": false,
+                    "underfilled": true,
+                    "algorithm_version": "for-you-v1"
+                }
+            }
+        },
+        {
+            "name": "recommendations.export",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/recommendations/export",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Cache-Control": "private, no-store"
+                },
+                "body": {
+                    "algorithm_version": "for-you-v1",
+                    "preferences": {
+                        "enabled": false,
+                        "behavioral_consent": false,
+                        "interests": [],
+                        "languages": [],
+                        "updated_at": "2026-11-11T10:00:05Z"
+                    },
+                    "feedback": [],
+                    "signals": []
+                }
+            }
+        },
+        {
+            "name": "recommendations.data.delete",
+            "request": {
+                "method": "DELETE",
+                "path": "/api/v1/recommendations/data",
+                "user": "alice"
+            },
+            "response": {
+                "status": 204,
+                "headers": [],
+                "body": null
+            }
+        }
+    ]
+}
