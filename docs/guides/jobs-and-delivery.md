@@ -34,13 +34,19 @@ doubling to a 3600 s ceiling. Its reservation TTL is
 `PdoJobQueue::RESERVATION_SECONDS = 300`, so a worker that dies after reserving
 does not strand the job.
 
-| Attempt | Next try |
-| --- | --- |
-| 1 | +30 s |
-| 2 | +60 s |
-| 3 | +120 s |
-| 4 | +240 s |
-| 5 | dead letter |
+The delay doubles per attempt up to the 3600 s ceiling and is jittered into
+its upper half (`JobBackoff`), so workers do not retry in lockstep. A failure
+implementing `RetryAfterAware` — the delivery handler's `Retry-After` —
+raises the floor to the peer's requested delay, capped at
+`JobBackoff::MAX_RETRY_AFTER_SECONDS` (86400 s).
+
+| Attempt | Nominal backoff | Actual wait |
+| --- | --- | --- |
+| 1 | 30 s | 15–30 s |
+| 2 | 60 s | 30–60 s |
+| 3 | 120 s | 60–120 s |
+| 4 | 240 s | 120–240 s |
+| 5 | dead letter | — |
 
 ## Durable queue
 
@@ -101,12 +107,21 @@ A handler is `handle(Job $job): void`. It may throw; the queue owns the retry
 policy, not the handler. `FederationDeliveryHandler` distinguishes:
 
 - transport failure (`HttpClientException`) → retry;
-- 5xx or 429 → retry;
-- 4xx other than 429 → also retried today, because a peer may be misconfigured
-  temporarily; if that turns out to be wrong, the change belongs here;
+- 408, 425, 429 and 5xx → retry; a `Retry-After` header on the answer rides
+  on the `DeliveryFailedException` and the queue waits at least that long;
+- 3xx and every other 4xx → `DeliveryRejectedException`, a terminal error
+  (`delivery_rejected`): the same signed request cannot succeed later, so
+  the job dead-letters at once with the status as its reason;
 - malformed stored payload (`InvalidJobPayloadException`) or an unknown job
   type (`UnknownJobTypeException`) → terminal: the worker dead-letters it at
   once, without spending the remaining attempts on input that cannot change.
+
+A `federation.deliver` job may also carry a `guard` descriptor. Before
+signing, `FederationDeliveryHandler` asks its `OutboundInteractionGuard`
+whether the interaction is still current; outbound Like/Announce/EmojiReact
+and their Undo jobs carry one, so a job whose lifecycle was superseded
+(like→undo→like) completes without a request instead of resurrecting or
+erasing the newer state.
 
 A terminal exception implements `TerminalJobException` and exposes a stable
 `errorCode()`. A handler that knows its input is permanently invalid should

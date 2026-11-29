@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Domain\Account;
 
+use AlohaSocial\Core\Domain\Atproto\AtprotoFeedSubscriptionSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoFollowSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoInteractionSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationSchema;
@@ -16,6 +17,7 @@ use AlohaSocial\Core\Domain\Atproto\Pds\PdsEvent;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsSchema;
 use AlohaSocial\Core\Domain\Collection\MediaCollectionSchema;
 use AlohaSocial\Core\Domain\Conversation\ConversationMarkerSchema;
+use AlohaSocial\Core\Domain\Discovery\DismissedSuggestionSchema;
 use AlohaSocial\Core\Domain\Federation\AccountMoveSchema;
 use AlohaSocial\Core\Domain\Federation\BlockSchema;
 use AlohaSocial\Core\Domain\Federation\FollowedActor;
@@ -241,6 +243,11 @@ final class PdoAccountDataRepository implements AccountDataRepository
 			'delete' => 'user_id = :user',
 			'order' => 'user_id, domain',
 		],
+		DismissedSuggestionSchema::TABLE => [
+			'export' => 'user_id = :user',
+			'delete' => 'user_id = :user',
+			'order' => 'user_id, target_id',
+		],
 		AccountMoveSchema::TABLE => [
 			'export' => 'origin_actor_id = :actor',
 			'delete' => 'origin_actor_id = :actor',
@@ -356,6 +363,11 @@ final class PdoAccountDataRepository implements AccountDataRepository
 			'delete' => 'local_user_id = :user',
 			'order' => 'local_user_id, account_did, post_id',
 		],
+		AtprotoFeedSubscriptionSchema::TABLE => [
+			'export' => 'user_id = :user',
+			'delete' => 'user_id = :user',
+			'order' => 'user_id, account_did, feed_uri',
+		],
 		AtprotoFollowSchema::TABLE => [
 			'export' => 'local_user_id = :user',
 			'delete' => 'local_user_id = :user',
@@ -405,6 +417,7 @@ final class PdoAccountDataRepository implements AccountDataRepository
 		HeldPostSchema::TABLE,
 		SearchIndexSchema::TABLE,
 		ScheduledPostSchema::TABLE,
+		AtprotoFeedSubscriptionSchema::TABLE,
 		AtprotoFollowSchema::TABLE,
 		AtprotoInteractionSchema::TABLE,
 		AtprotoPublicationSchema::TABLE,
@@ -420,6 +433,7 @@ final class PdoAccountDataRepository implements AccountDataRepository
 		InboundBlockSchema::TABLE,
 		MuteSchema::TABLE,
 		HiddenDomainSchema::TABLE,
+		DismissedSuggestionSchema::TABLE,
 		FollowedHashtagSchema::TABLE,
 		FilterSchema::TABLE,
 		RecommendationSchema::PREFERENCE_TABLE,

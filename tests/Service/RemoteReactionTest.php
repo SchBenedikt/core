@@ -154,6 +154,43 @@ final class RemoteReactionTest extends TestCase
 		self::assertSame($likeActivityId . '/undo', $jobs[0]->payload['activity']['id']);
 	}
 
+	public function testOutboundInteractionJobsCarryAFreshnessGuard(): void
+	{
+		$service = $this->service();
+		$service->likeRemote('alice', self::OBJECT);
+		$like = $this->queue->reserve(10, $this->clock->now());
+		self::assertCount(1, $like);
+
+		$stored = $this->reactions->find(ReactionDirection::Out, 'alice', self::OBJECT, ReactionKind::Like, null);
+		self::assertNotNull($stored);
+		self::assertSame(
+			[
+				'subject_id' => 'alice',
+				'object_id' => self::OBJECT,
+				'kind' => 'like',
+				'emoji' => null,
+				'activity_id' => $stored->activityId,
+				'operation' => 'add',
+			],
+			$like[0]->payload['guard'],
+		);
+
+		$service->unlikeRemote('alice', self::OBJECT);
+		$undo = $this->queue->reserve(10, $this->clock->now());
+		self::assertCount(1, $undo);
+		self::assertSame(
+			[
+				'subject_id' => 'alice',
+				'object_id' => self::OBJECT,
+				'kind' => 'like',
+				'emoji' => null,
+				'activity_id' => $stored->activityId,
+				'operation' => 'undo',
+			],
+			$undo[0]->payload['guard'],
+		);
+	}
+
 	public function testUnlikingAnAbsentLikeSendsNothing(): void
 	{
 		$interaction = $this->service()->unlikeRemote('alice', self::OBJECT);
@@ -263,6 +300,50 @@ final class RemoteReactionTest extends TestCase
 		self::assertSame(2, $carol['favourites_count']);
 		self::assertFalse($carol['viewer']['favourited']);
 		self::assertSame([], $carol['viewer']['reactions']);
+	}
+
+	public function testRemoteBoostCountsIncludeStoredRemoteAnnounces(): void
+	{
+		// Remote actors announcing the same object land as boost rows in the
+		// remote store; they are observed engagement the status may report.
+		foreach (['carol-remote', 'dave-remote'] as $actor) {
+			$this->remotePosts->insert(new RemotePost(
+				activityId: 'https://remote.example/activities/announce-' . $actor,
+				objectId: self::OBJECT,
+				actorId: 'https://' . $actor . '.example/users/' . $actor,
+				kind: RemotePostKind::Boost,
+				content: '',
+				contentWarning: null,
+				publishedAt: Time::parse('2026-11-11T10:00:00Z'),
+			));
+		}
+		$this->remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/announce-deleted',
+			objectId: self::OBJECT,
+			actorId: 'https://erin.example/users/erin',
+			kind: RemotePostKind::Boost,
+			content: '',
+			contentWarning: null,
+			publishedAt: Time::parse('2026-11-11T10:00:00Z'),
+		));
+		$this->remotePosts->softDeleteByActivityId(
+			'https://remote.example/activities/announce-deleted',
+			'https://erin.example/users/erin',
+			Time::parse('2026-11-11T11:00:00Z'),
+		);
+
+		$service = $this->service();
+		$service->boostRemote('alice', self::OBJECT);
+
+		$alice = $service->remoteInteractionsFor('alice', $this->remotePosts->findPostByObjectId(self::OBJECT));
+		$carol = $service->remoteInteractionsFor('carol', $this->remotePosts->findPostByObjectId(self::OBJECT));
+
+		// One local boost plus two live remote announces; the tombstoned
+		// announce is not counted.
+		self::assertSame(3, $alice['reblogs_count']);
+		self::assertTrue($alice['viewer']['reblogged']);
+		self::assertSame(3, $carol['reblogs_count']);
+		self::assertFalse($carol['viewer']['reblogged']);
 	}
 
 	public function testAnInvalidOutboundEmojiIsRefused(): void

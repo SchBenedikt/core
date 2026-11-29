@@ -61,11 +61,19 @@ final class RemoteMediaTest extends TestCase
 
 	private const BOB_INBOX = 'https://remote.example/users/bob/inbox';
 
+	private const CAROL = 'https://remote.example/users/carol';
+
+	private const CAROL_KEY = 'https://remote.example/users/carol#main-key';
+
+	private const CAROL_INBOX = 'https://remote.example/users/carol/inbox';
+
 	private const MEDIA_HOST = 'http://media.remote.example';
 
 	private static RemoteMediaServer $server;
 
 	private static RsaKeyPair $remoteKey;
+
+	private static RsaKeyPair $carolKey;
 
 	private static RsaKeyPair $localKey;
 
@@ -89,6 +97,7 @@ final class RemoteMediaTest extends TestCase
 	{
 		self::$server = new RemoteMediaServer();
 		self::$remoteKey = RsaKeyPair::generate();
+		self::$carolKey = RsaKeyPair::generate();
 		self::$localKey = RsaKeyPair::generate();
 	}
 
@@ -141,6 +150,9 @@ final class RemoteMediaTest extends TestCase
 		));
 
 		self::assertSame(202, $response->status);
+
+		// Media import is queued, not inline: the worker performs the fetch.
+		$app->worker->runOnce(10);
 
 		$posts = $this->feed($app)->decodedBody()['posts'];
 		self::assertCount(1, $posts);
@@ -200,6 +212,7 @@ final class RemoteMediaTest extends TestCase
 		$response = $this->deliver($app, $activity);
 
 		self::assertSame(202, $response->status);
+		$app->worker->runOnce(10);
 
 		$posts = $this->feed($app)->decodedBody()['posts'];
 		self::assertCount(1, $posts);
@@ -227,6 +240,7 @@ final class RemoteMediaTest extends TestCase
 		$response = $this->deliver($app, $activity);
 
 		self::assertSame(202, $response->status);
+		$app->worker->runOnce(10);
 
 		$posts = $this->feed($app)->decodedBody()['posts'];
 		self::assertCount(1, $posts);
@@ -253,6 +267,8 @@ final class RemoteMediaTest extends TestCase
 			));
 			self::assertSame(202, $response->status);
 		}
+
+		$app->worker->runOnce(10);
 
 		$posts = $this->feed($app)->decodedBody()['posts'];
 		self::assertCount(2, $posts);
@@ -289,6 +305,8 @@ final class RemoteMediaTest extends TestCase
 				'name' => 'Added by the edit',
 			]],
 		))->status);
+
+		$app->worker->runOnce(10);
 
 		$posts = $this->feed($app)->decodedBody()['posts'];
 		self::assertCount(1, $posts);
@@ -470,6 +488,8 @@ final class RemoteMediaTest extends TestCase
 			$expectedReasons[] = $reason;
 		}
 
+		$app->worker->runOnce(10);
+
 		$posts = $this->feed($app)->decodedBody()['posts'];
 		self::assertCount(count($cases), $posts);
 		foreach ($posts as $post) {
@@ -505,6 +525,7 @@ final class RemoteMediaTest extends TestCase
 		));
 
 		self::assertSame(202, $response->status);
+		$app->worker->runOnce(10);
 		$posts = $this->feed($app)->decodedBody()['posts'];
 		self::assertCount(1, $posts);
 		self::assertSame('post survives a link failure', $posts[0]['content']);
@@ -536,11 +557,505 @@ final class RemoteMediaTest extends TestCase
 		));
 
 		self::assertSame(202, $response->status);
+		$app->worker->runOnce(10);
 		$posts = $this->feed($app)->decodedBody()['posts'];
 		self::assertCount(1, $posts);
 		self::assertCount(10, $posts[0]['attachments']);
 		self::assertSame(10, $this->attachments->count());
 		self::assertContains('remote_media_attachment_limit', $this->logger->reasons());
+	}
+
+	public function testTheInboxAcknowledgesBeforeRemoteMediaIsFetched(): void
+	{
+		$app = $this->app();
+
+		$response = $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-deferred',
+			'https://remote.example/notes/deferred',
+			'a post whose picture arrives later',
+			'2026-11-11T10:01:00Z',
+			[[
+				'type' => 'Image',
+				'url' => self::MEDIA_HOST . '/image.png',
+				'mediaType' => 'image/png',
+				'name' => 'deferred image',
+			]],
+		));
+
+		self::assertSame(202, $response->status);
+
+		// The acknowledgement did not wait for the origin: no media request
+		// left the process and the post is stored without attachments.
+		self::assertSame([], $this->http->requests);
+		self::assertSame(1, $app->queue->pendingCount());
+
+		$posts = $this->feed($app)->decodedBody()['posts'];
+		self::assertCount(1, $posts);
+		self::assertArrayNotHasKey('attachments', $posts[0]);
+
+		self::assertSame(1, $app->worker->runOnce(10));
+
+		$posts = $this->feed($app)->decodedBody()['posts'];
+		self::assertCount(1, $posts[0]['attachments']);
+		self::assertCount(1, $this->http->requests);
+
+		// A repeated worker pass finds nothing left to do.
+		self::assertSame(0, $app->worker->runOnce(10));
+		self::assertCount(1, $this->http->requests);
+	}
+
+	public function testADeleteBeforeTheWorkerRunsSkipsTheMediaFetch(): void
+	{
+		$app = $this->app();
+
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-deleted',
+			'https://remote.example/notes/deleted',
+			'a post deleted before its picture arrived',
+			'2026-11-11T10:01:00Z',
+			[[
+				'type' => 'Image',
+				'url' => self::MEDIA_HOST . '/image.png',
+				'mediaType' => 'image/png',
+			]],
+		))->status);
+
+		self::assertSame(202, $this->deliver($app, [
+			'id' => 'https://remote.example/activities/delete-deleted',
+			'type' => 'Delete',
+			'actor' => self::BOB,
+			'object' => 'https://remote.example/notes/deleted',
+		])->status);
+
+		self::assertSame(1, $app->worker->runOnce(10));
+
+		// The queued job re-validated the post, saw the tombstone and never
+		// touched the network.
+		self::assertSame([], $this->http->requests);
+		self::assertSame(0, $this->attachments->count());
+		self::assertSame([], $this->blobs->list('media'));
+		self::assertSame(0, $app->queue->pendingCount());
+	}
+
+	public function testCreateAndEditJobsQueuedTogetherImportEveryAdvertisedImage(): void
+	{
+		$app = $this->app();
+
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-two-step',
+			'https://remote.example/notes/two-step',
+			'a post that gains a second picture',
+			'2026-11-11T10:01:00Z',
+			[[
+				'type' => 'Image',
+				'url' => self::MEDIA_HOST . '/image.png?first',
+				'mediaType' => 'image/png',
+				'name' => 'first picture',
+			]],
+		))->status);
+
+		self::assertSame(202, $this->deliver($app, $this->update(
+			'https://remote.example/activities/update-two-step',
+			'https://remote.example/notes/two-step',
+			'a post that gains a second picture',
+			'2026-11-11T10:05:00Z',
+			[
+				[
+					'type' => 'Image',
+					'url' => self::MEDIA_HOST . '/image.png?first',
+					'mediaType' => 'image/png',
+					'name' => 'first picture',
+				],
+				[
+					'type' => 'Image',
+					'url' => self::MEDIA_HOST . '/image.png?second',
+					'mediaType' => 'image/png',
+					'name' => 'second picture',
+				],
+			],
+		))->status);
+
+		self::assertSame(2, $app->queue->pendingCount());
+		$app->worker->runOnce(10);
+
+		$posts = $this->feed($app)->decodedBody()['posts'];
+		self::assertCount(1, $posts);
+		self::assertCount(2, $posts[0]['attachments']);
+		self::assertSame(2, $this->attachments->count());
+	}
+
+	public function testATransientMediaFailureIsRetriedByTheQueue(): void
+	{
+		$app = $this->app();
+
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-retry',
+			'https://remote.example/notes/retry',
+			'a post whose picture is temporarily gone',
+			'2026-11-11T10:01:00Z',
+			[[
+				'type' => 'Image',
+				'url' => self::MEDIA_HOST . '/missing',
+				'mediaType' => 'image/png',
+			]],
+		))->status);
+
+		// The fetch failure reschedules the job instead of completing it, so
+		// a peer that restores the image is picked up by a later attempt.
+		$app->worker->runOnce(10);
+		self::assertSame(1, $app->queue->pendingCount());
+		self::assertSame(0, $app->queue->deadLetterCount());
+		self::assertContains('remote_media_http_error', $this->logger->reasons());
+
+		$this->clock->advance(31);
+		$app->worker->runOnce(10);
+		self::assertSame(1, $app->queue->pendingCount());
+		self::assertSame(0, $app->queue->deadLetterCount());
+	}
+
+	public function testAnUpdateThatRemovesAnAttachmentUnlinksItFromThePostAndItsBoosts(): void
+	{
+		$this->followCarol();
+		$app = $this->app();
+
+		$noteId = 'https://remote.example/notes/edit-removal';
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-removal',
+			$noteId,
+			'a post that loses a picture',
+			'2026-11-11T10:01:00Z',
+			[
+				[
+					'type' => 'Image',
+					'url' => self::MEDIA_HOST . '/image.png?keep',
+					'mediaType' => 'image/png',
+					'name' => 'kept picture',
+				],
+				[
+					'type' => 'Image',
+					'url' => self::MEDIA_HOST . '/image.png?drop',
+					'mediaType' => 'image/png',
+					'name' => 'dropped picture',
+				],
+			],
+		))->status);
+
+		$app->worker->runOnce(10);
+		self::assertSame(2, $this->attachments->count());
+
+		// Carol boosts the note with a bare object id, the way peers that do
+		// not embed the object announce it.
+		self::assertSame(202, $this->deliverCarol($app, [
+			'id' => 'https://remote.example/activities/announce-removal',
+			'type' => 'Announce',
+			'actor' => self::CAROL,
+			'published' => '2026-11-11T10:02:00Z',
+			'object' => $noteId,
+		])->status);
+		$app->worker->runOnce(10);
+
+		// The home timeline collapses a boost whose original is on the same
+		// page, so the mirrored links are asserted on the stored rows: the
+		// boost's link set must equal the original's, like its content
+		// snapshot.
+		$post = $this->remotePosts->findPostByObjectId($noteId);
+		$boost = $this->remotePosts->findByActivityId('https://remote.example/activities/announce-removal');
+		self::assertNotNull($post);
+		self::assertNotNull($boost);
+		self::assertCount(2, $this->attachmentIds($post->activityId));
+		self::assertSame(
+			$this->attachmentIds($post->activityId),
+			$this->attachmentIds($boost->activityId),
+		);
+
+		// The edit drops the second image. Reconciliation runs inside the
+		// Update's transaction, so the links are gone before the inbox
+		// acknowledges — no worker pass is needed to see them.
+		self::assertSame(202, $this->deliver($app, $this->update(
+			'https://remote.example/activities/update-removal',
+			$noteId,
+			'a post that lost a picture',
+			'2026-11-11T10:05:00Z',
+			[[
+				'type' => 'Image',
+				'url' => self::MEDIA_HOST . '/image.png?keep',
+				'mediaType' => 'image/png',
+				'name' => 'kept picture',
+			],
+			],
+		))->status);
+
+		self::assertCount(1, $this->attachmentIds($post->activityId));
+		self::assertSame(
+			$this->attachmentIds($post->activityId),
+			$this->attachmentIds($boost->activityId),
+		);
+
+		$posts = $this->feed($app)->decodedBody()['posts'];
+		self::assertCount(1, $posts);
+		self::assertCount(1, $posts[0]['attachments']);
+		self::assertSame('kept picture', $posts[0]['attachments'][0]['alt_text']);
+
+		// The queued import for the edit converges on the same set and the
+		// dropped blob is discarded once nothing references it.
+		$app->worker->runOnce(10);
+
+		self::assertCount(1, $this->attachmentIds($post->activityId));
+		self::assertSame(
+			$this->attachmentIds($post->activityId),
+			$this->attachmentIds($boost->activityId),
+		);
+		self::assertSame(1, $this->attachments->count());
+	}
+
+	public function testAnUpdateThatChangesAltTextUpdatesTheStoredAttachment(): void
+	{
+		$app = $this->app();
+
+		$noteId = 'https://remote.example/notes/alt-edit';
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-alt',
+			$noteId,
+			'a post whose picture gets a new description',
+			'2026-11-11T10:01:00Z',
+			[[
+				'type' => 'Image',
+				'url' => self::MEDIA_HOST . '/image.png?alt',
+				'mediaType' => 'image/png',
+				'name' => 'before the edit',
+			]],
+		))->status);
+		$app->worker->runOnce(10);
+
+		self::assertSame(202, $this->deliver($app, $this->update(
+			'https://remote.example/activities/update-alt',
+			$noteId,
+			'a post whose picture gets a new description',
+			'2026-11-11T10:05:00Z',
+			[[
+				'type' => 'Image',
+				'url' => self::MEDIA_HOST . '/image.png?alt',
+				'mediaType' => 'image/png',
+				'name' => 'after the edit',
+			]],
+		))->status);
+		$app->worker->runOnce(10);
+
+		$posts = $this->feed($app)->decodedBody()['posts'];
+		self::assertCount(1, $posts);
+		self::assertCount(1, $posts[0]['attachments']);
+		self::assertSame('after the edit', $posts[0]['attachments'][0]['alt_text']);
+
+		$stored = $this->attachments->find($posts[0]['attachments'][0]['id']);
+		self::assertNotNull($stored);
+		self::assertSame('after the edit', $stored->altText);
+		self::assertSame(1, $this->attachments->count());
+	}
+
+	public function testARemovedAttachmentSharedWithAnotherPostSurvives(): void
+	{
+		$app = $this->app();
+
+		foreach (['shared-a', 'shared-b'] as $suffix) {
+			self::assertSame(202, $this->deliver($app, $this->create(
+				'https://remote.example/activities/create-' . $suffix,
+				'https://remote.example/notes/' . $suffix,
+				'post ' . $suffix,
+				'2026-11-11T10:01:00Z',
+				[[
+					'type' => 'Image',
+					'url' => self::MEDIA_HOST . '/image.png',
+					'mediaType' => 'image/png',
+					'name' => 'shared picture',
+				]],
+			))->status);
+		}
+		$app->worker->runOnce(10);
+		self::assertSame(1, $this->attachments->count());
+
+		// An explicit empty list clears every attachment; the helper cannot
+		// express it because an absent field means "unchanged".
+		$update = $this->update(
+			'https://remote.example/activities/update-shared-a',
+			'https://remote.example/notes/shared-a',
+			'post shared-a, edited',
+			'2026-11-11T10:05:00Z',
+		);
+		$update['object']['attachments'] = [];
+		self::assertSame(202, $this->deliver($app, $update)->status);
+		$app->worker->runOnce(10);
+
+		$posts = $this->feed($app)->decodedBody()['posts'];
+		self::assertCount(2, $posts);
+		$byContent = [];
+		foreach ($posts as $post) {
+			$byContent[$post['content']] = $post;
+		}
+		self::assertSame([], $byContent['post shared-a, edited']['attachments'] ?? []);
+		self::assertCount(1, $byContent['post shared-b']['attachments']);
+
+		// The blob survives: the second post still references it.
+		self::assertSame(1, $this->attachments->count());
+	}
+
+	public function testAQueuedImportFromAnOlderRevisionCannotResurrectRemovedMedia(): void
+	{
+		$app = $this->app();
+
+		$noteId = 'https://remote.example/notes/stale-job';
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-stale-job',
+			$noteId,
+			'a post edited before its picture arrived',
+			'2026-11-11T10:01:00Z',
+			[[
+				'type' => 'Image',
+				'url' => self::MEDIA_HOST . '/image.png?stale',
+				'mediaType' => 'image/png',
+				'name' => 'removed before import',
+			]],
+		))->status);
+
+		// The edit lands while the Create's import job is still queued; it
+		// advertises no attachments at all.
+		$update = $this->update(
+			'https://remote.example/activities/update-stale-job',
+			$noteId,
+			'a post edited before its picture arrived',
+			'2026-11-11T10:05:00Z',
+		);
+		$update['object']['attachments'] = [];
+		self::assertSame(202, $this->deliver($app, $update)->status);
+
+		$app->worker->runOnce(10);
+
+		$posts = $this->feed($app)->decodedBody()['posts'];
+		self::assertCount(1, $posts);
+		self::assertSame([], $posts[0]['attachments'] ?? []);
+		self::assertSame(0, $this->attachments->count());
+		self::assertSame([], $this->blobs->list('media'));
+	}
+
+	public function testAnOlderRevisionDeliveredLateDoesNotReplaceNewerMedia(): void
+	{
+		$app = $this->app();
+
+		$noteId = 'https://remote.example/notes/out-of-order';
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-out-of-order',
+			$noteId,
+			'a post edited twice',
+			'2026-11-11T10:01:00Z',
+			[[
+				'type' => 'Image',
+				'url' => self::MEDIA_HOST . '/image.png?first',
+				'mediaType' => 'image/png',
+				'name' => 'first picture',
+			]],
+		))->status);
+
+		// The newer edit swaps the picture; the older edit arrives late and
+		// must be refused before it can touch links or queue a stale import.
+		self::assertSame(202, $this->deliver($app, $this->update(
+			'https://remote.example/activities/update-newer',
+			$noteId,
+			'a post edited twice',
+			'2026-11-11T10:05:00Z',
+			[[
+				'type' => 'Image',
+				'url' => self::MEDIA_HOST . '/image.png?second',
+				'mediaType' => 'image/png',
+				'name' => 'second picture',
+			]],
+		))->status);
+
+		self::assertSame(202, $this->deliver($app, $this->update(
+			'https://remote.example/activities/update-older',
+			$noteId,
+			'a post edited twice',
+			'2026-11-11T10:03:00Z',
+			[[
+				'type' => 'Image',
+				'url' => self::MEDIA_HOST . '/image.png?first',
+				'mediaType' => 'image/png',
+				'name' => 'first picture',
+			]],
+		))->status);
+
+		$app->worker->runOnce(10);
+
+		$posts = $this->feed($app)->decodedBody()['posts'];
+		self::assertCount(1, $posts);
+		self::assertCount(1, $posts[0]['attachments']);
+		self::assertSame('second picture', $posts[0]['attachments'][0]['alt_text']);
+		self::assertSame(1, $this->attachments->count());
+	}
+
+	public function testADeletedPostKeepsItsStoredMedia(): void
+	{
+		$app = $this->app();
+
+		$noteId = 'https://remote.example/notes/deleted-media';
+		self::assertSame(202, $this->deliver($app, $this->create(
+			'https://remote.example/activities/create-deleted-media',
+			$noteId,
+			'a post deleted with its picture',
+			'2026-11-11T10:01:00Z',
+			[[
+				'type' => 'Image',
+				'url' => self::MEDIA_HOST . '/image.png?deleted',
+				'mediaType' => 'image/png',
+				'name' => 'deleted picture',
+			]],
+		))->status);
+		$app->worker->runOnce(10);
+		self::assertSame(1, $this->attachments->count());
+
+		self::assertSame(202, $this->deliver($app, [
+			'id' => 'https://remote.example/activities/delete-media',
+			'type' => 'Delete',
+			'actor' => self::BOB,
+			'object' => $noteId,
+		])->status);
+
+		// A late edit for the tombstoned object changes nothing and the
+		// already-imported blob is not orphaned.
+		self::assertSame(202, $this->deliver($app, $this->update(
+			'https://remote.example/activities/update-deleted-media',
+			$noteId,
+			'a post deleted with its picture',
+			'2026-11-11T10:05:00Z',
+			[[
+				'type' => 'Image',
+				'url' => self::MEDIA_HOST . '/image.png?other',
+				'mediaType' => 'image/png',
+			]],
+		))->status);
+		$app->worker->runOnce(10);
+
+		self::assertSame([], $this->feed($app)->decodedBody()['posts']);
+		self::assertSame(1, $this->attachments->count());
+	}
+
+	private function followCarol(): void
+	{
+		$this->following->insert(new FollowedActor(
+			'f2',
+			'alice',
+			self::CAROL,
+			self::CAROL_INBOX,
+			Time::parse('2026-11-11T09:00:00Z'),
+		));
+	}
+
+	/**
+	 * The attachment ids linked to one remote activity, in link order.
+	 *
+	 * @return list<string>
+	 */
+	private function attachmentIds(string $activityId): array
+	{
+		return $this->remotePosts->attachmentIdsFor([$activityId])[$activityId] ?? [];
 	}
 
 	private function app(
@@ -562,6 +1077,12 @@ final class RemoteMediaTest extends TestCase
 					self::BOB_KEY,
 					self::BOB_INBOX,
 					self::$remoteKey->publicKeyPem(),
+				),
+				self::CAROL_KEY => new RemoteActor(
+					self::CAROL,
+					self::CAROL_KEY,
+					self::CAROL_INBOX,
+					self::$carolKey->publicKeyPem(),
 				),
 			]),
 			activityLog: new InMemoryActivityLog(),
@@ -587,10 +1108,26 @@ final class RemoteMediaTest extends TestCase
 	 */
 	private function deliver(Application $app, array $activity): Response
 	{
+		return $this->deliverAs($app, $activity, self::$remoteKey, self::BOB_KEY);
+	}
+
+	/**
+	 * @param array<string, mixed> $activity
+	 */
+	private function deliverCarol(Application $app, array $activity): Response
+	{
+		return $this->deliverAs($app, $activity, self::$carolKey, self::CAROL_KEY);
+	}
+
+	/**
+	 * @param array<string, mixed> $activity
+	 */
+	private function deliverAs(Application $app, array $activity, RsaKeyPair $key, string $keyId): Response
+	{
 		$body = json_encode($activity, JSON_THROW_ON_ERROR);
 		$headers = HttpSignature::sign(
-			self::$remoteKey,
-			self::BOB_KEY,
+			$key,
+			$keyId,
 			'POST',
 			'/inbox',
 			'localhost',

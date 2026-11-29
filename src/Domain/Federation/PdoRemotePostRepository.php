@@ -17,6 +17,8 @@ use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use Throwable;
 
+use const JSON_THROW_ON_ERROR;
+
 /**
  * Remote-post storage in SQL.
  *
@@ -492,6 +494,77 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		return $result;
 	}
 
+	public function setMediaUrls(string $activityId, array $mediaUrls): void
+	{
+		$mediaUrls = array_values(array_unique(array_filter(
+			$mediaUrls,
+			static fn (mixed $url): bool => is_string($url) && $url !== '',
+		)));
+
+		try {
+			$this->db->execute(
+				'UPDATE ' . RemotePostSchema::TABLE . ' SET media_urls = :media_urls'
+				. ' WHERE activity_id = :activity_id',
+				[
+					'activity_id' => $activityId,
+					'media_urls' => json_encode($mediaUrls, JSON_THROW_ON_ERROR),
+				],
+			);
+		} catch (Throwable $exception) {
+			if ($exception instanceof DatabaseException) {
+				throw $exception;
+			}
+
+			throw new DatabaseException('The remote post media URLs could not be stored.', 0, $exception);
+		}
+	}
+
+	public function mediaUrlsFor(array $activityIds): array
+	{
+		$activityIds = array_values(array_unique($activityIds));
+		if ($activityIds === []) {
+			return [];
+		}
+
+		$placeholders = [];
+		$parameters = [];
+		foreach ($activityIds as $index => $activityId) {
+			$name = 'activity_' . $index;
+			$placeholders[] = ':' . $name;
+			$parameters[$name] = $activityId;
+		}
+
+		try {
+			$rows = $this->db->fetchAll(
+				'SELECT activity_id, media_urls FROM ' . RemotePostSchema::TABLE
+				. ' WHERE activity_id IN (' . implode(', ', $placeholders) . ')'
+				. ' AND media_urls IS NOT NULL',
+				$parameters,
+			);
+		} catch (Throwable $exception) {
+			if ($exception instanceof DatabaseException) {
+				throw $exception;
+			}
+
+			throw new DatabaseException('Remote post media URLs could not be read.', 0, $exception);
+		}
+
+		$result = [];
+		foreach ($rows as $row) {
+			$decoded = json_decode((string) $row['media_urls'], true);
+			if (!is_array($decoded)) {
+				continue;
+			}
+
+			$result[(string) $row['activity_id']] = array_values(array_filter(
+				$decoded,
+				static fn (mixed $url): bool => is_string($url),
+			));
+		}
+
+		return $result;
+	}
+
 	public function replyCountsForObjects(array $objectIds): array
 	{
 		$objectIds = array_values(array_unique($objectIds));
@@ -544,6 +617,45 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		}
 
 		return array_map(fn (array $row): RemotePost => $this->hydrate($row), $rows);
+	}
+
+	public function boostCountsForObjects(array $objectIds): array
+	{
+		$objectIds = array_values(array_unique($objectIds));
+		$counts = array_fill_keys($objectIds, 0);
+		if ($objectIds === []) {
+			return $counts;
+		}
+
+		$placeholders = [];
+		$parameters = ['kind' => RemotePostKind::Boost->value];
+		foreach ($objectIds as $index => $objectId) {
+			$name = 'object_' . $index;
+			$placeholders[] = ':' . $name;
+			$parameters[$name] = $objectId;
+		}
+
+		try {
+			$rows = $this->db->fetchAll(
+				'SELECT object_id, COUNT(DISTINCT actor_id) AS total FROM ' . RemotePostSchema::TABLE
+				. ' WHERE deleted_at IS NULL AND kind = :kind'
+				. ' AND object_id IN (' . implode(', ', $placeholders) . ')'
+				. ' GROUP BY object_id',
+				$parameters,
+			);
+		} catch (Throwable $exception) {
+			if ($exception instanceof DatabaseException) {
+				throw $exception;
+			}
+
+			throw new DatabaseException('Remote boost counts for objects could not be read.', 0, $exception);
+		}
+
+		foreach ($rows as $row) {
+			$counts[(string) $row['object_id']] = (int) $row['total'];
+		}
+
+		return $counts;
 	}
 
 	/**

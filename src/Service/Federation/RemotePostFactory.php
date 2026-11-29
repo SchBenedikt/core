@@ -16,6 +16,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteEventStatus;
 use AlohaSocial\Core\Domain\Federation\RemoteMediaMetadata;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectMetadata;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
+use AlohaSocial\Core\Domain\Federation\RemotePlaceMetadata;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Post\Visibility;
@@ -30,15 +31,22 @@ use function array_key_exists;
 use function array_slice;
 use function count;
 use function html_entity_decode;
+use function implode;
 use function in_array;
 use function is_array;
+use function is_float;
+use function is_int;
+use function is_numeric;
 use function is_string;
 use function json_encode;
 use function mb_strlen;
 use function parse_url;
 use function preg_match;
+use function str_ends_with;
+use function str_starts_with;
 use function strip_tags;
 use function strtolower;
+use function substr;
 use function trim;
 
 /**
@@ -601,8 +609,8 @@ final class RemotePostFactory
 		}
 
 		$type = RemoteObjectType::fromActivityType($object['type'] ?? null) ?? $base?->objectType ?? RemoteObjectType::Note;
-		$metadata = $this->updateMetadata($object, $type, $base?->metadata);
 		$newContent = $content ?? $base?->content ?? '';
+		$metadata = $this->updateMetadata($object, $type, $base?->metadata, $newContent);
 
 		// Like a Create, a revision must leave something to render: a media-only
 		// or typed object may have no body, but content and metadata cannot
@@ -643,10 +651,10 @@ final class RemotePostFactory
 	private function revisionPayload(array $object): ?array
 	{
 		$fields = [
-			'id', 'type', 'attributedTo', 'content', 'summary', 'name',
+			'id', 'type', 'attributedTo', 'content', 'contentMap', 'summary', 'name',
 			'startTime', 'endTime', 'location', 'externalParticipationUrl',
 			'eventStatus', 'duration', 'icon', 'image', 'url', 'updated',
-			'attachments', 'attachment', 'tag',
+			'attachments', 'attachment', 'tag', 'emoji',
 		];
 
 		$payload = [];
@@ -889,11 +897,17 @@ final class RemotePostFactory
 	 * and is replaced — including cleared — once the revision carries the
 	 * field. An Event is replaced as a unit when any schedule field appears;
 	 * media merges per component so an edit can retitle a Video without
-	 * re-sending its sources.
+	 * re-sending its sources. `$content` is the body the revision leaves
+	 * behind, which the language claim is verified against.
 	 *
 	 * @param array<string, mixed> $object
 	 */
-	private function updateMetadata(array $object, RemoteObjectType $type, ?RemoteObjectMetadata $base): ?RemoteObjectMetadata
+	private function updateMetadata(
+		array $object,
+		RemoteObjectType $type,
+		?RemoteObjectMetadata $base,
+		string $content,
+	): ?RemoteObjectMetadata
 	{
 		$title = array_key_exists('name', $object) ? $this->title($object) : $base?->title;
 
@@ -921,6 +935,8 @@ final class RemotePostFactory
 						location: $event->location,
 						participationUrl: $event->participationUrl,
 						status: $event->status,
+						allDay: $event->allDay,
+						place: $event->place,
 					);
 				}
 			}
@@ -928,11 +944,27 @@ final class RemotePostFactory
 
 		$media = $type->isMedia() ? $this->updateMedia($object, $base?->media) : null;
 
-		if ($title === null && $event === null && $media === null) {
+		// The language claim is verified against the content the revision
+		// leaves behind: new text without a matching contentMap proves
+		// nothing, so a stale claim is cleared rather than kept.
+		$language = $base?->language;
+		if (array_key_exists('contentMap', $object)
+			|| (array_key_exists('content', $object) && $object['content'] !== null)
+		) {
+			$language = $this->contentLanguage($object, $content);
+		}
+
+		$emojis = array_key_exists('tag', $object) || array_key_exists('emoji', $object)
+			? $this->emojiCatalog($object)
+			: ($base?->emojis ?? []);
+
+		if ($title === null && $event === null && $media === null
+			&& $language === null && $emojis === []
+		) {
 			return null;
 		}
 
-		return new RemoteObjectMetadata($title, $event, $media);
+		return new RemoteObjectMetadata($title, $event, $media, $language, $emojis);
 	}
 
 	/**
@@ -970,12 +1002,165 @@ final class RemotePostFactory
 		$title = $this->title($object);
 		$event = $type === RemoteObjectType::Event ? $this->event($object, $title) : null;
 		$media = $type->isMedia() ? $this->media($object) : null;
+		$language = $this->contentLanguage($object);
+		$emojis = $this->emojiCatalog($object);
 
-		if ($title === null && $event === null && $media === null) {
+		if ($title === null && $event === null && $media === null
+			&& $language === null && $emojis === []
+		) {
 			return null;
 		}
 
-		return new RemoteObjectMetadata($title, $event, $media);
+		return new RemoteObjectMetadata($title, $event, $media, $language, $emojis);
+	}
+
+	/**
+	 * The language the stored content provably is, or null.
+	 *
+	 * ActivityStreams software that translates posts (Misskey, Pleroma,
+	 * GoToSocial) sends `contentMap`: a language-tag → HTML map beside the
+	 * default `content`. The language is only reported when the stored body
+	 * is byte-identical to exactly one tagged translation — an unmatched or
+	 * ambiguous map proves nothing, so the result stays null rather than
+	 * guessing from the actor's instance or the text itself.
+	 *
+	 * @param array<string, mixed> $object
+	 */
+	private function contentLanguage(array $object, ?string $storedContent = null): ?string
+	{
+		$map = $object['contentMap'] ?? null;
+		if (!is_array($map)) {
+			return null;
+		}
+
+		$content = $storedContent ?? $object['content'] ?? null;
+		if (!is_string($content)) {
+			return null;
+		}
+
+		$language = null;
+		$scanned = 0;
+		foreach ($map as $tag => $text) {
+			if (++$scanned > 64) {
+				break;
+			}
+
+			if (!is_string($tag) || !is_string($text) || $text !== $content) {
+				continue;
+			}
+
+			if (mb_strlen($tag) > RemoteObjectMetadata::MAX_LANGUAGE_LENGTH
+				|| preg_match('/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/D', $tag) !== 1
+			) {
+				continue;
+			}
+
+			if ($language !== null && $language !== $tag) {
+				// Two different languages claim the identical stored text.
+				return null;
+			}
+
+			$language = $tag;
+		}
+
+		return $language;
+	}
+
+	/**
+	 * The custom emoji the object itself declares, verified at ingest.
+	 *
+	 * Two carriers exist: ActivityStreams `Emoji` entries in `tag` (Mastodon,
+	 * Pixelfed, PeerTube) and Misskey's `emoji` map of shortcode → icon URL.
+	 * An entry only survives with an absolute https icon — the same rule
+	 * emoji reactions already enforce — so a peer cannot mint emoji pointing
+	 * at arbitrary or credentialed URLs. Shortcodes are stored without the
+	 * surrounding colons, the shape Mastodon clients expect.
+	 *
+	 * @param array<string, mixed> $object
+	 *
+	 * @return list<array{shortcode: string, url: string}>
+	 */
+	private function emojiCatalog(array $object): array
+	{
+		$emojis = [];
+		$seen = [];
+
+		$add = function (mixed $name, mixed $icon) use (&$emojis, &$seen): void {
+			if (!is_string($name)) {
+				return;
+			}
+
+			$shortcode = $this->emojiShortcode($name);
+			if ($shortcode === null || isset($seen[$shortcode])
+				|| count($emojis) >= RemoteObjectMetadata::MAX_EMOJIS
+			) {
+				return;
+			}
+
+			$url = RemoteEmoji::iconUrl($icon);
+			if ($url === null) {
+				return;
+			}
+
+			$seen[$shortcode] = true;
+			$emojis[] = ['shortcode' => $shortcode, 'url' => $url];
+		};
+
+		$tags = $object['tag'] ?? null;
+		if (is_array($tags)) {
+			// The scan is bounded: a post realistically carries a handful of
+			// tags, and emoji past the cap are simply not stored.
+			$scanned = 0;
+			foreach ($tags as $tag) {
+				if (++$scanned > 256) {
+					break;
+				}
+
+				if (!is_array($tag) || ($tag['type'] ?? null) !== 'Emoji') {
+					continue;
+				}
+
+				$add($tag['name'] ?? null, $tag['icon'] ?? null);
+			}
+		}
+
+		$map = $object['emoji'] ?? null;
+		if (is_array($map)) {
+			$scanned = 0;
+			foreach ($map as $name => $icon) {
+				if (++$scanned > 256) {
+					break;
+				}
+
+				$add($name, $icon);
+			}
+		}
+
+		return $emojis;
+	}
+
+	/**
+	 * The stored form of an emoji name: `:code:` and `code@host.tld` both
+	 * normalize to `code` / `code@host.tld`, the shortcode shape the Mastodon
+	 * API reports. Anything outside the bounded charset is not an emoji name.
+	 */
+	private function emojiShortcode(string $name): ?string
+	{
+		$name = trim($name);
+		if (str_starts_with($name, ':')) {
+			$name = substr($name, 1);
+		}
+		if (str_ends_with($name, ':')) {
+			$name = substr($name, 0, -1);
+		}
+
+		if ($name === '' || mb_strlen($name) > RemoteObjectMetadata::MAX_SHORTCODE_LENGTH
+			|| preg_match('/^[A-Za-z0-9_+.-]{1,50}(?:@[A-Za-z0-9._-]+)?$/D', $name) !== 1
+		) {
+			return null;
+		}
+
+		return $name;
 	}
 
 	/**
@@ -1025,14 +1210,17 @@ final class RemotePostFactory
 		$endsAt = $this->eventTimestamp($object['endTime'] ?? null);
 
 		try {
+			$place = $this->place($object['location'] ?? null);
+
 			return new RemoteEventMetadata(
 				name: $name,
 				startsAt: $startsAt[0],
 				endsAt: $endsAt[0] ?? null,
-				location: $this->location($object['location'] ?? null),
+				location: $place?->name,
 				participationUrl: $this->url($object['externalParticipationUrl'] ?? null, 'externalParticipationUrl'),
 				status: RemoteEventStatus::fromActivityValue($object['eventStatus'] ?? null),
 				allDay: $startsAt[1] || ($endsAt[1] ?? false),
+				place: $place,
 			);
 		} catch (\InvalidArgumentException $exception) {
 			throw new InboxRejectedException('invalid_activity', $exception->getMessage());
@@ -1084,13 +1272,31 @@ final class RemotePostFactory
 		}
 	}
 
-	private function location(mixed $value): ?string
+	/**
+	 * The place an Event's `location` claims, kept exactly as published.
+	 *
+	 * A bare string is a name only; a Place object may add an `address`
+	 * (a string or a PostalAddress whose parts are joined in order) and
+	 * coordinates from `latitude`/`longitude` or a `geo` GeoCoordinates
+	 * object. Out-of-range coordinates are dropped rather than stored —
+	 * a malformed fix must not reject the whole event, and nothing is
+	 * ever inferred or completed locally.
+	 */
+	private function place(mixed $value): ?RemotePlaceMetadata
 	{
 		if ($value === null) {
 			return null;
 		}
 
-		$name = is_array($value) ? ($value['name'] ?? null) : $value;
+		if (is_string($value)) {
+			return $this->placeFromName($value);
+		}
+
+		if (!is_array($value)) {
+			throw new InboxRejectedException('invalid_activity', 'An event location must be a string or a place name.');
+		}
+
+		$name = $value['name'] ?? null;
 		if ($name === null) {
 			return null;
 		}
@@ -1099,16 +1305,112 @@ final class RemotePostFactory
 			throw new InboxRejectedException('invalid_activity', 'An event location must be a string or a place name.');
 		}
 
+		$place = $this->placeFromName($name);
+		if ($place === null) {
+			return null;
+		}
+
+		[$latitude, $longitude] = $this->placeCoordinates($value);
+
+		return new RemotePlaceMetadata(
+			name: $place->name,
+			address: $this->placeAddress($value['address'] ?? null),
+			latitude: $latitude,
+			longitude: $longitude,
+		);
+	}
+
+	private function placeFromName(string $name): ?RemotePlaceMetadata
+	{
 		$location = trim(html_entity_decode(strip_tags($name), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
 		if ($location === '') {
 			return null;
 		}
 
-		if (mb_strlen($location) > RemoteEventMetadata::MAX_LOCATION_LENGTH) {
+		if (mb_strlen($location) > RemotePlaceMetadata::MAX_NAME_LENGTH) {
 			throw new InboxRejectedException('invalid_activity', 'The event location is too long.');
 		}
 
-		return $location;
+		return new RemotePlaceMetadata(name: $location);
+	}
+
+	/**
+	 * A PostalAddress arrives either as one string or as an object whose
+	 * parts (`streetAddress`, `addressLocality`, `addressRegion`,
+	 * `postalCode`, `addressCountry`) are joined in that order. Anything
+	 * else is ignored: an unreadable address must not hide the place name.
+	 */
+	private function placeAddress(mixed $value): ?string
+	{
+		if (is_string($value)) {
+			$address = trim(html_entity_decode(strip_tags($value), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+		} elseif (is_array($value)) {
+			$parts = [];
+			foreach (['streetAddress', 'addressLocality', 'addressRegion', 'postalCode', 'addressCountry'] as $part) {
+				$piece = $value[$part] ?? null;
+				if (is_string($piece)) {
+					$piece = trim(html_entity_decode(strip_tags($piece), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+					if ($piece !== '') {
+						$parts[] = $piece;
+					}
+				}
+			}
+			$address = implode(', ', $parts);
+		} else {
+			return null;
+		}
+
+		if ($address === '') {
+			return null;
+		}
+
+		if (mb_strlen($address) > RemotePlaceMetadata::MAX_ADDRESS_LENGTH) {
+			throw new InboxRejectedException('invalid_activity', 'The event location address is too long.');
+		}
+
+		return $address;
+	}
+
+	/**
+	 * The position of a Place, read from the flat `latitude`/`longitude`
+	 * properties or from a `geo` GeoCoordinates object. Coordinates are a
+	 * pair: when either side is missing or out of range both are dropped,
+	 * so a malformed fix never rejects the event nor survives half-stored.
+	 *
+	 * @param array<string, mixed> $place
+	 *
+	 * @return array{0: ?float, 1: ?float}
+	 */
+	private function placeCoordinates(array $place): array
+	{
+		$source = $place;
+		if (($place['latitude'] ?? null) === null
+			&& ($place['longitude'] ?? null) === null
+			&& is_array($place['geo'] ?? null)) {
+			$source = $place['geo'];
+		}
+
+		$latitude = $this->coordinateValue($source['latitude'] ?? null, -90.0, 90.0);
+		$longitude = $this->coordinateValue($source['longitude'] ?? null, -180.0, 180.0);
+
+		if ($latitude === null || $longitude === null) {
+			return [null, null];
+		}
+
+		return [$latitude, $longitude];
+	}
+
+	private function coordinateValue(mixed $value, float $minimum, float $maximum): ?float
+	{
+		if (is_int($value) || is_float($value)) {
+			$coordinate = (float) $value;
+		} elseif (is_string($value) && is_numeric($value)) {
+			$coordinate = (float) $value;
+		} else {
+			return null;
+		}
+
+		return $coordinate >= $minimum && $coordinate <= $maximum ? $coordinate : null;
 	}
 
 	/**

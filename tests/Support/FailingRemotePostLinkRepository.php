@@ -121,6 +121,16 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 		return $this->inner->attachmentIdsFor($activityIds);
 	}
 
+	public function setMediaUrls(string $activityId, array $mediaUrls): void
+	{
+		$this->inner->setMediaUrls($activityId, $mediaUrls);
+	}
+
+	public function mediaUrlsFor(array $activityIds): array
+	{
+		return $this->inner->mediaUrlsFor($activityIds);
+	}
+
 	public function replyCountsForObjects(array $objectIds): array
 	{
 		return $this->inner->replyCountsForObjects($objectIds);
@@ -132,6 +142,11 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 	public function boostsForObject(string $objectId): array
 	{
 		return $this->inner->boostsForObject($objectId);
+	}
+
+	public function boostCountsForObjects(array $objectIds): array
+	{
+		return $this->inner->boostCountsForObjects($objectIds);
 	}
 
 	/**

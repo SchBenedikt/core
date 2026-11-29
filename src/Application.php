@@ -68,8 +68,11 @@ use AlohaSocial\Core\Api\DeletePostHandler;
 use AlohaSocial\Core\Api\DismissNotificationHandler;
 use AlohaSocial\Core\Api\FollowedHashtagTimelineHandler;
 use AlohaSocial\Core\Api\FollowedTagsHandler;
+use AlohaSocial\Core\Api\DirectoryHandler;
+use AlohaSocial\Core\Api\DismissSuggestionHandler;
 use AlohaSocial\Core\Api\DomainHidesHandler;
 use AlohaSocial\Core\Api\HideDomainHandler;
+use AlohaSocial\Core\Api\SuggestionsHandler;
 use AlohaSocial\Core\Api\AcceptFollowRequestHandler;
 use AlohaSocial\Core\Api\FollowHandler;
 use AlohaSocial\Core\Api\FollowRequestsHandler;
@@ -178,6 +181,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonUpdateStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonVerifyCredentialsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonVotePollHandler;
 use AlohaSocial\Core\Api\PublicTimelineHandler;
+use AlohaSocial\Core\Api\AtprotoFeedHandler;
 use AlohaSocial\Core\Api\PublishAtprotoHandler;
 use AlohaSocial\Core\Api\ReactToRemotePostHandler;
 use AlohaSocial\Core\Api\RelatedTagsHandler;
@@ -221,8 +225,11 @@ use AlohaSocial\Core\Domain\Atproto\PdoAtprotoInboundRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoInteractionRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoInteractionTargetPolicy;
+use AlohaSocial\Core\Domain\Atproto\AtprotoFeedSubscriptionRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoFollowRepository;
+use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoFeedSubscriptionRepository;
 use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoFollowRepository;
+use AlohaSocial\Core\Domain\Atproto\PdoAtprotoFeedSubscriptionRepository;
 use AlohaSocial\Core\Domain\Atproto\PdoAtprotoFollowRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublisher;
 use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoPublicationRepository;
@@ -432,6 +439,11 @@ use AlohaSocial\Core\Domain\Federation\RemoteEmojiRepository;
 use AlohaSocial\Core\Domain\LinkCard\InMemoryLinkCardRepository;
 use AlohaSocial\Core\Domain\LinkCard\LinkCardRepository;
 use AlohaSocial\Core\Domain\LinkCard\PdoLinkCardRepository;
+use AlohaSocial\Core\Domain\Discovery\DiscoverableAccountSource;
+use AlohaSocial\Core\Domain\Discovery\DismissedSuggestionRepository;
+use AlohaSocial\Core\Domain\Discovery\InMemoryDiscoverableAccountSource;
+use AlohaSocial\Core\Domain\Discovery\InMemoryDismissedSuggestionRepository;
+use AlohaSocial\Core\Domain\Discovery\PdoDismissedSuggestionRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryPostPinRepository;
 use AlohaSocial\Core\Domain\Post\PdoPostPinRepository;
 use AlohaSocial\Core\Domain\Post\PostPinRepository;
@@ -486,6 +498,7 @@ use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoIdentityResolver;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoPublisher;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoTimelineReader;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoRecordResolver;
+use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoFeedReader;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoTimelineReader;
 use AlohaSocial\Core\Service\Account\AccountDataService;
 use AlohaSocial\Core\Service\Account\AccountErasureBlobRetryHandler;
@@ -497,6 +510,7 @@ use AlohaSocial\Core\Service\Atproto\AtprotoInteractionService;
 use AlohaSocial\Core\Service\Atproto\AtprotoProfileService;
 use AlohaSocial\Core\Service\Atproto\AtprotoPublishHandler;
 use AlohaSocial\Core\Service\Atproto\AtprotoPublishService;
+use AlohaSocial\Core\Service\Atproto\AtprotoFeedService;
 use AlohaSocial\Core\Service\Atproto\AtprotoFollowService;
 use AlohaSocial\Core\Service\Atproto\AtprotoSyncHandler;
 use AlohaSocial\Core\Service\Atproto\AtprotoSyncService;
@@ -514,11 +528,13 @@ use AlohaSocial\Core\Service\Search\SearchService;
 use AlohaSocial\Core\Service\Search\WebFingerRemoteActorSearch;
 use AlohaSocial\Core\Service\Federation\LinkPreviewFetcher;
 use AlohaSocial\Core\Service\Federation\RemoteMediaFetcher;
+use AlohaSocial\Core\Service\Federation\RemoteMediaJobHandler;
 use AlohaSocial\Core\Service\Federation\RemoteMediaService;
 use AlohaSocial\Core\Service\Federation\RemoteOutboxBackfill;
 use AlohaSocial\Core\Service\Federation\RemotePollCloseHandler;
 use AlohaSocial\Core\Service\Federation\RemotePollService;
 use AlohaSocial\Core\Service\Federation\PostDeliveryTracker;
+use AlohaSocial\Core\Service\Federation\ReactionInteractionGuard;
 use AlohaSocial\Core\Service\Federation\RemoteEventCalendarService;
 use AlohaSocial\Core\Service\Federation\RemotePostAccess;
 use AlohaSocial\Core\Service\Federation\RemotePostFactory;
@@ -532,6 +548,7 @@ use AlohaSocial\Core\Service\ConversationGroupingService;
 use AlohaSocial\Core\Service\ConversationService;
 use AlohaSocial\Core\Service\Federation\WebFingerService;
 use AlohaSocial\Core\Service\FollowedHashtagService;
+use AlohaSocial\Core\Service\DiscoveryService;
 use AlohaSocial\Core\Service\DomainHideService;
 use AlohaSocial\Core\Service\FollowerService;
 use AlohaSocial\Core\Service\AccountMoveHandler;
@@ -638,6 +655,8 @@ final readonly class Application
 		public ?ReactionService $reactions = null,
 		public ?BoostService $boosts = null,
 		public ?EventBroker $eventBroker = null,
+		public ?AtprotoFeedService $atprotoFeeds = null,
+		public ?DiscoveryService $discovery = null,
 	) {
 	}
 
@@ -718,6 +737,7 @@ final readonly class Application
 		?AtprotoInboundRepository $atprotoInbound = null,
 		?AtprotoModerationPolicy $atprotoModeration = null,
 		?AtprotoBlobUrlBuilder $atprotoBlobs = null,
+		?AtprotoFeedSubscriptionRepository $atprotoFeedSubscriptions = null,
 		?RecommendationRepository $recommendationRepository = null,
 		?RecommendationCandidateSource $recommendationCandidates = null,
 		?RecommendationSnapshotCache $recommendationSnapshots = null,
@@ -743,6 +763,8 @@ final readonly class Application
 		?LinkCardRepository $linkCardRepository = null,
 		?EmojiCatalog $emojiCatalog = null,
 		?RemoteEmojiRepository $remoteEmojiRepository = null,
+		?DiscoverableAccountSource $discoverableAccounts = null,
+		?DismissedSuggestionRepository $dismissedSuggestions = null,
 	): self {
 		$clock ??= new SystemClock();
 		$config ??= new ArrayConfig([
@@ -787,6 +809,8 @@ final readonly class Application
 		$pendingRemoteUpdates ??= new InMemoryPendingRemoteUpdateStore();
 		$remoteObjectTombstones ??= new InMemoryRemoteObjectTombstoneStore();
 		$postDeliveries ??= new InMemoryPostDeliveryRepository();
+		$discoverableAccounts ??= new InMemoryDiscoverableAccountSource();
+		$dismissedSuggestions ??= new InMemoryDismissedSuggestionRepository();
 		$scheduledPostRepository ??= new InMemoryScheduledPostRepository();
 		$filterRuleRepository ??= new InMemoryFilterRuleRepository();
 		$remotePollRepository ??= new InMemoryRemotePollRepository();
@@ -878,6 +902,7 @@ final readonly class Application
 			atprotoInbound: $atprotoInbound,
 			atprotoModeration: $atprotoModeration,
 			atprotoBlobs: $atprotoBlobs,
+			atprotoFeedSubscriptions: $atprotoFeedSubscriptions ?? new InMemoryAtprotoFeedSubscriptionRepository(),
 			recommendationRepository: $recommendationRepository,
 			recommendationCandidates: $recommendationCandidates,
 			recommendationSnapshots: $recommendationSnapshots,
@@ -916,6 +941,8 @@ final readonly class Application
 			linkCardRepository: $linkCardRepository,
 			emojiCatalog: $emojiCatalog,
 			remoteEmojiRepository: $remoteEmojiRepository,
+			discoverableAccounts: $discoverableAccounts,
+			dismissedSuggestions: $dismissedSuggestions,
 		);
 	}
 
@@ -1001,6 +1028,7 @@ final readonly class Application
 		?AtprotoInboundRepository $atprotoInbound = null,
 		?AtprotoModerationPolicy $atprotoModeration = null,
 		?AtprotoBlobUrlBuilder $atprotoBlobs = null,
+		?AtprotoFeedSubscriptionRepository $atprotoFeedSubscriptions = null,
 		?PdsRepository $pdsRepository = null,
 		?SecretBox $pdsSecrets = null,
 		?PdsDirectory $pdsDirectory = null,
@@ -1017,6 +1045,8 @@ final readonly class Application
 		?LinkCardRepository $linkCardRepository = null,
 		?EmojiCatalog $emojiCatalog = null,
 		?RemoteEmojiRepository $remoteEmojiRepository = null,
+		?DiscoverableAccountSource $discoverableAccounts = null,
+		?DismissedSuggestionRepository $dismissedSuggestions = null,
 	): self {
 		$clock ??= new SystemClock();
 		$pds = PdsConfig::enabled($config)
@@ -1042,6 +1072,7 @@ final readonly class Application
 		$pendingRemoteUpdates ??= new PdoPendingRemoteUpdateStore($database);
 		$remoteObjectTombstones ??= new PdoRemoteObjectTombstoneStore($database);
 		$postDeliveries ??= new PdoPostDeliveryRepository($database);
+		$dismissedSuggestions ??= new PdoDismissedSuggestionRepository($database);
 
 		return self::assemble(
 			clock: $clock,
@@ -1103,6 +1134,7 @@ final readonly class Application
 			atprotoInbound: $atprotoInbound ?? new PdoAtprotoInboundRepository($database),
 			atprotoModeration: $atprotoModeration,
 			atprotoBlobs: $atprotoBlobs,
+			atprotoFeedSubscriptions: $atprotoFeedSubscriptions ?? new PdoAtprotoFeedSubscriptionRepository($database),
 			recommendationRepository: new PdoRecommendationRepository($database),
 			recommendationCandidates: new PdoRecommendationCandidateSource($database),
 			recommendationSnapshots: new InMemoryRecommendationSnapshotCache(),
@@ -1145,6 +1177,8 @@ final readonly class Application
 			inboundBlocks: $inboundBlocks,
 			translationProvider: $translationProvider,
 			postDeliveries: $postDeliveries,
+			discoverableAccounts: $discoverableAccounts,
+			dismissedSuggestions: $dismissedSuggestions,
 		);
 	}
 
@@ -1240,6 +1274,7 @@ final readonly class Application
 		?AtprotoInboundRepository $atprotoInbound = null,
 		?AtprotoModerationPolicy $atprotoModeration = null,
 		?AtprotoBlobUrlBuilder $atprotoBlobs = null,
+		?AtprotoFeedSubscriptionRepository $atprotoFeedSubscriptions = null,
 		?RecommendationRepository $recommendationRepository = null,
 		?RecommendationCandidateSource $recommendationCandidates = null,
 		?RecommendationSnapshotCache $recommendationSnapshots = null,
@@ -1261,6 +1296,8 @@ final readonly class Application
 		?LinkCardRepository $linkCardRepository = null,
 		?EmojiCatalog $emojiCatalog = null,
 		?RemoteEmojiRepository $remoteEmojiRepository = null,
+		?DiscoverableAccountSource $discoverableAccounts = null,
+		?DismissedSuggestionRepository $dismissedSuggestions = null,
 	): self {
 		// A delivery target requires something that can sign and something
 		// that can reach the peer. Failing here beats queueing a job that can
@@ -1293,6 +1330,8 @@ final readonly class Application
 		$notificationSenders ??= new InMemoryNotificationSenderRepository();
 		$conversationMutes ??= new InMemoryConversationMuteRepository();
 		$hiddenDomainRepository ??= new InMemoryHiddenDomainRepository();
+		$discoverableAccounts ??= new InMemoryDiscoverableAccountSource();
+		$dismissedSuggestions ??= new InMemoryDismissedSuggestionRepository();
 		$notificationSenderAge ??= new UnknownNotificationSenderAge();
 		$notificationEventSink ??= new NullNotificationEventSink();
 		// Existing installations keep every stored interaction visible. A host
@@ -1437,6 +1476,15 @@ final readonly class Application
 		$atprotoTimeline = $httpClient === null
 			? null
 			: new XrpcAtprotoTimelineReader($httpClient, $atprotoDpop);
+		$atprotoFeeds = $httpClient === null
+			? null
+			: new AtprotoFeedService(
+				$atprotoAccounts,
+				new XrpcAtprotoFeedReader($httpClient, $atprotoDpop),
+				$atprotoFeedSubscriptions ?? new InMemoryAtprotoFeedSubscriptionRepository(),
+				$atprotoModeration,
+				$clock,
+			);
 		$atprotoSync = $atprotoEventSource === null
 			? null
 			: new AtprotoSyncService(
@@ -1505,7 +1553,13 @@ final readonly class Application
 			quotePolicy: $quotePolicy,
 		);
 		$federationDelivery = ($httpClient !== null && $signingKey !== null)
-			? new FederationDeliveryHandler($httpClient, $signingKey, $clock, $targetGuard)
+			? new FederationDeliveryHandler(
+				$httpClient,
+				$signingKey,
+				$clock,
+				$targetGuard,
+				new ReactionInteractionGuard($reactionRepository),
+			)
 			: null;
 		$followingService = new FollowingService(
 			$followingRepository,
@@ -1549,6 +1603,13 @@ final readonly class Application
 			$localRelationships,
 			$notificationService,
 			$activities,
+			$clock,
+		);
+		$discoveryService = new DiscoveryService(
+			$discoverableAccounts,
+			$dismissedSuggestions,
+			$localRelationships,
+			$localAccounts,
 			$clock,
 		);
 		$directMessagePolicy ??= new AcceptAllDirectMessages();
@@ -1772,6 +1833,7 @@ final readonly class Application
 				$mediaService,
 				$remotePosts,
 				$logger,
+				$queue,
 				$remoteEmojiRepository,
 			);
 
@@ -1974,6 +2036,7 @@ final readonly class Application
 			->with(DeleteScheduledPostHandler::class, static fn (): DeleteScheduledPostHandler => new DeleteScheduledPostHandler($scheduledPostService))
 			->with(PublishAtprotoHandler::class, static fn (): PublishAtprotoHandler => new PublishAtprotoHandler($atprotoService))
 			->with(ShowAtprotoPublicationHandler::class, static fn (): ShowAtprotoPublicationHandler => new ShowAtprotoPublicationHandler($atprotoService))
+			->with(AtprotoFeedHandler::class, static fn (): AtprotoFeedHandler => new AtprotoFeedHandler($atprotoFeeds))
 			->with(ShowRemoteThreadHandler::class, static fn (): ShowRemoteThreadHandler => new ShowRemoteThreadHandler($remoteThreadService))
 			->with(UploadMediaHandler::class, static fn (): UploadMediaHandler => new UploadMediaHandler($mediaService))
 			->with(ShowMediaHandler::class, static fn (): ShowMediaHandler => new ShowMediaHandler($mediaService, $mediaAccess))
@@ -2004,6 +2067,9 @@ final readonly class Application
 			->with(FollowedTagsHandler::class, static fn (): FollowedTagsHandler => new FollowedTagsHandler($followedHashtagService))
 			->with(FollowHashtagHandler::class, static fn (): FollowHashtagHandler => new FollowHashtagHandler($followedHashtagService))
 			->with(UnfollowHashtagHandler::class, static fn (): UnfollowHashtagHandler => new UnfollowHashtagHandler($followedHashtagService))
+			->with(DirectoryHandler::class, static fn (): DirectoryHandler => new DirectoryHandler($discoveryService))
+			->with(SuggestionsHandler::class, static fn (): SuggestionsHandler => new SuggestionsHandler($discoveryService))
+			->with(DismissSuggestionHandler::class, static fn (): DismissSuggestionHandler => new DismissSuggestionHandler($discoveryService))
 			->with(DomainHidesHandler::class, static fn (): DomainHidesHandler => new DomainHidesHandler($domainHideService))
 			->with(HideDomainHandler::class, static fn (): HideDomainHandler => new HideDomainHandler($domainHideService))
 			->with(UnhideDomainHandler::class, static fn (): UnhideDomainHandler => new UnhideDomainHandler($domainHideService))
@@ -2180,6 +2246,10 @@ final readonly class Application
 				$logger,
 				$remoteMediaFetcher,
 				$mediaService,
+			))
+			->with(JobType::REMOTE_MEDIA_IMPORT, new RemoteMediaJobHandler(
+				$remotePosts,
+				$remoteMedia,
 			));
 
 		$routes = Routes::manifest(MastodonApiConfig::prefix($config));
@@ -2261,6 +2331,8 @@ final readonly class Application
 			$reactionService,
 			$boostService,
 			$eventBroker,
+			$atprotoFeeds,
+			$discoveryService,
 		);
 	}
 

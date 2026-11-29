@@ -171,6 +171,7 @@ final class NotificationService
 		array $types = [],
 		array $excludeTypes = [],
 		array $excludeActorIds = [],
+		?string $accountId = null,
 	): array {
 		return $this->notifications->listFor(
 			$recipientId,
@@ -183,6 +184,7 @@ final class NotificationService
 			$excludeTypes,
 			false,
 			$excludeActorIds,
+			$accountId,
 		);
 	}
 

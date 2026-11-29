@@ -18,7 +18,9 @@ use AlohaSocial\Core\Api\ConversationMuteStatusHandler;
 use AlohaSocial\Core\Api\ConversationsHandler;
 use AlohaSocial\Core\Api\ConversationUnreadCountHandler;
 use AlohaSocial\Core\Api\DeleteConversationHandler;
+use AlohaSocial\Core\Api\DirectoryHandler;
 use AlohaSocial\Core\Api\DismissConversationHandler;
+use AlohaSocial\Core\Api\DismissSuggestionHandler;
 use AlohaSocial\Core\Api\DomainHidesHandler;
 use AlohaSocial\Core\Api\HideDomainHandler;
 use AlohaSocial\Core\Api\MarkConversationReadHandler;
@@ -108,6 +110,7 @@ use AlohaSocial\Core\Api\NotificationRequestsHandler;
 use AlohaSocial\Core\Api\NotificationUnreadCountHandler;
 use AlohaSocial\Core\Api\NotificationsHandler;
 use AlohaSocial\Core\Api\UnmuteConversationHandler;
+use AlohaSocial\Core\Api\AtprotoFeedHandler;
 use AlohaSocial\Core\Api\OutboxHandler;
 use AlohaSocial\Core\Api\PublicTimelineHandler;
 use AlohaSocial\Core\Api\PublishAtprotoHandler;
@@ -142,6 +145,7 @@ use AlohaSocial\Core\Api\UnhideDomainHandler;
 use AlohaSocial\Core\Api\UploadMediaHandler;
 use AlohaSocial\Core\Api\UnfollowHandler;
 use AlohaSocial\Core\Api\SearchHandler;
+use AlohaSocial\Core\Api\SuggestionsHandler;
 use AlohaSocial\Core\Api\TrendingLinksHandler;
 use AlohaSocial\Core\Api\TrendsHandler;
 use AlohaSocial\Core\Api\UnfollowLocalAccountHandler;
@@ -462,6 +466,60 @@ final class Routes
 				summary: 'Read the stored AT Protocol publication of one of the signed-in account\'s posts.',
 			),
 			new Route(
+				name: 'atproto.feeds.list',
+				method: 'GET',
+				path: $base . '/atproto/feeds',
+				handler: AtprotoFeedHandler::class,
+				requiresAuth: true,
+				rateLimit: '120/60',
+				summary: 'List the signed-in user\'s saved AT Protocol feed subscriptions.',
+			),
+			new Route(
+				name: 'atproto.feeds.subscribe',
+				method: 'POST',
+				path: $base . '/atproto/feeds',
+				handler: AtprotoFeedHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				summary: 'Save an app.bsky.feed.generator subscription for the linked AT identity.',
+			),
+			new Route(
+				name: 'atproto.feeds.unsubscribe',
+				method: 'DELETE',
+				path: $base . '/atproto/feeds',
+				handler: AtprotoFeedHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				summary: 'Stop keeping an AT Protocol feed subscription.',
+			),
+			new Route(
+				name: 'atproto.feeds.suggested',
+				method: 'GET',
+				path: $base . '/atproto/feeds/suggested',
+				handler: AtprotoFeedHandler::class,
+				requiresAuth: true,
+				rateLimit: '120/60',
+				summary: 'List the feed generators the AppView suggests to the linked AT identity.',
+			),
+			new Route(
+				name: 'atproto.feeds.timeline',
+				method: 'GET',
+				path: $base . '/atproto/feeds/timeline',
+				handler: AtprotoFeedHandler::class,
+				requiresAuth: true,
+				rateLimit: '120/60',
+				summary: 'Read one bounded, cursor-paginated page of an AT Protocol feed generator.',
+			),
+			new Route(
+				name: 'atproto.feedGenerators.get',
+				method: 'GET',
+				path: $base . '/atproto/feed-generators',
+				handler: AtprotoFeedHandler::class,
+				requiresAuth: true,
+				rateLimit: '120/60',
+				summary: 'Resolve one app.bsky.feed.generator record through the AppView.',
+			),
+			new Route(
 				name: 'threads.get',
 				method: 'GET',
 				path: $base . '/remote-posts/{id}/thread',
@@ -772,6 +830,33 @@ final class Routes
 				requiresAuth: false,
 				rateLimit: '60/60',
 				summary: 'Links most attached to public posts over a bounded time window.',
+			),
+			new Route(
+				name: 'directory',
+				method: 'GET',
+				path: $base . '/directory',
+				handler: DirectoryHandler::class,
+				requiresAuth: false,
+				rateLimit: '60/60',
+				summary: 'Local accounts that opted in to discovery, in the host order.',
+			),
+			new Route(
+				name: 'suggestions',
+				method: 'GET',
+				path: $base . '/suggestions',
+				handler: SuggestionsHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/60',
+				summary: 'Accounts to follow for the signed-in reader, minus dismissals.',
+			),
+			new Route(
+				name: 'suggestions.dismiss',
+				method: 'DELETE',
+				path: $base . '/suggestions/{id}',
+				handler: DismissSuggestionHandler::class,
+				requiresAuth: true,
+				rateLimit: '120/900',
+				summary: 'Permanently stop suggesting an account to the signed-in reader.',
 			),
 			new Route(
 				name: 'timelines.followed_tags',

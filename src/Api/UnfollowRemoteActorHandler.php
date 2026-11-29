@@ -16,6 +16,7 @@ use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
 use AlohaSocial\Core\Platform\Http\HttpClientException;
 use AlohaSocial\Core\Service\Federation\DeliveryFailedException;
+use AlohaSocial\Core\Service\Federation\DeliveryRejectedException;
 use AlohaSocial\Core\Service\FollowingNotConfiguredException;
 use AlohaSocial\Core\Service\FollowingService;
 
@@ -52,7 +53,7 @@ final class UnfollowRemoteActorHandler implements Handler
 			$removed = $this->following->unfollowById($userId, $id);
 		} catch (FollowingNotConfiguredException $exception) {
 			throw new HttpException(503, 'federation_not_configured', $exception->getMessage());
-		} catch (DeliveryFailedException|HttpClientException) {
+		} catch (DeliveryFailedException|DeliveryRejectedException|HttpClientException) {
 			throw new HttpException(
 				502,
 				'delivery_failed',
