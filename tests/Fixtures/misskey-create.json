@@ -1,0 +1,48 @@
+{
+  "@context": [
+    "https://www.w3.org/ns/activitystreams",
+    "https://w3id.org/security/v1",
+    {
+      "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+      "misskey": "https://misskey-hub.net/",
+      "toot": "http://joinmastodon.org/ns#",
+      "_misskey_content": "misskey:_misskey_content",
+      "_misskey_quote": "misskey:_misskey_quote"
+    }
+  ],
+  "id": "https://misskey.example/users/erin/notes/65f1a2b3c4d5e6f7/activity",
+  "type": "Create",
+  "actor": "https://misskey.example/users/erin",
+  "published": "2026-11-11T10:09:00Z",
+  "to": ["https://www.w3.org/ns/activitystreams#Public"],
+  "cc": ["https://misskey.example/users/erin/followers"],
+  "object": {
+    "id": "https://misskey.example/users/erin/notes/65f1a2b3c4d5e6f7",
+    "type": "Note",
+    "attributedTo": "https://misskey.example/users/erin",
+    "to": ["https://www.w3.org/ns/activitystreams#Public"],
+    "cc": ["https://misskey.example/users/erin/followers"],
+    "published": "2026-11-11T10:09:00Z",
+    "url": "https://misskey.example/users/erin/notes/65f1a2b3c4d5e6f7",
+    "content": "<p>A Misskey note with custom emoji :blob:</p>",
+    "contentMap": {
+      "en": "<p>A Misskey note with custom emoji :blob:</p>",
+      "ja": "<p>Misskeyのノートです :blob:</p>"
+    },
+    "emoji": {
+      "blob": "https://misskey.example/emoji/blob.png"
+    },
+    "tag": [
+      {
+        "type": "Mention",
+        "href": "https://localhost:8080/@alice",
+        "name": "@alice"
+      },
+      {
+        "type": "Hashtag",
+        "name": "misskey"
+      }
+    ],
+    "_misskey_content": "A Misskey note with custom emoji :blob:"
+  }
+}

@@ -24,6 +24,7 @@ use AlohaSocial\Core\Jobs\JobSubject;
 use AlohaSocial\Core\Jobs\JobType;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
+use AlohaSocial\Core\Protocol\ActivityPub\ActivityStreams;
 use AlohaSocial\Core\Support\Time;
 
 use function array_unique;
@@ -79,11 +80,11 @@ final class AccountMoveService
 	 */
 	public function receive(RemoteActor $signer, array $activity): AccountMove
 	{
-		$object = $activity['object'] ?? null;
-		$target = $activity['target'] ?? null;
+		$object = ActivityStreams::reference($activity['object'] ?? null);
+		$target = ActivityStreams::reference($activity['target'] ?? null);
 		$eventId = $activity['id'] ?? null;
 
-		if (!is_string($object) || !is_string($target) || !is_string($eventId)) {
+		if ($object === null || $target === null || !is_string($eventId)) {
 			throw new AccountMoveException('invalid_activity', 'A Move needs an object and target actor.');
 		}
 

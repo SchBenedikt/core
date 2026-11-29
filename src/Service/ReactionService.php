@@ -39,6 +39,7 @@ use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Platform\Db\TransactionRunner;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
+use AlohaSocial\Core\Protocol\ActivityPub\ActivityStreams;
 use AlohaSocial\Core\Service\Federation\RemoteEmoji;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
@@ -779,8 +780,8 @@ final class ReactionService
 		?string $emoji,
 		?string $iconUrl,
 	): void {
-		$object = $activity['object'] ?? null;
-		if (!is_string($object) || trim($object) === '') {
+		$object = ActivityStreams::reference($activity['object'] ?? null);
+		if ($object === null) {
 			throw new InboxRejectedException('invalid_activity', 'A reaction needs an object id.');
 		}
 
@@ -855,7 +856,7 @@ final class ReactionService
 
 		if (is_array($object)) {
 			$expected = $kind === ReactionKind::Like ? 'Like' : 'EmojiReact';
-			$embeddedType = $object['type'] ?? null;
+			$embeddedType = ActivityStreams::typeName($object['type'] ?? null);
 			// Misskey wraps emoji reactions in Like activities, so the Undo of
 			// one still says "Like" while the stored row is an Emoji reaction.
 			$misskey = $kind === ReactionKind::Emoji ? RemoteEmoji::misskeyReaction($object) : null;
@@ -865,13 +866,13 @@ final class ReactionService
 				throw new InboxRejectedException('invalid_activity', 'The Undo does not embed a ' . $expected . '.');
 			}
 
-			$embeddedActor = $object['actor'] ?? null;
-			if (!is_string($embeddedActor) || $embeddedActor !== $actor->actorId) {
+			$embeddedActor = ActivityStreams::reference($object['actor'] ?? null);
+			if ($embeddedActor === null || $embeddedActor !== $actor->actorId) {
 				throw new InboxRejectedException('actor_mismatch', 'An actor may only undo its own reaction.');
 			}
 
-			$target = $object['object'] ?? null;
-			if (!is_string($target) || trim($target) === '') {
+			$target = ActivityStreams::reference($object['object'] ?? null);
+			if ($target === null) {
 				throw new InboxRejectedException('invalid_activity', 'The embedded reaction needs an object id.');
 			}
 

@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Service\Federation;
 
 use AlohaSocial\Core\Domain\Federation\InboxRejectedException;
+use AlohaSocial\Core\Protocol\ActivityPub\ActivityStreams;
 use AlohaSocial\Core\Service\ReactionException;
 
 use function array_is_list;
@@ -195,7 +196,7 @@ final class RemoteEmoji
 		}
 
 		foreach ($tags as $tag) {
-			if (!is_array($tag) || ($tag['type'] ?? null) !== 'Emoji') {
+			if (!is_array($tag) || ActivityStreams::typeName($tag['type'] ?? null) !== 'Emoji') {
 				continue;
 			}
 

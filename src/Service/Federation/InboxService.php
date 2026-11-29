@@ -45,6 +45,7 @@ use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Platform\Db\TransactionRunner;
 use AlohaSocial\Core\Platform\Events\EventBroker;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
+use AlohaSocial\Core\Protocol\ActivityPub\ActivityStreams;
 use AlohaSocial\Core\Protocol\ActivityPub\HttpSignature;
 use AlohaSocial\Core\Protocol\ActivityPub\SignatureException;
 use AlohaSocial\Core\Service\AccountMoveException;
@@ -150,10 +151,16 @@ final class InboxService
 		$actor = $this->verifySignature($body, $headers, $path);
 
 		$activityId = $activity['id'] ?? null;
-		$type = $activity['type'] ?? null;
-		$actorId = $activity['actor'] ?? null;
+		// JSON-LD forms are normalized once, here: `type` may be a compact
+		// IRI, a full ActivityStreams IRI or a list, and `actor` may be an
+		// embedded object. Anything outside the fixed vocabulary stays
+		// unresolved and reaches the dispatch as an unsupported type.
+		$type = ActivityStreams::activityType($activity['type'] ?? null)
+			?? ActivityStreams::typeNames($activity['type'] ?? null)[0]
+			?? null;
+		$actorId = ActivityStreams::reference($activity['actor'] ?? null);
 
-		if (!is_string($activityId) || trim($activityId) === '' || !is_string($type) || !is_string($actorId)) {
+		if (!is_string($activityId) || trim($activityId) === '' || !is_string($type) || $actorId === null) {
 			throw new InboxRejectedException(
 				'invalid_activity',
 				'An activity needs a string "id", "type" and "actor".',
@@ -166,6 +173,8 @@ final class InboxService
 		}
 
 		$activity['id'] = $activityId;
+		$activity['type'] = $type;
+		$activity['actor'] = $actorId;
 
 		if ($actorId !== $actor->actorId) {
 			throw new InboxRejectedException(
@@ -1273,7 +1282,7 @@ final class InboxService
 		if (is_string($object)) {
 			$followActivityId = trim($object);
 		} elseif (is_array($object)) {
-			if (($object['type'] ?? null) !== 'Follow') {
+			if (ActivityStreams::typeName($object['type'] ?? null) !== 'Follow') {
 				throw new InboxRejectedException('invalid_activity', 'An Accept/Reject needs an embedded Follow or its id.');
 			}
 
@@ -1305,13 +1314,13 @@ final class InboxService
 		}
 
 		if ($follow !== null) {
-			$followActor = $follow['actor'] ?? null;
-			$followObject = $follow['object'] ?? null;
+			$followActor = ActivityStreams::reference($follow['actor'] ?? null);
+			$followObject = ActivityStreams::reference($follow['object'] ?? null);
 
 			if (
-				!is_string($followActor)
+				$followActor === null
 				|| $followActor !== $this->activities->actorId($stored->localUserId)
-				|| !is_string($followObject)
+				|| $followObject === null
 				|| $followObject !== $stored->actorId
 			) {
 				throw new InboxRejectedException(
@@ -1329,8 +1338,8 @@ final class InboxService
 	 */
 	private function handleFollow(RemoteActor $actor, array $activity): void
 	{
-		$object = $activity['object'] ?? null;
-		if (!is_string($object)) {
+		$object = ActivityStreams::reference($activity['object'] ?? null);
+		if ($object === null) {
 			throw new InboxRejectedException('invalid_activity', 'A Follow needs an object actor.');
 		}
 
@@ -1404,8 +1413,8 @@ final class InboxService
 		if (is_array($object) && !$this->isActorType($object['type'] ?? null)) {
 			throw new InboxRejectedException('invalid_activity', 'A nested Block object must describe an actor.');
 		}
-		$target = is_string($object) ? $object : (is_array($object) ? ($object['id'] ?? null) : null);
-		if (!is_string($target) || trim($target) === '') {
+		$target = ActivityStreams::reference($object);
+		if ($target === null) {
 			throw new InboxRejectedException('invalid_activity', 'A Block needs a local actor URI.');
 		}
 		$localUserId = $this->requireKnownLocalUser(trim($target));
@@ -1427,8 +1436,8 @@ final class InboxService
 		if (is_array($object) && !$this->isActorType($object['type'] ?? null)) {
 			throw new InboxRejectedException('invalid_activity', 'A nested Block object must describe an actor.');
 		}
-		$target = is_string($object) ? $object : (is_array($object) ? ($object['id'] ?? null) : null);
-		if (!is_string($target) || trim($target) === '') {
+		$target = ActivityStreams::reference($object);
+		if ($target === null) {
 			throw new InboxRejectedException('invalid_activity', 'A Block needs a local actor URI.');
 		}
 		$activityId = $block['id'] ?? null;
@@ -1468,7 +1477,7 @@ final class InboxService
 			return;
 		}
 
-		$type = is_array($object) ? ($object['type'] ?? null) : null;
+		$type = is_array($object) ? ActivityStreams::typeName($object['type'] ?? null) : null;
 
 		if ($type === 'Like') {
 			$this->requireReactions()->undoLike($actor, $object);
@@ -1523,16 +1532,16 @@ final class InboxService
 	 */
 	private function undoFollow(RemoteActor $actor, array $follow): void
 	{
-		$undoneActor = $follow['actor'] ?? null;
-		if (!is_string($undoneActor) || $undoneActor !== $actor->actorId) {
+		$undoneActor = ActivityStreams::reference($follow['actor'] ?? null);
+		if ($undoneActor === null || $undoneActor !== $actor->actorId) {
 			throw new InboxRejectedException(
 				'actor_mismatch',
 				'An actor may only undo its own Follow.',
 			);
 		}
 
-		$target = $follow['object'] ?? null;
-		if (!is_string($target)) {
+		$target = ActivityStreams::reference($follow['object'] ?? null);
+		if ($target === null) {
 			throw new InboxRejectedException('invalid_activity', 'A Follow needs an object actor.');
 		}
 
@@ -1589,8 +1598,8 @@ final class InboxService
 	 */
 	private function undoAnnounce(RemoteActor $actor, array $announce): void
 	{
-		$actorId = $announce['actor'] ?? null;
-		if (!is_string($actorId) || $actorId !== $actor->actorId) {
+		$actorId = ActivityStreams::reference($announce['actor'] ?? null);
+		if ($actorId === null || $actorId !== $actor->actorId) {
 			throw new InboxRejectedException(
 				'actor_mismatch',
 				'An actor may only undo its own Announce.',
@@ -1705,6 +1714,10 @@ final class InboxService
 
 	private function isActorType(mixed $type): bool
 	{
-		return is_string($type) && in_array($type, ['Person', 'Group', 'Organization', 'Service', 'Application'], true);
+		return in_array(
+			ActivityStreams::typeName($type),
+			['Person', 'Group', 'Organization', 'Service', 'Application'],
+			true,
+		);
 	}
 }

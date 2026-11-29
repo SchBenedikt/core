@@ -13,6 +13,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteThreadPost;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Config\Config;
+use AlohaSocial\Core\Protocol\ActivityPub\ActivityStreams;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use Exception;
@@ -201,8 +202,8 @@ final class RemoteThreadFetcher
 		}
 
 		$id = trim($id);
-		$type = $document['type'] ?? null;
-		if (is_string($type) && strtolower(trim($type)) === 'tombstone') {
+		$type = ActivityStreams::typeName($document['type'] ?? null);
+		if ($type !== null && strtolower($type) === 'tombstone') {
 			throw new RemoteThreadException('thread_invalid_document', 'A deleted object has no thread content.');
 		}
 
@@ -320,7 +321,8 @@ final class RemoteThreadFetcher
 				continue;
 			}
 
-			if (($item['type'] ?? null) === 'Create' || ($item['type'] ?? null) === 'Announce') {
+			$activityType = ActivityStreams::activityType($item['type'] ?? null);
+			if ($activityType === 'Create' || $activityType === 'Announce') {
 				$embedded = $item['object'] ?? null;
 				if (!is_array($embedded)) {
 					continue;

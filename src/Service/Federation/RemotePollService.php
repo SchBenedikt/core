@@ -31,6 +31,7 @@ use AlohaSocial\Core\Jobs\JobSubject;
 use AlohaSocial\Core\Jobs\JobType;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
+use AlohaSocial\Core\Protocol\ActivityPub\ActivityStreams;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use Exception;
@@ -449,9 +450,9 @@ final class RemotePollService
 	public function recordInboundVote(RemoteActor $actor, array $object, DateTimeImmutable $now): bool
 	{
 		$type = RemoteObjectType::fromActivityType($object['type'] ?? null);
-		$inReplyTo = $object['inReplyTo'] ?? null;
+		$inReplyTo = ActivityStreams::reference($object['inReplyTo'] ?? null);
 		$name = $object['name'] ?? null;
-		if ($type !== RemoteObjectType::Note || !is_string($inReplyTo) || !is_string($name)) {
+		if ($type !== RemoteObjectType::Note || $inReplyTo === null || !is_string($name)) {
 			return false;
 		}
 

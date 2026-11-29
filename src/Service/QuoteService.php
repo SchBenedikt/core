@@ -24,6 +24,7 @@ use AlohaSocial\Core\Jobs\JobSubject;
 use AlohaSocial\Core\Jobs\JobType;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
+use AlohaSocial\Core\Protocol\ActivityPub\ActivityStreams;
 use AlohaSocial\Core\Support\Time;
 
 use function hash;
@@ -271,7 +272,7 @@ final class QuoteService
 	public function handleResponse(string $actorId, array $activity, QuoteState $state): bool
 	{
 		$object = $activity['object'] ?? null;
-		$request = is_array($object) && ($object['type'] ?? null) === 'QuoteRequest' ? $object : null;
+		$request = is_array($object) && ActivityStreams::typeName($object['type'] ?? null) === 'QuoteRequest' ? $object : null;
 		if ($request === null) {
 			return false;
 		}
