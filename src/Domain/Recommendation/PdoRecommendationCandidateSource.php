@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Domain\Recommendation;
 
+use AlohaSocial\Core\Domain\Federation\RemoteObjectMetadata;
 use AlohaSocial\Core\Domain\Interaction\ReactionSchema;
 use AlohaSocial\Core\Domain\Post\BoostSchema;
 use AlohaSocial\Core\Domain\Post\FavouriteSchema;
@@ -19,8 +20,8 @@ use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 
 use function array_slice;
+use function is_string;
 use function max;
-use function mb_strtolower;
 use function min;
 use function usort;
 
@@ -59,9 +60,11 @@ final class PdoRecommendationCandidateSource implements RecommendationCandidateS
 		);
 
 		// Only a verified public audience may be recommended to arbitrary
-		// viewers; followers-only and legacy unknown rows stay out.
+		// viewers; followers-only and legacy unknown rows stay out. The stored
+		// object metadata carries the language the origin proved at ingest;
+		// rows without it stay unknown rather than being guessed at.
 		$remote = $this->db->fetchAll(
-			'SELECT activity_id, actor_id, object_author_id, content, content_warning, published_at'
+			'SELECT activity_id, actor_id, object_author_id, content, content_warning, published_at, object_metadata'
 			. ' FROM social_remote_post WHERE deleted_at IS NULL AND kind = :kind'
 			. ' AND audience = :audience'
 			. ' ORDER BY published_at DESC, activity_id DESC LIMIT ' . $limit,
@@ -70,6 +73,9 @@ final class PdoRecommendationCandidateSource implements RecommendationCandidateS
 
 		$candidates = [];
 		foreach ($local as $row) {
+			$language = $row['language'] === null
+				? null
+				: RecommendationCandidate::normalizeLanguageTag((string) $row['language']);
 			$candidates[] = new RecommendationCandidate(
 				RecommendationCandidate::localId((string) $row['id']),
 				(string) $row['id'],
@@ -80,7 +86,7 @@ final class PdoRecommendationCandidateSource implements RecommendationCandidateS
 				$row['content_warning'] === null ? null : (string) $row['content_warning'],
 				Time::parse((string) $row['published_at']),
 				Visibility::Public,
-				$row['language'] === null ? [] : [mb_strtolower((string) $row['language'])],
+				$language === null ? [] : [$language],
 				(int) $row['engagement'],
 			);
 		}
@@ -96,11 +102,33 @@ final class PdoRecommendationCandidateSource implements RecommendationCandidateS
 				$row['content_warning'] === null ? null : (string) $row['content_warning'],
 				Time::parse((string) $row['published_at']),
 				Visibility::Public,
+				self::remoteLanguages($row['object_metadata'] ?? null),
 			);
 		}
 
 		usort($candidates, static fn (RecommendationCandidate $a, RecommendationCandidate $b): int => [$b->publishedAt, $b->id] <=> [$a->publishedAt, $a->id]);
 
 		return array_slice($candidates, 0, $limit);
+	}
+
+	/**
+	 * The language a remote row proved at ingest, normalized into the
+	 * candidate vocabulary. Absent, malformed or unrepresentable tags stay
+	 * an empty list — the eligibility filter treats them as unknown.
+	 *
+	 * @return list<string>
+	 */
+	private static function remoteLanguages(mixed $metadata): array
+	{
+		$language = RemoteObjectMetadata::fromStored(
+			is_string($metadata) ? $metadata : null,
+		)?->language;
+		if ($language === null) {
+			return [];
+		}
+
+		$normalized = RecommendationCandidate::normalizeLanguageTag($language);
+
+		return $normalized === null ? [] : [$normalized];
 	}
 }
