@@ -13,6 +13,7 @@ use AlohaSocial\Core\Domain\Federation\LocalActorDirectory;
 use AlohaSocial\Core\Domain\Federation\LocalActorProfile;
 use AlohaSocial\Core\Domain\Federation\LocalActorProfileProvider;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
+use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Notification\Notification;
 use AlohaSocial\Core\Domain\Post\BookmarkRepository;
@@ -65,6 +66,7 @@ final class MastodonPresenter
 		private readonly ?ReactionService $reactions = null,
 		private readonly ?LocalActorProfileProvider $profiles = null,
 		private readonly ?PostPinRepository $pins = null,
+		private readonly ?RemotePostRepository $remotePosts = null,
 	) {
 	}
 
@@ -354,6 +356,17 @@ final class MastodonPresenter
 	 */
 	public function remoteStatus(RemotePost $post, bool $favourited, bool $reblogged = false): array
 	{
+		$attachments = [];
+		$attachmentIds = $this->remotePosts?->attachmentIdsFor([$post->activityId])[$post->activityId] ?? [];
+		$presented = $this->media === null ? [] : $this->media->presentAttachments($attachmentIds);
+		foreach ($presented as $attachment) {
+			if (!is_array($attachment)) {
+				continue;
+			}
+
+			$attachments[] = $this->mediaAttachment($attachment);
+		}
+
 		return [
 			'id' => $post->objectId,
 			'created_at' => $post->publishedAt->format('Y-m-d\\TH:i:s.000\\Z'),
@@ -361,7 +374,11 @@ final class MastodonPresenter
 			'in_reply_to_account_id' => null,
 			'sensitive' => $post->contentWarning !== null,
 			'spoiler_text' => $post->contentWarning ?? '',
-			'visibility' => 'public',
+			// The stored audience is authoritative; a post whose audience was
+			// never recorded is reported unlisted rather than inventing public.
+			'visibility' => $post->audience === null
+				? 'unlisted'
+				: $this->visibility($post->audience),
 			'language' => null,
 			'uri' => $post->objectId,
 			'url' => $post->objectId,
@@ -376,7 +393,7 @@ final class MastodonPresenter
 			'reblog' => null,
 			'application' => null,
 			'account' => $this->actorAccount($post->objectAuthorId ?? $post->actorId),
-			'media_attachments' => [],
+			'media_attachments' => $attachments,
 			'mentions' => [],
 			'tags' => [],
 			'emojis' => [],
