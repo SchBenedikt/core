@@ -30,6 +30,7 @@ use AlohaSocial\Core\Domain\Federation\PdoActivityLog;
 use AlohaSocial\Core\Domain\Federation\PdoFollowingRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoAccount;
 use AlohaSocial\Core\Domain\Atproto\AtprotoAccountResolver;
+use AlohaSocial\Core\Domain\Atproto\AtprotoFeedSubscriptionSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoFollowSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoInteractionTargetPolicy;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPostProjection;
@@ -143,7 +144,7 @@ final class ApplicationHostTest extends TestCase
 		$http = new FakeHttpClient();
 		$app = $this->host($database, $http);
 
-		self::assertCount(291, $app->routes->routes());
+		self::assertCount(297, $app->routes->routes());
 
 		$post = $app->handle(new Request(
 			method: 'POST',
@@ -1466,6 +1467,7 @@ final class ApplicationHostTest extends TestCase
 		AccountDeletionSchema::create($database);
 		ActivityLogSchema::create($database);
 		AtprotoPublicationSchema::create($database);
+		AtprotoFeedSubscriptionSchema::create($database);
 		ReportSchema::create($database);
 		ModerationActionSchema::create($database);
 		HeldPostSchema::create($database);
