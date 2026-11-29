@@ -299,7 +299,9 @@ use AlohaSocial\Core\Domain\Notification\PdoNotificationPolicyRepository;
 use AlohaSocial\Core\Domain\Notification\PdoNotificationSenderRepository;
 use AlohaSocial\Core\Domain\Notification\UnknownNotificationSenderAge;
 use AlohaSocial\Core\Domain\Notification\PdoNotificationRepository;
+use AlohaSocial\Core\Domain\Post\AcceptAllDirectMessages;
 use AlohaSocial\Core\Domain\Post\BookmarkRepository;
+use AlohaSocial\Core\Domain\Post\DirectMessagePolicy;
 use AlohaSocial\Core\Domain\Post\BoostRepository;
 use AlohaSocial\Core\Domain\Interaction\InMemoryReactionRepository;
 use AlohaSocial\Core\Domain\Interaction\PdoReactionRepository;
@@ -594,6 +596,7 @@ final readonly class Application
 		?BlockedActorPolicy $blockedActors = null,
 		?BlockRepository $blockRepository = null,
 		?FollowPolicy $followPolicy = null,
+		?DirectMessagePolicy $directMessagePolicy = null,
 		?AttachmentRepository $attachmentRepository = null,
 		?FavouriteRepository $favouriteRepository = null,
 		?ReactionRepository $reactionRepository = null,
@@ -750,6 +753,7 @@ final readonly class Application
 			blockRepository: $blockRepository,
 			blockedActors: $blockedActors,
 			followPolicy: $followPolicy,
+			directMessagePolicy: $directMessagePolicy,
 			attachmentRepository: $attachmentRepository,
 			favouriteRepository: $favouriteRepository,
 			reactionRepository: $reactionRepository,
@@ -867,6 +871,7 @@ final readonly class Application
 		?BlockedActorPolicy $blockedActors = null,
 		?BlockRepository $blockRepository = null,
 		?FollowPolicy $followPolicy = null,
+		?DirectMessagePolicy $directMessagePolicy = null,
 		?AttachmentRepository $attachmentRepository = null,
 		?FavouriteRepository $favouriteRepository = null,
 		?ReactionRepository $reactionRepository = null,
@@ -965,6 +970,7 @@ final readonly class Application
 			blockRepository: $blockRepository,
 			blockedActors: $blockedActors,
 			followPolicy: $followPolicy,
+			directMessagePolicy: $directMessagePolicy,
 			attachmentRepository: $attachmentRepository ?? new PdoAttachmentRepository($database),
 			favouriteRepository: $favouriteRepository ?? new PdoFavouriteRepository($database),
 			reactionRepository: $reactionRepository ?? new PdoReactionRepository($database),
@@ -1067,6 +1073,7 @@ final readonly class Application
 		BlockRepository $blockRepository,
 		?BlockedActorPolicy $blockedActors,
 		?FollowPolicy $followPolicy,
+		?DirectMessagePolicy $directMessagePolicy,
 		AttachmentRepository $attachmentRepository,
 		FavouriteRepository $favouriteRepository,
 		ReactionRepository $reactionRepository,
@@ -1427,6 +1434,7 @@ final readonly class Application
 			$activities,
 			$clock,
 		);
+		$directMessagePolicy ??= new AcceptAllDirectMessages();
 		$postService = new PostService(
 			$posts,
 			$attachmentRepository,
@@ -1456,6 +1464,7 @@ final readonly class Application
 			actorInboxes: $actorInboxResolver,
 			remoteImporter: $remotePostImporter,
 			deliveries: $postDeliveries,
+			directMessagePolicy: $directMessagePolicy,
 		);
 		$mediaCollectionService ??= new MediaCollectionService(
 			$mediaCollectionRepository,
