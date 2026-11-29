@@ -252,7 +252,7 @@
                 },
                 "body": {
                     "interaction": {
-                        "favourites_count": 1,
+                        "favourites_count": 0,
                         "reblogs_count": 0,
                         "emoji_reactions": [],
                         "reported_counts": null,
@@ -279,7 +279,7 @@
                 },
                 "body": {
                     "interaction": {
-                        "favourites_count": 1,
+                        "favourites_count": 0,
                         "reblogs_count": 0,
                         "emoji_reactions": [],
                         "reported_counts": null,
@@ -344,7 +344,7 @@
                         "emoji_reactions": [
                             {
                                 "emoji": "🎉",
-                                "count": 1
+                                "count": 0
                             }
                         ],
                         "reported_counts": null,

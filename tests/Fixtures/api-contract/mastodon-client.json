@@ -307,7 +307,8 @@
                     "reblogged": false,
                     "muted": false,
                     "bookmarked": false,
-                    "pinned": false
+                    "pinned": false,
+                    "ai_generated": false
                 }
             }
         },
@@ -392,7 +393,8 @@
                     "reblogged": false,
                     "muted": false,
                     "bookmarked": false,
-                    "pinned": false
+                    "pinned": false,
+                    "ai_generated": false
                 }
             }
         },
@@ -465,7 +467,8 @@
                     "reblogged": false,
                     "muted": false,
                     "bookmarked": false,
-                    "pinned": false
+                    "pinned": false,
+                    "ai_generated": false
                 }
             }
         },
@@ -557,7 +560,8 @@
                         "reblogged": false,
                         "muted": false,
                         "bookmarked": false,
-                        "pinned": false
+                        "pinned": false,
+                        "ai_generated": false
                     },
                     {
                         "id": "{{status}}",
@@ -617,7 +621,8 @@
                         "reblogged": false,
                         "muted": false,
                         "bookmarked": false,
-                        "pinned": false
+                        "pinned": false,
+                        "ai_generated": false
                     }
                 ]
             }
@@ -696,7 +701,8 @@
                         "reblogged": false,
                         "muted": false,
                         "bookmarked": false,
-                        "pinned": false
+                        "pinned": false,
+                        "ai_generated": false
                     }
                 ]
             }
@@ -772,7 +778,8 @@
                         "reblogged": false,
                         "muted": false,
                         "bookmarked": false,
-                        "pinned": false
+                        "pinned": false,
+                        "ai_generated": false
                     },
                     {
                         "id": "{{status}}",
@@ -832,7 +839,8 @@
                         "reblogged": false,
                         "muted": false,
                         "bookmarked": false,
-                        "pinned": false
+                        "pinned": false,
+                        "ai_generated": false
                     }
                 ]
             }
@@ -1060,7 +1068,8 @@
                             "reblogged": false,
                             "muted": false,
                             "bookmarked": false,
-                            "pinned": false
+                            "pinned": false,
+                            "ai_generated": false
                         },
                         {
                             "id": "{{status}}",
@@ -1120,7 +1129,8 @@
                             "reblogged": false,
                             "muted": false,
                             "bookmarked": false,
-                            "pinned": false
+                            "pinned": false,
+                            "ai_generated": false
                         }
                     ],
                     "hashtags": []
@@ -1198,7 +1208,8 @@
                         "reblogged": false,
                         "muted": false,
                         "bookmarked": false,
-                        "pinned": false
+                        "pinned": false,
+                        "ai_generated": false
                     },
                     {
                         "id": "{{status}}",
@@ -1258,7 +1269,8 @@
                         "reblogged": false,
                         "muted": false,
                         "bookmarked": false,
-                        "pinned": false
+                        "pinned": false,
+                        "ai_generated": false
                     }
                 ]
             }
@@ -1291,7 +1303,7 @@
                     "url": "https://social.example/api/v1/posts/{{status}}",
                     "replies_count": 0,
                     "reblogs_count": 0,
-                    "favourites_count": 1,
+                    "favourites_count": 0,
                     "edited_at": null,
                     "content": "<p>contract post #hello</p>",
                     "reblog": null,
@@ -1336,7 +1348,8 @@
                     "reblogged": false,
                     "muted": false,
                     "bookmarked": false,
-                    "pinned": false
+                    "pinned": false,
+                    "ai_generated": false
                 }
             }
         },
@@ -1368,7 +1381,7 @@
                     "url": "https://social.example/api/v1/posts/{{status}}",
                     "replies_count": 0,
                     "reblogs_count": 0,
-                    "favourites_count": 1,
+                    "favourites_count": 0,
                     "edited_at": null,
                     "content": "<p>contract post #hello</p>",
                     "reblog": null,
@@ -1413,7 +1426,8 @@
                     "reblogged": false,
                     "muted": false,
                     "bookmarked": false,
-                    "pinned": false
+                    "pinned": false,
+                    "ai_generated": false
                 }
             }
         },
@@ -1476,7 +1490,7 @@
                             "url": "https://social.example/api/v1/posts/{{status}}",
                             "replies_count": 0,
                             "reblogs_count": 0,
-                            "favourites_count": 1,
+                            "favourites_count": 0,
                             "edited_at": null,
                             "content": "<p>contract post #hello</p>",
                             "reblog": null,
@@ -1521,7 +1535,8 @@
                             "reblogged": false,
                             "muted": false,
                             "bookmarked": false,
-                            "pinned": false
+                            "pinned": false,
+                            "ai_generated": false
                         }
                     },
                     {
@@ -1652,7 +1667,8 @@
                         "reblogged": false,
                         "muted": false,
                         "bookmarked": false,
-                        "pinned": false
+                        "pinned": false,
+                        "ai_generated": false
                     },
                     {
                         "id": "{{status}}",
@@ -1667,7 +1683,7 @@
                         "url": "https://social.example/api/v1/posts/{{status}}",
                         "replies_count": 0,
                         "reblogs_count": 0,
-                        "favourites_count": 1,
+                        "favourites_count": 0,
                         "edited_at": null,
                         "content": "<p>contract post #hello</p>",
                         "reblog": null,
@@ -1712,7 +1728,8 @@
                         "reblogged": false,
                         "muted": false,
                         "bookmarked": false,
-                        "pinned": false
+                        "pinned": false,
+                        "ai_generated": false
                     }
                 ]
             }

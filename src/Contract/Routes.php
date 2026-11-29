@@ -230,6 +230,8 @@ use AlohaSocial\Core\Api\Mastodon\MastodonMutesHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonNotificationUnreadCountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonNotificationsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonPollHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonPreferencesHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonUpdatePreferencesHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonReadAllConversationsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonPublicTimelineHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonHashtagTimelineHandler;
@@ -2820,6 +2822,26 @@ final class Routes
 				rateLimit: '60/60',
 				requiredScopes: ['read:accounts'],
 				summary: 'The signed-in account in the Mastodon shape.',
+			),
+			new Route(
+				name: 'mastodon.preferences.get',
+				method: 'GET',
+				path: $mastodon . '/preferences',
+				handler: MastodonPreferencesHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/60',
+				requiredScopes: ['read:accounts'],
+				summary: 'The signed-in account\'s posting defaults and reading controls in the Mastodon preference shape.',
+			),
+			new Route(
+				name: 'mastodon.preferences.update',
+				method: 'PUT',
+				path: $mastodon . '/preferences',
+				handler: MastodonUpdatePreferencesHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/60',
+				requiredScopes: ['write:accounts'],
+				summary: 'Update the signed-in account\'s posting defaults and reading controls from a Mastodon-shaped body.',
 			),
 			new Route(
 				name: 'webfinger',

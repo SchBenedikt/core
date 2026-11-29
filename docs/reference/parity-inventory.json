@@ -6,7 +6,7 @@
             "repository": "SchBenedikt/core",
             "package_version": "0.8.0",
             "method": "derived: Routes::manifest() and the CapabilityManifest of Application::inMemory() at generation time",
-            "route_manifest_sha256": "12a72cfe5ea6c55a1ada812558197848ecfcbe4d4a28e503ec0c2f0a8de267e9",
+            "route_manifest_sha256": "100e3355be57862cb35a0459731f47be2721642e026ec29c96ae57ca08175357",
             "capability_manifest_sha256": "5bf1bb6543b15af75400bcb9f0d027df30cc2f5585c2cac69235f9194d3b95c0"
         },
         "nextcloud": {
@@ -4330,6 +4330,30 @@
                         "summary": "The signed-in account in the Mastodon shape."
                     },
                     {
+                        "name": "mastodon.preferences.get",
+                        "method": "GET",
+                        "path": "/api/mastodon/v1/preferences",
+                        "handler": "AlohaSocial\\Core\\Api\\Mastodon\\MastodonPreferencesHandler",
+                        "requires_auth": true,
+                        "rate_limit": "60/60",
+                        "required_scopes": [
+                            "read:accounts"
+                        ],
+                        "summary": "The signed-in account's posting defaults and reading controls in the Mastodon preference shape."
+                    },
+                    {
+                        "name": "mastodon.preferences.update",
+                        "method": "PUT",
+                        "path": "/api/mastodon/v1/preferences",
+                        "handler": "AlohaSocial\\Core\\Api\\Mastodon\\MastodonUpdatePreferencesHandler",
+                        "requires_auth": true,
+                        "rate_limit": "60/60",
+                        "required_scopes": [
+                            "write:accounts"
+                        ],
+                        "summary": "Update the signed-in account's posting defaults and reading controls from a Mastodon-shaped body."
+                    },
+                    {
                         "name": "compat.mastodon.instance.custom_emojis",
                         "method": "GET",
                         "path": "/api/v1/instance/custom_emojis",
@@ -4962,7 +4986,7 @@
                         "summary": "Nextcloud-compatible alias of mastodon.accounts.verify_credentials."
                     }
                 ],
-                "route_count": 138,
+                "route_count": 140,
                 "verbs": [
                     "DELETE",
                     "GET",

@@ -578,6 +578,7 @@ final class ReactionFederationTest extends TestCase
 
 	public function testMastodonAndNeutralReadsAgreeAboutCountsAndViewerState(): void
 	{
+		$this->showCounts('bob');
 		$post = $this->post();
 		self::assertSame(202, $this->deliver($this->like($post))->status);
 		self::assertSame(202, $this->deliver($this->emojiReact($post, '❤'))->status);
@@ -611,6 +612,7 @@ final class ReactionFederationTest extends TestCase
 
 	public function testMastodonCanLikeUnlikeReblogAndUnreblogAFollowedRemoteStatus(): void
 	{
+		$this->showCounts('alice');
 		$objectId = 'https://remote.example/objects/post-1';
 		$this->remotePosts->insert(new RemotePost(
 			'https://remote.example/activities/create-1',
@@ -755,6 +757,25 @@ final class ReactionFederationTest extends TestCase
 		self::assertSame(403, $blocked->status);
 		self::assertSame('blocked_actor', $blocked->decodedBody()['error']['code']);
 		self::assertSame([], $this->app->queue->pending());
+	}
+
+	/**
+	 * Turns the hide-counts default off for the given readers so a test can
+	 * assert the real engagement numbers; the hidden-by-default behaviour
+	 * has its own coverage.
+	 */
+	private function showCounts(string ...$userIds): void
+	{
+		foreach ($userIds as $userId) {
+			$response = $this->app->handle(new Request(
+				'PUT',
+				'/api/v1/preferences',
+				headers: ['Content-Type' => 'application/json'],
+				body: '{"hide_counts":false}',
+				userId: $userId,
+			));
+			self::assertSame(200, $response->status);
+		}
 	}
 
 	private function app(?NotificationRepository $notificationRepository = null): Application

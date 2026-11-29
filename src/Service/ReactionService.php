@@ -107,6 +107,7 @@ final class ReactionService
 		private readonly ?RemoteEngagementTotalsStore $engagementTotals = null,
 		private readonly ?EventBroker $events = null,
 		private readonly ?InteractionDeliveryRepository $interactionDeliveries = null,
+		private readonly ?UserPreferenceService $userPreferences = null,
 	) {
 	}
 
@@ -234,14 +235,17 @@ final class ReactionService
 	public function interactionsFor(Post $post, ?string $viewerId): array
 	{
 		$counts = $this->inboundCounts([$post->id])[$post->id];
+		$hidden = $this->countsHidden($viewerId);
 
 		$emoji = [];
 		foreach ($counts['emojis'] as $value => $total) {
-			$emoji[] = ['emoji' => $value, 'count' => $total];
+			$emoji[] = ['emoji' => $value, 'count' => $hidden ? 0 : $total];
 		}
 
 		return [
-			'favourites_count' => $this->favourites->countForPost($post->id) + $counts['likes'],
+			'favourites_count' => $hidden
+				? 0
+				: $this->favourites->countForPost($post->id) + $counts['likes'],
 			'emoji_reactions' => $emoji,
 			'viewer' => [
 				'favourited' => $viewerId !== null && $this->favourites->exists($viewerId, $post->id),
@@ -694,6 +698,7 @@ final class ReactionService
 		$observed = $this->remoteCountsForObjects($objectIds);
 		$reported = $this->reportedCountsFor($objectIds);
 		$emojiCounts = $this->reactions->emojiCountsForObjects(ReactionDirection::Out, $objectIds);
+		$hidden = $this->countsHidden($userId);
 
 		$result = [];
 		foreach ($objectIds as $objectId) {
@@ -715,12 +720,12 @@ final class ReactionService
 
 			$emoji = [];
 			foreach ($emojiCounts[$objectId] ?? [] as $value => $total) {
-				$emoji[] = ['emoji' => $value, 'count' => $total];
+				$emoji[] = ['emoji' => $value, 'count' => $hidden ? 0 : $total];
 			}
 
 			$result[$objectId] = [
-				'favourites_count' => $observed[$objectId]['likes'],
-				'reblogs_count' => $observed[$objectId]['boosts'],
+				'favourites_count' => $hidden ? 0 : $observed[$objectId]['likes'],
+				'reblogs_count' => $hidden ? 0 : $observed[$objectId]['boosts'],
 				'emoji_reactions' => $emoji,
 				// The peer's own totals, when a scheduled refresh cached
 				// them; null when the core has no reported answer, so a
@@ -1191,6 +1196,17 @@ final class ReactionService
 	private function inboundCounts(array $postIds): array
 	{
 		return $this->reactions->countsForPosts($postIds);
+	}
+
+	/**
+	 * Whether the viewer asked engagement counts to be hidden. Anonymous
+	 * readers and instances without the preference service keep real counts.
+	 */
+	private function countsHidden(?string $userId): bool
+	{
+		return $userId !== null
+			&& $this->userPreferences !== null
+			&& $this->userPreferences->preference($userId)->hideCounts === true;
 	}
 
 	private function insertOutbound(Reaction $reaction): void

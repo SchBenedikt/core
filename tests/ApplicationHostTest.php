@@ -119,7 +119,7 @@ final class ApplicationHostTest extends TestCase
 		$http = new FakeHttpClient();
 		$app = $this->host($database, $http);
 
-		self::assertCount(362, $app->routes->routes());
+		self::assertCount(364, $app->routes->routes());
 
 		$post = $app->handle(new Request(
 			method: 'POST',
@@ -589,6 +589,15 @@ final class ApplicationHostTest extends TestCase
 	{
 		$database = $this->database();
 		$app = $this->host($database, new FakeHttpClient(), mastodon: true);
+		// The reader turns the hide-counts default off so the favourite
+		// projection reports the real number.
+		$app->handle(new Request(
+			method: 'PUT',
+			path: '/api/v1/preferences',
+			headers: ['Content-Type' => 'application/json'],
+			body: '{"hide_counts":false}',
+			userId: 'alice',
+		));
 		$body = 'status=from+sql&visibility=public';
 
 		$first = $app->handle(new Request(

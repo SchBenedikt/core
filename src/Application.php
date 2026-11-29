@@ -169,6 +169,8 @@ use AlohaSocial\Core\Api\Mastodon\MastodonMutesHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonNotificationUnreadCountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonNotificationsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonPollHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonPreferencesHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonUpdatePreferencesHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonReadAllConversationsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonPublicTimelineHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonHashtagTimelineHandler;
@@ -585,6 +587,7 @@ use AlohaSocial\Core\Service\Account\AccountErasureBlobRetryHandler;
 use AlohaSocial\Core\Service\MediaBlobDeleteHandler;
 use AlohaSocial\Core\Service\MediaBlobDeletion;
 use AlohaSocial\Core\Service\AccountListService;
+use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\Atproto\AtprotoDeleteHandler;
 use AlohaSocial\Core\Service\Atproto\AtprotoInteractionService;
 use AlohaSocial\Core\Service\Atproto\AtprotoProfileService;
@@ -677,6 +680,7 @@ use AlohaSocial\Core\Service\Story\StoryAccess;
 use AlohaSocial\Core\Service\Story\StoryExpireHandler;
 use AlohaSocial\Core\Service\Story\StoryService;
 use AlohaSocial\Core\Service\Mastodon\MastodonFilterPresenter;
+use AlohaSocial\Core\Service\Mastodon\MastodonPreferences;
 use AlohaSocial\Core\Service\Mastodon\MastodonScheduledStatusPresenter;
 use AlohaSocial\Core\Service\ScheduledPostService;
 use AlohaSocial\Core\Service\Scheduling\ScheduledPostPublishHandler;
@@ -1577,6 +1581,11 @@ final readonly class Application
 		// can opt new accounts into the protective default policy explicitly.
 		$notificationDefaultPolicy ??= NotificationPolicy::legacy();
 		$moderationPolicy = new StoredModerationPolicy($moderationActions);
+		// The AI tag set and the preference service are needed by the media,
+		// filter and Mastodon projections assembled below, so they are built
+		// before the first consumer rather than beside the preference routes.
+		$aiContentService = new AiContentService($config);
+		$userPreferenceService = new UserPreferenceService($userPreferences, $config, $clock);
 		// Built before the activity factory: a note serializes its media, so
 		// delivery and the outbox use the very same attachment urls.
 		$mediaBlobDeletion = $blobStore === null ? null : new MediaBlobDeletion($blobStore, $queue, $logger);
@@ -1599,6 +1608,8 @@ final readonly class Application
 				renditions: $mediaRenditions,
 				queue: $queue,
 				logger: $logger,
+				userPreferences: $userPreferenceService,
+				aiContent: $aiContentService,
 			);
 		$emojiService = new EmojiService($config, $emojiCatalog, $mediaService);
 		$gifService = $mediaService === null
@@ -1784,6 +1795,7 @@ final readonly class Application
 			engagementTotals: $engagementTotals,
 			events: $eventBroker,
 			interactionDeliveries: $interactionDeliveries,
+			userPreferences: $userPreferenceService,
 		);
 		$blockService = new BlockService(
 			$blockRepository,
@@ -1960,6 +1972,7 @@ final readonly class Application
 			$localAccounts,
 			$localRelationships,
 			$mediaService,
+			$aiContentService,
 		);
 		// The ActivityPub per-post collections project the same observed
 		// engagement the REST collections serve, under the author's actor
@@ -1991,6 +2004,7 @@ final readonly class Application
 			$ids,
 			$mediaService,
 			$localRelationships,
+			$aiContentService,
 		);
 		$moderationService = new ModerationService(
 			$reportRepository,
@@ -2023,6 +2037,8 @@ final readonly class Application
 			$filterRuleRepository ?? new InMemoryFilterRuleRepository(),
 			$clock,
 			$ids,
+			userPreferences: $userPreferenceService,
+			aiContent: $aiContentService,
 		);
 		$filterPresenter = new MastodonFilterPresenter();
 		$recommendationService ??= new RecommendationService(
@@ -2111,7 +2127,7 @@ final readonly class Application
 			$transactions,
 		);
 		$feedPreferenceService = new FeedPreferenceService($feedPreferences, $clock);
-		$userPreferenceService = new UserPreferenceService($userPreferences, $config, $clock);
+		$mastodonPreferences = new MastodonPreferences($userPreferenceService);
 		$translationService = new TranslationService($postService, $translationProvider);
 		// Remote actor lookup and media fetching require the bounded client and
 		// the host resolver. An unbounded HTTP client is never used for these.
@@ -2123,7 +2139,7 @@ final readonly class Application
 			$config,
 			$posts,
 			$postService,
-			new MastodonPresenter($instance, $activities, $mediaService, $favouriteRepository, $localRelationships, $localActors, $clock, $pollVoteRepository, $posts, $boostRepository, $bookmarkRepository, $muteService, $reactionService, $localProfiles, $pinRepository, $remotePosts, new RemotePostAccess($followingRepository, $blockRepository, $inboundBlocks), $linkCardService, $emojiService, $remoteEmojiRepository),
+			new MastodonPresenter($instance, $activities, $mediaService, $favouriteRepository, $localRelationships, $localActors, $clock, $pollVoteRepository, $posts, $boostRepository, $bookmarkRepository, $muteService, $reactionService, $localProfiles, $pinRepository, $remotePosts, new RemotePostAccess($followingRepository, $blockRepository, $inboundBlocks), $linkCardService, $emojiService, $remoteEmojiRepository, $userPreferenceService, $aiContentService),
 			$localActors,
 			$mediaService,
 			$favouriteRepository,
@@ -2162,6 +2178,8 @@ final readonly class Application
 			$followedHashtagRepository,
 			$atprotoFollowRepository,
 			$feedPreferences,
+			userPreferences: $userPreferenceService,
+			aiContent: $aiContentService,
 		);
 		$blockedActors ??= new NoBlockedActors();
 		$followPolicy ??= new AcceptAllFollows();
@@ -2423,13 +2441,13 @@ final readonly class Application
 			->with(AtprotoMigrationHandler::class, static fn (): AtprotoMigrationHandler => new AtprotoMigrationHandler($pdsMigrations))
 			->with(InstanceHandler::class, static fn (): InstanceHandler => new InstanceHandler($instance))
 			->with(CapabilitiesHandler::class, static fn (): CapabilitiesHandler => new CapabilitiesHandler($capabilities))
-			->with(CreatePostHandler::class, static fn (): CreatePostHandler => new CreatePostHandler($postService, $mediaService, $userPreferenceService))
+			->with(CreatePostHandler::class, static fn (): CreatePostHandler => new CreatePostHandler($postService, $mediaService, $userPreferenceService, $aiContentService))
 			->with(TeamsHandler::class, static fn (): TeamsHandler => new TeamsHandler($teamService))
 			->with(ComposeTagHandler::class, static fn (): ComposeTagHandler => new ComposeTagHandler($photoTagService))
 			->with(ComposeUntagMeHandler::class, static fn (): ComposeUntagMeHandler => new ComposeUntagMeHandler($photoTagService))
 			->with(TaggedPostsHandler::class, static fn (): TaggedPostsHandler => new TaggedPostsHandler($photoTagService, $mediaService, $localActors, $mentionResolver))
 			->with(SubmitReportHandler::class, static fn (): SubmitReportHandler => new SubmitReportHandler($moderationService))
-			->with(ShowPostHandler::class, static fn (): ShowPostHandler => new ShowPostHandler($postService, $mediaService, $reactionService, $filterService, $activities))
+			->with(ShowPostHandler::class, static fn (): ShowPostHandler => new ShowPostHandler($postService, $mediaService, $reactionService, $filterService, $activities, $aiContentService))
 			->with(FiltersHandler::class, static fn (): FiltersHandler => new FiltersHandler($filterService))
 			->with(CreateFilterHandler::class, static fn (): CreateFilterHandler => new CreateFilterHandler($filterService))
 			->with(ShowFilterHandler::class, static fn (): ShowFilterHandler => new ShowFilterHandler($filterService))
@@ -2474,9 +2492,9 @@ final readonly class Application
 			->with(UnlikeRemotePostHandler::class, static fn (): UnlikeRemotePostHandler => new UnlikeRemotePostHandler($reactionService))
 			->with(ReactToRemotePostHandler::class, static fn (): ReactToRemotePostHandler => new ReactToRemotePostHandler($reactionService))
 			->with(UnreactFromRemotePostHandler::class, static fn (): UnreactFromRemotePostHandler => new UnreactFromRemotePostHandler($reactionService))
-			->with(UpdatePostHandler::class, static fn (): UpdatePostHandler => new UpdatePostHandler($postService, $mediaService))
+			->with(UpdatePostHandler::class, static fn (): UpdatePostHandler => new UpdatePostHandler($postService, $mediaService, $aiContentService))
 			->with(PostHistoryHandler::class, static fn (): PostHistoryHandler => new PostHistoryHandler($postService, $mediaService))
-			->with(PostRepliesHandler::class, static fn (): PostRepliesHandler => new PostRepliesHandler($postService, $mediaService, $filterService))
+			->with(PostRepliesHandler::class, static fn (): PostRepliesHandler => new PostRepliesHandler($postService, $mediaService, $filterService, $aiContentService))
 			->with(PostEngagementHandler::class, static fn (): PostEngagementHandler => new PostEngagementHandler($postEngagement))
 			->with(RemotePostEngagementHandler::class, static fn (): RemotePostEngagementHandler => new RemotePostEngagementHandler($postEngagement))
 			->with(PostEngagementCollectionsHandler::class, static fn (): PostEngagementCollectionsHandler => new PostEngagementCollectionsHandler($postEngagementCollections))
@@ -2522,12 +2540,12 @@ final readonly class Application
 			->with(RemoveCollectionItemHandler::class, static fn (): RemoveCollectionItemHandler => new RemoveCollectionItemHandler($mediaCollectionService))
 			->with(BoostPostHandler::class, static fn (): BoostPostHandler => new BoostPostHandler($boostService))
 			->with(UnboostPostHandler::class, static fn (): UnboostPostHandler => new UnboostPostHandler($boostService))
-			->with(PublicTimelineHandler::class, static fn (): PublicTimelineHandler => new PublicTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService, $feedMarkerService, $timelinePageBudget))
-			->with(AccountStatusesHandler::class, static fn (): AccountStatusesHandler => new AccountStatusesHandler($posts, $postService, $mediaService))
-			->with(HashtagTimelineHandler::class, static fn (): HashtagTimelineHandler => new HashtagTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService, $feedMarkerService, $timelinePageBudget))
-			->with(LinkTimelineHandler::class, static fn (): LinkTimelineHandler => new LinkTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService, $timelinePageBudget))
+			->with(PublicTimelineHandler::class, static fn (): PublicTimelineHandler => new PublicTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService, $feedMarkerService, $timelinePageBudget, $aiContentService))
+			->with(AccountStatusesHandler::class, static fn (): AccountStatusesHandler => new AccountStatusesHandler($posts, $postService, $mediaService, $userPreferenceService, $aiContentService))
+			->with(HashtagTimelineHandler::class, static fn (): HashtagTimelineHandler => new HashtagTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService, $feedMarkerService, $timelinePageBudget, $aiContentService))
+			->with(LinkTimelineHandler::class, static fn (): LinkTimelineHandler => new LinkTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService, $timelinePageBudget, $aiContentService))
 			->with(RelatedTagsHandler::class, static fn (): RelatedTagsHandler => new RelatedTagsHandler($timelines))
-			->with(FollowedHashtagTimelineHandler::class, static fn (): FollowedHashtagTimelineHandler => new FollowedHashtagTimelineHandler($followedHashtagService, $timelines, $mediaService, $filterService, $feedPreferenceService, $timelinePageBudget))
+			->with(FollowedHashtagTimelineHandler::class, static fn (): FollowedHashtagTimelineHandler => new FollowedHashtagTimelineHandler($followedHashtagService, $timelines, $mediaService, $filterService, $feedPreferenceService, $timelinePageBudget, $aiContentService))
 			->with(FollowedTagsHandler::class, static fn (): FollowedTagsHandler => new FollowedTagsHandler($followedHashtagService))
 			->with(FollowHashtagHandler::class, static fn (): FollowHashtagHandler => new FollowHashtagHandler($followedHashtagService))
 			->with(UnfollowHashtagHandler::class, static fn (): UnfollowHashtagHandler => new UnfollowHashtagHandler($followedHashtagService))
@@ -2537,7 +2555,7 @@ final readonly class Application
 			->with(DomainHidesHandler::class, static fn (): DomainHidesHandler => new DomainHidesHandler($domainHideService))
 			->with(HideDomainHandler::class, static fn (): HideDomainHandler => new HideDomainHandler($domainHideService))
 			->with(UnhideDomainHandler::class, static fn (): UnhideDomainHandler => new UnhideDomainHandler($domainHideService))
-			->with(HomeTimelineHandler::class, static fn (): HomeTimelineHandler => new HomeTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService, $feedMarkerService, $conversationGrouping, $timelinePageBudget))
+			->with(HomeTimelineHandler::class, static fn (): HomeTimelineHandler => new HomeTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService, $feedMarkerService, $conversationGrouping, $timelinePageBudget, $aiContentService))
 			->with(GetFeedPreferencesHandler::class, static fn (): GetFeedPreferencesHandler => new GetFeedPreferencesHandler($feedPreferenceService))
 			->with(UpdateFeedPreferencesHandler::class, static fn (): UpdateFeedPreferencesHandler => new UpdateFeedPreferencesHandler($feedPreferenceService))
 			->with(GetPreferencesHandler::class, static fn (): GetPreferencesHandler => new GetPreferencesHandler($userPreferenceService))
@@ -2546,11 +2564,11 @@ final readonly class Application
 			->with(UpdateAiContentHandler::class, static fn (): UpdateAiContentHandler => new UpdateAiContentHandler($userPreferenceService))
 			->with(GetCountsHandler::class, static fn (): GetCountsHandler => new GetCountsHandler($userPreferenceService))
 			->with(UpdateCountsHandler::class, static fn (): UpdateCountsHandler => new UpdateCountsHandler($userPreferenceService))
-			->with(DirectTimelineHandler::class, static fn (): DirectTimelineHandler => new DirectTimelineHandler($timelines, $mediaService, $filterService, $conversationService))
+			->with(DirectTimelineHandler::class, static fn (): DirectTimelineHandler => new DirectTimelineHandler($timelines, $mediaService, $filterService, $conversationService, $aiContentService))
 			->with(MarkConversationReadHandler::class, static fn (): MarkConversationReadHandler => new MarkConversationReadHandler($conversationService))
 			->with(DismissConversationHandler::class, static fn (): DismissConversationHandler => new DismissConversationHandler($conversationService))
-			->with(ConversationsHandler::class, static fn (): ConversationsHandler => new ConversationsHandler($conversationService, $mediaService))
-			->with(ConversationDetailHandler::class, static fn (): ConversationDetailHandler => new ConversationDetailHandler($conversationService, $mediaService))
+			->with(ConversationsHandler::class, static fn (): ConversationsHandler => new ConversationsHandler($conversationService, $mediaService, $aiContentService))
+			->with(ConversationDetailHandler::class, static fn (): ConversationDetailHandler => new ConversationDetailHandler($conversationService, $mediaService, $aiContentService))
 			->with(ConversationUnreadCountHandler::class, static fn (): ConversationUnreadCountHandler => new ConversationUnreadCountHandler($conversationService))
 			->with(ReadAllConversationsHandler::class, static fn (): ReadAllConversationsHandler => new ReadAllConversationsHandler($conversationService))
 			->with(DeleteConversationHandler::class, static fn (): DeleteConversationHandler => new DeleteConversationHandler($conversationService))
@@ -2674,7 +2692,9 @@ final readonly class Application
 			->with(MastodonAccountLookupHandler::class, static fn (): MastodonAccountLookupHandler => new MastodonAccountLookupHandler($mastodonService))
 			->with(MastodonAccountFollowersHandler::class, static fn (): MastodonAccountFollowersHandler => new MastodonAccountFollowersHandler($mastodonService))
 			->with(MastodonAccountFollowingHandler::class, static fn (): MastodonAccountFollowingHandler => new MastodonAccountFollowingHandler($mastodonService))
-			->with(MastodonVerifyCredentialsHandler::class, static fn (): MastodonVerifyCredentialsHandler => new MastodonVerifyCredentialsHandler($mastodonService));
+			->with(MastodonVerifyCredentialsHandler::class, static fn (): MastodonVerifyCredentialsHandler => new MastodonVerifyCredentialsHandler($mastodonService))
+			->with(MastodonPreferencesHandler::class, static fn (): MastodonPreferencesHandler => new MastodonPreferencesHandler($mastodonPreferences))
+			->with(MastodonUpdatePreferencesHandler::class, static fn (): MastodonUpdatePreferencesHandler => new MastodonUpdatePreferencesHandler($mastodonPreferences));
 
 		$jobHandlers = new JobHandlerRegistry();
 		if ($federationDelivery !== null) {

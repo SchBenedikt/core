@@ -40,6 +40,7 @@ use AlohaSocial\Core\Exceptions\ConfigurationException;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
+use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\EmojiService;
 use AlohaSocial\Core\Service\Federation\RemotePostAccess;
 use AlohaSocial\Core\Service\InstanceInfo;
@@ -48,6 +49,7 @@ use AlohaSocial\Core\Service\LinkCard\LinkCardService;
 use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\MuteService;
 use AlohaSocial\Core\Service\ReactionService;
+use AlohaSocial\Core\Service\UserPreferenceService;
 use DateTimeImmutable;
 
 /**
@@ -87,6 +89,8 @@ final class MastodonPresenter
 		private readonly ?LinkCardService $linkCards = null,
 		private readonly ?EmojiService $emojis = null,
 		private readonly ?RemoteEmojiRepository $remoteEmojiTags = null,
+		private readonly ?UserPreferenceService $userPreferences = null,
+		private readonly ?AiContentService $aiContent = null,
 	) {
 	}
 
@@ -195,7 +199,7 @@ final class MastodonPresenter
 		$url = $this->baseUrl() . '/api/v1/posts/' . rawurlencode($post->id);
 		$parent = $post->inReplyToId === null ? null : $this->posts?->find($post->inReplyToId);
 
-		return [
+		$status = [
 			'id' => $post->id,
 			'created_at' => $post->publishedAt->format('Y-m-d\TH:i:s.000\Z'),
 			// A remote parent keeps its canonical object id so Mastodon
@@ -234,6 +238,88 @@ final class MastodonPresenter
 				?? ($viewerId !== null && ($this->bookmarks?->exists($viewerId, $post->id) ?? false)),
 			'pinned' => $this->pins?->find($post->authorId, $post->id) !== null,
 		];
+
+		return $this->viewerPolicy($status, $post->content, $viewerId);
+	}
+
+	/**
+	 * Applies the viewing reader's stored preferences to one projected status.
+	 *
+	 * `hide_counts` zeroes every engagement counter the status carries while
+	 * the viewer's own state flags stay truthful; `mediaChoice=hide_all`
+	 * drops the attachment list of a sensitive status entirely so nothing can
+	 * be drawn (the native payload keeps the rows with withheld URLs, but a
+	 * Mastodon client has no way to honour that flag); every status gains an
+	 * `ai_generated` label when the AI tagger is wired. Anonymous readers get
+	 * the instance media default, the same fallback the native projection
+	 * uses, and never the per-reader hide rules.
+	 *
+	 * @param array<string, mixed> $status
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function viewerPolicy(array $status, string $content, ?string $viewerId): array
+	{
+		$status['ai_generated'] = $this->aiContent?->isAiGenerated($content) ?? false;
+
+		if ($this->countsHidden($viewerId)) {
+			$status['replies_count'] = 0;
+			$status['reblogs_count'] = 0;
+			$status['favourites_count'] = 0;
+			if (isset($status['quotes_count'])) {
+				$status['quotes_count'] = 0;
+			}
+		}
+
+		if (($status['sensitive'] ?? false) === true && $this->mediaHidden($viewerId)) {
+			$status['media_attachments'] = [];
+		}
+
+		return $status;
+	}
+
+	/**
+	 * Whether the viewer asked engagement counts to be hidden. Anonymous
+	 * readers and instances without the preference service keep real counts.
+	 */
+	private function countsHidden(?string $viewerId): bool
+	{
+		return $viewerId !== null
+			&& $this->userPreferences !== null
+			&& $this->userPreferences->preference($viewerId)->hideCounts === true;
+	}
+
+	/**
+	 * Whether the effective media policy for this viewer is `hide_all`.
+	 * Anonymous readers get the instance default; a signed-in reader gets
+	 * their stored choice with the same instance fallback.
+	 */
+	private function mediaHidden(?string $viewerId): bool
+	{
+		if ($this->userPreferences === null) {
+			return false;
+		}
+
+		$policy = $viewerId === null
+			? $this->userPreferences->instanceMediaPolicy()
+			: $this->userPreferences->mediaPolicy(
+				$this->userPreferences->preference($viewerId),
+			)['policy'];
+
+		return $policy === 'hide_all';
+	}
+
+	/**
+	 * Whether the viewer asked AI-tagged content out of their lists. Only a
+	 * signed-in reader can hold the preference; single-status reads stay
+	 * visible and labelled instead of disappearing.
+	 */
+	private function hidesAi(?string $viewerId): bool
+	{
+		return $viewerId !== null
+			&& $this->userPreferences !== null
+			&& $this->userPreferences->preference($viewerId)->hideAi === true
+			&& $this->aiContent !== null;
 	}
 
 	/**
@@ -325,6 +411,13 @@ final class MastodonPresenter
 	 */
 	public function statuses(array $posts, ?string $viewerId = null): array
 	{
+		if ($this->hidesAi($viewerId) && $this->aiContent !== null) {
+			$posts = array_values(array_filter(
+				$posts,
+				fn (Post $post): bool => !$this->aiContent->isAiGenerated($post->content),
+			));
+		}
+
 		$postIds = array_map(static fn (Post $post): string => $post->id, $posts);
 		$counts = $this->favourites?->countsForPosts($postIds) ?? [];
 		$favourited = $viewerId === null
@@ -528,6 +621,13 @@ final class MastodonPresenter
 	 */
 	public function remoteStatuses(array $posts, ?string $viewerId = null): array
 	{
+		if ($this->hidesAi($viewerId) && $this->aiContent !== null) {
+			$posts = array_values(array_filter(
+				$posts,
+				fn (RemotePost $post): bool => !$this->aiContent->isAiGenerated($post->content),
+			));
+		}
+
 		$context = $this->remoteContext($posts, $viewerId, $viewerId !== null);
 
 		$result = [];
@@ -670,7 +770,7 @@ final class MastodonPresenter
 	): array {
 		$engagement = $context['engagement'][$post->objectId] ?? ['likes' => 0, 'boosts' => 0];
 
-		return [
+		$status = [
 			'id' => $post->objectId,
 			'created_at' => $post->publishedAt->format('Y-m-d\\TH:i:s.000\\Z'),
 			'in_reply_to_id' => $post->inReplyToId,
@@ -720,6 +820,8 @@ final class MastodonPresenter
 			'muted' => $viewerId !== null
 				&& ($this->mutes?->isMuted($viewerId, $post->objectAuthorId ?? $post->actorId) ?? false),
 		];
+
+		return $this->viewerPolicy($status, $post->content, $viewerId);
 	}
 
 	/**
