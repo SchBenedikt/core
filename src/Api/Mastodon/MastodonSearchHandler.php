@@ -65,6 +65,17 @@ final class MastodonSearchHandler extends MastodonHandler
 			$request->queryInt('offset', 0, 0, PHP_INT_MAX),
 		));
 
+		$accountId = $request->query['account_id'] ?? null;
+		if ($accountId !== null && !is_string($accountId)) {
+			throw HttpException::validationFailed(['account_id' => 'account_id must be a string.']);
+		}
+		if (is_string($accountId)) {
+			$accountId = trim($accountId);
+			if ($accountId === '') {
+				$accountId = null;
+			}
+		}
+
 		return $this->respond(fn (): array => $this->mastodon->search(
 			(string) $request->userId,
 			$q,
@@ -73,6 +84,7 @@ final class MastodonSearchHandler extends MastodonHandler
 			$offset,
 			$this->queryBool($request, 'following'),
 			$this->queryBool($request, 'resolve'),
+			is_string($accountId) ? $accountId : null,
 		));
 	}
 

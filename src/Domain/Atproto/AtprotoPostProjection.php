@@ -43,6 +43,12 @@ final readonly class AtprotoPostProjection
 
 	public const MAX_IMAGES = 4;
 
+	/**
+	 * `app.bsky.embed.gallery` items; the lexicon ceiling is twenty but clients
+	 * enforce a soft limit of ten.
+	 */
+	public const MAX_GALLERY_ITEMS = 10;
+
 	public const MAX_ALT_LENGTH = 2000;
 
 	public const MAX_EXTERNAL_TITLE = 300;
@@ -128,8 +134,25 @@ final readonly class AtprotoPostProjection
 			}
 
 			$type = $embed['$type'] ?? null;
+			if ($type === 'app.bsky.embed.recordWithMedia') {
+				// A quote with media keeps the quoted record opaque — it is not a
+				// supported projection target — but its media embed still renders.
+				$media = $embed['media'] ?? null;
+				if (!is_array($media)) {
+					return null;
+				}
+
+				$embed = $media;
+				$type = $embed['$type'] ?? null;
+			}
+
 			if ($type === 'app.bsky.embed.images') {
 				$images = self::images($embed, $record->did, $blobs);
+				if ($images === null) {
+					return null;
+				}
+			} elseif ($type === 'app.bsky.embed.gallery') {
+				$images = self::gallery($embed, $record->did, $blobs);
 				if ($images === null) {
 					return null;
 				}
@@ -177,7 +200,47 @@ final readonly class AtprotoPostProjection
 		?AtprotoBlobUrlBuilder $blobs,
 	): ?array {
 		$raw = $embed['images'] ?? null;
-		if (!is_array($raw) || !array_is_list($raw) || count($raw) > self::MAX_IMAGES) {
+		if (!is_array($raw)) {
+			return null;
+		}
+
+		return self::imageEntries($raw, self::MAX_IMAGES, false, $did, $blobs);
+	}
+
+	/**
+	 * `app.bsky.embed.gallery` uses `items` instead of `images` and the lexicon
+	 * makes `aspectRatio` mandatory on every item.
+	 *
+	 * @param array<string, mixed> $embed
+	 *
+	 * @return list<array{url: ?string, cid: string, alt: string, width: ?int, height: ?int}>|null
+	 */
+	private static function gallery(
+		array $embed,
+		string $did,
+		?AtprotoBlobUrlBuilder $blobs,
+	): ?array {
+		$raw = $embed['items'] ?? null;
+		if (!is_array($raw)) {
+			return null;
+		}
+
+		return self::imageEntries($raw, self::MAX_GALLERY_ITEMS, true, $did, $blobs);
+	}
+
+	/**
+	 * @param list<mixed> $raw
+	 *
+	 * @return list<array{url: ?string, cid: string, alt: string, width: ?int, height: ?int}>|null
+	 */
+	private static function imageEntries(
+		array $raw,
+		int $max,
+		bool $requireAspect,
+		string $did,
+		?AtprotoBlobUrlBuilder $blobs,
+	): ?array {
+		if (!array_is_list($raw) || count($raw) > $max) {
 			return null;
 		}
 
@@ -194,7 +257,7 @@ final readonly class AtprotoPostProjection
 			}
 
 			$aspect = self::aspectRatio($entry['aspectRatio'] ?? null);
-			if ($aspect === false) {
+			if ($aspect === false || ($requireAspect && $aspect === null)) {
 				return null;
 			}
 

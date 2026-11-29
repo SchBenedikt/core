@@ -63,6 +63,7 @@ use AlohaSocial\Core\Domain\Notification\NotificationSenderSchema;
 use AlohaSocial\Core\Domain\Notification\NotificationType;
 use AlohaSocial\Core\Domain\Notification\PdoNotificationRepository;
 use AlohaSocial\Core\Domain\Timeline\AccountListSchema;
+use AlohaSocial\Core\Domain\Timeline\FeedMarkerSchema;
 use AlohaSocial\Core\Domain\Timeline\FeedPreferenceSchema;
 use AlohaSocial\Core\Domain\Timeline\FollowedHashtagSchema;
 use AlohaSocial\Core\Domain\Post\BookmarkSchema;
@@ -1459,6 +1460,7 @@ final class ApplicationHostTest extends TestCase
 		MuteSchema::create($database);
 		AccountListSchema::create($database);
 		FollowedHashtagSchema::create($database);
+		FeedMarkerSchema::create($database);
 		FeedPreferenceSchema::create($database);
 		JobSchema::create($database);
 		AccountDeletionSchema::create($database);
