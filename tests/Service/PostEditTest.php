@@ -34,6 +34,7 @@ use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoPublisher;
 use AlohaSocial\Core\Service\Atproto\AtprotoPublishService;
 use AlohaSocial\Core\Service\CreatePost;
 use AlohaSocial\Core\Service\PostService;
+use AlohaSocial\Core\Service\ReplyPolicyService;
 use AlohaSocial\Core\Service\UpdatePost;
 use AlohaSocial\Core\Service\ValidationException;
 use AlohaSocial\Core\Support\Time;
@@ -444,7 +445,30 @@ final class PostEditTest extends TestCase
 		self::assertCount(1, $this->revisions->forPost($post->id));
 	}
 
-	private function service(?InboxResolver $inboxes = null, ?AtprotoPublishService $atproto = null, ?EventBroker $events = null): PostService
+	public function testTheReplyRuleIsStoredNormalizedWithItsGrantees(): void
+	{
+		$service = $this->service(replyPolicies: new ReplyPolicyService($this->activities));
+
+		$post = $service->create(new CreatePost('alice', 'gated', replyRule: ' mentioned , followers '));
+
+		self::assertSame('followers,mentioned', $post->replyRule);
+		self::assertSame($this->activities->actorId('alice'), $post->replyGrantees[0]);
+		self::assertContains($this->activities->followersId('alice'), $post->replyGrantees);
+	}
+
+	public function testAnEditChangesTheReplyRuleAndAnAbsentOneKeepsIt(): void
+	{
+		$service = $this->service(replyPolicies: new ReplyPolicyService($this->activities));
+		$post = $service->create(new CreatePost('alice', 'text', replyRule: 'nobody'));
+
+		$edited = $service->edit('alice', $post->id, new UpdatePost(content: 'edited'));
+		self::assertSame('nobody', $edited->replyRule);
+
+		$opened = $service->edit('alice', $post->id, new UpdatePost(replyRule: 'everyone'));
+		self::assertSame('everyone', $opened->replyRule);
+	}
+
+	private function service(?InboxResolver $inboxes = null, ?AtprotoPublishService $atproto = null, ?EventBroker $events = null, ?ReplyPolicyService $replyPolicies = null): PostService
 	{
 		return new PostService(
 			$this->posts,
@@ -457,6 +481,7 @@ final class PostEditTest extends TestCase
 			atproto: $atproto,
 			revisions: $this->revisions,
 			events: $events,
+			replyPolicies: $replyPolicies,
 		);
 	}
 

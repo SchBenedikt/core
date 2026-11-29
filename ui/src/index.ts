@@ -25,6 +25,11 @@ export type {
 	PostVisibility,
 	Relationship,
 	UiCapabilities,
+	UiCapabilitiesReport,
+	UiCapabilityManifest,
+	UiCapabilityReason,
+	UiCapabilityViewer,
+	UiFeatureCapability,
 	UiMethod,
 	UiRequest,
 	UiResponse,
@@ -46,6 +51,7 @@ export {
 export { UiApiError, UiTransportError, isUiFailure, type UiErrorFields, type UiFailure } from './api-error.js';
 export { useCoreApi } from './composables/use-core-api.js';
 export { useActorProfile, type ActorProfileState } from './composables/use-actor-profile.js';
+export { useCapabilities, type CapabilitiesState } from './composables/use-capabilities.js';
 export { useComposer, type ComposerState } from './composables/use-composer.js';
 export { useNotifications, type NotificationsState } from './composables/use-notifications.js';
 export { usePostDetail, type PostDetailState } from './composables/use-post-detail.js';

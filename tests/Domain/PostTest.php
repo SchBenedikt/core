@@ -50,6 +50,7 @@ final class PostTest extends TestCase
 			'quote_request_id' => null,
 			'archived_at' => null,
 			'recipient_ids' => [],
+			'reply_policy' => 'everyone',
 		], $post->toArray());
 	}
 

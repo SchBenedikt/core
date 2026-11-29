@@ -9,6 +9,9 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Service\Mastodon;
 
+use AlohaSocial\Core\Domain\Atproto\AtprotoFollow;
+use AlohaSocial\Core\Domain\Atproto\AtprotoFollowRepository;
+use AlohaSocial\Core\Domain\Atproto\AtprotoIdentifiers;
 use AlohaSocial\Core\Domain\Conversation\Conversation;
 use AlohaSocial\Core\Domain\Federation\LocalActorDirectory;
 use AlohaSocial\Core\Domain\Federation\FollowState;
@@ -54,6 +57,7 @@ use AlohaSocial\Core\Domain\Search\RemoteHandle;
 use AlohaSocial\Core\Domain\Search\RemoteSearchException;
 use AlohaSocial\Core\Domain\Search\TrendRepository;
 use AlohaSocial\Core\Domain\Timeline\AccountList;
+use AlohaSocial\Core\Domain\Timeline\AccountListMemberNotEligibleException;
 use AlohaSocial\Core\Domain\Timeline\AccountListNotFoundException;
 use AlohaSocial\Core\Domain\Timeline\FeedMarker;
 use AlohaSocial\Core\Domain\Timeline\FollowedHashtagRepository;
@@ -185,6 +189,7 @@ final class MastodonService
 		private readonly ?EmojiService $emojis = null,
 		private readonly ?FeaturedTagService $featuredTags = null,
 		private readonly ?FollowedHashtagRepository $followedHashtags = null,
+		private readonly ?AtprotoFollowRepository $atprotoFollows = null,
 	) {
 	}
 
@@ -1437,12 +1442,11 @@ final class MastodonService
 	{
 		$this->requireEnabled();
 		$this->requireLocalAccount($userId);
-		foreach ($accountIds as $accountId) {
-			$this->requireLocalAccount($accountId);
-		}
 
 		try {
 			$this->requireLists()->addMembers($userId, $listId, $accountIds);
+		} catch (AccountListMemberNotEligibleException) {
+			throw new MastodonRequestException(404, 'not_found', 'Account not found.');
 		} catch (AccountListNotFoundException) {
 			throw new MastodonRequestException(404, 'not_found', 'List not found.');
 		}
@@ -1455,9 +1459,6 @@ final class MastodonService
 	{
 		$this->requireEnabled();
 		$this->requireLocalAccount($userId);
-		foreach ($accountIds as $accountId) {
-			$this->requireLocalAccount($accountId);
-		}
 
 		try {
 			$this->requireLists()->removeMembers($userId, $listId, $accountIds);
@@ -1469,10 +1470,13 @@ final class MastodonService
 	/**
 	 * The caller's private list timeline.
 	 *
-	 * A list only contains local accounts in this slice. Its timeline merges
-	 * member posts and boosts, applies the same mute/block and visibility
-	 * rules as the home timeline, and filters replies according to the list's
-	 * `replies_policy`.
+	 * A list may contain local accounts, followed ActivityPub actors and
+	 * followed AT Protocol identities. Its timeline is the home timeline
+	 * narrowed to members: remote content still requires a currently
+	 * accepted or active follow, so unfollowing removes it here too. It
+	 * merges member posts and boosts, applies the same mute/block and
+	 * visibility rules as the home timeline, and filters replies according
+	 * to the list's `replies_policy`.
 	 *
 	 * @return list<array<string, mixed>>
 	 */
@@ -1487,7 +1491,7 @@ final class MastodonService
 		$this->requireEnabled();
 		$this->requireLocalAccount($userId);
 		$list = $this->ownedList($userId, $listId);
-		[$before, $after] = $this->listCursor($maxId, $sinceId ?? $minId);
+		[$before, $after] = $this->listCursor($userId, $maxId, $sinceId ?? $minId);
 
 		return $this->listStatuses(
 			$this->listEntries($list, $userId, $this->clamp($limit), $before, $after),
@@ -3444,6 +3448,7 @@ final class MastodonService
 		$scan = max(100, $limit * 4);
 		$entries = [];
 		$parents = [];
+		$remoteParents = [];
 
 		foreach ($this->posts->timelineForAuthors($members, $scan, $before) as $post) {
 			if ($post->visibility === Visibility::Direct
@@ -3502,6 +3507,46 @@ final class MastodonService
 			);
 		}
 
+		// Remote members contribute only while the owner still follows them:
+		// the follow edge is the same gate the home timeline applies, so an
+		// unfollow removes the actor's content here without deleting the
+		// membership row.
+		$remoteMembers = $this->followedRemoteMembers($members, $viewerId);
+		if ($remoteMembers !== [] && $this->remotePosts !== null) {
+			foreach ($this->remotePosts->timelineForActors($remoteMembers, $scan, $before) as $remote) {
+				if (!$this->includeRemoteListEntry($remote, $viewerId, $muted)) {
+					continue;
+				}
+
+				if (!$this->includeRemoteListReply(
+					$remote,
+					$list,
+					$viewerId,
+					$memberSet,
+					$following,
+					$remoteParents,
+				)) {
+					continue;
+				}
+
+				if ($after !== null && $remote->publishedAt <= $after) {
+					continue;
+				}
+
+				$entries[] = new TimelineEntry(
+					id: $remote->activityId,
+					authorId: $remote->actorId,
+					objectId: $remote->objectId,
+					objectAuthorId: $remote->objectAuthorId,
+					content: $remote->content,
+					contentWarning: $remote->contentWarning,
+					publishedAt: $remote->publishedAt,
+					boostedBy: $remote->isBoost() ? $remote->actorId : null,
+					inReplyToId: $remote->inReplyToId,
+				);
+			}
+		}
+
 		usort($entries, static function (TimelineEntry $a, TimelineEntry $b): int {
 			$byTime = $b->publishedAt <=> $a->publishedAt;
 
@@ -3550,31 +3595,222 @@ final class MastodonService
 	}
 
 	/**
+	 * The members whose remote content may appear: remote-shaped ids the
+	 * viewer still follows. Local ids and unknown strings never qualify.
+	 *
+	 * @param list<string> $members
+	 *
+	 * @return list<string>
+	 */
+	private function followedRemoteMembers(array $members, string $viewerId): array
+	{
+		$remote = [];
+		foreach ($members as $member) {
+			if ($this->localActors?->has($member) === true) {
+				continue;
+			}
+
+			if (!$this->isRemoteActorId($member) && !AtprotoIdentifiers::isDid($member)) {
+				continue;
+			}
+
+			if ($this->viewerFollowsRemoteActor($viewerId, $member)) {
+				$remote[] = $member;
+			}
+		}
+
+		return $remote;
+	}
+
+	/**
+	 * Whether the viewer has an accepted ActivityPub follow or an active
+	 * AT Protocol follow of the actor. Pending and rejected edges do not
+	 * expose content, matching the home timeline's remote gate.
+	 */
+	private function viewerFollowsRemoteActor(string $viewerId, string $actorId): bool
+	{
+		$follow = $this->followingRepository?->find($viewerId, $actorId);
+		if ($follow !== null && $follow->state === FollowState::Accepted) {
+			return true;
+		}
+
+		if (AtprotoIdentifiers::isDid($actorId)) {
+			$follow = $this->atprotoFollows?->findForSubject($viewerId, $actorId);
+
+			return $follow !== null && $follow->state === AtprotoFollow::ACTIVE;
+		}
+
+		return false;
+	}
+
+	/**
+	 * The remote half of the list timeline applies the same per-viewer read
+	 * rule as {@see RemotePostAccess}: direct content is refused, public and
+	 * unlisted content is open, and followers-only or unknown audiences need
+	 * a follow of the content author. Mutes and blocks in either direction
+	 * hide the entry, including a boost of a blocked author's object. The
+	 * block check reads the raw actor repositories because the relationship
+	 * projection only names local accounts.
+	 *
+	 * @param array<string, bool> $muted
+	 */
+	private function includeRemoteListEntry(
+		RemotePost $post,
+		string $viewerId,
+		array $muted,
+	): bool {
+		if ($post->deletedAt !== null || $post->audience === Visibility::Direct) {
+			return false;
+		}
+
+		$authorId = $post->objectAuthorId ?? $post->actorId;
+		if (isset($muted[$post->actorId]) || isset($muted[$authorId])) {
+			return false;
+		}
+
+		foreach ([$post->actorId, $authorId] as $actorId) {
+			if ($this->blocks?->findByActor($viewerId, $actorId) !== null
+				|| $this->inboundBlocks?->isBlocked($viewerId, $actorId) === true
+			) {
+				return false;
+			}
+		}
+
+		if ($post->audience === Visibility::Public || $post->audience === Visibility::Unlisted) {
+			return true;
+		}
+
+		return $this->viewerFollowsRemoteActor($viewerId, $authorId);
+	}
+
+	/**
+	 * The replies policy for a remote entry. The parent is resolved from the
+	 * stored remote posts; an unresolvable parent fails closed, exactly like
+	 * a deleted local parent.
+	 *
+	 * @param array<string, bool>            $members
+	 * @param array<string, bool>            $following
+	 * @param array<string, RemotePost|null> $remoteParents
+	 */
+	private function includeRemoteListReply(
+		RemotePost $post,
+		AccountList $list,
+		string $viewerId,
+		array $members,
+		array $following,
+		array &$remoteParents,
+	): bool {
+		if ($post->inReplyToId === null) {
+			return true;
+		}
+
+		if ($list->repliesPolicy === ListRepliesPolicy::None) {
+			return false;
+		}
+
+		if (!array_key_exists($post->inReplyToId, $remoteParents)) {
+			$remoteParents[$post->inReplyToId] = $this->remotePosts?->findPostByObjectId($post->inReplyToId);
+		}
+
+		$parent = $remoteParents[$post->inReplyToId];
+		if ($parent === null || $parent->deletedAt !== null) {
+			return false;
+		}
+
+		$parentAuthor = $parent->objectAuthorId ?? $parent->actorId;
+
+		return match ($list->repliesPolicy) {
+			ListRepliesPolicy::Members => isset($members[$parentAuthor]),
+			ListRepliesPolicy::Followed => $parentAuthor === $viewerId
+				|| isset($following[$parentAuthor])
+				|| $this->viewerFollowsRemoteActor($viewerId, $parentAuthor),
+			ListRepliesPolicy::None => false,
+		};
+	}
+
+	/**
 	 * @param list<TimelineEntry> $entries
 	 *
 	 * @return list<array<string, mixed>>
 	 */
 	private function listStatuses(array $entries, string $viewerId): array
 	{
-		$statuses = [];
+		// Classify the page first so every cached remote object is projected
+		// in one batched hydration pass; local rows keep their per-item path.
+		$jobs = [];
+		$remoteToProject = [];
 		foreach ($entries as $entry) {
 			if ($entry->isBoost()) {
 				$boost = $this->boosts?->find($entry->id);
-				$post = $this->posts->find($entry->objectId);
-				if ($boost === null || $post === null || $post->isDeleted()) {
+				if ($boost !== null) {
+					$post = $this->posts->find($entry->objectId);
+					if ($post !== null && !$post->isDeleted()) {
+						$jobs[] = ['boost' => [$boost, $post]];
+					}
+					continue;
+				}
+			} else {
+				$localPost = $this->posts->find($entry->id);
+				if ($localPost !== null && !$localPost->isDeleted()) {
+					$jobs[] = ['local' => $localPost];
+					continue;
+				}
+			}
+
+			$remote = $this->remotePosts?->findByActivityId($entry->id);
+			if ($remote === null || $remote->deletedAt !== null) {
+				continue;
+			}
+
+			if ($remote->isBoost()) {
+				$object = $this->remotePosts?->findPostByObjectId($remote->objectId);
+				if ($object === null || $object->deletedAt !== null) {
 					continue;
 				}
 
+				$jobs[] = ['remote_boost' => [$remote, $object]];
+				$remoteToProject[$object->activityId] = $object;
+				continue;
+			}
+
+			$jobs[] = ['remote' => $remote];
+			$remoteToProject[$remote->activityId] = $remote;
+		}
+
+		$remoteStatuses = $remoteToProject === []
+			? []
+			: $this->presenter->remoteStatuses(array_values($remoteToProject), $viewerId);
+
+		$statuses = [];
+		foreach ($jobs as $job) {
+			if (isset($job['boost'])) {
+				[$boost, $post] = $job['boost'];
 				$statuses[] = $this->presenter->boostStatus($boost, $post, $viewerId);
 				continue;
 			}
 
-			$post = $this->posts->find($entry->id);
-			if ($post === null || $post->isDeleted()) {
+			if (isset($job['local'])) {
+				$statuses[] = $this->presenter->status($job['local'], $viewerId);
 				continue;
 			}
 
-			$statuses[] = $this->presenter->status($post, $viewerId);
+			if (isset($job['remote_boost'])) {
+				[$remote, $object] = $job['remote_boost'];
+				$original = $remoteStatuses[$object->activityId] ?? null;
+				if ($original !== null) {
+					$statuses[] = $this->presenter->remoteBoostStatus(
+						$remote,
+						$this->withRemotePoll($original, $object, $viewerId),
+					);
+				}
+				continue;
+			}
+
+			$remote = $job['remote'];
+			$status = $remoteStatuses[$remote->activityId] ?? null;
+			if ($status !== null) {
+				$statuses[] = $this->withRemotePoll($status, $remote, $viewerId);
+			}
 		}
 
 		return $statuses;
@@ -3583,7 +3819,7 @@ final class MastodonService
 	/**
 	 * @return array{0: ?DateTimeImmutable, 1: ?DateTimeImmutable}
 	 */
-	private function listCursor(?string $maxId, ?string $sinceId): array
+	private function listCursor(string $userId, ?string $maxId, ?string $sinceId): array
 	{
 		if ($maxId !== null && $maxId !== '' && $sinceId !== null && $sinceId !== '') {
 			throw new MastodonRequestException(
@@ -3594,12 +3830,12 @@ final class MastodonService
 		}
 
 		return [
-			$maxId === null || $maxId === '' ? null : $this->listCursorPoint($maxId),
-			$sinceId === null || $sinceId === '' ? null : $this->listCursorPoint($sinceId),
+			$maxId === null || $maxId === '' ? null : $this->listCursorPoint($userId, $maxId),
+			$sinceId === null || $sinceId === '' ? null : $this->listCursorPoint($userId, $sinceId),
 		];
 	}
 
-	private function listCursorPoint(string $id): DateTimeImmutable
+	private function listCursorPoint(string $userId, string $id): DateTimeImmutable
 	{
 		$post = $this->posts->find($id);
 		if ($post !== null && !$post->isDeleted()) {
@@ -3609,6 +3845,16 @@ final class MastodonService
 		$boost = $this->boosts?->find($id);
 		if ($boost !== null) {
 			return $boost->createdAt;
+		}
+
+		// A remote cursor must name content the viewer can still see: an
+		// unfollowed actor's stored rows are not valid pagination points.
+		$remote = $this->remotePosts?->findByActivityId($id)
+			?? $this->remotePosts?->findPostByObjectId($id);
+		if ($remote !== null && $remote->deletedAt === null
+			&& $this->viewerFollowsRemoteActor($userId, $remote->actorId)
+		) {
+			return $remote->publishedAt;
 		}
 
 		throw new MastodonRequestException(404, 'not_found', 'Status cursor not found.');

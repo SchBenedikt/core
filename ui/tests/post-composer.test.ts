@@ -8,13 +8,21 @@ import {
 	FakeHostBridge,
 	PostComposer,
 } from '../src/index.js';
-import { post } from './support.js';
+import { capabilitiesResponse, post } from './support.js';
 
 function mountComposer(bridge: FakeHostBridge, props: Record<string, unknown> = {}) {
+	// The composer reads the capability manifest on mount; every test gets a
+	// posts-enabled report unless it stubs the endpoint itself.
+	bridge.setResponse('GET /api/v1/capabilities', capabilitiesResponse());
+
 	return mount(PostComposer, {
 		props,
 		global: { plugins: [createAlohaUi({ bridge })] },
 	});
+}
+
+function postCalls(bridge: FakeHostBridge) {
+	return bridge.calls.filter((call) => call.method === 'POST');
 }
 
 function createdResponse() {
@@ -43,8 +51,8 @@ describe('PostComposer', () => {
 		await wrapper.get('form').trigger('submit');
 		await flushPromises();
 
-		expect(bridge.calls).toHaveLength(1);
-		expect(bridge.calls[0]).toMatchObject({
+		expect(postCalls(bridge)).toHaveLength(1);
+		expect(postCalls(bridge)[0]).toMatchObject({
 			method: 'POST',
 			path: '/api/v1/posts',
 			body: {
@@ -73,7 +81,7 @@ describe('PostComposer', () => {
 		await wrapper.get('form').trigger('submit');
 		await flushPromises();
 
-		expect(bridge.calls).toHaveLength(0);
+		expect(postCalls(bridge)).toHaveLength(0);
 		expect(wrapper.emitted('created')).toBeUndefined();
 	});
 
@@ -114,7 +122,7 @@ describe('PostComposer', () => {
 		expect(wrapper.find('form').exists()).toBe(false);
 		expect(wrapper.text()).toContain('Sign in to post');
 		expect(wrapper.get('a').attributes('href')).toContain('/login?return_to=');
-		expect(bridge.calls).toHaveLength(0);
+		expect(postCalls(bridge)).toHaveLength(0);
 	});
 
 	it('blocks an over-limit draft before the request', async () => {
@@ -148,7 +156,7 @@ describe('PostComposer', () => {
 		await wrapper.get('form').trigger('submit');
 		await flushPromises();
 
-		expect(bridge.calls[0]?.body).toMatchObject({
+		expect(postCalls(bridge)[0]?.body).toMatchObject({
 			content: 'Reply',
 			in_reply_to_id: 'parent',
 		});

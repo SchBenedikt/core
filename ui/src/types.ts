@@ -184,3 +184,33 @@ export interface AtprotoFeedPage {
 	feed: AtprotoFeedItem[];
 	cursor: string | null;
 }
+
+/**
+ * Reason codes the core capability manifest reports for a disabled feature.
+ * `disabled` is a configuration flag the host turned off; `not_configured`
+ * means a required port or service was never wired; `unavailable` covers a
+ * feature that is wired but currently cannot serve.
+ */
+export type UiCapabilityReason = 'disabled' | 'not_configured' | 'unavailable';
+
+export interface UiFeatureCapability {
+	enabled: boolean;
+	reason: UiCapabilityReason | null;
+}
+
+/** `GET /api/v1/capabilities` → `capabilities`. */
+export interface UiCapabilityManifest {
+	version: number;
+	features: Record<string, UiFeatureCapability>;
+}
+
+/** `GET /api/v1/capabilities` → `viewer`; the host's view of this request. */
+export interface UiCapabilityViewer {
+	authenticated: boolean;
+	scopes: string[];
+}
+
+export interface UiCapabilitiesReport {
+	capabilities: UiCapabilityManifest;
+	viewer: UiCapabilityViewer;
+}
