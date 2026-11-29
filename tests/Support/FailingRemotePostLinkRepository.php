@@ -51,6 +51,11 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 		return $this->inner->findPostByObjectId($objectId);
 	}
 
+	public function findPostsByObjectIds(array $objectIds): array
+	{
+		return $this->inner->findPostsByObjectIds($objectIds);
+	}
+
 	public function updatePostContent(
 		string $objectId,
 		string $actorId,

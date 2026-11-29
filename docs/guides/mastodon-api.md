@@ -133,6 +133,29 @@ total — alongside imported media; the viewer's personal favourite/reblog
 state stays in the dedicated flags. Public remote timelines remain outside
 this API slice.
 
+The remote status projection reports only what the core actually stored:
+
+- `visibility` comes from the audited audience of the inbound activity;
+  content whose audience was never recorded reports `unlisted` (and stays
+  readable only to accepted followers) rather than a fabricated `public`.
+- `in_reply_to_account_id` names the parent author when the parent is a
+  local post or a stored remote object the viewer may read; anything else
+  stays null.
+- `mentions` are derived from mention anchors (`mention` class or `rel`)
+  in the stored ActivityPub markup and resolve through the same account
+  projection as the author; ordinary links are never reported as mentions.
+- `tags` are extracted from the stored content like local statuses;
+  `media_attachments` carry the imported attachments with their alt text.
+- `card` is populated only for a stored Event's participation URL; every
+  other object reports null.
+- `poll` is attached for cached Questions through the remote poll
+  projection described below.
+
+Fields the inbound pipeline does not persist stay honest placeholders:
+`language` is null (the origin's language tag is not stored), `emojis` is
+empty (custom emoji are not stored for remote objects) and `bookmarked` is
+false (bookmarks only exist for local posts).
+
 Remote poll reads and votes are supported for cached Questions when the local
 account follows the author and the poll has not expired. They use the shared
 ActivityPub poll lifecycle and signed delivery. A host without remote actor
