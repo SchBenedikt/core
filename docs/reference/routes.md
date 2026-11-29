@@ -7,7 +7,7 @@ and versioned under `/api/v1` except the liveness probe, the protocol
 endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
-defaults to `/api/mastodon/v1`). There are 254 routes in total; 61 use the
+defaults to `/api/mastodon/v1`). There are 256 routes in total; 61 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -71,6 +71,8 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `timelines.followed_tags` | `GET` | `/api/v1/timelines/followed_tags` | yes | — |
 | `timelines.home` | `GET` | `/api/v1/timelines/home` | yes | — |
 | `timelines.direct` | `GET` | `/api/v1/timelines/direct` | yes | — |
+| `feed.preferences.get` | `GET` | `/api/v1/feed/preferences` | yes | — |
+| `feed.preferences.update` | `PATCH` | `/api/v1/feed/preferences` | yes | — |
 | `markers.show` | `GET` | `/api/v1/markers/{feed}` | yes | — |
 | `markers.update` | `PUT` | `/api/v1/markers/{feed}` | yes | — |
 | `conversations.read` | `POST` | `/api/v1/conversations/{id}/read` | yes | — |
@@ -701,6 +703,29 @@ same local-original/thumbnail shape for successfully imported federated
 images, and omits the key when it has none. See
 [posts and timelines](../guides/posts-and-timelines.md) and
 [media](../guides/media.md#remote-attachments-from-incoming-posts).
+
+### Feed preferences
+
+```http
+GET   /api/v1/feed/preferences
+PATCH /api/v1/feed/preferences
+Content-Type: application/json
+
+{"hide_replies": false, "hide_boosts": true}
+```
+
+`GET` answers `{"preference": {"hide_replies": true, "hide_boosts": false,
+"updated_at": "…"}}` — the defaults preserve the historical behaviour and a
+reader who never saved a row gets them back. `PATCH` accepts either boolean
+field, keeps the other at its current value and answers the stored
+preference. The values are per-account display choices persisted in
+`social_feed_preference`; they are exported and erased with the rest of the
+account data. They steer filtering only — visibility, blocks and content
+warnings still apply to every entry.
+
+On `GET /api/v1/timelines/home` an explicit `hide_replies`/`hide_boosts`
+query parameter wins over the stored preference; when the parameter is
+absent the stored value applies.
 
 ### Followed hashtags
 

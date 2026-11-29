@@ -61,6 +61,7 @@ use AlohaSocial\Core\Domain\Notification\NotificationSenderSchema;
 use AlohaSocial\Core\Domain\Notification\NotificationType;
 use AlohaSocial\Core\Domain\Notification\PdoNotificationRepository;
 use AlohaSocial\Core\Domain\Timeline\AccountListSchema;
+use AlohaSocial\Core\Domain\Timeline\FeedPreferenceSchema;
 use AlohaSocial\Core\Domain\Timeline\FollowedHashtagSchema;
 use AlohaSocial\Core\Domain\Post\BookmarkSchema;
 use AlohaSocial\Core\Domain\Post\BoostSchema;
@@ -139,7 +140,7 @@ final class ApplicationHostTest extends TestCase
 		$http = new FakeHttpClient();
 		$app = $this->host($database, $http);
 
-		self::assertCount(254, $app->routes->routes());
+		self::assertCount(256, $app->routes->routes());
 
 		$post = $app->handle(new Request(
 			method: 'POST',
@@ -1454,6 +1455,7 @@ final class ApplicationHostTest extends TestCase
 		MuteSchema::create($database);
 		AccountListSchema::create($database);
 		FollowedHashtagSchema::create($database);
+		FeedPreferenceSchema::create($database);
 		JobSchema::create($database);
 		AccountDeletionSchema::create($database);
 		ActivityLogSchema::create($database);
