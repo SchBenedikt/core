@@ -11,6 +11,8 @@ namespace AlohaSocial\Core\Tests\Api;
 
 use AlohaSocial\Core\Application;
 use AlohaSocial\Core\Domain\Federation\InMemoryActorDirectory;
+use AlohaSocial\Core\Domain\Notification\NotificationType;
+use AlohaSocial\Core\Domain\Notification\NotificationTypePolicy;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
@@ -464,8 +466,27 @@ final class LocalSocialApiTest extends TestCase
 		self::assertContains('a reply', array_column($shown->decodedBody()['posts'], 'content'));
 	}
 
-	private function app(?FailingNotificationRepository $notificationRepository = null): Application
+	public function testANotificationTypePolicyCanSuppressAType(): void
 	{
+		$this->app = $this->app(typePolicy: new class implements NotificationTypePolicy {
+			public function allows(string $recipientId, NotificationType $type): bool
+			{
+				return !($recipientId === 'bob' && $type === NotificationType::Follow);
+			}
+		});
+
+		$this->follow('alice', 'bob');
+
+		$page = $this->app->handle(new Request('GET', '/api/v1/notifications', userId: 'bob'));
+		self::assertSame(200, $page->status);
+		self::assertSame(0, $page->decodedBody()['unread_count']);
+		self::assertSame([], $page->decodedBody()['notifications']);
+	}
+
+	private function app(
+		?FailingNotificationRepository $notificationRepository = null,
+		?NotificationTypePolicy $typePolicy = null,
+	): Application {
 		return Application::inMemory(
 			clock: new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
 			config: new ArrayConfig([
@@ -475,6 +496,7 @@ final class LocalSocialApiTest extends TestCase
 			]),
 			localActors: new InMemoryActorDirectory(['alice', 'bob', 'carol']),
 			notificationRepository: $notificationRepository,
+			notificationTypePolicy: $typePolicy,
 		);
 	}
 
