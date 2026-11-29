@@ -9,6 +9,9 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Tests\Domain;
 
+use AlohaSocial\Core\Domain\Media\AttachmentRepository;
+use AlohaSocial\Core\Domain\Media\AttachmentSchema;
+use AlohaSocial\Core\Domain\Media\PdoAttachmentRepository;
 use AlohaSocial\Core\Domain\Post\PdoPostRepository;
 use AlohaSocial\Core\Domain\Post\Poll;
 use AlohaSocial\Core\Domain\Post\PollOption;
@@ -33,6 +36,7 @@ final class PdoPostRepositoryTest extends PostRepositoryTestCase
 		$this->connection = new PdoConnection(new PDO('sqlite::memory:'));
 		PostSchema::create($this->connection);
 		PollSchema::create($this->connection);
+		AttachmentSchema::create($this->connection);
 
 		$this->repository = new PdoPostRepository($this->connection);
 	}
@@ -130,6 +134,11 @@ final class PdoPostRepositoryTest extends PostRepositoryTestCase
 	protected function repository(): PostRepository
 	{
 		return $this->repository;
+	}
+
+	protected function attachmentRepository(): AttachmentRepository
+	{
+		return new PdoAttachmentRepository($this->connection);
 	}
 
 	protected function searchRepository(): PostSearchRepository

@@ -138,7 +138,9 @@ the second. Unlisted posts stay in the author's own and home timelines.
 
 `GET /api/v1/timelines/public` returns local `public` posts, newest first, with
 the id as the tie-break. Unlisted posts are deliberately absent and remote
-posts are not copied into the public timeline.
+posts are not copied into the public timeline. `?media=image|video|audio`
+keeps only posts carrying at least one attachment of that kind; any other
+value is refused with a validation error.
 The response includes `has_more`, `next_before` and `next_before_id`; use both
 cursor values to continue. Reader filters can hide rows while scanning, so a
 short or empty page may still provide a continuation cursor.

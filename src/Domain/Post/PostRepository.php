@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Domain\Post;
 
+use AlohaSocial\Core\Domain\Media\MediaKind;
 use DateTimeImmutable;
 
 /**
@@ -92,7 +93,8 @@ interface PostRepository
 	 *
 	 * Archived posts are omitted from discovery even though their detail
 	 * route stays addressable. Only `public` posts: unlisted is dereferenceable but must not be
-	 * enumerated, so it never appears here.
+	 * enumerated, so it never appears here. `$mediaKind` keeps only posts
+	 * carrying at least one attachment of that kind.
 	 *
 	 * @return list<Post>
 	 */
@@ -103,6 +105,7 @@ interface PostRepository
 		?DateTimeImmutable $after = null,
 		?string $afterId = null,
 		bool $hideReplies = false,
+		?MediaKind $mediaKind = null,
 	): array;
 
 	/**

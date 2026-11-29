@@ -691,6 +691,7 @@ final readonly class Application
 		$atprotoPublisher ??= $httpClient === null ? null : new XrpcAtprotoPublisher($httpClient, $atprotoDpop);
 		$blockRepository ??= new InMemoryBlockRepository();
 		$attachmentRepository ??= new InMemoryAttachmentRepository($posts, $remotePostRepository);
+		$posts->setAttachmentRepository($attachmentRepository);
 		$favouriteRepository ??= new InMemoryFavouriteRepository();
 		$reactionRepository ??= new InMemoryReactionRepository();
 		$pollVoteRepository ??= new InMemoryPollVoteRepository(

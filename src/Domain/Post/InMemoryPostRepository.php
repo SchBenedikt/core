@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Domain\Post;
 
+use AlohaSocial\Core\Domain\Media\AttachmentRepository;
+use AlohaSocial\Core\Domain\Media\MediaKind;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 use DateTimeImmutable;
 
@@ -16,6 +18,7 @@ use function array_fill;
 use function array_fill_keys;
 use function array_filter;
 use function array_intersect;
+use function array_keys;
 use function array_slice;
 use function array_values;
 use function count;
@@ -37,6 +40,18 @@ final class InMemoryPostRepository implements PostRepository, PostSearchReposito
 	 * @var array<string, Post>
 	 */
 	private array $posts = [];
+
+	private ?AttachmentRepository $attachments = null;
+
+	/**
+	 * Lets the media-kind timeline filter resolve attachment kinds. Wired by
+	 * the application once both stores exist; without it a kind filter can
+	 * match nothing.
+	 */
+	public function setAttachmentRepository(AttachmentRepository $attachments): void
+	{
+		$this->attachments = $attachments;
+	}
 
 	public function insert(Post $post): void
 	{
@@ -196,17 +211,30 @@ final class InMemoryPostRepository implements PostRepository, PostSearchReposito
 		?DateTimeImmutable $after = null,
 		?string $afterId = null,
 		bool $hideReplies = false,
+		?MediaKind $mediaKind = null,
 	): array {
 		// Unlisted posts are readable by link but never enumerated; only public
 		// rows belong in the public timeline.
+		$filtered = array_filter(
+			$this->posts,
+			static fn (Post $post): bool => !$post->isDeleted()
+				&& !$post->isArchived()
+				&& $post->visibility->mayListPublicly()
+				&& (!$hideReplies || $post->replyParentRef() === null),
+		);
+		if ($mediaKind !== null) {
+			$kinds = $this->attachmentKinds();
+			$filtered = array_filter(
+				$filtered,
+				static fn (Post $post): bool => $kinds !== null
+					&& count(array_filter(
+						$post->attachmentIds,
+						static fn (string $id): bool => ($kinds[$id] ?? null) === $mediaKind,
+					)) > 0,
+			);
+		}
 		return $this->slice(
-			array_values(array_filter(
-				$this->posts,
-				static fn (Post $post): bool => !$post->isDeleted()
-					&& !$post->isArchived()
-					&& $post->visibility->mayListPublicly()
-					&& (!$hideReplies || $post->replyParentRef() === null),
-			)),
+			array_values($filtered),
 			$limit,
 			$before,
 			$beforeId,
@@ -575,6 +603,33 @@ final class InMemoryPostRepository implements PostRepository, PostSearchReposito
 		}
 
 		return false;
+	}
+
+	/**
+	 * Attachment id => media kind for every attachment referenced by a stored
+	 * post, or null when no attachment repository was wired.
+	 *
+	 * @return array<string, MediaKind>|null
+	 */
+	private function attachmentKinds(): ?array
+	{
+		if ($this->attachments === null) {
+			return null;
+		}
+
+		$ids = [];
+		foreach ($this->posts as $post) {
+			foreach ($post->attachmentIds as $id) {
+				$ids[$id] = true;
+			}
+		}
+
+		$kinds = [];
+		foreach ($this->attachments->findMany(array_keys($ids)) as $attachment) {
+			$kinds[$attachment->id] = $attachment->kind;
+		}
+
+		return $kinds;
 	}
 
 	/**
