@@ -222,6 +222,125 @@ final class RemoteOutboxBackfillJobTest extends TestCase
 		self::assertCount(3, $this->http->requests);
 	}
 
+	public function testUriOnlyEntriesDeferAcrossCheckpointBatches(): void
+	{
+		// Eight URI-only entries share a page; the per-page reference budget
+		// resolves six per batch and preserves the unfinished entry in the
+		// checkpoint cursor instead of dropping or re-fetching it blindly.
+		$uris = [];
+		for ($i = 1; $i <= 8; $i++) {
+			$uris[] = 'https://remote.example/activities/create-' . $i;
+		}
+
+		$this->queuePage([
+			'type' => 'OrderedCollection',
+			'first' => self::OUTBOX . '?page=1',
+		]);
+		$this->queuePage([
+			'type' => 'OrderedCollectionPage',
+			'orderedItems' => $uris,
+		]);
+		for ($i = 1; $i <= 6; $i++) {
+			$this->queuePage($this->create('https://remote.example/activities/create-' . $i, 'https://remote.example/notes/' . $i, 'note ' . $i));
+		}
+		// Second batch re-reads the page, then resolves the remaining two.
+		$this->queuePage([
+			'type' => 'OrderedCollectionPage',
+			'orderedItems' => $uris,
+		]);
+		$this->queuePage($this->create('https://remote.example/activities/create-7', 'https://remote.example/notes/7', 'note 7'));
+		$this->queuePage($this->create('https://remote.example/activities/create-8', 'https://remote.example/notes/8', 'note 8'));
+
+		$this->scheduler->schedule(self::ACTOR, self::OUTBOX, maxItems: 50, maxPages: 10);
+		$this->workOne();
+
+		$checkpoint = $this->checkpoints->find(self::ACTOR);
+		self::assertSame(RemoteBackfillState::Running, $checkpoint->state);
+		self::assertSame(6, $checkpoint->stored);
+		self::assertSame(self::OUTBOX . '?page=1', $checkpoint->cursor?->pageUrl);
+		self::assertSame(6, $checkpoint->cursor?->itemOffset);
+		self::assertSame(1, $this->queue->pendingCount());
+
+		$this->workOne();
+
+		$checkpoint = $this->checkpoints->find(self::ACTOR);
+		self::assertSame(RemoteBackfillState::Completed, $checkpoint->state);
+		self::assertSame(8, $checkpoint->stored);
+		self::assertSame(0, $this->queue->pendingCount());
+		self::assertNotNull($this->posts->findByActivityId('https://remote.example/activities/create-8'));
+
+		self::assertSame([
+			self::OUTBOX,
+			self::OUTBOX . '?page=1',
+			'https://remote.example/activities/create-1',
+			'https://remote.example/activities/create-2',
+			'https://remote.example/activities/create-3',
+			'https://remote.example/activities/create-4',
+			'https://remote.example/activities/create-5',
+			'https://remote.example/activities/create-6',
+			self::OUTBOX . '?page=1',
+			'https://remote.example/activities/create-7',
+			'https://remote.example/activities/create-8',
+		], array_map(
+			static fn (array $request): string => $request['url'],
+			$this->http->requests,
+		));
+	}
+
+	public function testACyclicNextChainFailsAtTheTotalPageBudget(): void
+	{
+		// A `next` that points back at the same page would requeue forever;
+		// the cumulative page budget fails the checkpoint instead.
+		$scheduler = new RemoteBackfillScheduler(
+			new RemoteOutboxBackfill(
+				$this->http,
+				$this->posts,
+				new RemotePostFactory($this->clock),
+				$this->following,
+			),
+			$this->checkpoints,
+			$this->queue,
+			$this->clock,
+			maxTotalPages: 3,
+		);
+
+		$page = [
+			'type' => 'OrderedCollectionPage',
+			'orderedItems' => [
+				$this->create('https://remote.example/activities/create-1', 'https://remote.example/notes/1', 'one'),
+			],
+			'next' => self::OUTBOX . '?page=1',
+		];
+		// Root + first page, then the self-referencing page fills the batch.
+		for ($i = 0; $i < 10; $i++) {
+			$this->queuePage($i === 0
+				? ['type' => 'OrderedCollection', 'first' => self::OUTBOX . '?page=1']
+				: $page);
+		}
+
+		$scheduler->schedule(self::ACTOR, self::OUTBOX, maxPages: 10);
+		$handler = new RemoteOutboxBackfillJobHandler($scheduler);
+
+		$jobs = $this->queue->reserve(1, $this->clock->now());
+		self::assertCount(1, $jobs);
+		$handler->handle($jobs[0]);
+		$this->queue->complete($jobs[0]);
+
+		$checkpoint = $this->checkpoints->find(self::ACTOR);
+		self::assertSame(RemoteBackfillState::Running, $checkpoint->state);
+		self::assertGreaterThanOrEqual(3, $checkpoint->pages);
+
+		$jobs = $this->queue->reserve(1, $this->clock->now());
+		self::assertCount(1, $jobs);
+		$handler->handle($jobs[0]);
+		$this->queue->complete($jobs[0]);
+
+		$checkpoint = $this->checkpoints->find(self::ACTOR);
+		self::assertSame(RemoteBackfillState::Failed, $checkpoint->state);
+		self::assertSame('page_budget_exceeded', $checkpoint->lastError);
+		self::assertSame(0, $this->queue->pendingCount());
+	}
+
 	public function testAScheduleWhileRunningKeepsTheCursor(): void
 	{
 		$this->queuePage($this->rootPage());

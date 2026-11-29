@@ -220,6 +220,244 @@ final class RemoteOutboxBackfillTest extends TestCase
 		self::assertNotNull($this->posts->findByActivityId('https://remote.example/activities/create-live'));
 	}
 
+	public function testUriOnlyAndLinkEntriesAreResolvedAndIdVerified(): void
+	{
+		$this->queue([
+			'type' => 'OrderedCollection',
+			'first' => [
+				'type' => 'OrderedCollectionPage',
+				'id' => 'https://remote.example/users/bob/outbox?page=1',
+				'orderedItems' => [
+					'https://remote.example/activities/create-uri',
+					['type' => 'Link', 'href' => 'https://remote.example/activities/announce-uri'],
+					['id' => 'https://remote.example/activities/create-ref'],
+				],
+			],
+		]);
+		$this->queue($this->create('https://remote.example/activities/create-uri', 'https://remote.example/notes/u1', 'uri one'));
+		$this->queue([
+			'id' => 'https://remote.example/activities/announce-uri',
+			'type' => 'Announce',
+			'actor' => self::ACTOR,
+			'published' => '2026-11-11T10:01:00Z',
+			'object' => [
+				'id' => 'https://remote.example/notes/u2',
+				'type' => 'Note',
+				'attributedTo' => self::ACTOR,
+				'content' => 'uri two',
+				'published' => '2026-11-11T10:01:00Z',
+			],
+		]);
+		$this->queue($this->create('https://remote.example/activities/create-ref', 'https://remote.example/notes/u3', 'ref three'));
+
+		$report = $this->backfill->backfill(self::ACTOR, self::OUTBOX);
+
+		self::assertSame(3, $report->stored);
+		self::assertSame(0, $report->skipped);
+		self::assertNotNull($this->posts->findByActivityId('https://remote.example/activities/create-uri'));
+		self::assertNotNull($this->posts->findByActivityId('https://remote.example/activities/announce-uri'));
+		self::assertNotNull($this->posts->findByActivityId('https://remote.example/activities/create-ref'));
+		self::assertSame([
+			self::OUTBOX,
+			'https://remote.example/activities/create-uri',
+			'https://remote.example/activities/announce-uri',
+			'https://remote.example/activities/create-ref',
+		], array_map(
+			static fn (array $request): string => $request['url'],
+			$this->http->requests,
+		));
+	}
+
+	public function testAReferenceWhoseFetchedIdDoesNotMatchIsSkipped(): void
+	{
+		$this->queue([
+			'type' => 'OrderedCollectionPage',
+			'orderedItems' => ['https://remote.example/activities/create-x'],
+		]);
+		// The peer answers a different document than the one requested.
+		$this->queue($this->create('https://remote.example/activities/other', 'https://remote.example/notes/9', 'nine'));
+
+		$report = $this->backfill->backfill(self::ACTOR, self::OUTBOX);
+
+		self::assertSame(1, $report->skipped);
+		self::assertSame(0, $report->stored);
+		self::assertNull($this->posts->findByActivityId('https://remote.example/activities/other'));
+	}
+
+	public function testAFailedReferenceIsIsolatedFromTheRestOfThePage(): void
+	{
+		$this->queue([
+			'type' => 'OrderedCollectionPage',
+			'orderedItems' => [
+				'https://remote.example/activities/missing',
+				$this->create('https://remote.example/activities/create-ok', 'https://remote.example/notes/ok', 'ok'),
+			],
+		]);
+		$this->http->queueResponse(new HttpResponse(404, [], 'not found'));
+		$this->queue($this->create('https://remote.example/activities/create-ok', 'https://remote.example/notes/ok', 'ok'));
+
+		$report = $this->backfill->backfill(self::ACTOR, self::OUTBOX);
+
+		self::assertSame(1, $report->stored);
+		self::assertSame(1, $report->skipped);
+		self::assertNotNull($this->posts->findByActivityId('https://remote.example/activities/create-ok'));
+	}
+
+	public function testMixedActivityTypesAreWalkedWithoutImportingThem(): void
+	{
+		$this->queue([
+			'type' => 'OrderedCollectionPage',
+			'orderedItems' => [
+				$this->create('https://remote.example/activities/create-1', 'https://remote.example/notes/1', 'one'),
+				[
+					'id' => 'https://remote.example/activities/update-1',
+					'type' => 'Update',
+					'actor' => self::ACTOR,
+					'object' => ['id' => 'https://remote.example/notes/1'],
+				],
+				[
+					'id' => 'https://remote.example/activities/delete-1',
+					'type' => 'Delete',
+					'actor' => self::ACTOR,
+					'object' => 'https://remote.example/notes/old',
+				],
+				$this->announce('https://remote.example/activities/announce-1', 'https://remote.example/notes/2', 'two'),
+				'https://remote.example/activities/delete-uri',
+			],
+		]);
+		$this->queue([
+			'id' => 'https://remote.example/activities/delete-uri',
+			'type' => 'Delete',
+			'actor' => self::ACTOR,
+			'object' => 'https://remote.example/notes/older',
+		]);
+
+		$report = $this->backfill->backfill(self::ACTOR, self::OUTBOX);
+
+		self::assertSame(2, $report->stored);
+		self::assertSame(3, $report->skipped);
+	}
+
+	public function testRelativeNextResolvesAgainstThePageId(): void
+	{
+		$this->queue([
+			'type' => 'OrderedCollection',
+			'first' => 'https://remote.example/users/bob/outbox?page=1',
+		]);
+		$this->queue([
+			'type' => 'OrderedCollectionPage',
+			'id' => 'https://remote.example/users/bob/outbox?page=1',
+			'orderedItems' => [
+				$this->create('https://remote.example/activities/create-1', 'https://remote.example/notes/1', 'one'),
+			],
+			'next' => '?page=2',
+		]);
+		$this->queue([
+			'type' => 'OrderedCollectionPage',
+			'orderedItems' => [
+				$this->create('https://remote.example/activities/create-2', 'https://remote.example/notes/2', 'two'),
+			],
+		]);
+
+		$report = $this->backfill->backfill(self::ACTOR, self::OUTBOX);
+
+		self::assertSame(2, $report->stored);
+		self::assertSame([
+			self::OUTBOX,
+			'https://remote.example/users/bob/outbox?page=1',
+			'https://remote.example/users/bob/outbox?page=2',
+		], array_map(
+			static fn (array $request): string => $request['url'],
+			$this->http->requests,
+		));
+	}
+
+	public function testAnEmbeddedFirstPageSuppliesTheBaseForRelativeLinks(): void
+	{
+		$this->queue([
+			'type' => 'OrderedCollection',
+			'first' => [
+				'type' => 'OrderedCollectionPage',
+				'id' => 'https://remote.example/collections/bob-history',
+				'orderedItems' => [
+					$this->create('https://remote.example/activities/create-1', 'https://remote.example/notes/1', 'one'),
+				],
+				'next' => '?page=2',
+			],
+		]);
+		$this->queue([
+			'type' => 'OrderedCollectionPage',
+			'orderedItems' => [
+				$this->create('https://remote.example/activities/create-2', 'https://remote.example/notes/2', 'two'),
+			],
+		]);
+
+		$report = $this->backfill->backfill(self::ACTOR, self::OUTBOX);
+
+		self::assertSame(2, $report->stored);
+		self::assertSame([
+			self::OUTBOX,
+			'https://remote.example/collections/bob-history?page=2',
+		], array_map(
+			static fn (array $request): string => $request['url'],
+			$this->http->requests,
+		));
+	}
+
+	public function testCollectionLinksCannotCarryCredentials(): void
+	{
+		$this->queue(['type' => 'OrderedCollection', 'first' => 'https://user:secret@remote.example/users/bob/outbox?page=1']);
+
+		try {
+			$this->backfill->backfill(self::ACTOR, self::OUTBOX);
+			self::fail('A credentialed page link was followed.');
+		} catch (RemoteBackfillException $exception) {
+			self::assertSame('invalid_document', $exception->reason);
+		}
+
+		self::assertCount(1, $this->http->requests);
+	}
+
+	public function testACrossOriginReferenceIsNotFetched(): void
+	{
+		$this->queue([
+			'type' => 'OrderedCollectionPage',
+			'orderedItems' => ['https://other.example/activities/create-1'],
+		]);
+
+		$report = $this->backfill->backfill(self::ACTOR, self::OUTBOX);
+
+		self::assertSame(1, $report->skipped);
+		self::assertSame(0, $report->stored);
+		// Only the page itself was fetched; the foreign URI was never requested.
+		self::assertCount(1, $this->http->requests);
+	}
+
+	public function testCreateObjectReferencesAreResolvedAndVerified(): void
+	{
+		$activity = $this->create('https://remote.example/activities/create-1', 'placeholder', 'one');
+		$activity['object'] = 'https://remote.example/notes/9';
+		$this->queue([
+			'type' => 'OrderedCollectionPage',
+			'orderedItems' => [$activity],
+		]);
+		$this->queue([
+			'id' => 'https://remote.example/notes/9',
+			'type' => 'Note',
+			'attributedTo' => self::ACTOR,
+			'content' => 'resolved note',
+			'published' => '2026-11-11T10:00:00Z',
+		]);
+
+		$report = $this->backfill->backfill(self::ACTOR, self::OUTBOX);
+
+		self::assertSame(1, $report->stored);
+		$post = $this->posts->findByActivityId('https://remote.example/activities/create-1');
+		self::assertNotNull($post);
+		self::assertSame('https://remote.example/notes/9', $post->objectId);
+		self::assertSame('resolved note', $post->content);
+	}
+
 	/**
 	 * @param array<string, mixed> $document
 	 */

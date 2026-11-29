@@ -46,6 +46,18 @@ interface BoostRepository
 	public function forPost(string $postId): array;
 
 	/**
+	 * Live boosts of one post, newest first.
+	 *
+	 * Ordered by creation time then user id — the member identity a
+	 * collection page exposes — so a {@see TimelineCursor} continues
+	 * without repeating or skipping an account. Unlike {@see forPost()}
+	 * this is the order an engagement collection shows.
+	 *
+	 * @return list<Boost>
+	 */
+	public function forPostPage(string $postId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array;
+
+	/**
 	 * @param list<string> $postIds
 	 *
 	 * @return array<string, int> every requested id, with zero for no boosts

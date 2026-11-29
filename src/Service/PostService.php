@@ -37,6 +37,7 @@ use AlohaSocial\Core\Domain\Post\PostRepository;
 use AlohaSocial\Core\Domain\Post\ReplyRule;
 use AlohaSocial\Core\Domain\Post\PostRevision;
 use AlohaSocial\Core\Domain\Post\PostRevisionRepository;
+use AlohaSocial\Core\Domain\Post\TimelineCursor;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Jobs\JobQueue;
 use AlohaSocial\Core\Jobs\JobSubject;
@@ -49,6 +50,7 @@ use AlohaSocial\Core\Platform\Events\StreamAudience;
 use AlohaSocial\Core\Platform\Events\StreamEventDraft;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
 use AlohaSocial\Core\Service\Atproto\AtprotoPublishService;
+use AlohaSocial\Core\Service\Federation\PeerRepresentation;
 use AlohaSocial\Core\Service\Federation\RemotePostAccess;
 use AlohaSocial\Core\Service\LinkCard\LinkCardService;
 use AlohaSocial\Core\Service\LocalRelationshipService;
@@ -57,6 +59,7 @@ use AlohaSocial\Core\Support\IdGenerator;
 use AlohaSocial\Core\Support\TextLength;
 use AlohaSocial\Core\Support\Time;
 use Closure;
+use DateTimeImmutable;
 use Throwable;
 
 /**
@@ -83,6 +86,12 @@ final class PostService
 	 * mention in prose is recognized without treating an e-mail address as one.
 	 */
 	private const MENTION_PATTERN = '/(?<![\p{L}\p{N}_@])@([A-Za-z0-9_][A-Za-z0-9_.-]{0,63})(?:@([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::\d+)?))?/u';
+
+	/**
+	 * Total reply rows one request may scan while filling a page; hidden
+	 * members do not silently shorten it, and the cursor continues the scan.
+	 */
+	private const REPLIES_SCAN_LIMIT = 200;
 
 	public function __construct(
 		private readonly PostRepository $posts,
@@ -116,6 +125,7 @@ final class PostService
 		private readonly ?DirectMessagePolicy $directMessagePolicy = null,
 		private readonly ?LinkCardService $linkCards = null,
 		private readonly ?ReplyPolicyService $replyPolicies = null,
+		private readonly ?PeerRepresentation $peerRepresentation = null,
 	) {
 	}
 
@@ -229,7 +239,7 @@ final class PostService
 			$this->recordMentions($post, $parent, $mentionTargets);
 			$this->enqueueDelivery(
 				$post,
-				fn (): array => $this->activities->createNote($post),
+				fn (bool $asVideo): array => $this->activities->createNote($post, $asVideo),
 				$mentionTargets,
 			);
 			$this->linkCards?->schedule($post);
@@ -446,35 +456,95 @@ final class PostService
 	}
 
 	/**
-	 * Direct replies the viewer may read, newest first.
+	 * Direct replies the viewer may read, newest first, with a stable
+	 * continuation cursor.
 	 *
 	 * The parent must be visible to the viewer, and every reply passes the
 	 * same check, so a restricted member never confirms its existence. The
 	 * repository scan is bounded and overfetches so replies the viewer
-	 * cannot see do not silently shorten the page; there is no continuation
-	 * cursor yet, callers get the newest page only.
+	 * cannot see do not silently shorten the page; `has_more` and the
+	 * `next_before` cursor let the caller continue through hidden runs.
 	 *
-	 * @return list<Post>
+	 * @return array{replies: list<Post>, has_more: bool, next_before: ?string, next_before_id: ?string}
+	 *
+	 * @throws PostNotFoundException when the parent is missing, deleted or not visible
+	 * @throws InvalidCursorException   when the cursor is malformed
 	 */
-	public function replies(string $postId, int $limit, ?string $viewerId): array
+	public function replies(string $postId, int $limit, ?string $viewerId, ?string $before = null, ?string $beforeId = null): array
 	{
 		$this->getVisible($postId, $viewerId);
+		$cursor = $this->repliesCursor($before, $beforeId);
 
-		$scan = min(200, $limit * 4);
 		$visible = [];
-		foreach ($this->posts->repliesTo($postId, $scan) as $reply) {
-			try {
-				$visible[] = $this->getVisible($reply->id, $viewerId);
-			} catch (PostNotFoundException) {
-				continue;
+		$lastScanned = null;
+		$hasMore = false;
+		$scanned = 0;
+		$batchSize = min(200, max($limit * 4, $limit + 1));
+
+		while (count($visible) < $limit && $scanned < self::REPLIES_SCAN_LIMIT) {
+			$batch = $this->posts->repliesTo($postId, $batchSize, $cursor);
+			if ($batch === []) {
+				$hasMore = false;
+				break;
 			}
 
-			if (count($visible) >= $limit) {
+			$consumed = 0;
+			foreach ($batch as $reply) {
+				$consumed++;
+				$lastScanned = $reply;
+				$scanned++;
+				try {
+					$visible[] = $this->getVisible($reply->id, $viewerId);
+				} catch (PostNotFoundException) {
+					continue;
+				}
+
+				if (count($visible) >= $limit) {
+					break;
+				}
+			}
+
+			$tail = $batch[array_key_last($batch)];
+			$cursor = new TimelineCursor($tail->publishedAt, $tail->id);
+			// Rows of this batch the loop never inspected, or a full batch that
+			// may continue in the repository, mean a next page exists.
+			$hasMore = $consumed < count($batch) || count($batch) === $batchSize;
+			if (count($visible) >= $limit || count($batch) < $batchSize) {
 				break;
 			}
 		}
 
-		return $visible;
+		return [
+			'replies' => $visible,
+			'has_more' => $hasMore,
+			'next_before' => $hasMore && $lastScanned !== null ? Time::format($lastScanned->publishedAt) : null,
+			'next_before_id' => $hasMore ? $lastScanned?->id : null,
+		];
+	}
+
+	/**
+	 * @throws InvalidCursorException
+	 */
+	private function repliesCursor(?string $before, ?string $beforeId): DateTimeImmutable|TimelineCursor|null
+	{
+		if ($before === null || trim($before) === '') {
+			if ($beforeId !== null && trim($beforeId) !== '') {
+				throw new InvalidCursorException($beforeId);
+			}
+
+			return null;
+		}
+
+		try {
+			$timestamp = Time::parse(trim($before));
+			if ($beforeId === null || trim($beforeId) === '') {
+				return $timestamp;
+			}
+
+			return new TimelineCursor($timestamp, trim($beforeId));
+		} catch (\InvalidArgumentException) {
+			throw new InvalidCursorException($before);
+		}
 	}
 
 	/**
@@ -615,7 +685,7 @@ final class PostService
 			$this->linkCards?->removeForPost($postId);
 			$this->atproto?->scheduleDelete($post);
 
-			$this->enqueueDelivery($post, fn (): array => $this->activities->deleteNote($post, $deletedAt));
+			$this->enqueueDelivery($post, fn (bool $asVideo): array => $this->activities->deleteNote($post, $deletedAt));
 		});
 
 		$this->searchIndexer?->removePost($postId, $post->authorId);
@@ -788,7 +858,7 @@ final class PostService
 			if ($deliver) {
 				$this->enqueueDelivery(
 					$edited,
-					fn (): array => $this->activities->updateNote($edited, $editedAt),
+					fn (bool $asVideo): array => $this->activities->updateNote($edited, $editedAt, $asVideo),
 					$mentionTargets,
 				);
 			}
@@ -1415,7 +1485,7 @@ final class PostService
 	}
 
 	/**
-	 * @param Closure(): array<string, mixed> $buildActivity
+	 * @param Closure(bool $asVideo): array<string, mixed> $buildActivity
 	 */
 	/**
 	 * @param list<MentionTarget> $mentionTargets
@@ -1458,10 +1528,26 @@ final class PostService
 			return;
 		}
 
-		$activity = $this->withMentionTags($buildActivity(), $mentionTargets);
+		// The canonical document is built once; a `Video` variant is built at
+		// most once more, only when some inbox's cached peer capability asks
+		// for it. Each job carries its final signed-over body, so a queue
+		// retry or a later cache change never alters what was promised.
+		$canonical = $this->withMentionTags($buildActivity(false), $mentionTargets);
+		$video = null;
 		$keyId = $this->activities->keyId($post->authorId);
 
 		foreach ($inboxes as $inbox) {
+			$asVideo = $this->peerRepresentation?->publishesVideoObjects($inbox) ?? false;
+
+			if ($asVideo && $video === null) {
+				$candidate = $this->withMentionTags($buildActivity(true), $mentionTargets);
+				// A post that cannot make a valid Video still produced the
+				// Note; there is nothing to vary, so reuse the canonical body.
+				$video = ($candidate['object']['type'] ?? null) === 'Video' ? $candidate : false;
+			}
+
+			$activity = $asVideo && is_array($video) ? $video : $canonical;
+
 			$job = $this->queue->push(JobType::FEDERATION_DELIVER, [
 				'inbox' => $inbox,
 				'activity' => $activity,

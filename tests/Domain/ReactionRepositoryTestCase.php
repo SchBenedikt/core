@@ -13,6 +13,7 @@ use AlohaSocial\Core\Domain\Interaction\Reaction;
 use AlohaSocial\Core\Domain\Interaction\ReactionDirection;
 use AlohaSocial\Core\Domain\Interaction\ReactionKind;
 use AlohaSocial\Core\Domain\Interaction\ReactionRepository;
+use AlohaSocial\Core\Domain\Post\TimelineCursor;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Support\Time;
 use PHPUnit\Framework\TestCase;
@@ -241,6 +242,121 @@ abstract class ReactionRepositoryTestCase extends TestCase
 		self::assertSame(['❤' => 2, '🎉' => 1], $counts['https://remote.example/notes/9']);
 		self::assertSame([], $counts['https://remote.example/notes/10']);
 		self::assertSame([], $repository->emojiCountsForObjects(ReactionDirection::Out, []));
+	}
+
+	public function testLikesForPostPagesInboundLikesNewestFirstWithACursor(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->inboundLike());
+		$repository->insert($this->inboundLike(
+			'https://remote.example/activities/like-2',
+			'https://remote.example/users/alice',
+		));
+		$repository->insert($this->inboundLike(
+			'https://remote.example/activities/like-3',
+			'https://remote.example/users/carol',
+		));
+		$repository->insert($this->inboundEmoji());
+		$repository->insert(new Reaction(
+			direction: ReactionDirection::Out,
+			subjectId: 'local-user',
+			objectId: 'https://remote.example/notes/9',
+			localPostId: null,
+			kind: ReactionKind::Like,
+			emoji: null,
+			iconUrl: null,
+			activityId: 'https://social.example/api/v1/likes/out-1',
+			createdAt: Time::parse('2026-11-11T10:00:00Z'),
+		));
+
+		// All three inbound likes share one timestamp, so the member id
+		// breaks the tie: subject ids order carol, bob, alice under DESC.
+		$page = $repository->likesForPost('post-1', 2);
+		self::assertSame(
+			['https://remote.example/users/carol', 'https://remote.example/users/bob'],
+			array_column($page, 'subjectId'),
+		);
+
+		$next = $repository->likesForPost(
+			'post-1',
+			2,
+			new TimelineCursor(Time::parse('2026-11-11T10:00:00Z'), 'https://remote.example/users/bob'),
+		);
+		self::assertSame(
+			['https://remote.example/users/alice'],
+			array_column($next, 'subjectId'),
+		);
+		self::assertSame([], $repository->likesForPost('missing', 2));
+	}
+
+	public function testForObjectPagesStoredReactionsOfOneKindNewestFirst(): void
+	{
+		$repository = $this->repository();
+		foreach ([
+			['alice', 'out-1', '10:00:00'],
+			['bob', 'out-2', '10:01:00'],
+			['carol', 'out-3', '10:02:00'],
+		] as [$subject, $suffix, $time]) {
+			$repository->insert(new Reaction(
+				direction: ReactionDirection::Out,
+				subjectId: 'https://social.example/users/' . $subject,
+				objectId: 'https://remote.example/notes/9',
+				localPostId: null,
+				kind: ReactionKind::Like,
+				emoji: null,
+				iconUrl: null,
+				activityId: 'https://social.example/api/v1/likes/' . $suffix,
+				createdAt: Time::parse('2026-11-11T' . $time . 'Z'),
+			));
+		}
+		$repository->insert(new Reaction(
+			direction: ReactionDirection::Out,
+			subjectId: 'https://social.example/users/dave',
+			objectId: 'https://remote.example/notes/9',
+			localPostId: null,
+			kind: ReactionKind::Emoji,
+			emoji: '❤',
+			iconUrl: null,
+			activityId: 'https://social.example/api/v1/reactions/out-4',
+			createdAt: Time::parse('2026-11-11T10:03:00Z'),
+		));
+
+		$page = $repository->forObject(
+			ReactionDirection::Out,
+			'https://remote.example/notes/9',
+			ReactionKind::Like,
+			2,
+		);
+		self::assertSame(
+			['https://social.example/users/carol', 'https://social.example/users/bob'],
+			array_column($page, 'subjectId'),
+		);
+
+		$next = $repository->forObject(
+			ReactionDirection::Out,
+			'https://remote.example/notes/9',
+			ReactionKind::Like,
+			2,
+			new TimelineCursor(Time::parse('2026-11-11T10:01:00Z'), 'https://social.example/users/bob'),
+		);
+		self::assertSame(
+			['https://social.example/users/alice'],
+			array_column($next, 'subjectId'),
+		);
+
+		$emojis = $repository->forObject(
+			ReactionDirection::Out,
+			'https://remote.example/notes/9',
+			ReactionKind::Emoji,
+			10,
+		);
+		self::assertSame(['https://social.example/users/dave'], array_column($emojis, 'subjectId'));
+		self::assertSame([], $repository->forObject(
+			ReactionDirection::In,
+			'https://remote.example/notes/9',
+			ReactionKind::Like,
+			10,
+		));
 	}
 
 	private function inboundLike(
