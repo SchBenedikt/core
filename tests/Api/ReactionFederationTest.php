@@ -16,6 +16,8 @@ use AlohaSocial\Core\Domain\Federation\InMemoryActivityLog;
 use AlohaSocial\Core\Domain\Federation\InMemoryActorDirectory;
 use AlohaSocial\Core\Domain\Federation\InMemoryBlockRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryFollowingRepository;
+use AlohaSocial\Core\Domain\Federation\HiddenDomain;
+use AlohaSocial\Core\Domain\Federation\InMemoryHiddenDomainRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryMuteRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\Mute;
@@ -78,6 +80,8 @@ final class ReactionFederationTest extends TestCase
 
 	private InMemoryMuteRepository $mutes;
 
+	private InMemoryHiddenDomainRepository $hiddenDomains;
+
 	private InMemoryFollowingRepository $following;
 
 	private InMemoryRemotePostRepository $remotePosts;
@@ -97,6 +101,7 @@ final class ReactionFederationTest extends TestCase
 		$this->notifications = new InMemoryNotificationRepository();
 		$this->blocks = new InMemoryBlockRepository();
 		$this->mutes = new InMemoryMuteRepository();
+		$this->hiddenDomains = new InMemoryHiddenDomainRepository();
 		$this->following = new InMemoryFollowingRepository();
 		$this->remotePosts = new InMemoryRemotePostRepository();
 		$this->app = $this->app();
@@ -556,6 +561,21 @@ final class ReactionFederationTest extends TestCase
 		self::assertSame([], $this->notifications->listFor('alice', 10));
 	}
 
+	public function testAHiddenDomainActorStillCountsButDoesNotNotify(): void
+	{
+		$post = $this->post();
+		$this->hiddenDomains->save(new HiddenDomain(
+			'alice',
+			'remote.example',
+			Time::parse('2026-11-11T09:00:00Z'),
+		));
+
+		self::assertSame(202, $this->deliver($this->like($post))->status);
+
+		self::assertSame(1, $this->likeCount($post));
+		self::assertSame([], $this->notifications->listFor('alice', 10));
+	}
+
 	public function testMastodonAndNeutralReadsAgreeAboutCountsAndViewerState(): void
 	{
 		$post = $this->post();
@@ -761,6 +781,7 @@ final class ReactionFederationTest extends TestCase
 			remotePostRepository: $this->remotePosts,
 			blockRepository: $this->blocks,
 			muteRepository: $this->mutes,
+			hiddenDomainRepository: $this->hiddenDomains,
 			reactionRepository: $this->reactions,
 			notificationRepository: $notificationRepository ?? $this->notifications,
 		);
