@@ -26,6 +26,7 @@ use AlohaSocial\Core\Jobs\JobType;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Config\Config;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
+use AlohaSocial\Core\Platform\Db\TransactionRunner;
 use AlohaSocial\Core\Service\Scheduling\ScheduledPublicationException;
 use AlohaSocial\Core\Support\IdGenerator;
 use AlohaSocial\Core\Support\TextLength;
@@ -80,6 +81,7 @@ final class ScheduledPostService
 		private readonly Clock $clock,
 		private readonly IdGenerator $ids,
 		private readonly Config $config,
+		private readonly ?TransactionRunner $transactions = null,
 	) {
 	}
 
@@ -121,7 +123,15 @@ final class ScheduledPostService
 		);
 
 		try {
-			$this->scheduled->insert($scheduled);
+			$this->write(function () use ($scheduled, $scheduledAt): void {
+				$this->scheduled->insert($scheduled);
+				$this->queue->push(
+					JobType::SCHEDULED_POST_PUBLISH,
+					['scheduled_post_id' => $scheduled->id],
+					$scheduledAt,
+					JobSubject::account($scheduled->authorId),
+				);
+			});
 		} catch (DatabaseException $exception) {
 			// A caller-chosen id (client idempotency key) may already name a
 			// row. An identical payload replays the stored schedule without a
@@ -140,13 +150,6 @@ final class ScheduledPostService
 
 			return $existing;
 		}
-
-		$this->queue->push(
-			JobType::SCHEDULED_POST_PUBLISH,
-			['scheduled_post_id' => $scheduled->id],
-			$scheduledAt,
-			JobSubject::account($scheduled->authorId),
-		);
 
 		return $scheduled;
 	}
@@ -227,18 +230,21 @@ final class ScheduledPostService
 			poll: $poll,
 		);
 
-		if (!$this->scheduled->update($updated)) {
-			throw new ScheduledPostConflictException($id);
-		}
+		$timeChanged = $scheduledAt != $existing->scheduledAt;
+		$this->write(function () use ($updated, $id, $timeChanged, $scheduledAt, $existing): void {
+			if (!$this->scheduled->update($updated)) {
+				throw new ScheduledPostConflictException($id);
+			}
 
-		if ($scheduledAt != $existing->scheduledAt) {
-			$this->queue->push(
-				JobType::SCHEDULED_POST_PUBLISH,
-				['scheduled_post_id' => $id],
-				$scheduledAt,
-				JobSubject::account($existing->authorId),
-			);
-		}
+			if ($timeChanged) {
+				$this->queue->push(
+					JobType::SCHEDULED_POST_PUBLISH,
+					['scheduled_post_id' => $id],
+					$scheduledAt,
+					JobSubject::account($existing->authorId),
+				);
+			}
+		});
 
 		return $this->scheduled->find($id) ?? $updated;
 	}
@@ -254,18 +260,20 @@ final class ScheduledPostService
 		$scheduledAt = Time::toSecondPrecision($scheduledAt);
 		$this->validateTime($scheduledAt, $this->now());
 
-		if ($scheduled->state !== ScheduledPostState::Scheduled
-			|| !$this->scheduled->reschedule($id, $scheduledAt)
-		) {
-			throw new ScheduledPostConflictException($id);
-		}
+		$this->write(function () use ($id, $scheduledAt, $scheduled): void {
+			if ($scheduled->state !== ScheduledPostState::Scheduled
+				|| !$this->scheduled->reschedule($id, $scheduledAt)
+			) {
+				throw new ScheduledPostConflictException($id);
+			}
 
-		$this->queue->push(
-			JobType::SCHEDULED_POST_PUBLISH,
-			['scheduled_post_id' => $id],
-			$scheduledAt,
-			JobSubject::account($scheduled->authorId),
-		);
+			$this->queue->push(
+				JobType::SCHEDULED_POST_PUBLISH,
+				['scheduled_post_id' => $id],
+				$scheduledAt,
+				JobSubject::account($scheduled->authorId),
+			);
+		});
 
 		return $this->scheduled->find($id) ?? $scheduled;
 	}
@@ -534,6 +542,21 @@ final class ScheduledPostService
 				$this->config->getInt('social', self::CONFIG_DAILY_LIMIT, self::DEFAULT_DAILY_LIMIT),
 			),
 		);
+	}
+
+	/**
+	 * Runs the schedule row write and its publish-job enqueue in one
+	 * transaction when the host supplied a runner: a queue failure must not
+	 * leave a scheduled post that silently never publishes.
+	 */
+	private function write(callable $work): void
+	{
+		if ($this->transactions === null) {
+			$work();
+			return;
+		}
+
+		$this->transactions->transaction($work);
 	}
 
 	private function now(): DateTimeImmutable
