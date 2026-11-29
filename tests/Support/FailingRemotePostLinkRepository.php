@@ -78,6 +78,13 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 		return $this->inner->softDeletePostByObjectId($objectId, $actorId, $deletedAt);
 	}
 
+	public function softDeleteBoostsByObjectId(
+		string $objectId,
+		DateTimeImmutable $deletedAt,
+	): int {
+		return $this->inner->softDeleteBoostsByObjectId($objectId, $deletedAt);
+	}
+
 	public function timelineForActors(
 		array $actorIds,
 		int $limit,

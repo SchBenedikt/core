@@ -75,6 +75,21 @@ interface RemotePostRepository
 	): bool;
 
 	/**
+	 * Soft-deletes every live boost of an object, whoever announced it.
+	 *
+	 * A boost row carries a snapshot of the announced content, so once the
+	 * original is gone the wrapper has nothing truthful left to show. This
+	 * is not actor-scoped: the delete belongs to the original's author, the
+	 * boosts belong to other actors.
+	 *
+	 * @return int how many boost rows were removed
+	 */
+	public function softDeleteBoostsByObjectId(
+		string $objectId,
+		DateTimeImmutable $deletedAt,
+	): int;
+
+	/**
 	 * Soft-deletes one activity if the actor owns it.
 	 *
 	 * @return bool whether a live row was removed
