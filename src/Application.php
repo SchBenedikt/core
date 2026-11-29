@@ -1561,6 +1561,7 @@ final readonly class Application
 			$clock,
 			$ids,
 			$config,
+			$transactions,
 		);
 		$scheduledPresenter = new MastodonScheduledStatusPresenter();
 		$filterService = new FilterService(
