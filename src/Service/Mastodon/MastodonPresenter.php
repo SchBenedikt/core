@@ -12,6 +12,8 @@ namespace AlohaSocial\Core\Service\Mastodon;
 use AlohaSocial\Core\Domain\Federation\LocalActorDirectory;
 use AlohaSocial\Core\Domain\Federation\LocalActorProfile;
 use AlohaSocial\Core\Domain\Federation\LocalActorProfileProvider;
+use AlohaSocial\Core\Domain\Federation\RemoteEmojiRepository;
+use AlohaSocial\Core\Domain\Federation\RemoteEmojiTag;
 use AlohaSocial\Core\Domain\Federation\RemoteEventMetadata;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
@@ -37,6 +39,7 @@ use AlohaSocial\Core\Exceptions\ConfigurationException;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
+use AlohaSocial\Core\Service\EmojiService;
 use AlohaSocial\Core\Service\Federation\RemotePostAccess;
 use AlohaSocial\Core\Service\InstanceInfo;
 use AlohaSocial\Core\Service\LocalRelationshipService;
@@ -81,6 +84,8 @@ final class MastodonPresenter
 		private readonly ?RemotePostRepository $remotePosts = null,
 		private readonly ?RemotePostAccess $remoteAccess = null,
 		private readonly ?LinkCardService $linkCards = null,
+		private readonly ?EmojiService $emojis = null,
+		private readonly ?RemoteEmojiRepository $remoteEmojiTags = null,
 	) {
 	}
 
@@ -214,7 +219,7 @@ final class MastodonPresenter
 			'media_attachments' => $attachments,
 			'mentions' => $this->mentions($post),
 			'tags' => $this->tags($post->content),
-			'emojis' => [],
+			'emojis' => $this->emojis?->forContent($post->content) ?? [],
 			'card' => $this->statusCard($post, $linkCard, $linkCardLoaded),
 			'poll' => $this->poll($post, $viewerId, $viewerVote, $viewerVoteLoaded),
 			'quote' => $this->quote($post, $viewerId),
@@ -551,6 +556,7 @@ final class MastodonPresenter
 	 *     reply_counts: array<string, int>,
 	 *     local_posts: array<string, Post>,
 	 *     remote_posts: array<string, RemotePost>,
+	 *     emoji_tags: array<string, list<RemoteEmojiTag>>,
 	 *     engagement: array<string, array{likes: int, boosts: int, viewer_favourited: bool, viewer_reblogged: bool}>
 	 * }
 	 */
@@ -636,6 +642,7 @@ final class MastodonPresenter
 			'reply_counts' => $this->remotePosts?->replyCountsForObjects($objectIdList) ?? [],
 			'local_posts' => $localPosts,
 			'remote_posts' => $this->remotePosts?->findPostsByObjectIds(array_keys($remoteReferenceIds)) ?? [],
+			'emoji_tags' => $this->remoteEmojiTags?->forActivities(array_keys($activityIds)) ?? [],
 			'engagement' => $engagement,
 		];
 	}
@@ -690,7 +697,10 @@ final class MastodonPresenter
 			],
 			'mentions' => $this->remoteMentions($post->content),
 			'tags' => $this->tags($post->content),
-			'emojis' => $this->remoteEmojis($post),
+			'emojis' => $this->remoteStatusEmojis(
+				$post,
+				$context['emoji_tags'][$post->activityId] ?? [],
+			),
 			'card' => $this->remoteCard($post),
 			'poll' => null,
 			'quote' => $this->remoteQuote($post, $viewerId, $quoteDepth, $context),
@@ -833,6 +843,37 @@ final class MastodonPresenter
 			],
 			$post->metadata?->emojis ?? [],
 		);
+	}
+
+	/**
+	 * The emoji one remote status projects.
+	 *
+	 * Locally imported icons come first — they serve the image from this
+	 * instance and never hotlink the origin — then the ingest-verified
+	 * declarations the object carried cover shortcodes whose icon never
+	 * imported, so a peer's emoji still renders instead of staying text.
+	 * Shortcodes already projected are not repeated.
+	 *
+	 * @param list<RemoteEmojiTag> $tags
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	private function remoteStatusEmojis(RemotePost $post, array $tags): array
+	{
+		$entries = [];
+		$seen = [];
+		foreach ($this->emojis?->forRemoteTags($tags, $post->content) ?? [] as $entry) {
+			$entries[] = ['category' => null, ...$entry];
+			$seen[(string) ($entry['shortcode'] ?? '')] = true;
+		}
+
+		foreach ($this->remoteEmojis($post) as $entry) {
+			if (!isset($seen[$entry['shortcode']])) {
+				$entries[] = $entry;
+			}
+		}
+
+		return $entries;
 	}
 
 	/**
@@ -1108,9 +1149,47 @@ final class MastodonPresenter
 			'statuses_count' => 0,
 			'last_status_at' => null,
 			'noindex' => false,
-			'emojis' => [],
+			'emojis' => $this->profileEmojis($profile),
 			'fields' => $fields,
 		];
+	}
+
+	/**
+	 * The catalog emoji a local profile's public text references.
+	 *
+	 * Display name, summary and profile fields are scanned with the same
+	 * shortcode rules post content uses, so `:wave:` in a bio renders the
+	 * instance emoji exactly like it does in a status.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	private function profileEmojis(?LocalActorProfile $profile): array
+	{
+		if ($profile === null || $this->emojis === null) {
+			return [];
+		}
+
+		$seen = [];
+		$entries = [];
+		$texts = [$profile->displayName, $profile->summary];
+		foreach ($profile->fields as $field) {
+			$texts[] = $field->name;
+			$texts[] = $field->value;
+		}
+
+		foreach ($texts as $text) {
+			foreach ($this->emojis->forContent($text) as $entry) {
+				$shortcode = $entry['shortcode'] ?? null;
+				if (!is_string($shortcode) || isset($seen[$shortcode])) {
+					continue;
+				}
+
+				$seen[$shortcode] = true;
+				$entries[] = $entry;
+			}
+		}
+
+		return $entries;
 	}
 
 	public function instance(): array
