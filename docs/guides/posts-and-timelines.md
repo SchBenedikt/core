@@ -114,7 +114,8 @@ page limit; both a blocked
 signing actor and a blocked boosted author are filtered, and a blocked
 followed local account is omitted from the local half. See
 [blocks](blocks.md). Remote entries have no local visibility field and are
-serialized with `visibility: null`.
+serialized with `visibility: null`. An exclusive list hides its members —
+local or remote — from the owner's home timeline.
 
 `GET /api/v1/timelines/direct` is the private, paginated inbox source for the
 signed-in account. It returns only live direct posts the account authored or

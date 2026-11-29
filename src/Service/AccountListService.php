@@ -9,7 +9,14 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Service;
 
+use AlohaSocial\Core\Domain\Atproto\AtprotoFollow;
+use AlohaSocial\Core\Domain\Atproto\AtprotoFollowRepository;
+use AlohaSocial\Core\Domain\Atproto\AtprotoIdentifiers;
+use AlohaSocial\Core\Domain\Federation\FollowState;
+use AlohaSocial\Core\Domain\Federation\FollowingRepository;
+use AlohaSocial\Core\Domain\Federation\LocalActorDirectory;
 use AlohaSocial\Core\Domain\Timeline\AccountList;
+use AlohaSocial\Core\Domain\Timeline\AccountListMemberNotEligibleException;
 use AlohaSocial\Core\Domain\Timeline\AccountListNotFoundException;
 use AlohaSocial\Core\Domain\Timeline\AccountListRepository;
 use AlohaSocial\Core\Domain\Timeline\ListRepliesPolicy;
@@ -22,6 +29,8 @@ use function count;
 use function in_array;
 use function is_string;
 use function mb_strlen;
+use function parse_url;
+use function strtolower;
 use function trim;
 
 /**
@@ -29,8 +38,16 @@ use function trim;
  *
  * A list is private to its owner. Titles are trimmed and bounded, the replies
  * policy is one of the three Mastodon values, and every membership change is
- * idempotent. Membership is limited to known local account ids by the caller;
- * a remote actor is not an account entity in this local slice.
+ * idempotent. A member id is a local account id, an ActivityPub actor URL or
+ * an AT Protocol DID; the two remote shapes are distinct identities and are
+ * never conflated. When the optional ports are wired, adding a member
+ * requires the owner to know the account: a local id must exist in the local
+ * directory, an ActivityPub actor URL needs a pending or accepted follow,
+ * and a DID needs a pending or active AT Protocol follow. Validation runs
+ * for the whole batch before anything is written, so one ineligible id
+ * rejects the request. Removing members needs no follow: unfollowing does
+ * not delete membership, it only removes the actor's content from timelines.
+ * With no ports wired the service keeps the legacy caller-checked behavior.
  */
 final class AccountListService
 {
@@ -40,6 +57,9 @@ final class AccountListService
 		private readonly AccountListRepository $lists,
 		private readonly Clock $clock,
 		private readonly IdGenerator $ids,
+		private readonly ?LocalActorDirectory $localActors = null,
+		private readonly ?FollowingRepository $following = null,
+		private readonly ?AtprotoFollowRepository $atprotoFollows = null,
 	) {
 	}
 
@@ -146,6 +166,7 @@ final class AccountListService
 	/**
 	 * @param list<string> $accountIds
 	 *
+	 * @throws AccountListMemberNotEligibleException
 	 * @throws AccountListNotFoundException
 	 * @throws ValidationException
 	 */
@@ -154,10 +175,15 @@ final class AccountListService
 		$userId = $this->owner($userId);
 		$this->find($userId, $id);
 
+		$accounts = $this->accounts($accountIds);
+		foreach ($accounts as $accountId) {
+			$this->requireEligibleMember($userId, $accountId);
+		}
+
 		$this->lists->addMembers(
 			$userId,
 			$id,
-			$this->accounts($accountIds),
+			$accounts,
 			Time::toSecondPrecision($this->clock->now()),
 		);
 	}
@@ -242,6 +268,60 @@ final class AccountListService
 		}
 
 		return $parsed;
+	}
+
+	/**
+	 * The owner scope and the follow requirement are the eligibility rule:
+	 * a member is either a known local account or a remote actor the owner
+	 * already follows on the matching protocol. Eligibility is only checked
+	 * when the ports are wired; a host that opts out keeps validating ids
+	 * syntactically, as before.
+	 *
+	 * @throws AccountListMemberNotEligibleException
+	 */
+	private function requireEligibleMember(string $userId, string $accountId): void
+	{
+		if ($this->localActors === null) {
+			return;
+		}
+
+		if ($this->localActors->has($accountId)) {
+			return;
+		}
+
+		if ($this->isRemoteActorId($accountId)) {
+			$follow = $this->following?->find($userId, $accountId);
+			if ($follow !== null
+				&& ($follow->state === FollowState::Pending || $follow->state === FollowState::Accepted)
+			) {
+				return;
+			}
+
+			throw new AccountListMemberNotEligibleException($accountId);
+		}
+
+		if (AtprotoIdentifiers::isDid($accountId)) {
+			$follow = $this->atprotoFollows?->findForSubject($userId, $accountId);
+			if ($follow !== null
+				&& ($follow->state === AtprotoFollow::PENDING || $follow->state === AtprotoFollow::ACTIVE)
+			) {
+				return;
+			}
+
+			throw new AccountListMemberNotEligibleException($accountId);
+		}
+
+		throw new AccountListMemberNotEligibleException($accountId);
+	}
+
+	private function isRemoteActorId(string $accountId): bool
+	{
+		$parts = parse_url($accountId);
+
+		return is_array($parts)
+			&& isset($parts['scheme'], $parts['host'])
+			&& in_array(strtolower((string) $parts['scheme']), ['http', 'https'], true)
+			&& (string) $parts['host'] !== '';
 	}
 
 	/**

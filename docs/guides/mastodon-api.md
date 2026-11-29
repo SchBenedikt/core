@@ -108,8 +108,10 @@ the recipient follows its author; notification existence alone never grants
 access to a remote status. Keyword filters and scheduled statuses are
 supported locally (see below). The standalone server supplies authenticated
 SSE separately.
-Lists are limited to known local account ids; remote list membership is
-external.
+Lists accept local account ids, followed ActivityPub actor URLs and
+followed AT Protocol identities; an unfollowed remote actor cannot join, and
+unfollowing later removes its content from the list timeline without deleting
+the membership.
 
 Locked-account follow requests are available at `GET /follow_requests`,
 `POST /follow_requests/{account_id}/authorize` and
@@ -454,8 +456,9 @@ returns the same wrapper.
 
 ## Private lists and the list timeline
 
-Lists are private to the signed-in local account. They contain local account
-ids only; the core does not fetch a remote list or store a remote membership.
+Lists are private to the signed-in local account. Members are local account
+ids, ActivityPub actor URLs or AT Protocol DIDs the owner follows (a pending
+follow already qualifies); the core does not fetch a remote list.
 All nine routes require a local account and are gated by `read:lists` or
 `write:lists`.
 
