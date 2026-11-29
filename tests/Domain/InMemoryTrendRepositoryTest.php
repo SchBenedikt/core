@@ -59,11 +59,45 @@ final class InMemoryTrendRepositoryTest extends TestCase
 		);
 	}
 
+	public function testDailyGroupsUsesAndDistinctAuthorsPerDay(): void
+	{
+		$trends = new InMemoryTrendRepository();
+		$trends->record($this->record('post:1', ['php'], '2026-11-14T10:00:00Z'));
+		$trends->record($this->record('post:2', ['php', 'social'], '2026-11-14T11:00:00Z', 'bob'));
+		$trends->record($this->record('post:3', ['php'], '2026-11-15T09:00:00Z'));
+		$trends->record($this->record('post:old', ['php'], '2026-11-01T10:00:00Z'));
+
+		self::assertSame([
+			[
+				'hashtag' => 'php',
+				'days' => [
+					['day' => '2026-11-14', 'uses' => 2, 'accounts' => 2],
+					['day' => '2026-11-15', 'uses' => 1, 'accounts' => 1],
+				],
+			],
+			[
+				'hashtag' => 'social',
+				'days' => [
+					['day' => '2026-11-14', 'uses' => 1, 'accounts' => 1],
+				],
+			],
+		], $trends->daily(Time::parse('2026-11-14T00:00:00Z'), 10));
+
+		self::assertSame(
+			['php'],
+			array_column($trends->daily(Time::parse('2026-11-14T00:00:00Z'), 1), 'hashtag'),
+		);
+	}
+
 	/**
 	 * @param list<string> $hashtags
 	 */
-	private function record(string $id, array $hashtags, string $publishedAt): SearchRecord
-	{
+	private function record(
+		string $id,
+		array $hashtags,
+		string $publishedAt,
+		string $authorId = 'alice',
+	): SearchRecord {
 		return SearchRecord::create(
 			id: $id,
 			kind: SearchKind::Post,
@@ -71,7 +105,7 @@ final class InMemoryTrendRepositoryTest extends TestCase
 			content: 'post '.$id,
 			publishedAt: new DateTimeImmutable($publishedAt),
 			cachedAt: new DateTimeImmutable($publishedAt),
-			authorId: 'alice',
+			authorId: $authorId,
 			hashtags: $hashtags,
 		);
 	}
