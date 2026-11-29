@@ -8,7 +8,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 302 routes in total; 72 use the
+`/api/mastodon/v2`). There are 303 routes in total; 72 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -153,6 +153,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `search` | `GET` | `/api/v1/search` | no; an optional token applies the viewer's blocks and mutes | 60 / 60 s |
 | `trends` | `GET` | `/api/v1/trends` | no | 60 / 60 s |
 | `trends.links` | `GET` | `/api/v1/trends/links` | no | 60 / 60 s |
+| `trends.federated` | `GET` | `/api/v1/trends/federated` | no | 60 / 60 s |
 | `directory` | `GET` | `/api/v1/directory` | no | 60 / 60 s |
 | `suggestions` | `GET` | `/api/v1/suggestions` | yes | 60 / 60 s |
 | `suggestions.dismiss` | `DELETE` | `/api/v1/suggestions/{id}` | yes | 120 / 900 s |
@@ -1183,6 +1184,7 @@ thread. These are local dismiss semantics, distinct from deleting a post.
 GET /api/v1/search?q=hello&type=statuses&limit=20&cursor=…
 GET /api/v1/trends?limit=20&window=604800
 GET /api/v1/trends/links?limit=20&offset=0&window=604800
+GET /api/v1/trends/federated?kind=hashtags&limit=20&offset=0&window=604800&lang=en&q=fediverse
 ```
 
 Search reads the bounded discovery index, never the post or actor tables.
@@ -1204,6 +1206,25 @@ policy disallows are dropped from the list. `offset` pages the ranking.
 The Mastodon `GET /api/v1/search?type=hashtags` projection uses the same
 records; its `history` array stays empty because the core does not claim
 per-day account counts it does not store.
+
+`trends/federated` ranks hashtags, links or accounts over a bounded scan of
+live public posts — local posts and stored remote posts together — instead of
+the discovery index. `kind` is `hashtags` (default), `links` or `accounts`;
+`window` is capped at 30 days like `trends`. Only public, undeleted,
+unsensitised posts contribute: content-warning posts are excluded and counted,
+unlisted/followers-only remote audiences fail closed, boosts never count as
+posts, and remote objects are deduplicated by object id. Scores weight each
+author domain by its distinct actors (capped per domain) so a spam burst from
+one account or domain cannot dominate. The response reports its scope —
+`{kind, window_seconds, generated_at, scope: {sources, local_posts_scanned,
+remote_posts_scanned, scan_limit_per_source, truncated, content_warnings_excluded,
+weighting}, sample: {posts, sufficient}, trends: [...]}` — so callers can see
+when the sample is thin; `sample.sufficient` requires at least 10 posts.
+Viewer blocks, mutes, hidden domains and the moderation policy hide actors and
+domains; `lang` filters by BCP 47 primary subtag and `q` narrows entries by
+substring. Deleted and restricted content disappears on the next read because
+live tables are scanned, not a cache. Ranking weights and refresh scheduling
+are host-side concerns; the core performs no synchronous network fan-out.
 
 ## Directory and suggestions
 

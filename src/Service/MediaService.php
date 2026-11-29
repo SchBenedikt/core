@@ -35,10 +35,12 @@ use AlohaSocial\Core\Support\Time;
 use function array_map;
 use function array_unique;
 use function array_values;
+use function count;
 use function in_array;
 use function is_array;
 use function max;
 use function min;
+use function str_ends_with;
 use function strlen;
 use function trim;
 
@@ -457,6 +459,113 @@ final class MediaService implements AttachmentPresenter
 		}
 
 		return $presented;
+	}
+
+	/**
+	 * The `Video` projection of a post, when it is exactly one video.
+	 *
+	 * Strict video peers refuse an object without a playable duration and a
+	 * poster image, so either missing keeps the post a `Note`. The poster is
+	 * the attachment's thumbnail variant; its declared size is the geometry
+	 * the thumbnail pipeline produces, and its type comes from the stored
+	 * key's extension.
+	 *
+	 * @return array{
+	 *   media_type: string,
+	 *   url: string,
+	 *   width: int,
+	 *   height: int,
+	 *   size: int,
+	 *   duration_seconds: int,
+	 *   icon: array<string, mixed>,
+	 *   alt: ?string,
+	 * }|null
+	 */
+	public function presentActivityVideo(Post $post): ?array
+	{
+		if (!$post->visibility->isPubliclyVisible()) {
+			return null;
+		}
+
+		if (count($post->attachmentIds) !== 1) {
+			return null;
+		}
+
+		$attachments = $this->forIds($post->attachmentIds);
+		if (count($attachments) !== 1) {
+			return null;
+		}
+
+		$attachment = array_values($attachments)[0];
+		if ($attachment->kind !== MediaKind::Video
+			|| $attachment->durationSeconds < 1
+			|| $attachment->thumbnailKey === ''
+		) {
+			return null;
+		}
+
+		$iconType = self::thumbnailMimeType($attachment->thumbnailKey);
+		if ($iconType === null) {
+			return null;
+		}
+
+		[$iconWidth, $iconHeight] = $this->thumbnailDimensions($attachment);
+
+		return [
+			'media_type' => $attachment->mimeType,
+			'url' => $this->url($attachment),
+			'width' => $attachment->width,
+			'height' => $attachment->height,
+			'size' => $attachment->byteSize,
+			'duration_seconds' => $attachment->durationSeconds,
+			'icon' => [
+				'type' => 'Image',
+				'mediaType' => $iconType,
+				'url' => $this->url($attachment, true),
+				'width' => $iconWidth,
+				'height' => $iconHeight,
+			],
+			'alt' => $attachment->altText,
+		];
+	}
+
+	/**
+	 * The MIME type a thumbnail key's extension stands for, or null when the
+	 * key does not name a still image.
+	 */
+	private static function thumbnailMimeType(string $thumbnailKey): ?string
+	{
+		return match (true) {
+			str_ends_with($thumbnailKey, '.jpg'), str_ends_with($thumbnailKey, '.jpeg') => 'image/jpeg',
+			str_ends_with($thumbnailKey, '.png') => 'image/png',
+			str_ends_with($thumbnailKey, '.webp') => 'image/webp',
+			str_ends_with($thumbnailKey, '.gif') => 'image/gif',
+			default => null,
+		};
+	}
+
+	/**
+	 * The dimensions the thumbnail pipeline produces for this attachment:
+	 * aspect preserved, bounded by the configured maximum side, never
+	 * upscaled. An unprobed video reports 0, which peers accept as unknown.
+	 *
+	 * @return array{0: int, 1: int}
+	 */
+	private function thumbnailDimensions(Attachment $attachment): array
+	{
+		$width = $attachment->width;
+		$height = $attachment->height;
+		if ($width < 1 || $height < 1) {
+			return [0, 0];
+		}
+
+		$max = $this->thumbnailMaxDimension();
+		$scale = min(1.0, $max / $width, $max / $height);
+
+		return [
+			max(1, (int) round($width * $scale)),
+			max(1, (int) round($height * $scale)),
+		];
 	}
 
 	/**
