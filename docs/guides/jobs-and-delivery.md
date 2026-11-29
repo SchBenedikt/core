@@ -166,6 +166,43 @@ on fail, `abandoned` on dead-letter, `dropped` on a policy refusal. Post
 deliveries keep the same observability through `social_post_delivery`;
 follows through `social_followed_actor.delivery`.
 
+## Delivery diagnostics
+
+Three reads answer "where did it get to" without touching the queue's live
+rows, because a completed job is deleted and only the durable records keep
+the outcome:
+
+- `GET /api/v1/federation/deliveries` lists the signed-in account's
+  interaction deliveries (Likes, EmojiReacts, Announces and their Undos),
+  newest first, with an optional `?state=` filter and `?limit=` (default 50,
+  cap 200). Each entry carries the job `id` — the same id the retry route
+  takes — the activity `type`/`activity` id, `state`, `attempts`, the
+  sanitized `error`, the remote `host` and the `actor`/`object` URLs.
+  Payloads, inbox URLs and signatures are never exposed.
+- `GET /api/v1/posts/{id}/delivery` reports per-state counts and one entry
+  per remote host for a post the viewer authored.
+- `GET /api/v1/following` embeds each edge's `delivery` state and
+  `retryable` flag.
+
+Interaction delivery states mirror the queue lifecycle: `waiting` (queued,
+not yet reserved), `sending` (reserved, in flight), `failing` (attempt
+failed, retry scheduled), `delivered` (peer answered 2xx), `abandoned`
+(retries exhausted or terminal error — the dead letter), and `dropped`
+(dispatch-time policy refused the send because a block or mute landed after
+enqueue; deliberate, not a failure). `attempts` counts tries on the current
+cycle and `last_error` is the queue's sanitized reason, never a response
+body. Rows are pruned after `InteractionDeliveryRepository::RETENTION_SECONDS`
+(seven days), so an old dead letter eventually stops listing — the queue
+row itself is the longer-lived record.
+
+To diagnose a dead job an operator correlates three places: the delivery
+record above for the logical outcome, the `social_job` row for the queue's
+own `last_error`, `attempts` and `retried_at`/`retried_by` audit columns,
+and the worker log for the `job_handler_failed` / terminal error codes
+(`JobFailureCode`). A `federation.deliver` dead letter whose delivery record
+says `dropped` was refused on purpose; one that says `abandoned` exhausted
+its budget and is the retry candidate.
+
 ## Dead-letter recovery
 
 A dead-lettered `federation.deliver` or `federation.follow` job is not lost:
