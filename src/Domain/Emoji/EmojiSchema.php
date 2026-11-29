@@ -1,0 +1,65 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Aloha Social contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace AlohaSocial\Core\Domain\Emoji;
+
+use AlohaSocial\Core\Platform\Db\Connection;
+use AlohaSocial\Core\Platform\Db\SchemaUpgrade;
+
+/**
+ * The canonical schema of the instance emoji catalog.
+ *
+ * `attachment_id` references the media pipeline, so emoji bytes get the same
+ * validation, deduplication and cleanup rules as post media. The catalog row
+ * itself is tiny: shortcode, picker metadata and the image reference.
+ */
+final class EmojiSchema
+{
+	public const TABLE = 'social_emoji';
+
+	public const CREATE_TABLE = 'CREATE TABLE ' . self::TABLE . ' ('
+		. ' shortcode VARCHAR(64) NOT NULL PRIMARY KEY,'
+		. ' category VARCHAR(64) NULL,'
+		. ' visible_in_picker INTEGER NOT NULL DEFAULT 1,'
+		. ' attachment_id VARCHAR(64) NOT NULL,'
+		. ' position INTEGER NOT NULL DEFAULT 0'
+		. ')';
+
+	/**
+	 * @return list<string>
+	 */
+	public static function statements(): array
+	{
+		return [
+			self::CREATE_TABLE,
+			'CREATE INDEX ' . self::TABLE . '_attachment ON ' . self::TABLE . ' (attachment_id)',
+		];
+	}
+
+	public static function create(Connection $connection): void
+	{
+		foreach (self::statements() as $statement) {
+			$connection->execute($statement);
+		}
+	}
+
+	/**
+	 * Idempotent upgrade for hosts that already run the schema.
+	 */
+	public static function upgrade(Connection $connection): void
+	{
+		SchemaUpgrade::createTableIfMissing($connection, self::TABLE, self::CREATE_TABLE);
+		SchemaUpgrade::createIndexIfMissing(
+			$connection,
+			self::TABLE,
+			self::TABLE . '_attachment',
+			'attachment_id',
+		);
+	}
+}

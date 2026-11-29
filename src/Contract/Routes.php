@@ -41,6 +41,7 @@ use AlohaSocial\Core\Api\CreateScheduledPostHandler;
 use AlohaSocial\Core\Api\CreateStoryHandler;
 use AlohaSocial\Core\Api\CreateStoryReactionHandler;
 use AlohaSocial\Core\Api\CreateStoryReplyHandler;
+use AlohaSocial\Core\Api\CustomEmojisHandler;
 use AlohaSocial\Core\Api\DeleteStoryHandler;
 use AlohaSocial\Core\Api\RecordStoryViewHandler;
 use AlohaSocial\Core\Api\ShowStoryHandler;
@@ -122,6 +123,7 @@ use AlohaSocial\Core\Api\ShowRemotePostHandler;
 use AlohaSocial\Core\Api\ShowAtprotoPublicationHandler;
 use AlohaSocial\Core\Api\ShowLocalAccountHandler;
 use AlohaSocial\Core\Api\UpdatePostHandler;
+use AlohaSocial\Core\Api\ShowEmojiHandler;
 use AlohaSocial\Core\Api\ShowMediaHandler;
 use AlohaSocial\Core\Api\ShowPostHandler;
 use AlohaSocial\Core\Api\PostDeliveryHandler;
@@ -160,6 +162,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonClearNotificationsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonConversationsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonConversationUnreadCountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonCreateListHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonCustomEmojisHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonCreateStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDeleteConversationHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDeleteListHandler;
@@ -748,6 +751,24 @@ final class Routes
 				requiresAuth: false,
 				rateLimit: '240/60',
 				summary: 'Fetch an uploaded image, or its thumbnail with ?variant=thumbnail.',
+			),
+			new Route(
+				name: 'emoji.catalog',
+				method: 'GET',
+				path: $base . '/custom_emojis',
+				handler: CustomEmojisHandler::class,
+				requiresAuth: false,
+				rateLimit: '120/60',
+				summary: 'Instance emoji catalog entries visible in pickers.',
+			),
+			new Route(
+				name: 'emoji.image',
+				method: 'GET',
+				path: $base . '/emoji/{shortcode}',
+				handler: ShowEmojiHandler::class,
+				requiresAuth: false,
+				rateLimit: '240/60',
+				summary: 'Stable public image URL of one catalog emoji by shortcode.',
 			),
 			new Route(
 				name: 'timelines.public',
@@ -1535,6 +1556,24 @@ final class Routes
 				requiresAuth: false,
 				rateLimit: '120/60',
 				summary: 'Mastodon-compatible instance description with configured metadata and local stats.',
+			),
+			new Route(
+				name: 'mastodon.custom_emojis',
+				method: 'GET',
+				path: $mastodon . '/custom_emojis',
+				handler: MastodonCustomEmojisHandler::class,
+				requiresAuth: false,
+				rateLimit: '120/60',
+				summary: 'Mastodon-compatible custom emoji list with picker visibility flags.',
+			),
+			new Route(
+				name: 'mastodon.instance.custom_emojis',
+				method: 'GET',
+				path: $mastodon . '/instance/custom_emojis',
+				handler: MastodonCustomEmojisHandler::class,
+				requiresAuth: false,
+				rateLimit: '120/60',
+				summary: 'Alias of custom_emojis at the instance path Mastodon clients poll.',
 			),
 			new Route(
 				name: 'mastodon.media.upload',
