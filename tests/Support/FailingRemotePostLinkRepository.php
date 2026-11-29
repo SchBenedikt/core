@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Tests\Support;
 
+use AlohaSocial\Core\Domain\Federation\RemoteObjectMetadata;
+use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Post\TimelineCursor;
@@ -51,6 +53,11 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 		return $this->inner->findPostByObjectId($objectId);
 	}
 
+	public function findPostsByObjectIds(array $objectIds): array
+	{
+		return $this->inner->findPostsByObjectIds($objectIds);
+	}
+
 	public function updatePostContent(
 		string $objectId,
 		string $actorId,
@@ -58,8 +65,19 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 		?string $contentWarning,
 		DateTimeImmutable $updatedAt,
 		?Visibility $audience = null,
+		?RemoteObjectType $objectType = null,
+		?RemoteObjectMetadata $metadata = null,
 	): bool {
-		return $this->inner->updatePostContent($objectId, $actorId, $content, $contentWarning, $updatedAt, $audience);
+		return $this->inner->updatePostContent(
+			$objectId,
+			$actorId,
+			$content,
+			$contentWarning,
+			$updatedAt,
+			$audience,
+			$objectType,
+			$metadata,
+		);
 	}
 
 	public function softDeleteByActivityId(

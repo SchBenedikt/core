@@ -16,6 +16,7 @@ use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
+use AlohaSocial\Core\Service\FeedMarkerService;
 use AlohaSocial\Core\Service\FeedPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\InvalidCursorException;
@@ -39,6 +40,7 @@ final class HashtagTimelineHandler implements Handler
 		private readonly ?MediaService $media = null,
 		?FilterService $filters = null,
 		private readonly ?FeedPreferenceService $feedPreferences = null,
+		private readonly ?FeedMarkerService $feedMarkers = null,
 	) {
 		$this->presenter = $filters === null ? null : new PostFilterPresenter($filters, $media);
 	}
@@ -89,8 +91,11 @@ final class HashtagTimelineHandler implements Handler
 			throw HttpException::badRequest('invalid_cursor', $exception->getMessage());
 		}
 
+		$tag = Hashtags::normalize($rawTag) ?? '';
+
 		return PostTimelinePage::response($page['source'], $page['presented'], $limit, $page['more'], [
-			'tag' => Hashtags::normalize($rawTag) ?? '',
+			'tag' => $tag,
+			'read_boundary' => FeedMarkerBoundary::present($this->feedMarkers, $userId, 'tag:' . $tag),
 		]);
 	}
 }

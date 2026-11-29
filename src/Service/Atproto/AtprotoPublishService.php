@@ -671,7 +671,7 @@ final class AtprotoPublishService
 			$attachments[] = $attachment;
 		}
 
-		if ($imageCount > AtprotoEmbed::MAX_IMAGES) {
+		if ($imageCount > AtprotoEmbed::MAX_GALLERY_ITEMS) {
 			throw new AtprotoPostRejectedException(AtprotoEmbedException::TOO_MANY_IMAGES);
 		}
 		if ($videoCount > AtprotoEmbed::MAX_VIDEOS) {
@@ -681,6 +681,8 @@ final class AtprotoPublishService
 			throw new AtprotoPostRejectedException(AtprotoEmbedException::MIXED_MEDIA);
 		}
 
+		// Image attachments always carry dimensions, so a gallery-sized set can
+		// satisfy the gallery lexicon's mandatory aspect ratio.
 		return $attachments;
 	}
 }
