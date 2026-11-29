@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Tests;
 
 use AlohaSocial\Core\Application;
 use AlohaSocial\Core\Domain\Account\AccountDeletionSchema;
+use AlohaSocial\Core\Domain\Account\FeaturedTagSchema;
 use AlohaSocial\Core\Domain\Account\PdoAccountDataRepository;
 use AlohaSocial\Core\Domain\Federation\ActivityLogSchema;
 use AlohaSocial\Core\Domain\Federation\ActorResolver;
@@ -147,7 +148,7 @@ final class ApplicationHostTest extends TestCase
 		$http = new FakeHttpClient();
 		$app = $this->host($database, $http);
 
-		self::assertCount(311, $app->routes->routes());
+		self::assertCount(321, $app->routes->routes());
 
 		$post = $app->handle(new Request(
 			method: 'POST',
@@ -1467,6 +1468,7 @@ final class ApplicationHostTest extends TestCase
 		MuteSchema::create($database);
 		AccountListSchema::create($database);
 		FollowedHashtagSchema::create($database);
+		FeaturedTagSchema::create($database);
 		FeedMarkerSchema::create($database);
 		FeedPreferenceSchema::create($database);
 		JobSchema::create($database);

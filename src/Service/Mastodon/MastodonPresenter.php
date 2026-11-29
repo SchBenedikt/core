@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Service\Mastodon;
 
+use AlohaSocial\Core\Domain\Account\FeaturedTag;
 use AlohaSocial\Core\Domain\Federation\LocalActorDirectory;
 use AlohaSocial\Core\Domain\Federation\LocalActorProfile;
 use AlohaSocial\Core\Domain\Federation\LocalActorProfileProvider;
@@ -1228,6 +1229,9 @@ final class MastodonPresenter
 					'max_characters_per_option' => PollOption::MAX_TITLE_LENGTH,
 					'min_expiration' => Poll::MIN_EXPIRY_SECONDS,
 					'max_expiration' => Poll::MAX_EXPIRY_SECONDS,
+				],
+				'accounts' => [
+					'max_featured_tags' => FeaturedTag::MAX_PER_ACCOUNT,
 				],
 			],
 			'contact_account' => $this->contactAccount($description['contact_account'] ?? null),
