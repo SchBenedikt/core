@@ -8,7 +8,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 303 routes in total; 72 use the
+`/api/mastodon/v2`). There are 318 routes in total; 73 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -22,6 +22,13 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `instance.get` | `GET` | `/api/v1/instance` | no | — |
 | `media.upload` | `POST` | `/api/v1/media` | yes | 20 / 900 s |
 | `media.get` | `GET` | `/api/v1/media/{id}` | no | 240 / 60 s |
+| `media.status` | `GET` | `/api/v1/media/{id}/status` | no | 240 / 60 s |
+| `media.playlist` | `GET` | `/api/v1/media/{id}/playlist` | no | 240 / 60 s |
+| `media.rendition` | `GET` | `/api/v1/media/{id}/renditions/{ordinal}` | no | 240 / 60 s |
+| `media.rendition.media` | `GET` | `/api/v1/media/{id}/renditions/{ordinal}/media` | no | 240 / 60 s |
+| `media.captions` | `GET` | `/api/v1/media/{id}/captions` | no | 240 / 60 s |
+| `media.processing.retry` | `POST` | `/api/v1/media/{id}/processing/retry` | yes | 20 / 900 s |
+| `media.processing.cancel` | `DELETE` | `/api/v1/media/{id}/processing` | yes | 20 / 900 s |
 | `emoji.catalog` | `GET` | `/api/v1/custom_emojis` | no | 120 / 60 s |
 | `emoji.image` | `GET` | `/api/v1/emoji/{shortcode}` | no | 240 / 60 s |
 | `posts.create` | `POST` | `/api/v1/posts` | yes | 30 / 900 s |
@@ -44,6 +51,9 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `posts.source` | `GET` | `/api/v1/posts/{id}/source` | no | — |
 | `posts.delivery` | `GET` | `/api/v1/posts/{id}/delivery` | no | — |
 | `posts.replies` | `GET` | `/api/v1/posts/{id}/replies` | no | — |
+| `posts.likes` | `GET` | `/api/v1/posts/{id}/likes` | no | — |
+| `posts.boosts` | `GET` | `/api/v1/posts/{id}/boosts` | no | — |
+| `posts.quotes` | `GET` | `/api/v1/posts/{id}/quotes` | no | — |
 | `quote-authorizations.get` | `GET` | `/api/v1/quote-authorizations/{id}` | no | 120 / 60 s |
 | `quote-authorizations.revoke` | `DELETE` | `/api/v1/quote-authorizations/{id}` | yes | 30 / 900 s |
 | `posts.boost` | `POST` | `/api/v1/posts/{id}/boost` | yes | 30 / 900 s |
@@ -58,6 +68,9 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `atproto.feedGenerators.get` | `GET` | `/api/v1/atproto/feed-generators` | yes | 120 / 60 s |
 | `threads.get` | `GET` | `/api/v1/remote-posts/{id}/thread` | yes | 60 / 60 s |
 | `remote-posts.get` | `GET` | `/api/v1/remote-posts/{id}` | yes | 120 / 60 s |
+| `remote-posts.likes` | `GET` | `/api/v1/remote-posts/{id}/likes` | yes | 120 / 60 s |
+| `remote-posts.boosts` | `GET` | `/api/v1/remote-posts/{id}/boosts` | yes | 120 / 60 s |
+| `remote-posts.quotes` | `GET` | `/api/v1/remote-posts/{id}/quotes` | yes | 120 / 60 s |
 | `remote-posts.calendar` | `GET` | `/api/v1/remote-posts/{id}/calendar` | no | 120 / 60 s |
 | `remote-polls.get` | `GET` | `/api/v1/remote-polls/{id}` | yes | 120 / 60 s |
 | `remote-polls.vote` | `POST` | `/api/v1/remote-polls/{id}/votes` | yes | 30 / 900 s |
@@ -205,6 +218,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `mastodon.statuses.show` | `GET` | `/api/mastodon/v1/statuses/{id}` | no | 120 / 60 s |
 | `mastodon.statuses.context` | `GET` | `/api/mastodon/v1/statuses/{id}/context` | no | 60 / 60 s |
 | `mastodon.statuses.rebloggers` | `GET` | `/api/mastodon/v1/statuses/{id}/rebloggers` | no | 60 / 60 s |
+| `mastodon.statuses.favouriters` | `GET` | `/api/mastodon/v1/statuses/{id}/favourited_by` | no | 60 / 60 s |
 | `mastodon.statuses.translate` | `POST` | `/api/mastodon/v1/statuses/{id}/translate` | yes | 30 / 60 s |
 | `mastodon.polls.show` | `GET` | `/api/mastodon/v1/polls/{id}` | no | 120 / 60 s |
 | `mastodon.polls.vote` | `POST` | `/api/mastodon/v1/polls/{id}/votes` | yes, `write:statuses` | 30 / 900 s |
@@ -278,6 +292,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `compat.mastodon.statuses.show` | `GET` | `/api/v1/statuses/{id}` | no | 120 / 60 s |
 | `compat.mastodon.statuses.context` | `GET` | `/api/v1/statuses/{id}/context` | no | 60 / 60 s |
 | `compat.mastodon.statuses.rebloggers` | `GET` | `/api/v1/statuses/{id}/rebloggers` | no | 60 / 60 s |
+| `compat.mastodon.statuses.favouriters` | `GET` | `/api/v1/statuses/{id}/favourited_by` | no | 60 / 60 s |
 | `compat.mastodon.statuses.translate` | `POST` | `/api/v1/statuses/{id}/translate` | yes | 30 / 60 s |
 | `compat.mastodon.instance.translation_languages` | `GET` | `/api/v1/instance/translation_languages` | no | 120 / 60 s |
 | `compat.mastodon.instance.custom_emojis` | `GET` | `/api/v1/instance/custom_emojis` | no | 120 / 60 s |
@@ -429,6 +444,40 @@ is deleted only its author may read its media.
 A missing id or blob is `404 not_found`; an unknown variant is `400
 invalid_media_variant`; an instance without a configured `BlobStore` is `503
 media_not_configured`. The rule lives in `Service\\MediaAccess`.
+
+## Media processing
+
+```http
+GET    /api/v1/media/{id}/status
+GET    /api/v1/media/{id}/playlist
+GET    /api/v1/media/{id}/renditions/{ordinal}
+GET    /api/v1/media/{id}/renditions/{ordinal}/media
+GET    /api/v1/media/{id}/captions
+POST   /api/v1/media/{id}/processing/retry
+DELETE /api/v1/media/{id}/processing
+```
+
+A video uploaded while the host supplies a `MediaProcessor` starts `pending`:
+the original is already stored and playable, and a `media.process` job fills in
+the poster, adaptive renditions and captions. `GET …/status` is the polling
+surface — `{processing: {state, error, attempts, renditions, playlist_url,
+captions_url}}` with `state` one of `pending`, `processing`, `ready`, `failed`,
+`cancelled`. It follows the same `MediaAccess` rule as the media route, so a
+private video's processing state answers the same `404` as its bytes.
+
+Once `ready`, `…/playlist` serves the HLS master playlist derived from the
+stored rendition rows, `…/renditions/{ordinal}` the media playlist of one rung
+(its `{media}` placeholder resolved to the authorized media URL) and
+`…/renditions/{ordinal}/media` the rung bytes with single-range `206`/`416`
+answers. `…/captions` serves the WebVTT track as `text/vtt`. Every derived
+object is `404` while the attachment is not `ready` or never had one — a host
+without a processor simply finishes `ready` with an empty ladder.
+
+`POST …/processing/retry` (owner only) returns a `failed` or `cancelled`
+attachment to `pending` and re-queues the job; any other state is `422
+invalid_media_state`. `DELETE …/processing` (owner only) cancels queued or
+running work and removes already-written derived objects; terminal states are
+`422` as well. Non-owners get `404`, indistinguishable from an unknown id.
 
 ## Write a post
 
@@ -663,6 +712,34 @@ The remote projection counts only this caller's own state, not a remote total: t
 does not fetch a remote count on a read. Inbound reactions on local posts are
 counted in the neutral post detail (`post.interactions`) and in the Mastodon
 `favourites_count`; emoji reactions stay a separate list.
+
+## Per-post engagement collections
+
+```http
+GET /api/v1/posts/{id}/likes|boosts|quotes
+GET /api/v1/remote-posts/{id}/likes|boosts|quotes
+GET /api/v1/posts/{id}/replies
+GET /api/mastodon/v1/statuses/{id}/favourited_by
+```
+
+Every collection pages newest first with `limit` (default 20, max 40) plus a
+stable `before`/`before_id` cursor; `has_more`, `next_before` and
+`next_before_id` describe the continuation, and a malformed cursor answers
+`400 invalid_cursor`. The parent must be visible to the reader — a hidden or
+restricted post answers `404` like the detail read — and quote members pass
+the same per-viewer check as replies, so a collection never confirms what the
+reader could not open.
+
+Likes and boosts answer `{"members": [{"account": …, "at": …}], …}`; quotes
+answer `{"posts": […], …}` in the same post projection as the detail read.
+Local stores merge with observed remote rows: a local post's likes include
+inbound federated reactions and remote actors' stored `Announce` boosts, and a
+remote object's collections include this instance's outbound reactions and
+stored remote quotes. Only **observed** engagement is listed — peer-reported
+totals are never fetched or fabricated, and a remote actor's likes on a remote
+object are not stored anywhere, so they cannot appear. The Mastodon
+`favourited_by` collection is the same observed set in account shape, capped
+like `rebloggers`.
 
 ## Remote event calendar
 
