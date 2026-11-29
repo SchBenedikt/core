@@ -10,7 +10,9 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Tests\Recommendation;
 
 use AlohaSocial\Core\Domain\Federation\Block;
+use AlohaSocial\Core\Domain\Federation\HiddenDomain;
 use AlohaSocial\Core\Domain\Federation\InMemoryBlockRepository;
+use AlohaSocial\Core\Domain\Federation\InMemoryHiddenDomainRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryFollowingRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryMuteRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePostRepository;
@@ -106,6 +108,20 @@ final class RecommendationServiceTest extends TestCase
 		]);
 		$this->blocks->insert(new Block('block-1', self::ALICE, 'mallory', $this->clock->now()));
 		$this->mutes->save(new Mute(self::ALICE, 'trent', false, $this->clock->now()));
+
+		$ids = array_map(static fn ($item): string => $item->candidate->id, $service->feed(self::ALICE, 20)->items);
+
+		self::assertSame(['local:public'], $ids);
+	}
+
+	public function testHiddenDomainCandidatesNeverEnterTheFeed(): void
+	{
+		$hiddenDomains = new InMemoryHiddenDomainRepository();
+		$hiddenDomains->save(new HiddenDomain(self::ALICE, 'blocked.example', $this->clock->now()));
+		$service = $this->service([
+			$this->candidate('local:public', 'bob', 'public', $this->ago(10)),
+			$this->candidate('remote:hidden', 'https://blocked.example/users/carol', 'hidden', $this->ago(10)),
+		], hiddenDomains: $hiddenDomains);
 
 		$ids = array_map(static fn ($item): string => $item->candidate->id, $service->feed(self::ALICE, 20)->items);
 
@@ -486,6 +502,7 @@ final class RecommendationServiceTest extends TestCase
 		array $candidates = [],
 		bool $enabled = true,
 		?RecommendationCandidateRefresher $refresher = null,
+		?InMemoryHiddenDomainRepository $hiddenDomains = null,
 	): RecommendationService
 	{
 		$config = new ArrayConfig([
@@ -496,7 +513,7 @@ final class RecommendationServiceTest extends TestCase
 			$config,
 			new InMemoryRecommendationCandidateSource($candidates),
 			$this->store,
-			new StoredRecommendationEligibility($this->blocks, $this->mutes, new AllowsAllModeration(), $this->clock),
+			new StoredRecommendationEligibility($this->blocks, $this->mutes, new AllowsAllModeration(), $this->clock, $hiddenDomains),
 			new DefaultRecommendationRanker(),
 			$this->clock,
 			new RandomIdGenerator(),
