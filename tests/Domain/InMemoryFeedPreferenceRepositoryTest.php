@@ -44,4 +44,22 @@ final class InMemoryFeedPreferenceRepositoryTest extends TestCase
 		$repository->deletePreference('alice');
 		self::assertNull($repository->preference('alice'));
 	}
+
+	public function testReplyModeRoundTrips(): void
+	{
+		$repository = new InMemoryFeedPreferenceRepository();
+		$now = Time::parse('2026-11-25T10:00:00Z');
+
+		$repository->savePreference(new FeedPreference(
+			'alice',
+			false,
+			false,
+			$now,
+			replyMode: FeedPreference::REPLY_MODE_FOLLOWED,
+		));
+		$saved = $repository->preference('alice');
+		self::assertNotNull($saved);
+		self::assertSame(FeedPreference::REPLY_MODE_FOLLOWED, $saved->replyMode);
+		self::assertFalse($saved->hideReplies);
+	}
 }

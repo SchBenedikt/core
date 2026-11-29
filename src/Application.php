@@ -686,6 +686,7 @@ use AlohaSocial\Core\Service\Mastodon\MastodonApiConfig;
 use AlohaSocial\Core\Service\FeedAnchorProbe;
 use AlohaSocial\Core\Service\FeedMarkerService;
 use AlohaSocial\Core\Service\FeedPreferenceService;
+use AlohaSocial\Core\Service\ReplyAudienceService;
 use AlohaSocial\Core\Service\UserPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\GifService;
@@ -2208,6 +2209,7 @@ final readonly class Application
 			$transactions,
 		);
 		$feedPreferenceService = new FeedPreferenceService($feedPreferences, $clock);
+		$replyAudience = new ReplyAudienceService($followingRepository, $atprotoFollowRepository, $localRelationships);
 		$mastodonPreferences = new MastodonPreferences($userPreferenceService);
 		$translationService = new TranslationService($postService, $translationProvider);
 		// Remote actor lookup and media fetching require the bounded client and
@@ -2624,12 +2626,12 @@ final readonly class Application
 			->with(RemoveCollectionItemHandler::class, static fn (): RemoveCollectionItemHandler => new RemoveCollectionItemHandler($mediaCollectionService))
 			->with(BoostPostHandler::class, static fn (): BoostPostHandler => new BoostPostHandler($boostService))
 			->with(UnboostPostHandler::class, static fn (): UnboostPostHandler => new UnboostPostHandler($boostService))
-			->with(PublicTimelineHandler::class, static fn (): PublicTimelineHandler => new PublicTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService, $feedMarkerService, $timelinePageBudget, $aiContentService))
+			->with(PublicTimelineHandler::class, static fn (): PublicTimelineHandler => new PublicTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService, $feedMarkerService, $timelinePageBudget, $aiContentService, $replyAudience))
 			->with(AccountStatusesHandler::class, static fn (): AccountStatusesHandler => new AccountStatusesHandler($posts, $postService, $mediaService, $userPreferenceService, $aiContentService))
-			->with(HashtagTimelineHandler::class, static fn (): HashtagTimelineHandler => new HashtagTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService, $feedMarkerService, $timelinePageBudget, $aiContentService))
-			->with(LinkTimelineHandler::class, static fn (): LinkTimelineHandler => new LinkTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService, $timelinePageBudget, $aiContentService))
+			->with(HashtagTimelineHandler::class, static fn (): HashtagTimelineHandler => new HashtagTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService, $feedMarkerService, $timelinePageBudget, $aiContentService, $replyAudience))
+			->with(LinkTimelineHandler::class, static fn (): LinkTimelineHandler => new LinkTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService, $timelinePageBudget, $aiContentService, $replyAudience))
 			->with(RelatedTagsHandler::class, static fn (): RelatedTagsHandler => new RelatedTagsHandler($timelines))
-			->with(FollowedHashtagTimelineHandler::class, static fn (): FollowedHashtagTimelineHandler => new FollowedHashtagTimelineHandler($followedHashtagService, $timelines, $mediaService, $filterService, $feedPreferenceService, $timelinePageBudget, $aiContentService))
+			->with(FollowedHashtagTimelineHandler::class, static fn (): FollowedHashtagTimelineHandler => new FollowedHashtagTimelineHandler($followedHashtagService, $timelines, $mediaService, $filterService, $feedPreferenceService, $timelinePageBudget, $aiContentService, $replyAudience))
 			->with(FollowedTagsHandler::class, static fn (): FollowedTagsHandler => new FollowedTagsHandler($followedHashtagService))
 			->with(FollowHashtagHandler::class, static fn (): FollowHashtagHandler => new FollowHashtagHandler($followedHashtagService))
 			->with(UnfollowHashtagHandler::class, static fn (): UnfollowHashtagHandler => new UnfollowHashtagHandler($followedHashtagService))
@@ -2639,7 +2641,7 @@ final readonly class Application
 			->with(DomainHidesHandler::class, static fn (): DomainHidesHandler => new DomainHidesHandler($domainHideService))
 			->with(HideDomainHandler::class, static fn (): HideDomainHandler => new HideDomainHandler($domainHideService))
 			->with(UnhideDomainHandler::class, static fn (): UnhideDomainHandler => new UnhideDomainHandler($domainHideService))
-			->with(HomeTimelineHandler::class, static fn (): HomeTimelineHandler => new HomeTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService, $feedMarkerService, $conversationGrouping, $timelinePageBudget, $aiContentService))
+			->with(HomeTimelineHandler::class, static fn (): HomeTimelineHandler => new HomeTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService, $feedMarkerService, $conversationGrouping, $timelinePageBudget, $aiContentService, $replyAudience))
 			->with(GetFeedPreferencesHandler::class, static fn (): GetFeedPreferencesHandler => new GetFeedPreferencesHandler($feedPreferenceService))
 			->with(UpdateFeedPreferencesHandler::class, static fn (): UpdateFeedPreferencesHandler => new UpdateFeedPreferencesHandler($feedPreferenceService))
 			->with(GetPreferencesHandler::class, static fn (): GetPreferencesHandler => new GetPreferencesHandler($userPreferenceService))

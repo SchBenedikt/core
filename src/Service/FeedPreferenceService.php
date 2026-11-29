@@ -52,6 +52,7 @@ final class FeedPreferenceService
 		$hideReplies = $this->boolean($changes, 'hide_replies', $current->hideReplies, $errors);
 		$hideBoosts = $this->boolean($changes, 'hide_boosts', $current->hideBoosts, $errors);
 		$threadSort = $this->threadSort($changes, $current->threadSort, $errors);
+		$replyMode = $this->replyMode($changes, $current, $hideReplies, $errors);
 
 		if ($errors !== []) {
 			throw new ValidationException($errors);
@@ -62,6 +63,7 @@ final class FeedPreferenceService
 			$hideBoosts,
 			$threadSort,
 			Time::toSecondPrecision($this->clock->now()),
+			$replyMode,
 		);
 		$this->preferences->savePreference($preference);
 
@@ -85,6 +87,36 @@ final class FeedPreferenceService
 		}
 
 		return $changes[$field];
+	}
+
+	/**
+	 * The reply mode a patch leaves behind.
+	 *
+	 * `reply_mode` is the explicit control; a legacy `hide_replies` write maps
+	 * onto `none`/`all` because the boolean cannot express `followed`. When
+	 * neither key is present the stored mode survives untouched.
+	 *
+	 * @param array<string, mixed> $changes
+	 * @param array<string, string> $errors
+	 */
+	private function replyMode(array $changes, FeedPreference $current, bool $hideReplies, array &$errors): string
+	{
+		if (array_key_exists('reply_mode', $changes)) {
+			$value = $changes['reply_mode'];
+			if (!is_string($value) || !in_array($value, FeedPreference::REPLY_MODES, true)) {
+				$errors['reply_mode'] = 'reply_mode must be one of ' . implode(', ', FeedPreference::REPLY_MODES) . '.';
+
+				return $current->replyMode;
+			}
+
+			return $value;
+		}
+
+		if (array_key_exists('hide_replies', $changes)) {
+			return $hideReplies ? FeedPreference::REPLY_MODE_NONE : FeedPreference::REPLY_MODE_ALL;
+		}
+
+		return $current->replyMode;
 	}
 
 	/**

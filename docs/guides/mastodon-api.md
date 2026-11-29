@@ -96,8 +96,10 @@ requires `read:statuses`, supports `limit`, `max_id` and `since_id`, and returns
 a `Link` next-page cursor; `min_id` is not supported on this route.
 
 The home, public and hashtag timelines honor the reader's stored feed
-preferences (`hide_replies`, `hide_boosts`, managed through
-`GET`/`PATCH /api/v1/feed/preferences` on the native API). A stored preference
+preferences (`reply_mode`, `hide_boosts`, managed through
+`GET`/`PATCH /api/v1/feed/preferences` on the native API). `reply_mode` is
+`all`, `followed` or `none` (the default); the legacy `hide_replies` flag is a
+projection of it and stays readable for older clients. A stored preference
 applies to the compatibility surface exactly as it does to the native one —
 including hiding a remote boost whose object is a reply — while a reader who
 never saved a preference keeps the historical Mastodon behaviour of showing

@@ -13,6 +13,7 @@ use AlohaSocial\Core\Domain\Filter\FilterAction;
 use AlohaSocial\Core\Domain\Filter\FilterContext;
 use AlohaSocial\Core\Domain\Filter\FilterMatch;
 use AlohaSocial\Core\Domain\Timeline\ConversationGroup;
+use AlohaSocial\Core\Domain\Timeline\FeedPreference;
 use AlohaSocial\Core\Domain\Timeline\TimelineEntry;
 use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
@@ -25,6 +26,7 @@ use AlohaSocial\Core\Service\FeedPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\InvalidCursorException;
 use AlohaSocial\Core\Service\MediaService;
+use AlohaSocial\Core\Service\ReplyAudienceService;
 use AlohaSocial\Core\Service\TimelinePageBudget;
 use AlohaSocial\Core\Service\TimelineService;
 use AlohaSocial\Core\Support\Time;
@@ -55,6 +57,7 @@ final class HomeTimelineHandler implements Handler
 		private readonly ?ConversationGroupingService $grouping = null,
 		private readonly ?TimelinePageBudget $pageBudget = null,
 		private readonly ?AiContentService $aiContent = null,
+		private readonly ?ReplyAudienceService $replyAudience = null,
 	) {
 	}
 
@@ -72,16 +75,18 @@ final class HomeTimelineHandler implements Handler
 		// Query parameters win over the reader's persisted preference, which
 		// in turn falls back to the historical defaults: replies hidden,
 		// boosts shown. A viewer who wants conversation content opts in with
-		// hide_replies=false or the feed preferences route.
+		// reply_mode=all|followed, the legacy hide_replies flag, or the feed
+		// preferences route. `followed` keeps replies only from accounts the
+		// reader follows; the per-entry check runs inside the scan loop so a
+		// dropped reply still advances the bounded page scan.
 		$stored = $this->feedPreferences?->preference($userId);
 		$hideBoostsParam = $request->queryParam('hide_boosts');
 		$hideBoosts = $hideBoostsParam === null
 			? ($stored->hideBoosts ?? false)
 			: in_array(strtolower($hideBoostsParam), ['1', 'true'], true);
-		$hideRepliesParam = $request->queryParam('hide_replies');
-		$hideReplies = $hideRepliesParam === null
-			? ($stored->hideReplies ?? true)
-			: !in_array(strtolower($hideRepliesParam), ['0', 'false', 'no'], true);
+		$replyMode = FeedReplyMode::resolve($request, $stored, true);
+		$hideReplies = $replyMode === FeedPreference::REPLY_MODE_NONE;
+		$followedReplies = FeedReplyMode::followedSet($replyMode, $userId, $this->replyAudience);
 		$groupedParam = $request->queryParam('grouped');
 		$grouped = $this->grouping !== null
 			&& $groupedParam !== null
@@ -90,6 +95,7 @@ final class HomeTimelineHandler implements Handler
 			// Grouping is the reply presentation: replies must be fetched so
 			// they can collapse into their conversation instead of vanishing.
 			$hideReplies = false;
+			$followedReplies = null;
 		}
 		$kept = [];
 		$matches = [];
@@ -139,6 +145,12 @@ final class HomeTimelineHandler implements Handler
 				}
 
 				foreach ($page->entries as $entry) {
+					if ($followedReplies !== null
+						&& ReplyAudienceService::isHiddenReply($entry, $followedReplies)
+					) {
+						continue;
+					}
+
 					$match = $this->filters?->matchEntry($userId, FilterContext::Home, $entry);
 					if ($match?->action === FilterAction::Hide) {
 						continue;
