@@ -821,6 +821,141 @@ final class RemotePostFactoryTest extends TestCase
 		self::assertNotNull($pending->revision);
 	}
 
+	public function testACreateKeepsVerifiedEmojiTagsAndItsContentLanguage(): void
+	{
+		$post = $this->factory->fromCreate(self::ACTOR, $this->create([
+			'id' => 'https://peer.example/notes/emoji',
+			'type' => 'Note',
+			'content' => '<p>Hello :blobcat:</p>',
+			'contentMap' => [
+				'en' => '<p>Hello :blobcat:</p>',
+				'ja' => '<p>こんにちは</p>',
+			],
+			'tag' => [
+				[
+					'type' => 'Emoji',
+					'name' => ':blobcat:',
+					'icon' => ['type' => 'Image', 'url' => 'https://cdn.example/blobcat.png'],
+				],
+				// A bare name and a plain-string icon verify the same way.
+				[
+					'type' => 'Emoji',
+					'name' => 'wave',
+					'icon' => 'https://cdn.example/wave.png',
+				],
+				// An http icon is not a verified emoji source and is dropped.
+				[
+					'type' => 'Emoji',
+					'name' => ':insecure:',
+					'icon' => ['url' => 'http://insecure.example/x.png'],
+				],
+				['type' => 'Hashtag', 'name' => 'wave'],
+			],
+			// Misskey-style emoji map: shortcode => icon URL.
+			'emoji' => [
+				':party:' => 'https://cdn.example/party.png',
+				'not a shortcode' => 'https://cdn.example/nope.png',
+			],
+			'attributedTo' => self::ACTOR,
+		]));
+
+		self::assertSame('en', $post->metadata?->language);
+		self::assertSame([
+			['shortcode' => 'blobcat', 'url' => 'https://cdn.example/blobcat.png'],
+			['shortcode' => 'wave', 'url' => 'https://cdn.example/wave.png'],
+			['shortcode' => 'party', 'url' => 'https://cdn.example/party.png'],
+		], $post->metadata?->emojis);
+	}
+
+	public function testAnAmbiguousOrUnmatchedContentMapLeavesTheLanguageUnknown(): void
+	{
+		// Two languages claim the identical stored text: which one the
+		// origin meant is unverifiable, so the language stays unknown.
+		$ambiguous = $this->factory->fromCreate(self::ACTOR, $this->create([
+			'id' => 'https://peer.example/notes/ambiguous',
+			'type' => 'Note',
+			'content' => 'same text',
+			'contentMap' => ['en' => 'same text', 'de' => 'same text'],
+			'attributedTo' => self::ACTOR,
+		]));
+		self::assertNull($ambiguous->metadata?->language);
+
+		// The stored content matches no translation entry at all.
+		$unmatched = $this->factory->fromCreate(self::ACTOR, $this->create([
+			'id' => 'https://peer.example/notes/unmatched',
+			'type' => 'Note',
+			'content' => 'edited after the map',
+			'contentMap' => ['en' => 'original text'],
+			'attributedTo' => self::ACTOR,
+		]));
+		self::assertNull($unmatched->metadata?->language);
+	}
+
+	public function testAnUpdateReplacesEmojiAndLanguageOnlyWhenItClaimsThem(): void
+	{
+		$target = $this->factory->fromCreate(self::ACTOR, $this->create([
+			'id' => 'https://peer.example/notes/evolving',
+			'type' => 'Note',
+			'content' => '<p>Hello :blobcat:</p>',
+			'contentMap' => ['en' => '<p>Hello :blobcat:</p>'],
+			'tag' => [
+				[
+					'type' => 'Emoji',
+					'name' => ':blobcat:',
+					'icon' => ['url' => 'https://cdn.example/blobcat.png'],
+				],
+			],
+			'attributedTo' => self::ACTOR,
+		]));
+		self::assertSame('en', $target->metadata?->language);
+
+		// New content without a contentMap cannot prove a language, so the
+		// stored claim is cleared rather than kept stale.
+		$updated = $this->factory->fromUpdate($target, [
+			'id' => 'https://peer.example/updates/evolving',
+			'type' => 'Update',
+			'object' => [
+				'id' => 'https://peer.example/notes/evolving',
+				'type' => 'Note',
+				'content' => '<p>Hello again</p>',
+				'updated' => '2026-11-11T11:30:00Z',
+				'attributedTo' => self::ACTOR,
+			],
+		]);
+
+		self::assertNull($updated->metadata?->language);
+		// The tag field was not claimed, so the stored emoji list survives.
+		self::assertSame([
+			['shortcode' => 'blobcat', 'url' => 'https://cdn.example/blobcat.png'],
+		], $updated->metadata?->emojis);
+
+		// A claimed tag list replaces the stored one wholesale.
+		$updated = $this->factory->fromUpdate($updated, [
+			'id' => 'https://peer.example/updates/evolving-2',
+			'type' => 'Update',
+			'object' => [
+				'id' => 'https://peer.example/notes/evolving',
+				'type' => 'Note',
+				'content' => '<p>Hello :wave:</p>',
+				'contentMap' => ['de' => '<p>Hello :wave:</p>'],
+				'tag' => [
+					[
+						'type' => 'Emoji',
+						'name' => ':wave:',
+						'icon' => ['url' => 'https://cdn.example/wave.png'],
+					],
+				],
+				'updated' => '2026-11-11T11:45:00Z',
+				'attributedTo' => self::ACTOR,
+			],
+		]);
+
+		self::assertSame('de', $updated->metadata?->language);
+		self::assertSame([
+			['shortcode' => 'wave', 'url' => 'https://cdn.example/wave.png'],
+		], $updated->metadata?->emojis);
+	}
+
 	/**
 	 * @param array<string, mixed> $object
 	 *

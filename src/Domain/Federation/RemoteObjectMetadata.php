@@ -14,12 +14,17 @@ use Exception;
 use InvalidArgumentException;
 use JsonException;
 
+use function array_is_list;
+use function count;
 use function is_array;
 use function is_int;
 use function is_string;
 use function json_decode;
 use function json_encode;
 use function mb_strlen;
+use function parse_url;
+use function preg_match;
+use function strtolower;
 use function trim;
 
 use const JSON_THROW_ON_ERROR;
@@ -37,10 +42,25 @@ final readonly class RemoteObjectMetadata
 {
 	public const MAX_TITLE_LENGTH = 255;
 
+	public const MAX_EMOJIS = 32;
+
+	public const MAX_LANGUAGE_LENGTH = 35;
+
+	public const MAX_SHORTCODE_LENGTH = 64;
+
+	/**
+	 * @param ?string $language a BCP 47 tag proven at ingest, or null when the
+	 *        origin's language cannot be verified from the stored content
+	 * @param list<array{shortcode: string, url: string}> $emojis verified
+	 *        custom emoji: a shortcode plus its https icon URL, both carried
+	 *        by the origin's own tag or emoji declarations
+	 */
 	public function __construct(
 		public ?string $title = null,
 		public ?RemoteEventMetadata $event = null,
 		public ?RemoteMediaMetadata $media = null,
+		public ?string $language = null,
+		public array $emojis = [],
 	) {
 		if ($title !== null) {
 			if (trim($title) === '') {
@@ -51,11 +71,43 @@ final readonly class RemoteObjectMetadata
 				throw new InvalidArgumentException('The title is too long.');
 			}
 		}
+
+		if ($language !== null
+			&& (mb_strlen($language) > self::MAX_LANGUAGE_LENGTH
+				|| preg_match('/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/D', $language) !== 1)
+		) {
+			throw new InvalidArgumentException('The language is not a valid language tag.');
+		}
+
+		if (count($emojis) > self::MAX_EMOJIS) {
+			throw new InvalidArgumentException('An object has too many custom emoji.');
+		}
+
+		foreach ($emojis as $emoji) {
+			$shortcode = is_array($emoji) ? ($emoji['shortcode'] ?? null) : null;
+			$url = is_array($emoji) ? ($emoji['url'] ?? null) : null;
+			if (!is_string($shortcode) || $shortcode === ''
+				|| mb_strlen($shortcode) > self::MAX_SHORTCODE_LENGTH
+				|| !is_string($url) || $url === ''
+				|| mb_strlen($url) > RemoteMediaMetadata::MAX_URL_LENGTH
+			) {
+				throw new InvalidArgumentException('A custom emoji needs a bounded shortcode and icon URL.');
+			}
+
+			$parts = parse_url($url);
+			if (!is_array($parts)
+				|| strtolower((string) ($parts['scheme'] ?? '')) !== 'https'
+				|| ($parts['host'] ?? '') === ''
+			) {
+				throw new InvalidArgumentException('A custom emoji icon must be an absolute https URL.');
+			}
+		}
 	}
 
 	public function isEmpty(): bool
 	{
-		return $this->title === null && $this->event === null && $this->media === null;
+		return $this->title === null && $this->event === null && $this->media === null
+			&& $this->language === null && $this->emojis === [];
 	}
 
 	/**
@@ -67,6 +119,8 @@ final readonly class RemoteObjectMetadata
 			'title' => $this->title,
 			'event' => $this->event?->toArray(),
 			'media' => $this->media?->toArray(),
+			'language' => $this->language,
+			'emojis' => $this->emojis,
 		];
 	}
 
@@ -139,7 +193,32 @@ final readonly class RemoteObjectMetadata
 				);
 			}
 
-			$metadata = new self($title, $event, $media);
+			$emojis = [];
+			if (is_array($data['emojis'] ?? null) && array_is_list($data['emojis'])) {
+				foreach ($data['emojis'] as $emoji) {
+					if (count($emojis) >= self::MAX_EMOJIS) {
+						break;
+					}
+
+					$shortcode = is_array($emoji) && is_string($emoji['shortcode'] ?? null)
+						? $emoji['shortcode']
+						: null;
+					$url = is_array($emoji) && is_string($emoji['url'] ?? null)
+						? $emoji['url']
+						: null;
+					if ($shortcode !== null && $shortcode !== '' && $url !== null && $url !== '') {
+						$emojis[] = ['shortcode' => $shortcode, 'url' => $url];
+					}
+				}
+			}
+
+			$metadata = new self(
+				$title,
+				$event,
+				$media,
+				isset($data['language']) && is_string($data['language']) ? $data['language'] : null,
+				$emojis,
+			);
 
 			return $metadata->isEmpty() ? null : $metadata;
 		} catch (InvalidArgumentException) {
