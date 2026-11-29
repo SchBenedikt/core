@@ -386,6 +386,83 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 		self::assertSame(Visibility::Followers, $found->audience);
 	}
 
+	public function testUpdatePostContentRefreshesLiveBoostSnapshots(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->remote('activity-1', 'note-1', 'bob', '2026-11-11T10:00:00Z'));
+		$repository->insert($this->remote(
+			'announce-1',
+			'note-1',
+			'carol',
+			'2026-11-11T10:05:00Z',
+			RemotePostKind::Boost,
+		));
+
+		self::assertTrue($repository->updatePostContent(
+			'note-1',
+			'bob',
+			'edited',
+			null,
+			Time::parse('2026-11-11T11:00:00Z'),
+		));
+
+		$boost = $repository->findByActivityId('announce-1');
+		self::assertNotNull($boost);
+		self::assertSame('edited', $boost->content);
+		self::assertSame('2026-11-11T10:05:00Z', Time::format($boost->publishedAt));
+	}
+
+	public function testSoftDeleteBoostsByObjectIdRemovesEveryLiveWrapper(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->remote('activity-1', 'note-1', 'bob', '2026-11-11T10:00:00Z'));
+		$repository->insert($this->remote(
+			'announce-1',
+			'note-1',
+			'carol',
+			'2026-11-11T10:05:00Z',
+			RemotePostKind::Boost,
+		));
+		$repository->insert($this->remote(
+			'announce-2',
+			'note-1',
+			'dave',
+			'2026-11-11T10:06:00Z',
+			RemotePostKind::Boost,
+		));
+		$repository->insert($this->remote(
+			'announce-other',
+			'note-2',
+			'carol',
+			'2026-11-11T10:07:00Z',
+			RemotePostKind::Boost,
+		));
+		$repository->insert($this->remote(
+			'announce-deleted',
+			'note-1',
+			'erin',
+			'2026-11-11T10:08:00Z',
+			RemotePostKind::Boost,
+		));
+		$repository->softDeleteByActivityId(
+			'announce-deleted',
+			'erin',
+			Time::parse('2026-11-11T10:09:00Z'),
+		);
+
+		$removed = $repository->softDeleteBoostsByObjectId('note-1', Time::parse('2026-11-11T11:00:00Z'));
+
+		self::assertSame(2, $removed);
+		foreach (['announce-1', 'announce-2'] as $activityId) {
+			$row = $repository->findByActivityId($activityId);
+			self::assertNotNull($row);
+			self::assertNotNull($row->deletedAt);
+		}
+		$other = $repository->findByActivityId('announce-other');
+		self::assertNotNull($other);
+		self::assertNull($other->deletedAt);
+	}
+
 	protected function remote(
 		string $activityId,
 		string $objectId,
