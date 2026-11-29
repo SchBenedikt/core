@@ -413,6 +413,20 @@ final class ActivityFactory
 	}
 
 	/**
+	 * The note as a standalone dereferenceable document.
+	 *
+	 * Peers resolve the object id of an inbound or outbound activity by
+	 * fetching it; the reply is the same note Create and Update embed,
+	 * wrapped in a context so the document stands alone.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function noteDocument(Post $post): array
+	{
+		return ['@context' => self::CONTEXT] + $this->note($post);
+	}
+
+	/**
 	 * The note document itself, shared by Create and Update.
 	 *
 	 * @return array<string, mixed>
