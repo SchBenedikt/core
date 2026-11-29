@@ -38,6 +38,14 @@ final readonly class RemoteEventMetadata
 		public ?string $location = null,
 		public ?string $participationUrl = null,
 		public ?RemoteEventStatus $status = null,
+		/**
+		 * Whether the peer published calendar dates rather than instants.
+		 *
+		 * An all-day Event carries a full-date `startTime` (`2026-06-01`),
+		 * not an RFC 3339 timestamp; the flag keeps that distinction so an
+		 * iCalendar export emits `VALUE=DATE` instead of inventing a time.
+		 */
+		public bool $allDay = false,
 	) {
 		$name = trim($name);
 		if ($name === '') {
@@ -73,6 +81,7 @@ final readonly class RemoteEventMetadata
 			'location' => $this->location,
 			'participation_url' => $this->participationUrl,
 			'status' => $this->status?->value,
+			'all_day' => $this->allDay,
 		];
 	}
 }

@@ -112,6 +112,7 @@ final readonly class RemoteObjectMetadata
 						? $eventData['participation_url']
 						: null,
 					status: RemoteEventStatus::fromActivityValue($eventData['status'] ?? null),
+					allDay: ($eventData['all_day'] ?? false) === true,
 				);
 			}
 
