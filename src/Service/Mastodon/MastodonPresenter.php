@@ -425,7 +425,9 @@ final class MastodonPresenter
 			return [
 				'url' => $url,
 				'title' => $event->name,
-				'description' => '',
+				// Only the place the peer published; a bare name stays a
+				// name, and nothing is geocoded or completed locally.
+				'description' => $event->place?->summary() ?? $event->location ?? '',
 				'type' => 'link',
 			];
 		}

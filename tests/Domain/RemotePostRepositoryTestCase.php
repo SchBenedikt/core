@@ -15,6 +15,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteEventStatus;
 use AlohaSocial\Core\Domain\Federation\RemoteMediaMetadata;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectMetadata;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
+use AlohaSocial\Core\Domain\Federation\RemotePlaceMetadata;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
@@ -85,6 +86,12 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 					location: 'Town hall',
 					participationUrl: 'https://mobilizon.example/events/1/participate',
 					status: RemoteEventStatus::Confirmed,
+					place: new RemotePlaceMetadata(
+						name: 'Town hall',
+						address: '1 Main St, Springfield',
+						latitude: 52.52,
+						longitude: 13.405,
+					),
 				),
 				media: new RemoteMediaMetadata(durationSeconds: 90, sources: ['video/mp4' => 'https://cdn.example/v.mp4']),
 			),
@@ -96,6 +103,10 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 		self::assertSame(RemoteObjectType::Event, $found->objectType);
 		self::assertSame('Concert', $found->metadata?->title);
 		self::assertSame('Town hall', $found->metadata?->event?->location);
+		self::assertSame('Town hall', $found->metadata?->event?->place?->name);
+		self::assertSame('1 Main St, Springfield', $found->metadata?->event?->place?->address);
+		self::assertSame(52.52, $found->metadata?->event?->place?->latitude);
+		self::assertSame(13.405, $found->metadata?->event?->place?->longitude);
 		self::assertSame(RemoteEventStatus::Confirmed, $found->metadata?->event?->status);
 		self::assertSame('2026-12-01T18:00:00Z', Time::format($found->metadata->event->startsAt));
 		self::assertSame(90, $found->metadata?->media?->durationSeconds);

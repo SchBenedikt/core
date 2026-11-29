@@ -29,6 +29,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
 use AlohaSocial\Core\Domain\Federation\RemoteEventMetadata;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectMetadata;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
+use AlohaSocial\Core\Domain\Federation\RemotePlaceMetadata;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostImporter;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
@@ -608,6 +609,11 @@ final class MastodonApiTest extends TestCase
 				event: new RemoteEventMetadata(
 					name: 'Community meetup',
 					startsAt: $this->clock->now(),
+					location: 'Town hall',
+					place: new RemotePlaceMetadata(
+						name: 'Town hall',
+						address: '1 Main St',
+					),
 					participationUrl: 'https://events.example/e/meetup-1',
 				),
 			),
@@ -632,6 +638,8 @@ final class MastodonApiTest extends TestCase
 		self::assertSame('link', $card['type']);
 		self::assertSame('https://events.example/e/meetup-1', $card['url']);
 		self::assertSame('Community meetup', $card['title']);
+		// The card description carries only the place the peer published.
+		self::assertSame('Town hall, 1 Main St', $card['description']);
 	}
 
 	public function testARemoteNoteWithoutAStoredLinkKeepsACardlessProjection(): void
