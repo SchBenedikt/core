@@ -16,6 +16,7 @@ use AlohaSocial\Core\Domain\Federation\PendingFollowerCursorRepository;
 use AlohaSocial\Core\Jobs\JobQueue;
 use AlohaSocial\Core\Jobs\JobSubject;
 use AlohaSocial\Core\Jobs\JobType;
+use AlohaSocial\Core\Platform\Db\TransactionRunner;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
 
 use function trim;
@@ -40,6 +41,7 @@ final class FollowRequestService
 		private readonly FollowerService $followerService,
 		private readonly ActivityFactory $activities,
 		private readonly JobQueue $queue,
+		private readonly ?TransactionRunner $transactions = null,
 	) {
 	}
 
@@ -183,22 +185,39 @@ final class FollowRequestService
 		}
 
 		$to = $accept ? FollowState::Accepted : FollowState::Rejected;
-		// Claim the transition before queueing: two racing requests must not
-		// both send a signed answer for the same pending row.
-		if (!$this->followers->updateState($follower->id, $localUserId, FollowState::Pending, $to)) {
-			throw new FollowRequestNotFoundException('Follow request was already answered.');
-		}
 
-		$activity = $accept
-			? $this->activities->acceptFollow($localUserId, $follower->id, $follow)
-			: $this->activities->rejectFollow($localUserId, $follower->id, $follow);
+		// The state claim and its signed answer commit together: a queue
+		// failure rolls the claim back, so the request stays pending and the
+		// owner can answer again instead of stranding a response the peer
+		// never received.
+		$this->write(function () use ($follower, $localUserId, $to, $accept, $follow): void {
+			// Claim the transition before queueing: two racing requests must not
+			// both send a signed answer for the same pending row.
+			if (!$this->followers->updateState($follower->id, $localUserId, FollowState::Pending, $to)) {
+				throw new FollowRequestNotFoundException('Follow request was already answered.');
+			}
 
-		$this->queue->push(JobType::FEDERATION_DELIVER, [
-			'inbox' => $follower->inboxUrl,
-			'activity' => $activity,
-			'key_id' => $this->activities->keyId($localUserId),
-		], subject: JobSubject::account($localUserId));
+			$activity = $accept
+				? $this->activities->acceptFollow($localUserId, $follower->id, $follow)
+				: $this->activities->rejectFollow($localUserId, $follower->id, $follow);
+
+			$this->queue->push(JobType::FEDERATION_DELIVER, [
+				'inbox' => $follower->inboxUrl,
+				'activity' => $activity,
+				'key_id' => $this->activities->keyId($localUserId),
+			], subject: JobSubject::account($localUserId));
+		});
 
 		return $accept ? $follower->withState(FollowState::Accepted) : $follower;
+	}
+
+	private function write(callable $work): void
+	{
+		if ($this->transactions === null) {
+			$work();
+			return;
+		}
+
+		$this->transactions->transaction($work);
 	}
 }
