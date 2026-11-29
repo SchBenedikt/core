@@ -166,6 +166,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonListAccountsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonListHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonListsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonListTimelineHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonMarkersHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonMediaUploadHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonMuteAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonMutesHandler;
@@ -194,6 +195,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonUnbookmarkStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnfavouriteStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateListHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateMediaHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonUpdateMarkersHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUpdateStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonVerifyCredentialsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonVotePollHandler;
@@ -1927,6 +1929,24 @@ final class Routes
 				rateLimit: '30/900',
 				requiredScopes: ['write:notifications'],
 				summary: 'Mark every unread notification of the signed-in account read.',
+			),
+			new Route(
+				name: 'mastodon.markers.list',
+				method: 'GET',
+				path: $mastodon . '/markers',
+				handler: MastodonMarkersHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/60',
+				summary: 'Read anchors of the signed-in account for the supported feeds.',
+			),
+			new Route(
+				name: 'mastodon.markers.update',
+				method: 'PUT',
+				path: $mastodon . '/markers',
+				handler: MastodonUpdateMarkersHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/60',
+				summary: 'Advance or clear read anchors for the supported feeds.',
 			),
 			new Route(
 				name: 'mastodon.search',

@@ -7,8 +7,7 @@ and versioned under `/api/v1` except the liveness probe, the protocol
 endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
-defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 263 routes in total; 62 use the
+defaults to `/api/mastodon/v1`). There are 267 routes in total; 64 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -235,6 +234,8 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `mastodon.notifications.unread_count` | `GET` | `/api/mastodon/v1/notifications/unread_count` | yes, `read:notifications` | 60 / 60 s |
 | `mastodon.notifications.dismiss` | `POST` | `/api/mastodon/v1/notifications/{id}/dismiss` | yes, `write:notifications` | 30 / 900 s |
 | `mastodon.notifications.clear` | `POST` | `/api/mastodon/v1/notifications/clear` | yes, `write:notifications` | 30 / 900 s |
+| `mastodon.markers.list` | `GET` | `/api/mastodon/v1/markers` | yes | 60 / 60 s |
+| `mastodon.markers.update` | `PUT` | `/api/mastodon/v1/markers` | yes | 30 / 60 s |
 | `mastodon.search` | `GET` | `/api/mastodon/v1/search` | yes, `read:search` | 60 / 60 s |
 
 | `compat.mastodon.media.update` | `PUT` | `/api/v1/media/{id}` | yes, `write:media` | 30 / 900 s |
@@ -259,6 +260,8 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `compat.mastodon.statuses.bookmark` | `POST` | `/api/v1/statuses/{id}/bookmark` | yes, `write:bookmarks` | 30 / 900 s |
 | `compat.mastodon.statuses.unbookmark` | `POST` | `/api/v1/statuses/{id}/unbookmark` | yes, `write:bookmarks` | 30 / 900 s |
 | `compat.mastodon.bookmarks` | `GET` | `/api/v1/bookmarks` | yes, `read:bookmarks` | 60 / 60 s |
+| `compat.mastodon.markers.list` | `GET` | `/api/v1/markers` | yes | 60 / 60 s |
+| `compat.mastodon.markers.update` | `PUT` | `/api/v1/markers` | yes | 30 / 60 s |
 | `compat.mastodon.lists.list` | `GET` | `/api/v1/lists` | yes, `read:lists` | 60 / 60 s |
 | `compat.mastodon.lists.create` | `POST` | `/api/v1/lists` | yes, `write:lists` | 30 / 900 s |
 | `compat.mastodon.lists.show` | `GET` | `/api/v1/lists/{id}` | yes, `read:lists` | 60 / 60 s |
