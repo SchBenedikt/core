@@ -20,6 +20,7 @@ use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Platform\Clock\Clock;
+use AlohaSocial\Core\Support\HttpUrl;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use Exception;
@@ -113,7 +114,7 @@ final class RemotePostFactory
 	{
 		$object = $activity['object'] ?? null;
 		$public = 'https://www.w3.org/ns/activitystreams#Public';
-		$followers = $followersUrl ?? rtrim($actorId, '/') . '/followers';
+		$followers = $this->followersCollection($actorId, $followersUrl);
 		$recipients = [];
 		foreach ([$activity, is_array($object) ? $object : []] as $document) {
 			$documentRecipients = [];
@@ -155,6 +156,24 @@ final class RemotePostFactory
 	}
 
 	/**
+	 * The followers collection an audience claim may name for this actor.
+	 *
+	 * Only a collection on the actor's own server counts: the actor-advertised
+	 * URL is honoured when it is, and the conventional `{actor}/followers`
+	 * URL is the fallback. A foreign claim is ignored, so one actor cannot
+	 * borrow another actor's private collection as its audience — a post
+	 * addressed to it then matches nothing and is refused.
+	 */
+	private function followersCollection(string $actorId, ?string $advertised): string
+	{
+		if ($advertised !== null && HttpUrl::sameServer($actorId, $advertised)) {
+			return $advertised;
+		}
+
+		return rtrim($actorId, '/') . '/followers';
+	}
+
+	/**
 	 * An Announce is often addressed publicly even when its embedded object is
 	 * not. The stored target's audience wins; otherwise the activity's own
 	 * recipients are the only available signal. Unknown stays unknown and
@@ -162,10 +181,10 @@ final class RemotePostFactory
 	 *
 	 * @param array<string, mixed> $activity
 	 */
-	private function optionalAudience(string $actorId, array $activity): ?Visibility
+	private function optionalAudience(string $actorId, array $activity, ?string $followersUrl = null): ?Visibility
 	{
 		$public = 'https://www.w3.org/ns/activitystreams#Public';
-		$followers = rtrim($actorId, '/') . '/followers';
+		$followers = $this->followersCollection($actorId, $followersUrl);
 		$recipients = $this->recipientIds($activity);
 
 		if (in_array($public, $recipients, true)) {
@@ -216,13 +235,13 @@ final class RemotePostFactory
 	 * @param array<string, mixed> $activity
 	 * @param array<string, mixed> $embedded
 	 */
-	private function announcedAudience(string $actorId, array $activity, array $embedded, ?RemotePost $target): ?Visibility
+	private function announcedAudience(string $actorId, array $activity, array $embedded, ?RemotePost $target, ?string $followersUrl): ?Visibility
 	{
 		$sawPublic = false;
 		$sawFollowers = false;
 		$sawRestricted = false;
 
-		[$embeddedClaimed, $embeddedAudience] = $this->embeddedAudience($embedded);
+		[$embeddedClaimed, $embeddedAudience] = $this->embeddedAudience($embedded, $actorId, $followersUrl);
 		if ($embeddedClaimed) {
 			if ($embeddedAudience === Visibility::Public) {
 				$sawPublic = true;
@@ -235,7 +254,7 @@ final class RemotePostFactory
 			}
 		}
 
-		foreach ([$target?->audience, $this->optionalAudience($actorId, $activity)] as $claim) {
+		foreach ([$target?->audience, $this->optionalAudience($actorId, $activity, $followersUrl)] as $claim) {
 			if ($claim === Visibility::Public) {
 				$sawPublic = true;
 			} elseif ($claim === Visibility::Followers) {
@@ -262,7 +281,7 @@ final class RemotePostFactory
 	 * @return array{0: bool, 1: ?Visibility} whether the object addresses
 	 *         anybody at all, and its verified audience when classifiable
 	 */
-	private function embeddedAudience(array $object): array
+	private function embeddedAudience(array $object, string $actorId, ?string $followersUrl): array
 	{
 		$public = 'https://www.w3.org/ns/activitystreams#Public';
 		$recipients = $this->recipientIds($object);
@@ -274,9 +293,15 @@ final class RemotePostFactory
 		}
 
 		$author = $object['attributedTo'] ?? null;
-		$followers = is_string($author) && $author !== ''
-			? rtrim($author, '/') . '/followers'
-			: null;
+		$followers = null;
+		if (is_string($author) && $author !== '') {
+			// The announcer's own advertised collection is verified metadata;
+			// for anybody else only the conventional URL derived from the
+			// author id is known, which fails closed when it is wrong.
+			$followers = rtrim($author, '/') === rtrim($actorId, '/')
+				? $this->followersCollection($actorId, $followersUrl)
+				: rtrim($author, '/') . '/followers';
+		}
 		if ($followers !== null && in_array($followers, $recipients, true)) {
 			return [true, Visibility::Followers];
 		}
@@ -287,7 +312,7 @@ final class RemotePostFactory
 	/**
 	 * @param array<string, mixed> $activity
 	 */
-	public function fromAnnounce(string $actorId, array $activity, ?RemotePost $target = null): RemotePost
+	public function fromAnnounce(string $actorId, array $activity, ?RemotePost $target = null, ?string $followersUrl = null): RemotePost
 	{
 		$activityId = $this->activityId($activity);
 		$object = $activity['object'] ?? null;
@@ -303,7 +328,7 @@ final class RemotePostFactory
 			?? RemoteObjectType::fromActivityType($embedded['type'] ?? null)
 			?? RemoteObjectType::Note;
 		$metadata = $target?->metadata ?? $this->metadata($embedded, $objectType);
-		$audience = $this->announcedAudience($actorId, $activity, $embedded, $target);
+		$audience = $this->announcedAudience($actorId, $activity, $embedded, $target, $followersUrl);
 
 		return new RemotePost(
 			activityId: $activityId,
@@ -431,7 +456,7 @@ final class RemotePostFactory
 	private function updateAudienceClaim(string $actorId, array $activity, ?string $followersUrl): ?Visibility
 	{
 		$public = 'https://www.w3.org/ns/activitystreams#Public';
-		$followers = $followersUrl ?? rtrim($actorId, '/') . '/followers';
+		$followers = $this->followersCollection($actorId, $followersUrl);
 		$recipients = [];
 		foreach ([$activity, is_array($activity['object'] ?? null) ? $activity['object'] : []] as $document) {
 			$recipients = [...$recipients, ...$this->recipientIds($document)];

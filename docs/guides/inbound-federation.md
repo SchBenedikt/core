@@ -79,6 +79,18 @@ Anything else — for example `Like` or `Update` — is refused with 400
 `unsupported_activity`. Accepting an activity we cannot apply would tell a peer
 its delivery succeeded when nothing happened.
 
+## The actor document and its collections
+
+Resolving a `keyid` fetches the actor document, and the document's `followers`
+and `following` properties are only honoured on the actor's own server: same
+host and same effective port as the actor `id`. A collection naming another
+account's server is ignored, and the audience rules then use only the
+conventional `{actor}/followers` URL. Without this check one actor could name
+another account's private collection and have posts addressed to it treated
+as its own followers audience. A nonstandard path on the actor's own server —
+`https://peer.example/collections/friends` — is accepted and used for
+`Create`, `Update` and `Announce` audience matching alike.
+
 ## What Accept and Reject do
 
 An incoming `Accept`/`Reject` answers an outgoing Follow from `POST

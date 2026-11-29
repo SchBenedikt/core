@@ -34,6 +34,8 @@ final readonly class RemoteActor
 		public ?string $movedTo = null,
 		/** The actor's followers collection, which may use a non-standard URL. */
 		public ?string $followersUrl = null,
+		/** The actor's following collection, which may use a non-standard URL. */
+		public ?string $followingUrl = null,
 	) {
 		if ($actorId === '' || $keyId === '' || $inboxUrl === '' || $publicKeyPem === '') {
 			throw new InvalidArgumentException('A remote actor needs an id, a key id, an inbox and a public key.');
@@ -49,6 +51,10 @@ final readonly class RemoteActor
 
 		if ($followersUrl !== null && $followersUrl === '') {
 			throw new InvalidArgumentException('A followers collection must be an absolute URL when present.');
+		}
+
+		if ($followingUrl !== null && $followingUrl === '') {
+			throw new InvalidArgumentException('A following collection must be an absolute URL when present.');
 		}
 	}
 
