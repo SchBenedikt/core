@@ -129,6 +129,16 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 		return $this->inner->attachmentIdsFor($activityIds);
 	}
 
+	public function setMediaUrls(string $activityId, array $mediaUrls): void
+	{
+		$this->inner->setMediaUrls($activityId, $mediaUrls);
+	}
+
+	public function mediaUrlsFor(array $activityIds): array
+	{
+		return $this->inner->mediaUrlsFor($activityIds);
+	}
+
 	public function replyCountsForObjects(array $objectIds): array
 	{
 		return $this->inner->replyCountsForObjects($objectIds);

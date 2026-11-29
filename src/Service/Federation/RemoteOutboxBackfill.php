@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Service\Federation;
 
 use AlohaSocial\Core\Domain\Federation\BlockedActorPolicy;
 use AlohaSocial\Core\Domain\Federation\FollowingRepository;
+use AlohaSocial\Core\Domain\Federation\RemoteBackfillCursor;
 use AlohaSocial\Core\Domain\Federation\InboxRejectedException;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectTombstoneStore;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
@@ -25,6 +26,7 @@ use JsonException;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 
+use function count;
 use function is_array;
 use function is_int;
 use function is_string;
@@ -160,6 +162,187 @@ final class RemoteOutboxBackfill
 		}
 
 		return new BackfillReport($pages, $items, $stored, $duplicates, $skipped);
+	}
+
+	/**
+	 * Runs one bounded batch of a resumable backfill.
+	 *
+	 * The guards, pagination scope and import rules are the same as
+	 * {@see self::backfill()}, but the walk state lives in the cursor: the
+	 * caller persists it and hands it back on the next batch, so a queued job
+	 * survives restarts. A null cursor starts at the outbox root; a stored
+	 * cursor resumes at its page and item offset. Replayed items are safe —
+	 * post storage deduplicates on the activity id.
+	 *
+	 * @throws RemoteBackfillException on the same refusals as backfill()
+	 */
+	public function backfillStep(
+		string $actorId,
+		string $outboxUrl,
+		?RemoteBackfillCursor $cursor,
+		int $maxItems,
+		int $maxPages,
+	): RemoteBackfillStep {
+		if ($maxPages < 1 || $maxItems < 1) {
+			throw new InvalidArgumentException('Backfill limits must be at least one.');
+		}
+
+		if ($this->blockedActors?->isBlocked($actorId) === true) {
+			throw new RemoteBackfillException(
+				'blocked_actor',
+				'The actor is blocked by the host policy.',
+			);
+		}
+
+		if ($this->following->localUserIdsForActor($actorId) === []) {
+			throw new RemoteBackfillException(
+				'not_followed',
+				'Only an actor followed by a local account can be backfilled.',
+			);
+		}
+
+		$outboxUrl = $this->absoluteUrl($outboxUrl);
+
+		$pages = 0;
+		$items = 0;
+		$stored = 0;
+		$duplicates = 0;
+		$skipped = 0;
+
+		$position = $cursor;
+		while (true) {
+			[$page, $pageCursor, $fetches] = $this->stepPage($outboxUrl, $position);
+			$pages += $fetches;
+
+			$orderedItems = $page['orderedItems'] ?? [];
+			if (!is_array($orderedItems)) {
+				throw new RemoteBackfillException(
+					'invalid_document',
+					'An outbox page needs an orderedItems array.',
+				);
+			}
+
+			$total = count($orderedItems);
+			$offset = $position?->itemOffset ?? 0;
+			$consumed = 0;
+
+			for ($index = $offset; $index < $total && $consumed < $maxItems; $index++) {
+				$consumed++;
+				$items++;
+				$item = $orderedItems[$index];
+
+				if (!is_array($item)) {
+					$skipped++;
+				} else {
+					$activityActor = $this->activityActor($item);
+					if ($activityActor !== null && $activityActor !== $actorId) {
+						$skipped++;
+					} else {
+						$outcome = $this->importActivity($actorId, $item);
+						if ($outcome === 'stored') {
+							$stored++;
+						} elseif ($outcome === 'duplicate') {
+							$duplicates++;
+						} else {
+							$skipped++;
+						}
+					}
+				}
+
+				$offset = $index + 1;
+			}
+
+			if ($offset < $total) {
+				// The item budget ran out inside this page; the next batch
+				// resumes at the first unprocessed entry.
+				return new RemoteBackfillStep(
+					new RemoteBackfillCursor($pageCursor->pageUrl, $pageCursor->embedded, $offset),
+					false,
+					$pages,
+					$items,
+					$stored,
+					$duplicates,
+					$skipped,
+				);
+			}
+
+			$next = $page['next'] ?? null;
+			if (!is_string($next)) {
+				return new RemoteBackfillStep(
+					$pageCursor,
+					true,
+					$pages,
+					$items,
+					$stored,
+					$duplicates,
+					$skipped,
+				);
+			}
+
+			$nextCursor = new RemoteBackfillCursor($this->sameOrigin($outboxUrl, $next), false, 0);
+			if ($pages >= $maxPages) {
+				return new RemoteBackfillStep(
+					$nextCursor,
+					false,
+					$pages,
+					$items,
+					$stored,
+					$duplicates,
+					$skipped,
+				);
+			}
+
+			$position = $nextCursor;
+		}
+	}
+
+	/**
+	 * Fetches the page a step batch works on.
+	 *
+	 * A null position reads the outbox root and applies the same `first`
+	 * resolution as {@see self::backfill()}: an `OrderedCollection` without
+	 * items defers to its first page, which may be a URL or an embedded page.
+	 * A stored position fetches exactly its URL; `embedded` selects the
+	 * document's `first` member so an embedded page can be resumed by
+	 * fetching the outbox again.
+	 *
+	 * @return array{0: array<string, mixed>, 1: RemoteBackfillCursor, 2: int}
+	 */
+	private function stepPage(string $outboxUrl, ?RemoteBackfillCursor $position): array
+	{
+		if ($position !== null) {
+			$document = $this->fetchPage($position->pageUrl);
+			$page = $position->embedded ? ($document['first'] ?? null) : $document;
+			if (!is_array($page)) {
+				throw new RemoteBackfillException(
+					'invalid_document',
+					'The outbox first page must be a URL or an embedded page.',
+				);
+			}
+
+			return [$page, $position, 1];
+		}
+
+		$document = $this->fetchPage($outboxUrl);
+		$first = $document['first'] ?? null;
+		if (isset($document['orderedItems']) || $first === null) {
+			return [$document, new RemoteBackfillCursor($outboxUrl, false, 0), 1];
+		}
+
+		if (is_string($first)) {
+			$pageUrl = $this->sameOrigin($outboxUrl, $first);
+
+			return [$this->fetchPage($pageUrl), new RemoteBackfillCursor($pageUrl, false, 0), 2];
+		}
+
+		if (is_array($first)) {
+			return [$first, new RemoteBackfillCursor($outboxUrl, true, 0), 1];
+		}
+
+		throw new RemoteBackfillException(
+			'invalid_document',
+			'The outbox first page must be a URL or an embedded page.',
+		);
 	}
 
 	/**

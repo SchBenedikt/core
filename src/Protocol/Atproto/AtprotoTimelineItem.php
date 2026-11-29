@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Protocol\Atproto;
 
+use AlohaSocial\Core\Domain\Atproto\AtprotoLabel;
+
 use function is_array;
 use function is_int;
 use function is_string;
@@ -40,6 +42,8 @@ final readonly class AtprotoTimelineItem
 		public int $likeCount,
 		public ?array $embed,
 		public ?string $indexedAt = null,
+		/** @var list<AtprotoLabel> labels the AppView attached to the post */
+		public array $labels = [],
 	) {
 	}
 
@@ -69,6 +73,7 @@ final readonly class AtprotoTimelineItem
 		$createdAt = $view['createdAt'] ?? null;
 		$indexedAt = $view['indexedAt'] ?? null;
 		$embed = $view['embed'] ?? null;
+		$labels = $view['labels'] ?? null;
 
 		return new self(
 			$uri,
@@ -83,7 +88,43 @@ final readonly class AtprotoTimelineItem
 			self::count($view, 'likeCount'),
 			is_array($embed) ? $embed : null,
 			is_string($indexedAt) ? $indexedAt : null,
+			self::labels($labels),
 		);
+	}
+
+	/**
+	 * Reads the `labels` array of a post view; an entry without a usable
+	 * value or labeler DID is dropped because a label without its labeler
+	 * cannot be judged by the moderation policy.
+	 *
+	 * @return list<AtprotoLabel>
+	 */
+	private static function labels(mixed $labels): array
+	{
+		if (!is_array($labels)) {
+			return [];
+		}
+
+		$result = [];
+		foreach ($labels as $label) {
+			if (!is_array($label)) {
+				continue;
+			}
+
+			$value = $label['val'] ?? null;
+			$src = $label['src'] ?? null;
+			if (!is_string($value) || !is_string($src)) {
+				continue;
+			}
+
+			try {
+				$result[] = new AtprotoLabel($value, $src);
+			} catch (\InvalidArgumentException) {
+				continue;
+			}
+		}
+
+		return $result;
 	}
 
 	/**
