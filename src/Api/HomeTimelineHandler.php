@@ -59,6 +59,13 @@ final class HomeTimelineHandler implements Handler
 			['1', 'true'],
 			true,
 		);
+		// Replies stay hidden by default (the historical behaviour); a viewer
+		// who wants conversation content opts in with hide_replies=false.
+		$hideReplies = !in_array(
+			strtolower((string) $request->queryParam('hide_replies', 'true')),
+			['0', 'false', 'no'],
+			true,
+		);
 		$kept = [];
 		$matches = [];
 		$scanned = 0;
@@ -76,7 +83,7 @@ final class HomeTimelineHandler implements Handler
 					$fetch,
 					$before,
 					$beforeId,
-					hideReplies: true,
+					hideReplies: $hideReplies,
 					hideBoosts: $hideBoosts,
 				);
 				if ($posts === []) {

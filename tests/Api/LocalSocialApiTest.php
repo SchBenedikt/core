@@ -441,6 +441,29 @@ final class LocalSocialApiTest extends TestCase
 		self::assertSame('notifications_unavailable', $response->decodedBody()['error']['code']);
 	}
 
+	public function testHomeTimelineHidesRepliesUnlessTheViewerOptsIn(): void
+	{
+		$this->follow('alice', 'bob');
+
+		$root = $this->createPost('bob', 'root post');
+		$rootId = $root->decodedBody()['post']['id'];
+		$reply = $this->createPost('bob', 'a reply', $rootId);
+		self::assertSame(201, $reply->status, json_encode($reply->decodedBody()));
+
+		$hidden = $this->app->handle(new Request('GET', '/api/v1/timelines/home', userId: 'alice'));
+		self::assertSame(200, $hidden->status);
+		self::assertSame(['root post'], array_column($hidden->decodedBody()['posts'], 'content'));
+
+		$shown = $this->app->handle(new Request(
+			'GET',
+			'/api/v1/timelines/home',
+			query: ['hide_replies' => 'false'],
+			userId: 'alice',
+		));
+		self::assertSame(200, $shown->status);
+		self::assertContains('a reply', array_column($shown->decodedBody()['posts'], 'content'));
+	}
+
 	private function app(?FailingNotificationRepository $notificationRepository = null): Application
 	{
 		return Application::inMemory(
