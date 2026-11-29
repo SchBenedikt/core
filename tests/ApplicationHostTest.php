@@ -139,7 +139,7 @@ final class ApplicationHostTest extends TestCase
 		$http = new FakeHttpClient();
 		$app = $this->host($database, $http);
 
-		self::assertCount(252, $app->routes->routes());
+		self::assertCount(254, $app->routes->routes());
 
 		$post = $app->handle(new Request(
 			method: 'POST',
