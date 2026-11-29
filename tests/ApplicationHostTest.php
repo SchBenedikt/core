@@ -47,6 +47,8 @@ use AlohaSocial\Core\Domain\Federation\RemotePostSchema;
 use AlohaSocial\Core\Domain\Federation\RemoteThreadPost;
 use AlohaSocial\Core\Domain\Federation\RemoteThreadSchema;
 use AlohaSocial\Core\Domain\LinkCard\LinkCardSchema;
+use AlohaSocial\Core\Domain\Emoji\EmojiSchema;
+use AlohaSocial\Core\Domain\Federation\RemoteEmojiSchema;
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Media\AttachmentSchema;
 use AlohaSocial\Core\Domain\Moderation\HeldPostSchema;
@@ -143,7 +145,7 @@ final class ApplicationHostTest extends TestCase
 		$http = new FakeHttpClient();
 		$app = $this->host($database, $http);
 
-		self::assertCount(288, $app->routes->routes());
+		self::assertCount(293, $app->routes->routes());
 
 		$post = $app->handle(new Request(
 			method: 'POST',
@@ -1455,6 +1457,8 @@ final class ApplicationHostTest extends TestCase
 		PostDeliverySchema::create($database);
 		RemoteThreadSchema::create($database);
 		LinkCardSchema::create($database);
+		EmojiSchema::create($database);
+		RemoteEmojiSchema::create($database);
 		BlockSchema::create($database);
 	\AlohaSocial\Core\Domain\Federation\InboundBlockSchema::create($database);
 		MuteSchema::create($database);

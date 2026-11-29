@@ -646,7 +646,7 @@ final class RemotePostFactory
 			'id', 'type', 'attributedTo', 'content', 'summary', 'name',
 			'startTime', 'endTime', 'location', 'externalParticipationUrl',
 			'eventStatus', 'duration', 'icon', 'image', 'url', 'updated',
-			'attachments', 'attachment',
+			'attachments', 'attachment', 'tag',
 		];
 
 		$payload = [];
@@ -656,7 +656,7 @@ final class RemotePostFactory
 			}
 		}
 
-		foreach (['attachments', 'attachment'] as $field) {
+		foreach (['attachments', 'attachment', 'tag'] as $field) {
 			if (isset($payload[$field]) && is_array($payload[$field]) && count($payload[$field]) > 32) {
 				$payload[$field] = array_slice($payload[$field], 0, 32);
 			}

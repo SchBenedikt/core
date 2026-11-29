@@ -196,7 +196,21 @@ final class RemoteEmoji
 		return null;
 	}
 
-	private static function isSafeIconUrl(string $url): bool
+	/**
+	 * Whether a string is a usable custom-emoji shortcode in `:name:` or
+	 * `:name@host:` wire form. Tag parsers normalize a bare `name` to
+	 * `:name:` before asking.
+	 */
+	public static function isShortcode(string $value): bool
+	{
+		return preg_match(self::SHORTCODE, $value) === 1;
+	}
+
+	/**
+	 * Whether an icon URL is safe to record: absolute https, bounded, no
+	 * userinfo. The core stores the URL but never proxies or hotlinks it.
+	 */
+	public static function isSafeIconUrl(string $url): bool
 	{
 		if ($url === '' || mb_strlen($url) > self::MAX_ICON_LENGTH) {
 			return false;
