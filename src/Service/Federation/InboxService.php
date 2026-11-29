@@ -560,6 +560,13 @@ final class InboxService
 		}
 
 		$target = $this->remotePosts->findPostByObjectId($objectId);
+		if ($target === null && $this->activities->postIdFromUrl($objectId) === null) {
+			// A boost of a remote object the store does not know yet still
+			// reconciles against the canonical fetch: the snapshot never
+			// prefers the announcer's embedded copy over the origin's. A
+			// local post id can never be an import target.
+			$target = $this->importRemoteTarget($objectId);
+		}
 
 		$post = $this->remotePostFactory->fromAnnounce($actor->actorId, $activity, $target);
 
