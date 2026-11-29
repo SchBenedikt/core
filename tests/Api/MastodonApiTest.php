@@ -3357,6 +3357,41 @@ final class MastodonApiTest extends TestCase
 		self::assertSame('remote_search_failed', $error->decodedBody()['error']['code']);
 	}
 
+	public function testSearchResolvesStatusUrlsToTheirObjects(): void
+	{
+		$app = $this->app(actors: ['alice', 'bob']);
+		$status = $this->createStatus($app, ['status' => 'resolve me'])->decodedBody();
+
+		$resolved = $this->search($app, [
+			'q' => 'https://social.example/api/v1/posts/' . $status['id'],
+			'resolve' => 'true',
+		]);
+		self::assertSame(200, $resolved->status, $resolved->body);
+		self::assertCount(1, $resolved->decodedBody()['statuses']);
+		self::assertSame($status['id'], $resolved->decodedBody()['statuses'][0]['id']);
+
+		$compat = $this->search($app, [
+			'q' => 'https://social.example' . MastodonApiConfig::DEFAULT_PREFIX . '/statuses/' . rawurlencode($status['id']),
+			'type' => 'statuses',
+			'resolve' => 'true',
+		]);
+		self::assertSame($status['id'], $compat->decodedBody()['statuses'][0]['id']);
+
+		// Without resolve the URL stays an ordinary search query.
+		$plain = $this->search($app, [
+			'q' => 'https://social.example/api/v1/posts/' . $status['id'],
+			'type' => 'statuses',
+		]);
+		self::assertSame([], $plain->decodedBody()['statuses']);
+
+		// A URL that names no visible object contributes no status.
+		$unknown = $this->search($app, [
+			'q' => 'https://remote.example/notes/999',
+			'resolve' => 'true',
+		]);
+		self::assertSame([], $unknown->decodedBody()['statuses']);
+	}
+
 	public function testAccountLookupResolvesLocalAndExactRemoteHandles(): void
 	{
 		$remote = new FakeMastodonRemoteActorSearch(new RemoteActorProfile(
@@ -4076,6 +4111,64 @@ final class MastodonApiTest extends TestCase
 		$notification = $this->notifications($app, ['types' => ['mention']]);
 		self::assertSame('mention', $notification->decodedBody()[0]['type']);
 		self::assertSame($reply['id'], $notification->decodedBody()[0]['status']['id']);
+	}
+
+	public function testStatusRebloggersListsLocalAndRemoteBoosters(): void
+	{
+		$remotePosts = new InMemoryRemotePostRepository();
+		$app = $this->app(actors: ['alice', 'bob', 'carol'], remotePostRepository: $remotePosts);
+		$status = $this->createStatus($app, ['status' => 'boost me'])->decodedBody();
+
+		$reblog = $app->handle(new Request(
+			'POST',
+			MastodonApiConfig::DEFAULT_PREFIX . '/statuses/' . $status['id'] . '/reblog',
+			userId: 'bob',
+			scopes: ['write:statuses'],
+		));
+		self::assertSame(200, $reblog->status, $reblog->body);
+
+		$objectId = 'https://social.example/api/v1/posts/' . $status['id'];
+		foreach ([
+			['announce-1', 'https://remote.example/users/dave', '-2 hours'],
+			['announce-2', 'https://remote.example/users/erin', '+1 hour'],
+		] as [$activityId, $actorId, $offset]) {
+			$remotePosts->insert(new RemotePost(
+				activityId: $activityId,
+				objectId: $objectId,
+				actorId: $actorId,
+				kind: RemotePostKind::Boost,
+				content: '',
+				contentWarning: null,
+				publishedAt: $this->clock->now()->modify($offset),
+				objectAuthorId: 'alice',
+			));
+		}
+
+		$list = $app->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/statuses/' . $status['id'] . '/rebloggers',
+		));
+		self::assertSame(200, $list->status, $list->body);
+		$accounts = $list->decodedBody();
+		self::assertSame(
+			['https://remote.example/users/erin', 'bob', 'https://remote.example/users/dave'],
+			array_column($accounts, 'id'),
+		);
+		self::assertSame('erin@remote.example', $accounts[0]['acct']);
+
+		$limited = $app->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/statuses/' . $status['id'] . '/rebloggers',
+			query: ['limit' => '1'],
+		));
+		self::assertCount(1, $limited->decodedBody());
+		self::assertSame('https://remote.example/users/erin', $limited->decodedBody()[0]['id']);
+
+		$unknown = $app->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/statuses/missing/rebloggers',
+		));
+		self::assertSame(404, $unknown->status);
 	}
 
 	public function testEditingAStatusChangesTheTextAndTheSpoiler(): void

@@ -666,6 +666,49 @@ final class MastodonService
 	}
 
 	/**
+	 * `GET /statuses/{id}/rebloggers`: the accounts that boosted a visible
+	 * local status — local boosters plus remote actors whose stored Announce
+	 * names this post. Boosts are public by nature (they are federated
+	 * activities), so no extra audience check applies beyond the status's own
+	 * visibility. Newest first, capped like every bounded collection.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	public function statusRebloggers(string $postId, ?string $viewerId, int $limit): array
+	{
+		$this->requireEnabled();
+		$post = $this->visiblePost($postId, $viewerId);
+
+		$entries = [];
+		foreach ($this->boosts?->forPost($post->id) ?? [] as $boost) {
+			$entries[] = [
+				'account' => $this->presenter->account($boost->userId),
+				'at' => $boost->createdAt,
+			];
+		}
+
+		$objectId = $this->baseUrl() . '/api/v1/posts/' . $post->id;
+		foreach ($this->remotePosts?->boostsForObject($objectId) ?? [] as $remote) {
+			$entries[] = [
+				'account' => $this->presenter->actorAccount($remote->actorId),
+				'at' => $remote->publishedAt,
+			];
+		}
+
+		usort($entries, static fn (array $a, array $b): int => $b['at'] <=> $a['at']);
+
+		$accounts = [];
+		foreach ($entries as $entry) {
+			$id = (string) $entry['account']['id'];
+			if (!isset($accounts[$id])) {
+				$accounts[$id] = $entry['account'];
+			}
+		}
+
+		return array_slice(array_values($accounts), 0, $this->clamp($limit));
+	}
+
+	/**
 	 * Reblogs a visible local status; a repeat is idempotent.
 	 *
 	 * @return array<string, mixed>
@@ -2188,6 +2231,11 @@ final class MastodonService
 			}
 		}
 
+		$resolvedStatus = null;
+		if ($resolve && $offset === 0 && ($type === null || $type === 'statuses')) {
+			$resolvedStatus = $this->resolveStatusUrl($query, $userId);
+		}
+
 		$allowedAuthors = null;
 		if ($following) {
 			if ($this->relationships === null) {
@@ -2249,6 +2297,10 @@ final class MastodonService
 				? []
 				: $this->searchPosts->search($query, $limit, $offset, $allowedAuthors);
 			$statuses = $this->presenter->statuses($posts, $userId);
+		}
+
+		if ($resolvedStatus !== null) {
+			$statuses = array_slice([$resolvedStatus, ...$statuses], 0, $limit);
 		}
 
 		return [
@@ -2794,6 +2846,43 @@ final class MastodonService
 		return is_array($parts)
 			&& in_array(strtolower((string) ($parts['scheme'] ?? '')), ['http', 'https'], true)
 			&& isset($parts['host']);
+	}
+
+	/**
+	 * Mastodon `resolve` on a status URL: the query names an object, so the
+	 * answer is that object under the same visibility rule as a direct
+	 * status read — never a search hit and never a private object.
+	 *
+	 * Two URL shapes resolve: a remote object IRI/activity id verbatim, and
+	 * this instance's own post/status URLs, whose last path segment is the
+	 * local id (or a percent-encoded remote object id on the compat route).
+	 * Anything that does not resolve is simply absent from the results.
+	 *
+	 * @return array<string, mixed>|null
+	 */
+	private function resolveStatusUrl(string $query, string $userId): ?array
+	{
+		if (!str_contains($query, '://')) {
+			return null;
+		}
+
+		$candidates = [$query];
+		$path = parse_url($query, PHP_URL_PATH);
+		if (is_string($path)
+			&& preg_match('#/(?:api/v1/posts|api/mastodon/v1/statuses)/([^/]+)/?$#', $path, $matches) === 1
+		) {
+			$candidates[] = rawurldecode($matches[1]);
+		}
+
+		foreach ($candidates as $candidate) {
+			try {
+				return $this->status($candidate, $userId);
+			} catch (MastodonRequestException) {
+				// Try the next candidate; an unresolvable URL is no result.
+			}
+		}
+
+		return null;
 	}
 
 	private function isRemoteObjectTarget(string $targetId): bool

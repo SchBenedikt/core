@@ -160,6 +160,17 @@ interface RemotePostRepository
 	public function replyCountsForObjects(array $objectIds): array;
 
 	/**
+	 * Live boost rows naming one object, oldest first.
+	 *
+	 * A remote actor announcing a local post lands here as a boost row keyed
+	 * by the announced object id; this is the observed set behind a
+	 * rebloggers collection, not a peer-reported total.
+	 *
+	 * @return list<RemotePost>
+	 */
+	public function boostsForObject(string $objectId): array;
+
+	/**
 	 * The remote posts and boosts that still link this attachment, deleted
 	 * rows included so callers can apply their own tombstone rule.
 	 *

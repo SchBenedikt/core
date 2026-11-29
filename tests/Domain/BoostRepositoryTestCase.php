@@ -85,6 +85,18 @@ abstract class BoostRepositoryTestCase extends TestCase
 		self::assertFalse($repository->remove('alice', 'p1'));
 	}
 
+	public function testForPostReturnsThePostsBoostsOldestFirst(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->boost('b2', 'bob', 'p1', '2026-11-11T10:02:00Z'));
+		$repository->insert($this->boost('b1', 'alice', 'p1', '2026-11-11T10:01:00Z'));
+		$repository->insert($this->boost('b3', 'carol', 'p2', '2026-11-11T10:03:00Z'));
+
+		self::assertSame(['b1', 'b2'], array_column($repository->forPost('p1'), 'id'));
+		self::assertSame(['b3'], array_column($repository->forPost('p2'), 'id'));
+		self::assertSame([], $repository->forPost('missing'));
+	}
+
 	public function testTimelineForUsersPagesNewestFirstWithAnExclusiveCursor(): void
 	{
 		$repository = $this->repository();
