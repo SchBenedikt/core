@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core;
 
 use AlohaSocial\Core\Api\ActorHandler;
+use AlohaSocial\Core\Api\AttachGifHandler;
 use AlohaSocial\Core\Api\BlockActorHandler;
 use AlohaSocial\Core\Api\BoostPostHandler;
 use AlohaSocial\Core\Api\BlocksHandler;
@@ -47,6 +48,7 @@ use AlohaSocial\Core\Api\DeleteRecommendationDataHandler;
 use AlohaSocial\Core\Api\ExportRecommendationDataHandler;
 use AlohaSocial\Core\Api\GetRecommendationPreferencesHandler;
 use AlohaSocial\Core\Api\GetRecommendationsHandler;
+use AlohaSocial\Core\Api\GifsHandler;
 use AlohaSocial\Core\Api\UpdateRecommendationPreferencesHandler;
 use AlohaSocial\Core\Api\DeleteFilterHandler;
 use AlohaSocial\Core\Api\FederatedTrendingHandler;
@@ -195,6 +197,7 @@ use AlohaSocial\Core\Api\CancelMediaProcessingHandler;
 use AlohaSocial\Core\Api\RetryMediaProcessingHandler;
 use AlohaSocial\Core\Api\ShowMediaCaptionsHandler;
 use AlohaSocial\Core\Api\ShowEmojiHandler;
+use AlohaSocial\Core\Api\ShowGifHandler;
 use AlohaSocial\Core\Api\ShowMediaHandler;
 use AlohaSocial\Core\Api\ShowMediaPlaylistHandler;
 use AlohaSocial\Core\Api\ShowMediaRenditionHandler;
@@ -454,6 +457,9 @@ use AlohaSocial\Core\Domain\Collection\PdoMediaCollectionRepository;
 use AlohaSocial\Core\Domain\Emoji\EmojiCatalog;
 use AlohaSocial\Core\Domain\Emoji\InMemoryEmojiCatalog;
 use AlohaSocial\Core\Domain\Emoji\PdoEmojiCatalog;
+use AlohaSocial\Core\Domain\Gif\GifCatalog;
+use AlohaSocial\Core\Domain\Gif\InMemoryGifCatalog;
+use AlohaSocial\Core\Domain\Gif\PdoGifCatalog;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemoteEmojiRepository;
 use AlohaSocial\Core\Domain\Federation\PdoRemoteEmojiRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteEmojiRepository;
@@ -603,6 +609,7 @@ use AlohaSocial\Core\Service\FeedAnchorProbe;
 use AlohaSocial\Core\Service\FeedMarkerService;
 use AlohaSocial\Core\Service\FeedPreferenceService;
 use AlohaSocial\Core\Service\FilterService;
+use AlohaSocial\Core\Service\GifService;
 use AlohaSocial\Core\Service\Recommendation\DefaultRecommendationRanker;
 use AlohaSocial\Core\Service\Recommendation\LiveRecommendationCandidates;
 use AlohaSocial\Core\Service\Recommendation\RecommendationService;
@@ -700,6 +707,7 @@ final readonly class Application
 		public ?PeerCapabilityRefresher $peerCapabilityRefresher = null,
 		public ?RemoteBackfillScheduler $backfillScheduler = null,
 		public CapabilityManifest $capabilities = new CapabilityManifest([]),
+		public ?GifService $gifs = null,
 		public ?TeamService $teams = null,
 		public ?PhotoTagService $photoTags = null,
 	) {
@@ -809,6 +817,7 @@ final readonly class Application
 		?PostDeliveryRepository $postDeliveries = null,
 		?LinkCardRepository $linkCardRepository = null,
 		?EmojiCatalog $emojiCatalog = null,
+		?GifCatalog $gifCatalog = null,
 		?RemoteEmojiRepository $remoteEmojiRepository = null,
 		?DiscoverableAccountSource $discoverableAccounts = null,
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
@@ -997,6 +1006,7 @@ final readonly class Application
 			postDeliveries: $postDeliveries,
 			linkCardRepository: $linkCardRepository,
 			emojiCatalog: $emojiCatalog,
+			gifCatalog: $gifCatalog,
 			remoteEmojiRepository: $remoteEmojiRepository,
 			remoteBackfillCheckpoints: $remoteBackfillCheckpoints,
 			discoverableAccounts: $discoverableAccounts,
@@ -1105,6 +1115,7 @@ final readonly class Application
 		?PostDeliveryRepository $postDeliveries = null,
 		?LinkCardRepository $linkCardRepository = null,
 		?EmojiCatalog $emojiCatalog = null,
+		?GifCatalog $gifCatalog = null,
 		?RemoteEmojiRepository $remoteEmojiRepository = null,
 		?DiscoverableAccountSource $discoverableAccounts = null,
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
@@ -1214,6 +1225,7 @@ final readonly class Application
 			mediaCollectionRepository: new PdoMediaCollectionRepository($database),
 			linkCardRepository: $linkCardRepository ?? new PdoLinkCardRepository($database),
 			emojiCatalog: $emojiCatalog ?? new PdoEmojiCatalog($database),
+			gifCatalog: $gifCatalog ?? new PdoGifCatalog($database),
 			remoteEmojiRepository: $remoteEmojiRepository ?? new PdoRemoteEmojiRepository($database),
 			scheduledPostRepository: $scheduledPostRepository ?? new PdoScheduledPostRepository($database),
 			filterRuleRepository: $filterRuleRepository ?? new PdoFilterRuleRepository($database),
@@ -1374,6 +1386,7 @@ final readonly class Application
 		?PostDeliveryRepository $postDeliveries = null,
 		?LinkCardRepository $linkCardRepository = null,
 		?EmojiCatalog $emojiCatalog = null,
+		?GifCatalog $gifCatalog = null,
 		?RemoteEmojiRepository $remoteEmojiRepository = null,
 		?DiscoverableAccountSource $discoverableAccounts = null,
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
@@ -1398,6 +1411,7 @@ final readonly class Application
 		$linkCardRepository ??= new InMemoryLinkCardRepository();
 		$mediaRenditions ??= new InMemoryMediaRenditionRepository();
 		$emojiCatalog ??= new InMemoryEmojiCatalog();
+		$gifCatalog ??= new InMemoryGifCatalog();
 		$remoteEmojiRepository ??= new InMemoryRemoteEmojiRepository();
 		$remoteBackfillCheckpoints ??= new InMemoryRemoteBackfillCheckpointStore();
 		$linkCardService = new LinkCardService($linkCardRepository, $queue, $config);
@@ -1450,6 +1464,9 @@ final readonly class Application
 				logger: $logger,
 			);
 		$emojiService = new EmojiService($config, $emojiCatalog, $mediaService);
+		$gifService = $mediaService === null
+			? null
+			: new GifService($config, $gifCatalog, $mediaService, $clock);
 		$activities = new ActivityFactory($config, $mediaService, $emojiService);
 		$accountData = $accountDataRepository === null || $blobStore === null
 			? null
@@ -2248,6 +2265,9 @@ final readonly class Application
 			->with(CancelMediaProcessingHandler::class, static fn (): CancelMediaProcessingHandler => new CancelMediaProcessingHandler($mediaService))
 			->with(CustomEmojisHandler::class, static fn (): CustomEmojisHandler => new CustomEmojisHandler($emojiService))
 			->with(ShowEmojiHandler::class, static fn (): ShowEmojiHandler => new ShowEmojiHandler($emojiCatalog, $mediaService, $mediaAccess))
+			->with(GifsHandler::class, static fn (): GifsHandler => new GifsHandler($gifService))
+			->with(ShowGifHandler::class, static fn (): ShowGifHandler => new ShowGifHandler($gifCatalog, $mediaService, $mediaAccess))
+			->with(AttachGifHandler::class, static fn (): AttachGifHandler => new AttachGifHandler($gifService, $mediaService))
 			->with(DeletePostHandler::class, static fn (): DeletePostHandler => new DeletePostHandler($postService))
 			->with(ArchivedPostsHandler::class, static fn (): ArchivedPostsHandler => new ArchivedPostsHandler($postService))
 			->with(ArchivePostHandler::class, static fn (): ArchivePostHandler => new ArchivePostHandler($postService))
@@ -2563,6 +2583,7 @@ final readonly class Application
 			$peerCapabilityRefresher,
 			$backfillScheduler,
 			$capabilities,
+			$gifService,
 			$teamService,
 			$photoTagService,
 		);
