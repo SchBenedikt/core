@@ -136,9 +136,14 @@ final class FollowRemoteActorHandler implements Handler
 		}
 
 		$followed = $result->followed;
+		$payload = $followed->toArray();
+		// Whether the delivery may be sent again is owner-facing guidance:
+		// it is only meaningful on the account's own edge, which this
+		// response always is.
+		$payload['retryable'] = $this->following->isRetryable($followed);
 
 		return Response::json(
-			['following' => $followed->toArray()],
+			['following' => $payload],
 			$result->created ? 201 : 200,
 			$result->created
 				? ['Location' => ApiVersion::BASE_PATH . '/following/' . rawurlencode($followed->id)]

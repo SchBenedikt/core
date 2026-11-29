@@ -8,7 +8,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 271 routes in total; 64 use the
+`/api/mastodon/v2`). There are 272 routes in total; 64 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -116,6 +116,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `follow_requests.reject` | `POST` | `/api/v1/follow-requests/{id}/reject` | yes | 60 / 900 s |
 | `following.follow` | `POST` | `/api/v1/following` | yes | 30 / 900 s |
 | `following.unfollow` | `DELETE` | `/api/v1/following/{id}` | yes | 60 / 900 s |
+| `following.retry` | `POST` | `/api/v1/following/{id}/retry` | yes | 30 / 900 s |
 | `blocks.list` | `GET` | `/api/v1/blocks` | yes | 120 / 60 s |
 | `blocks.block` | `POST` | `/api/v1/blocks` | yes | 30 / 900 s |
 | `blocks.unblock` | `DELETE` | `/api/v1/blocks/{id}` | yes | 60 / 900 s |
@@ -855,8 +856,19 @@ Content-Type: application/json
 ```json
 {"following": {"id": "…", "actor": "https://remote.example/users/bob",
   "inbox": "https://remote.example/users/bob/inbox",
-  "followed_at": "2026-11-11T10:00:00Z", "state": "pending"}}
+  "followed_at": "2026-11-11T10:00:00Z", "state": "pending",
+  "delivery": {"state": "waiting", "attempts": 0, "last_error": null,
+    "updated_at": "2026-11-11T10:00:00Z"},
+  "retryable": false}}
 ```
+
+`delivery` reports the transport side of the edge separately from the
+relationship `state`: `waiting`/`sending`/`failing` while the queue still
+owns the Follow, `delivered` once the inbox accepted it (the edge then only
+awaits the peer's decision), and `abandoned` when the bounded retries ran
+out. `last_error` carries the queue's sanitized reason, never a response
+body. `retryable` is true only while the edge is pending and its delivery
+was abandoned or never recorded.
 
 The endpoint stores a `pending` edge and queues a `federation.follow` job. The
 worker delivers the signed ActivityPub `Follow`; a failed delivery stays
@@ -874,6 +886,17 @@ queued. The worker retries a failed `Undo`; the edge stays gone, and an
 not_found`; a write without an HTTP client or signing key is `503
 federation_not_configured`. See the
 [following collection guide](../guides/following-collection.md).
+
+```http
+POST /api/v1/following/{id}/retry
+```
+
+`200` with the edge after its abandoned delivery was queued again. The
+retried job carries the identical activity id, so a Follow that reached the
+peer despite the recorded failure is deduplicated there, and a late
+`Accept`/`Reject` still matches. `409 follow_not_retryable` while the edge
+is decided or its delivery is still live, `404 not_found` for an id of
+another account.
 
 ## Blocks
 
