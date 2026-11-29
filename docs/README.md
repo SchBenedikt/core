@@ -58,6 +58,7 @@ one rule this repository has. Everything else goes deeper on one part.
 | [Storage](guides/storage.md) | Blob paths, the local store and the in-memory store |
 | [Security](guides/security.md) | Signing, verification and encryption at rest |
 | [Testing](guides/testing.md) | How the suite is organised and how to extend it |
+| [Feed performance](guides/feed-performance.md) | The seeded benchmark, measured baseline, query budgets and the CI gate |
 
 ## Reference
 
