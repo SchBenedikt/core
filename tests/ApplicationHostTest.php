@@ -36,6 +36,7 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoPostProjection;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationSchema;
 use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoAccountResolver;
 use AlohaSocial\Core\Domain\Federation\PdoRemotePostRepository;
+use AlohaSocial\Core\Domain\Federation\PeerCapabilitySchema;
 use AlohaSocial\Core\Domain\Federation\PendingRemoteUpdateSchema;
 use AlohaSocial\Core\Domain\Federation\PostDeliverySchema;
 use AlohaSocial\Core\Domain\Federation\PdoRemoteThreadRepository;
@@ -1451,6 +1452,7 @@ final class ApplicationHostTest extends TestCase
 		AccountMoveSchema::create($database);
 		RemotePostSchema::create($database);
 		PendingRemoteUpdateSchema::create($database);
+		PeerCapabilitySchema::create($database);
 		RemoteObjectTombstoneSchema::create($database);
 		PostDeliverySchema::create($database);
 		RemoteThreadSchema::create($database);

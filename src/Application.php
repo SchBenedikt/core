@@ -293,9 +293,12 @@ use AlohaSocial\Core\Domain\Federation\InMemoryPendingRemoteUpdateStore;
 use AlohaSocial\Core\Domain\Federation\InMemoryPostDeliveryRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemoteObjectTombstoneStore;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePollRepository;
+use AlohaSocial\Core\Domain\Federation\InMemoryPeerCapabilityStore;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePollVoteRepository;
+use AlohaSocial\Core\Domain\Federation\PeerCapabilityStore;
 use AlohaSocial\Core\Domain\Federation\PendingRemoteUpdateStore;
 use AlohaSocial\Core\Domain\Federation\PostDeliveryRepository;
+use AlohaSocial\Core\Domain\Federation\PdoPeerCapabilityStore;
 use AlohaSocial\Core\Domain\Federation\PdoPendingRemoteUpdateStore;
 use AlohaSocial\Core\Domain\Federation\PdoPostDeliveryRepository;
 use AlohaSocial\Core\Domain\Federation\PdoRemoteObjectTombstoneStore;
@@ -525,6 +528,8 @@ use AlohaSocial\Core\Service\Federation\RemotePostAccess;
 use AlohaSocial\Core\Service\Federation\RemotePostFactory;
 use AlohaSocial\Core\Service\Federation\RemoteThreadFetcher;
 use AlohaSocial\Core\Service\Federation\RemoteThreadService;
+use AlohaSocial\Core\Service\Federation\PeerCapabilityRefresher;
+use AlohaSocial\Core\Service\Federation\PeerRepresentation;
 use AlohaSocial\Core\Service\BlockService;
 use AlohaSocial\Core\Service\BoostService;
 use AlohaSocial\Core\Service\Cleanup\CleanupJobHandler;
@@ -640,6 +645,7 @@ final readonly class Application
 		public ?BoostService $boosts = null,
 		public ?EventBroker $eventBroker = null,
 		public ?DiscoveryService $discovery = null,
+		public ?PeerCapabilityRefresher $peerCapabilityRefresher = null,
 	) {
 	}
 
@@ -745,6 +751,7 @@ final readonly class Application
 		?LinkCardRepository $linkCardRepository = null,
 		?DiscoverableAccountSource $discoverableAccounts = null,
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
+		?PeerCapabilityStore $peerCapabilities = null,
 	): self {
 		$clock ??= new SystemClock();
 		$config ??= new ArrayConfig([
@@ -791,6 +798,7 @@ final readonly class Application
 		$postDeliveries ??= new InMemoryPostDeliveryRepository();
 		$discoverableAccounts ??= new InMemoryDiscoverableAccountSource();
 		$dismissedSuggestions ??= new InMemoryDismissedSuggestionRepository();
+		$peerCapabilities ??= new InMemoryPeerCapabilityStore();
 		$scheduledPostRepository ??= new InMemoryScheduledPostRepository();
 		$filterRuleRepository ??= new InMemoryFilterRuleRepository();
 		$remotePollRepository ??= new InMemoryRemotePollRepository();
@@ -920,6 +928,7 @@ final readonly class Application
 			linkCardRepository: $linkCardRepository,
 			discoverableAccounts: $discoverableAccounts,
 			dismissedSuggestions: $dismissedSuggestions,
+			peerCapabilities: $peerCapabilities,
 		);
 	}
 
@@ -1021,6 +1030,7 @@ final readonly class Application
 		?LinkCardRepository $linkCardRepository = null,
 		?DiscoverableAccountSource $discoverableAccounts = null,
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
+		?PeerCapabilityStore $peerCapabilities = null,
 	): self {
 		$clock ??= new SystemClock();
 		$pds = PdsConfig::enabled($config)
@@ -1047,6 +1057,7 @@ final readonly class Application
 		$remoteObjectTombstones ??= new PdoRemoteObjectTombstoneStore($database);
 		$postDeliveries ??= new PdoPostDeliveryRepository($database);
 		$dismissedSuggestions ??= new PdoDismissedSuggestionRepository($database);
+		$peerCapabilities ??= new PdoPeerCapabilityStore($database);
 
 		return self::assemble(
 			clock: $clock,
@@ -1150,6 +1161,7 @@ final readonly class Application
 			postDeliveries: $postDeliveries,
 			discoverableAccounts: $discoverableAccounts,
 			dismissedSuggestions: $dismissedSuggestions,
+			peerCapabilities: $peerCapabilities,
 		);
 	}
 
@@ -1266,6 +1278,7 @@ final readonly class Application
 		?LinkCardRepository $linkCardRepository = null,
 		?DiscoverableAccountSource $discoverableAccounts = null,
 		?DismissedSuggestionRepository $dismissedSuggestions = null,
+		?PeerCapabilityStore $peerCapabilities = null,
 	): self {
 		// A delivery target requires something that can sign and something
 		// that can reach the peer. Failing here beats queueing a job that can
@@ -1298,6 +1311,7 @@ final readonly class Application
 		$hiddenDomainRepository ??= new InMemoryHiddenDomainRepository();
 		$discoverableAccounts ??= new InMemoryDiscoverableAccountSource();
 		$dismissedSuggestions ??= new InMemoryDismissedSuggestionRepository();
+		$peerCapabilities ??= new InMemoryPeerCapabilityStore();
 		$notificationSenderAge ??= new UnknownNotificationSenderAge();
 		$notificationEventSink ??= new NullNotificationEventSink();
 		// Existing installations keep every stored interaction visible. A host
@@ -1567,6 +1581,9 @@ final readonly class Application
 			$clock,
 		);
 		$directMessagePolicy ??= new AcceptAllDirectMessages();
+		// Peers that understand PeerTube Video objects get one per inbox; the
+		// choice is a cache read, never a fetch, so publishing stays fast.
+		$peerRepresentation = new PeerRepresentation($peerCapabilities, $config, $clock);
 		$postService = new PostService(
 			$posts,
 			$attachmentRepository,
@@ -1598,6 +1615,7 @@ final readonly class Application
 			deliveries: $postDeliveries,
 			directMessagePolicy: $directMessagePolicy,
 			linkCards: $linkCardService,
+			peerRepresentation: $peerRepresentation,
 		);
 		$mediaCollectionService ??= new MediaCollectionService(
 			$mediaCollectionRepository,
@@ -1813,6 +1831,16 @@ final readonly class Application
 				),
 				$logger,
 				$remoteObjectTombstones,
+				$clock,
+			)
+			: null;
+
+		// Refreshing peer capabilities is an explicit, off-path operation: the
+		// host schedules it, and delivery only ever reads the stored result.
+		$peerCapabilityRefresher = $httpClient instanceof BoundedHttpClient
+			? new PeerCapabilityRefresher(
+				$peerCapabilities,
+				new RemoteFetcher($httpClient, $resolver),
 				$clock,
 			)
 			: null;
@@ -2280,6 +2308,7 @@ final readonly class Application
 			$boostService,
 			$eventBroker,
 			$discoveryService,
+			$peerCapabilityRefresher,
 		);
 	}
 
