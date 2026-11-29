@@ -61,6 +61,8 @@ use AlohaSocial\Core\Api\DeletePostHandler;
 use AlohaSocial\Core\Api\DismissNotificationHandler;
 use AlohaSocial\Core\Api\FollowedHashtagTimelineHandler;
 use AlohaSocial\Core\Api\FollowedTagsHandler;
+use AlohaSocial\Core\Api\DomainHidesHandler;
+use AlohaSocial\Core\Api\HideDomainHandler;
 use AlohaSocial\Core\Api\AcceptFollowRequestHandler;
 use AlohaSocial\Core\Api\FollowHandler;
 use AlohaSocial\Core\Api\FollowRequestsHandler;
@@ -174,6 +176,7 @@ use AlohaSocial\Core\Api\UnreactFromRemotePostHandler;
 use AlohaSocial\Core\Api\UploadMediaHandler;
 use AlohaSocial\Core\Api\UnfollowHandler;
 use AlohaSocial\Core\Api\UnfollowHashtagHandler;
+use AlohaSocial\Core\Api\UnhideDomainHandler;
 use AlohaSocial\Core\Api\UnfollowLocalAccountHandler;
 use AlohaSocial\Core\Api\UnfollowRemoteActorHandler;
 use AlohaSocial\Core\Api\WebFingerHandler;
@@ -225,6 +228,8 @@ use AlohaSocial\Core\Domain\Federation\PdoInboundBlockRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryFollowerRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryFollowingRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryMuteRepository;
+use AlohaSocial\Core\Domain\Federation\HiddenDomainRepository;
+use AlohaSocial\Core\Domain\Federation\InMemoryHiddenDomainRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemoteThreadRepository;
 use AlohaSocial\Core\Domain\Federation\InboxResolver;
@@ -256,6 +261,7 @@ use AlohaSocial\Core\Domain\Federation\InMemoryAccountMoveRepository;
 use AlohaSocial\Core\Domain\Federation\AccountMoveRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
 use AlohaSocial\Core\Domain\Federation\PdoMuteRepository;
+use AlohaSocial\Core\Domain\Federation\PdoHiddenDomainRepository;
 use AlohaSocial\Core\Domain\Federation\PdoRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryPendingRemoteUpdateStore;
 use AlohaSocial\Core\Domain\Federation\InMemoryPostDeliveryRepository;
@@ -486,6 +492,7 @@ use AlohaSocial\Core\Service\Cleanup\CleanupService;
 use AlohaSocial\Core\Service\ConversationService;
 use AlohaSocial\Core\Service\Federation\WebFingerService;
 use AlohaSocial\Core\Service\FollowedHashtagService;
+use AlohaSocial\Core\Service\DomainHideService;
 use AlohaSocial\Core\Service\FollowerService;
 use AlohaSocial\Core\Service\AccountMoveHandler;
 use AlohaSocial\Core\Service\AccountMoveService;
@@ -633,6 +640,7 @@ final readonly class Application
 		?BoostRepository $boostRepository = null,
 		?BookmarkRepository $bookmarkRepository = null,
 		?MuteRepository $muteRepository = null,
+		?HiddenDomainRepository $hiddenDomainRepository = null,
 		?AccountListRepository $accountListRepository = null,
 		?FollowedHashtagRepository $followedHashtagRepository = null,
 		?PostRevisionRepository $postRevisions = null,
@@ -725,6 +733,7 @@ final readonly class Application
 		$boostRepository ??= new InMemoryBoostRepository();
 		$bookmarkRepository ??= new InMemoryBookmarkRepository();
 		$muteRepository ??= new InMemoryMuteRepository();
+		$hiddenDomainRepository ??= new InMemoryHiddenDomainRepository();
 		$accountListRepository ??= new InMemoryAccountListRepository();
 		$followedHashtagRepository ??= new InMemoryFollowedHashtagRepository();
 		$postRevisions ??= new InMemoryPostRevisionRepository();
@@ -789,6 +798,7 @@ final readonly class Application
 			boostRepository: $boostRepository,
 			bookmarkRepository: $bookmarkRepository,
 			muteRepository: $muteRepository,
+			hiddenDomainRepository: $hiddenDomainRepository,
 			accountListRepository: $accountListRepository,
 			followedHashtagRepository: $followedHashtagRepository,
 			postRevisions: $postRevisions,
@@ -913,6 +923,7 @@ final readonly class Application
 		?BoostRepository $boostRepository = null,
 		?BookmarkRepository $bookmarkRepository = null,
 		?MuteRepository $muteRepository = null,
+		?HiddenDomainRepository $hiddenDomainRepository = null,
 		?AccountListRepository $accountListRepository = null,
 		?FollowedHashtagRepository $followedHashtagRepository = null,
 		?TransactionRunner $transactions = null,
@@ -971,6 +982,7 @@ final readonly class Application
 		$blockRepository ??= new PdoBlockRepository($database);
 		$inboundBlocks ??= new PdoInboundBlockRepository($database);
 		$muteRepository ??= new PdoMuteRepository($database);
+		$hiddenDomainRepository ??= new PdoHiddenDomainRepository($database);
 		$accountListRepository ??= new PdoAccountListRepository($database);
 		$followedHashtagRepository ??= new PdoFollowedHashtagRepository($database);
 		$postRevisions ??= new PdoPostRevisionRepository($database);
@@ -1012,6 +1024,7 @@ final readonly class Application
 			boostRepository: $boostRepository ?? new PdoBoostRepository($database),
 			bookmarkRepository: $bookmarkRepository ?? new PdoBookmarkRepository($database),
 			muteRepository: $muteRepository,
+			hiddenDomainRepository: $hiddenDomainRepository,
 			accountListRepository: $accountListRepository,
 			followedHashtagRepository: $followedHashtagRepository,
 			postRevisions: $postRevisions,
@@ -1118,6 +1131,7 @@ final readonly class Application
 		BoostRepository $boostRepository,
 		BookmarkRepository $bookmarkRepository,
 		MuteRepository $muteRepository,
+		?HiddenDomainRepository $hiddenDomainRepository,
 		AccountListRepository $accountListRepository,
 		FollowedHashtagRepository $followedHashtagRepository,
 		PostRevisionRepository $postRevisions,
@@ -1215,6 +1229,7 @@ final readonly class Application
 		$notificationPolicies ??= new InMemoryNotificationPolicyRepository();
 		$notificationSenders ??= new InMemoryNotificationSenderRepository();
 		$conversationMutes ??= new InMemoryConversationMuteRepository();
+		$hiddenDomainRepository ??= new InMemoryHiddenDomainRepository();
 		$notificationSenderAge ??= new UnknownNotificationSenderAge();
 		$notificationEventSink ??= new NullNotificationEventSink();
 		// Existing installations keep every stored interaction visible. A host
@@ -1280,6 +1295,7 @@ final readonly class Application
 			typePolicy: $notificationTypePolicy,
 		);
 		$muteService = new MuteService($muteRepository, $clock);
+		$domainHideService = new DomainHideService($hiddenDomainRepository, $clock);
 		$accountListService = new AccountListService($accountListRepository, $clock, $ids);
 		$followedHashtagService = new FollowedHashtagService($followedHashtagRepository, $clock);
 		$remotePostFactory = new RemotePostFactory($clock);
@@ -1589,7 +1605,7 @@ final readonly class Application
 				$accountListRepository,
 			);
 		}
-		$timelines = new TimelineService($posts, $homeTimeline, $moderationPolicy);
+		$timelines = new TimelineService($posts, $homeTimeline, $moderationPolicy, $hiddenDomainRepository);
 		$conversationService = new ConversationService($postService, $posts, $conversationMarkers);
 		$feedMarkerService = new FeedMarkerService($feedMarkers, $clock);
 		$feedPreferenceService = new FeedPreferenceService($feedPreferences, $clock);
@@ -1863,6 +1879,9 @@ final readonly class Application
 			->with(FollowedTagsHandler::class, static fn (): FollowedTagsHandler => new FollowedTagsHandler($followedHashtagService))
 			->with(FollowHashtagHandler::class, static fn (): FollowHashtagHandler => new FollowHashtagHandler($followedHashtagService))
 			->with(UnfollowHashtagHandler::class, static fn (): UnfollowHashtagHandler => new UnfollowHashtagHandler($followedHashtagService))
+			->with(DomainHidesHandler::class, static fn (): DomainHidesHandler => new DomainHidesHandler($domainHideService))
+			->with(HideDomainHandler::class, static fn (): HideDomainHandler => new HideDomainHandler($domainHideService))
+			->with(UnhideDomainHandler::class, static fn (): UnhideDomainHandler => new UnhideDomainHandler($domainHideService))
 			->with(HomeTimelineHandler::class, static fn (): HomeTimelineHandler => new HomeTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService))
 			->with(GetFeedPreferencesHandler::class, static fn (): GetFeedPreferencesHandler => new GetFeedPreferencesHandler($feedPreferenceService))
 			->with(UpdateFeedPreferencesHandler::class, static fn (): UpdateFeedPreferencesHandler => new UpdateFeedPreferencesHandler($feedPreferenceService))

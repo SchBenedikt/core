@@ -10,6 +10,8 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Service;
 
 use AlohaSocial\Core\Domain\Media\MediaKind;
+use AlohaSocial\Core\Domain\Federation\HiddenDomainRepository;
+use AlohaSocial\Core\Domain\Moderation\StoredModerationPolicy;
 use AlohaSocial\Core\Domain\Post\Hashtags;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Moderation\ModerationPolicy;
@@ -21,6 +23,8 @@ use AlohaSocial\Core\Domain\Timeline\TimelineEntryDeduplicator;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use InvalidArgumentException;
+
+use function array_fill_keys;
 
 /**
  * Reading timelines.
@@ -40,6 +44,7 @@ final class TimelineService
 		private readonly PostRepository $posts,
 		private readonly HomeTimelineRepository $homeTimeline,
 		private readonly ?ModerationPolicy $moderation = null,
+		private readonly ?HiddenDomainRepository $hiddenDomains = null,
 	) {
 	}
 
@@ -60,6 +65,11 @@ final class TimelineService
 		$target = $this->clamp($limit);
 		$cursor = $this->cursor($before, $beforeId);
 		$entries = [];
+		// Personal domain hides are a per-reader rule like a mute: the set is
+		// loaded once and applied to both the entry author and a boosted
+		// object's author. Local account ids carry no host, so they can never
+		// match a hidden domain.
+		$hidden = array_fill_keys($this->hiddenDomains?->domainsFor($userId) ?? [], true);
 
 		// A repository limits its raw union before collapsing duplicate boosts.
 		// Keep reading older chunks until the caller has a full page of unique,
@@ -80,7 +90,9 @@ final class TimelineService
 			$allowed = array_values(array_filter(
 				$batch,
 				fn (TimelineEntry $entry): bool => $this->moderation?->allowsActor($entry->authorId) !== false
-					&& ($entry->objectAuthorId === null || $this->moderation?->allowsActor($entry->objectAuthorId) !== false),
+					&& ($entry->objectAuthorId === null || $this->moderation?->allowsActor($entry->objectAuthorId) !== false)
+					&& !$this->domainHidden($hidden, $entry->authorId)
+					&& ($entry->objectAuthorId === null || !$this->domainHidden($hidden, $entry->objectAuthorId)),
 			));
 			$entries = TimelineEntryDeduplicator::deduplicateBoosts(array_merge($entries, $allowed));
 		}
@@ -192,6 +204,23 @@ final class TimelineService
 			$cursor instanceof TimelineCursor ? $cursor->id : null,
 			$hideReplies,
 		));
+	}
+
+	/**
+	 * Whether the actor's host is in the reader's hidden-domain set. A local
+	 * account id or a non-URL actor has no host and can never match.
+	 *
+	 * @param array<string, true> $hidden
+	 */
+	private function domainHidden(array $hidden, string $actorId): bool
+	{
+		if ($hidden === []) {
+			return false;
+		}
+
+		$domain = StoredModerationPolicy::domainOf($actorId);
+
+		return $domain !== null && isset($hidden[$domain]);
 	}
 
 	/**

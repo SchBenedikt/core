@@ -22,6 +22,7 @@ use AlohaSocial\Core\Domain\Federation\FollowedActor;
 use AlohaSocial\Core\Domain\Federation\FollowState;
 use AlohaSocial\Core\Domain\Federation\FollowerSchema;
 use AlohaSocial\Core\Domain\Federation\FollowingSchema;
+use AlohaSocial\Core\Domain\Federation\HiddenDomainSchema;
 use AlohaSocial\Core\Domain\Federation\InboundBlockSchema;
 use AlohaSocial\Core\Domain\Federation\MuteSchema;
 use AlohaSocial\Core\Domain\Federation\PostDeliverySchema;
@@ -224,6 +225,11 @@ final class PdoAccountDataRepository implements AccountDataRepository
 			'delete' => 'user_id = :user',
 			'order' => 'user_id, actor_id',
 		],
+		HiddenDomainSchema::TABLE => [
+			'export' => 'user_id = :user',
+			'delete' => 'user_id = :user',
+			'order' => 'user_id, domain',
+		],
 		AccountMoveSchema::TABLE => [
 			'export' => 'origin_actor_id = :actor',
 			'delete' => 'origin_actor_id = :actor',
@@ -400,6 +406,7 @@ final class PdoAccountDataRepository implements AccountDataRepository
 		BlockSchema::TABLE,
 		InboundBlockSchema::TABLE,
 		MuteSchema::TABLE,
+		HiddenDomainSchema::TABLE,
 		FollowedHashtagSchema::TABLE,
 		FilterSchema::TABLE,
 		RecommendationSchema::PREFERENCE_TABLE,

@@ -24,6 +24,7 @@ use AlohaSocial\Core\Domain\Federation\PdoFollowerRepository;
 use AlohaSocial\Core\Domain\Federation\FollowState;
 use AlohaSocial\Core\Domain\Federation\InMemoryActorDirectory;
 use AlohaSocial\Core\Domain\Federation\InboxResolver;
+use AlohaSocial\Core\Domain\Federation\HiddenDomainSchema;
 use AlohaSocial\Core\Domain\Federation\MuteSchema;
 use AlohaSocial\Core\Domain\Federation\PdoActivityLog;
 use AlohaSocial\Core\Domain\Federation\PdoFollowingRepository;
@@ -140,7 +141,7 @@ final class ApplicationHostTest extends TestCase
 		$http = new FakeHttpClient();
 		$app = $this->host($database, $http);
 
-		self::assertCount(257, $app->routes->routes());
+		self::assertCount(260, $app->routes->routes());
 
 		$post = $app->handle(new Request(
 			method: 'POST',
@@ -1439,6 +1440,7 @@ final class ApplicationHostTest extends TestCase
 		NotificationPolicySchema::create($database);
 		NotificationSenderSchema::create($database);
 		ConversationMuteSchema::create($database);
+		HiddenDomainSchema::create($database);
 		SearchIndexSchema::create($database);
 		TrendSchema::create($database);
 		FollowerSchema::create($database);
