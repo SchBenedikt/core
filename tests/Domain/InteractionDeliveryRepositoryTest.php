@@ -20,6 +20,7 @@ use AlohaSocial\Core\Platform\Db\PdoConnection;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use PDO;
+use AlohaSocial\Core\Tests\Support\TestDatabase;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -27,10 +28,25 @@ use PHPUnit\Framework\TestCase;
  *
  * Its guarantees — record-once semantics, per-job outcome transitions, the
  * terminal `dropped` state and retention pruning — are the same in both
- * adapters, so they are asserted against both.
+ * adapters, so they are asserted against both. Setting
+ * ALOHASOCIAL_WRITE_TESTS_DSN to a PostgreSQL DSN adds a third store on
+ * that driver, each in a private schema dropped after the test.
  */
 final class InteractionDeliveryRepositoryTest extends TestCase
 {
+	/** @var list<array{PDO, ?string}> pdo handles and schemas to drop */
+	private array $cleanup = [];
+
+	protected function tearDown(): void
+	{
+		foreach ($this->cleanup as [$pdo, $schema]) {
+			if ($schema !== null) {
+				TestDatabase::dropSchema($pdo, $schema);
+			}
+		}
+		$this->cleanup = [];
+	}
+
 	public function testARecordedDeliveryStartsWaitingAndIsFoundByJobId(): void
 	{
 		foreach ($this->stores() as $name => $store) {
@@ -237,13 +253,23 @@ final class InteractionDeliveryRepositoryTest extends TestCase
 	 */
 	private function stores(): array
 	{
+		$stores = [
+			'in-memory' => new InMemoryInteractionDeliveryRepository(),
+		];
+
+		$isolated = TestDatabase::dsnPdo();
+		if ($isolated !== null) {
+			$dsnConnection = new PdoConnection($isolated['pdo']);
+			InteractionDeliverySchema::create($dsnConnection);
+			$this->cleanup[] = [$isolated['pdo'], $isolated['schema']];
+			$stores['pdo-dsn'] = new PdoInteractionDeliveryRepository($dsnConnection);
+		}
+
 		$connection = new PdoConnection(new PDO('sqlite::memory:'));
 		InteractionDeliverySchema::create($connection);
+		$stores['sql'] = new PdoInteractionDeliveryRepository($connection);
 
-		return [
-			'in-memory' => new InMemoryInteractionDeliveryRepository(),
-			'sql' => new PdoInteractionDeliveryRepository($connection),
-		];
+		return $stores;
 	}
 
 	private function now(): DateTimeImmutable

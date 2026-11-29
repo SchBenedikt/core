@@ -45,36 +45,54 @@ final class PdoPostDeliveryRepository implements PostDeliveryRepository
 			);
 
 			try {
+				// Record-once: a replayed enqueue keeps the winner's row.
+				// ON CONFLICT also keeps a refused duplicate from poisoning the
+				// transaction on PostgreSQL.
 				$db->execute(
 					'INSERT INTO ' . PostDeliverySchema::TABLE
 					. ' (job_id, post_id, inbox, host, state, attempts, last_error, created_at, updated_at)'
-					. ' VALUES (:job_id, :post_id, :inbox, :host, :state, :attempts, :last_error, :created_at, :updated_at)',
-					[
-						'job_id' => $delivery->jobId,
-						'post_id' => $delivery->postId,
-						'inbox' => $delivery->inbox,
-						'host' => $delivery->host,
-						'state' => $delivery->state->value,
-						'attempts' => $delivery->attempts,
-						'last_error' => $delivery->lastError,
-						'created_at' => Time::format($delivery->createdAt),
-						'updated_at' => Time::format($delivery->updatedAt),
-					],
+					. ' VALUES (:job_id, :post_id, :inbox, :host, :state, :attempts, :last_error, :created_at, :updated_at)'
+					. ' ON CONFLICT (job_id) DO NOTHING',
+					$this->params($delivery),
 				);
 			} catch (Throwable $exception) {
-				// A replayed enqueue lost the insert race; the winner's row
-				// already carries the state this one would have reset.
-				$existing = $db->fetchValue(
-					'SELECT 1 FROM ' . PostDeliverySchema::TABLE . ' WHERE job_id = :job_id',
-					['job_id' => $delivery->jobId],
-				);
+				// SQLite and PostgreSQL accept ON CONFLICT; MySQL needs the
+				// portable insert-if-absent form. On PostgreSQL a failed
+				// statement poisons the transaction, so the probe only runs
+				// where the driver tolerated the error — exactly where ON
+				// CONFLICT failed to parse.
+				try {
+					$existing = $db->fetchValue(
+						'SELECT 1 FROM ' . PostDeliverySchema::TABLE . ' WHERE job_id = :job_id',
+						['job_id' => $delivery->jobId],
+					);
 
-				if ($existing === null) {
-					if ($exception instanceof DatabaseException) {
-						throw $exception;
+					if ($existing === null) {
+						try {
+							$db->execute(
+								'INSERT INTO ' . PostDeliverySchema::TABLE
+								. ' (job_id, post_id, inbox, host, state, attempts, last_error, created_at, updated_at)'
+								. ' VALUES (:job_id, :post_id, :inbox, :host, :state, :attempts, :last_error, :created_at, :updated_at)',
+								$this->params($delivery),
+							);
+						} catch (Throwable $insertFailure) {
+							// A concurrent writer won the race; its row stands.
+							$existing = $db->fetchValue(
+								'SELECT 1 FROM ' . PostDeliverySchema::TABLE . ' WHERE job_id = :job_id',
+								['job_id' => $delivery->jobId],
+							);
+
+							if ($existing === null) {
+								throw $insertFailure;
+							}
+						}
 					}
-
-					throw new DatabaseException('The post delivery could not be stored.', 0, $exception);
+				} catch (Throwable $fallbackFailure) {
+					throw new DatabaseException(
+						'The post delivery could not be stored.',
+						0,
+						$fallbackFailure,
+					);
 				}
 			}
 		});
@@ -162,6 +180,24 @@ final class PdoPostDeliveryRepository implements PostDeliveryRepository
 				'job_id' => $jobId,
 			],
 		);
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	private function params(PostDelivery $delivery): array
+	{
+		return [
+			'job_id' => $delivery->jobId,
+			'post_id' => $delivery->postId,
+			'inbox' => $delivery->inbox,
+			'host' => $delivery->host,
+			'state' => $delivery->state->value,
+			'attempts' => $delivery->attempts,
+			'last_error' => $delivery->lastError,
+			'created_at' => Time::format($delivery->createdAt),
+			'updated_at' => Time::format($delivery->updatedAt),
+		];
 	}
 
 	/**
