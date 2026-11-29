@@ -8,7 +8,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 298 routes in total; 70 use the
+`/api/mastodon/v2`). There are 303 routes in total; 72 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -22,6 +22,8 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `instance.get` | `GET` | `/api/v1/instance` | no | — |
 | `media.upload` | `POST` | `/api/v1/media` | yes | 20 / 900 s |
 | `media.get` | `GET` | `/api/v1/media/{id}` | no | 240 / 60 s |
+| `emoji.catalog` | `GET` | `/api/v1/custom_emojis` | no | 120 / 60 s |
+| `emoji.image` | `GET` | `/api/v1/emoji/{shortcode}` | no | 240 / 60 s |
 | `posts.create` | `POST` | `/api/v1/posts` | yes | 30 / 900 s |
 | `posts.archived` | `GET` | `/api/v1/posts/archived` | yes | 120 / 60 s |
 | `posts.archive` | `POST` | `/api/v1/posts/{id}/archive` | yes | 60 / 900 s |
@@ -194,6 +196,8 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `xrpc.sync.getBlob` | `GET` | `/xrpc/com.atproto.sync.getBlob` | no | 120 / 60 s |
 | `xrpc.sync.listBlobs` | `GET` | `/xrpc/com.atproto.sync.listBlobs` | no | 120 / 60 s |
 | `mastodon.instance` | `GET` | `/api/mastodon/v1/instance` | no | 120 / 60 s |
+| `mastodon.custom_emojis` | `GET` | `/api/mastodon/v1/custom_emojis` | no | 120 / 60 s |
+| `mastodon.instance.custom_emojis` | `GET` | `/api/mastodon/v1/instance/custom_emojis` | no | 120 / 60 s |
 | `mastodon.instance.translation_languages` | `GET` | `/api/mastodon/v1/instance/translation_languages` | no | 120 / 60 s |
 | `mastodon.media.upload` | `POST` | `/api/mastodon/v1/media` | yes, `write:media` | 20 / 900 s |
 | `mastodon.media.update` | `PUT` | `/api/mastodon/v1/media/{id}` | yes, `write:media` | 30 / 900 s |
@@ -276,6 +280,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `compat.mastodon.statuses.rebloggers` | `GET` | `/api/v1/statuses/{id}/rebloggers` | no | 60 / 60 s |
 | `compat.mastodon.statuses.translate` | `POST` | `/api/v1/statuses/{id}/translate` | yes | 30 / 60 s |
 | `compat.mastodon.instance.translation_languages` | `GET` | `/api/v1/instance/translation_languages` | no | 120 / 60 s |
+| `compat.mastodon.instance.custom_emojis` | `GET` | `/api/v1/instance/custom_emojis` | no | 120 / 60 s |
 | `compat.mastodon.statuses.create` | `POST` | `/api/v1/statuses` | yes, `write:statuses` | 30 / 900 s |
 | `compat.mastodon.statuses.update` | `PUT` | `/api/v1/statuses/{id}` | yes, `write:statuses` | 30 / 900 s |
 | `compat.mastodon.statuses.delete` | `DELETE` | `/api/v1/statuses/{id}` | yes, `write:statuses` | 30 / 900 s |

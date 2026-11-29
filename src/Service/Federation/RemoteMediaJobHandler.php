@@ -73,6 +73,11 @@ final class RemoteMediaJobHandler implements JobHandler
 		}
 
 		$this->media->importCandidates($post, $candidates);
+
+		// Emoji icons travel no payload: the tag rows the revision stored
+		// name their remote URLs, so the handler re-reads them and fetches
+		// only what is still missing. A no-op when the post has none.
+		$this->media->importEmojiIcons($post);
 	}
 
 	/**
