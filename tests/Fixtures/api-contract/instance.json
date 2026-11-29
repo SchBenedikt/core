@@ -1,0 +1,174 @@
+{
+    "scenario": "instance",
+    "exchanges": [
+        {
+            "name": "health.liveness",
+            "request": {
+                "method": "GET",
+                "path": "/healthz"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "status": "ok"
+                }
+            }
+        },
+        {
+            "name": "instance.anonymous",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/instance"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "instance": {
+                        "name": "Aloha Social",
+                        "description": "",
+                        "version": "0.1.0",
+                        "api": "v1",
+                        "federation": true,
+                        "email": "",
+                        "contact_account": "",
+                        "registrations": false,
+                        "approval_required": true,
+                        "invites_enabled": false,
+                        "languages": [],
+                        "thumbnail": "",
+                        "stats": {
+                            "user_count": 3,
+                            "status_count": 0,
+                            "domain_count": 0
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "instance.authenticated",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/instance",
+                "user": "alice"
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "instance": {
+                        "name": "Aloha Social",
+                        "description": "",
+                        "version": "0.1.0",
+                        "api": "v1",
+                        "federation": true,
+                        "email": "",
+                        "contact_account": "",
+                        "registrations": false,
+                        "approval_required": true,
+                        "invites_enabled": false,
+                        "languages": [],
+                        "thumbnail": "",
+                        "stats": {
+                            "user_count": 3,
+                            "status_count": 0,
+                            "domain_count": 0
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "verify_credentials.anonymous",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/accounts/verify_credentials"
+            },
+            "response": {
+                "status": 401,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "WWW-Authenticate": "Bearer"
+                },
+                "body": {
+                    "error": {
+                        "code": "authentication_required",
+                        "message": "Authentication is required."
+                    }
+                }
+            }
+        },
+        {
+            "name": "verify_credentials.local",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/accounts/verify_credentials",
+                "user": "alice",
+                "scopes": [
+                    "read:accounts"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "id": "alice",
+                    "username": "alice",
+                    "acct": "alice",
+                    "display_name": "alice",
+                    "locked": false,
+                    "bot": false,
+                    "discoverable": true,
+                    "group": false,
+                    "created_at": "1970-01-01T00:00:00.000Z",
+                    "note": "<p></p>",
+                    "url": "https://social.example/@alice",
+                    "avatar": "",
+                    "avatar_static": "",
+                    "header": "",
+                    "header_static": "",
+                    "followers_count": 0,
+                    "following_count": 0,
+                    "statuses_count": 0,
+                    "last_status_at": null,
+                    "noindex": false,
+                    "emojis": [],
+                    "fields": []
+                }
+            }
+        },
+        {
+            "name": "verify_credentials.unknown",
+            "request": {
+                "method": "GET",
+                "path": "/api/v1/accounts/verify_credentials",
+                "user": "ghost",
+                "scopes": [
+                    "read:accounts"
+                ]
+            },
+            "response": {
+                "status": 404,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "error": {
+                        "code": "not_found",
+                        "message": "Account not found."
+                    }
+                }
+            }
+        }
+    ]
+}

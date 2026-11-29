@@ -14,6 +14,7 @@ use AlohaSocial\Core\Api\AttachGifHandler;
 use AlohaSocial\Core\Api\BlockActorHandler;
 use AlohaSocial\Core\Api\BoostPostHandler;
 use AlohaSocial\Core\Api\BlocksHandler;
+use AlohaSocial\Core\Api\CapabilitiesHandler;
 use AlohaSocial\Core\Api\ClearNotificationsHandler;
 use AlohaSocial\Core\Api\ConversationDetailHandler;
 use AlohaSocial\Core\Api\ConversationMuteStatusHandler;
@@ -588,6 +589,8 @@ use AlohaSocial\Core\Service\Federation\PeerCapabilityRefresher;
 use AlohaSocial\Core\Service\Federation\PeerRepresentation;
 use AlohaSocial\Core\Service\BlockService;
 use AlohaSocial\Core\Service\BoostService;
+use AlohaSocial\Core\Service\Capabilities\Capability;
+use AlohaSocial\Core\Service\Capabilities\CapabilityManifest;
 use AlohaSocial\Core\Service\Cleanup\CleanupJobHandler;
 use AlohaSocial\Core\Service\Cleanup\CleanupService;
 use AlohaSocial\Core\Service\ConversationGroupingService;
@@ -610,6 +613,7 @@ use AlohaSocial\Core\Service\Notification\PostNotificationThreadResolver;
 use AlohaSocial\Core\Service\Notification\RepositoryNotificationRelationships;
 use AlohaSocial\Core\Service\NotificationService;
 use AlohaSocial\Core\Service\ReactionService;
+use AlohaSocial\Core\Service\ReplyPolicyService;
 use AlohaSocial\Core\Service\Mastodon\MastodonApiConfig;
 use AlohaSocial\Core\Service\FeedAnchorProbe;
 use AlohaSocial\Core\Service\FeedMarkerService;
@@ -713,6 +717,7 @@ final readonly class Application
 		public ?DiscoveryService $discovery = null,
 		public ?PeerCapabilityRefresher $peerCapabilityRefresher = null,
 		public ?RemoteBackfillScheduler $backfillScheduler = null,
+		public CapabilityManifest $capabilities = new CapabilityManifest([]),
 		public ?GifService $gifs = null,
 		public ?TeamService $teams = null,
 		public ?PhotoTagService $photoTags = null,
@@ -896,6 +901,7 @@ final readonly class Application
 			$muteRepository,
 			$clock,
 			$boostRepository,
+			$accountListRepository,
 		);
 
 		if ($inboxResolver === null) {
@@ -1524,7 +1530,14 @@ final readonly class Application
 		);
 		$muteService = new MuteService($muteRepository, $clock);
 		$domainHideService = new DomainHideService($hiddenDomainRepository, $clock);
-		$accountListService = new AccountListService($accountListRepository, $clock, $ids);
+		$accountListService = new AccountListService(
+			$accountListRepository,
+			$clock,
+			$ids,
+			$localActors,
+			$followingRepository,
+			$atprotoFollowRepository,
+		);
 		$followedHashtagService = new FollowedHashtagService($followedHashtagRepository, $clock);
 		$remotePostFactory = new RemotePostFactory($clock);
 		$targetGuard = new FederationTargetGuard($hostResolver, $moderationPolicy);
@@ -1733,6 +1746,13 @@ final readonly class Application
 			$localAccounts,
 			$clock,
 		);
+		$replyPolicyService = new ReplyPolicyService(
+			$activities,
+			$localRelationships,
+			$followerService,
+			$followingService,
+			$accountListService,
+		);
 		$directMessagePolicy ??= new AcceptAllDirectMessages();
 		// Peers that understand PeerTube Video objects get one per inbox; the
 		// choice is a cache read, never a fetch, so publishing stays fast.
@@ -1768,6 +1788,7 @@ final readonly class Application
 			deliveries: $postDeliveries,
 			directMessagePolicy: $directMessagePolicy,
 			linkCards: $linkCardService,
+			replyPolicies: $replyPolicyService,
 			peerRepresentation: $peerRepresentation,
 		);
 		$postEngagement = new PostEngagementService(
@@ -1962,6 +1983,7 @@ final readonly class Application
 			$conversationService,
 			$reactionRepository,
 			$emojiService,
+			$atprotoFollowRepository,
 		);
 		$blockedActors ??= new NoBlockedActors();
 		$followPolicy ??= new AcceptAllFollows();
@@ -2108,6 +2130,7 @@ final readonly class Application
 				hiddenDomains: $hiddenDomainRepository,
 				remoteImporter: $remotePostImporter,
 				remoteTombstones: $remoteObjectTombstones,
+				replyPolicies: $replyPolicyService,
 			)
 			: null;
 
@@ -2163,10 +2186,47 @@ final readonly class Application
 			new RemotePostAccess($followingRepository, $blockRepository, $inboundBlocks),
 		);
 
+		// The capability manifest reports what this assembly actually wired,
+		// using the same conditions the handlers 503 on, so a client never
+		// offers an action that can only fail.
+		$capabilities = new CapabilityManifest([
+			'posts' => Capability::enabled(),
+			'timelines' => Capability::enabled(),
+			'notifications' => Capability::enabled(),
+			'search' => Capability::enabled(),
+			'scheduled_posts' => Capability::enabled(),
+			'filters' => Capability::enabled(),
+			'pins' => Capability::enabled(),
+			'collections' => Capability::enabled(),
+			'boosts' => Capability::enabled(),
+			'reactions' => Capability::enabled(),
+			'emoji' => Capability::enabled(),
+			'discovery' => Capability::enabled(),
+			'media' => Capability::fromAvailability($mediaService !== null),
+			'remote_media' => Capability::fromAvailability($remoteMedia !== null),
+			'remote_threads' => Capability::fromAvailability($remoteThreadService !== null),
+			'outbox_backfill' => Capability::fromAvailability($backfill !== null),
+			'federation_inbox' => Capability::fromAvailability($inboxService !== null),
+			'federation_actor' => Capability::fromAvailability($actorDocuments !== null),
+			'federation_delivery' => Capability::fromAvailability($federationDelivery !== null),
+			'federation_remote_actors' => Capability::fromAvailability($remoteActors !== null),
+			'stories' => Capability::fromFlag($storyService->enabled()),
+			'recommendations' => Capability::fromFlag($recommendationService->enabled()),
+			'translation' => Capability::fromAvailability($translationService->enabled()),
+			'atproto_publish' => self::atprotoPublishCapability($atprotoService, $atprotoAccounts, $atprotoPublisher),
+			'atproto_feeds' => Capability::fromAvailability($atprotoFeeds !== null),
+			'atproto_sync' => Capability::fromAvailability($atprotoSync !== null),
+			'atproto_pds' => Capability::fromFlag(PdsConfig::enabled($config)),
+			'mastodon_api' => Capability::fromFlag(MastodonApiConfig::enabled($config)),
+			'account_data' => Capability::fromAvailability($accountData !== null),
+			'account_moves' => Capability::fromAvailability($accountMoveService !== null),
+		]);
+
 		$handlers = (new HandlerMap())
 			->with(HealthHandler::class, static fn (): HealthHandler => new HealthHandler())
 			->with(PdsXrpcHandler::class, static fn (): PdsXrpcHandler => new PdsXrpcHandler($pds))
 			->with(InstanceHandler::class, static fn (): InstanceHandler => new InstanceHandler($instance))
+			->with(CapabilitiesHandler::class, static fn (): CapabilitiesHandler => new CapabilitiesHandler($capabilities))
 			->with(CreatePostHandler::class, static fn (): CreatePostHandler => new CreatePostHandler($postService, $mediaService, $userPreferenceService))
 			->with(SubmitReportHandler::class, static fn (): SubmitReportHandler => new SubmitReportHandler($moderationService))
 			->with(ShowPostHandler::class, static fn (): ShowPostHandler => new ShowPostHandler($postService, $mediaService, $reactionService, $filterService, $activities))
@@ -2563,10 +2623,27 @@ final readonly class Application
 			$discoveryService,
 			$peerCapabilityRefresher,
 			$backfillScheduler,
+			$capabilities,
 			$gifService,
 			$teamService,
 			$photoTagService,
 		);
+	}
+
+	/**
+	 * Publishing needs both the config flag and the account/publisher ports;
+	 * report which of the two is missing instead of collapsing them.
+	 */
+	private static function atprotoPublishCapability(
+		AtprotoPublishService $service,
+		?AtprotoAccountResolver $accounts,
+		?AtprotoPublisher $publisher,
+	): Capability {
+		if (!$service->isEnabled()) {
+			return Capability::disabled(CapabilityManifest::REASON_DISABLED);
+		}
+
+		return Capability::fromAvailability($accounts !== null && $publisher !== null);
 	}
 
 	private static function assemblePds(

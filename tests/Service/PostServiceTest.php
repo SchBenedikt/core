@@ -27,6 +27,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteActor;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostImporter;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
+use AlohaSocial\Core\Domain\Federation\RemoteReplyPolicy;
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Media\AttachmentPresenter;
 use AlohaSocial\Core\Domain\Media\InMemoryAttachmentRepository;
@@ -48,6 +49,7 @@ use AlohaSocial\Core\Service\CreatePost;
 use AlohaSocial\Core\Service\Federation\PeerRepresentation;
 use AlohaSocial\Core\Service\Federation\RemotePostAccess;
 use AlohaSocial\Core\Service\PostService;
+use AlohaSocial\Core\Service\ReplyPolicyService;
 use AlohaSocial\Core\Service\UpdatePost;
 use AlohaSocial\Core\Service\ValidationException;
 use AlohaSocial\Core\Support\Time;
@@ -659,6 +661,122 @@ final class PostServiceTest extends TestCase
 			));
 	}
 
+	public function testAReplyToAPostThatAllowsNobodyIsRefused(): void
+	{
+		$this->repository->insert(new Post(
+			id: 'parent',
+			authorId: 'alice',
+			content: 'parent',
+			visibility: Visibility::Public,
+			publishedAt: Time::parse('2026-11-11T09:00:00Z'),
+			replyRule: 'nobody',
+		));
+
+		try {
+			$this->service(replyPolicies: $this->replyPolicies())->create(
+				new CreatePost('bob', 'hi', inReplyToId: 'parent'),
+			);
+			self::fail('A nobody post must refuse a reply from somebody else.');
+		} catch (ValidationException $exception) {
+			self::assertArrayHasKey('in_reply_to_id', $exception->fields());
+		}
+	}
+
+	public function testTheAuthorMayStillReplyToTheirOwnNobodyPost(): void
+	{
+		$this->repository->insert(new Post(
+			id: 'parent',
+			authorId: 'alice',
+			content: 'parent',
+			visibility: Visibility::Public,
+			publishedAt: Time::parse('2026-11-11T09:00:00Z'),
+			replyRule: 'nobody',
+		));
+
+		$post = $this->service(replyPolicies: $this->replyPolicies())->create(
+			new CreatePost('alice', 'a note to self', inReplyToId: 'parent'),
+		);
+
+		self::assertSame('parent', $post->inReplyToId);
+	}
+
+	public function testAnEveryonePostStillAdmitsAReply(): void
+	{
+		$this->repository->insert(new Post(
+			id: 'parent',
+			authorId: 'alice',
+			content: 'parent',
+			visibility: Visibility::Public,
+			publishedAt: Time::parse('2026-11-11T09:00:00Z'),
+		));
+
+		$post = $this->service(replyPolicies: $this->replyPolicies())->create(
+			new CreatePost('bob', 'hi', inReplyToId: 'parent'),
+		);
+
+		self::assertSame('parent', $post->inReplyToId);
+	}
+
+	public function testAReplyToARemotePostThatGrantsNothingIsRefused(): void
+	{
+		$remotePosts = new InMemoryRemotePostRepository();
+		$remotePosts->insert($this->remoteParent(
+			replyPolicy: new RemoteReplyPolicy(),
+		));
+
+		try {
+			$this->service(remotePosts: $remotePosts, replyPolicies: $this->replyPolicies())->create(
+				new CreatePost('alice', 'hi', inReplyToId: 'https://remote.example/notes/1'),
+			);
+			self::fail('A remote post whose policy grants nothing must refuse the reply.');
+		} catch (ValidationException $exception) {
+			self::assertArrayHasKey('in_reply_to_id', $exception->fields());
+		}
+	}
+
+	public function testAReplyToARemotePostAdmittedByItsPolicyIsAllowed(): void
+	{
+		$remotePosts = new InMemoryRemotePostRepository();
+		$remotePosts->insert($this->remoteParent(
+			replyPolicy: new RemoteReplyPolicy(
+				automaticApproval: [ActivityFactory::PUBLIC_COLLECTION],
+			),
+		));
+
+		$post = $this->service(remotePosts: $remotePosts, replyPolicies: $this->replyPolicies())->create(
+			new CreatePost('alice', 'hi', inReplyToId: 'https://remote.example/notes/1'),
+		);
+
+		self::assertSame('https://remote.example/notes/1', $post->remoteParentObjectId);
+	}
+
+	public function testTheWireFormPublishesTheReplyPolicyOnlyWhenRestricted(): void
+	{
+		$service = $this->service(replyPolicies: $this->replyPolicies());
+		$activities = new ActivityFactory($this->config);
+
+		$gated = $service->create(new CreatePost('alice', 'gated', replyRule: 'followers'));
+		$note = $activities->noteDocument($gated);
+
+		self::assertSame(
+			[
+				'automaticApproval' => [
+					'https://social.example/@alice',
+					'https://social.example/@alice/followers',
+				],
+			],
+			$note['interactionPolicy']['canReply'] ?? null,
+		);
+
+		$open = $service->create(new CreatePost('alice', 'open'));
+		self::assertArrayNotHasKey('interactionPolicy', $activities->noteDocument($open));
+	}
+
+	private function replyPolicies(): ReplyPolicyService
+	{
+		return new ReplyPolicyService(new ActivityFactory($this->config));
+	}
+
 	public function testEachInboxGetsTheRepresentationItsCachedPeerCapabilitySelects(): void
 	{
 		$capabilities = new InMemoryPeerCapabilityStore();
@@ -755,6 +873,7 @@ final class PostServiceTest extends TestCase
 		?InMemoryRemoteActorFetcher $remoteActors = null,
 		?ActorInboxResolver $actorInboxes = null,
 		?RemotePostImporter $remoteImporter = null,
+		?ReplyPolicyService $replyPolicies = null,
 		?AttachmentPresenter $attachments = null,
 		?PeerRepresentation $peerRepresentation = null,
 	): PostService {
@@ -778,12 +897,15 @@ final class PostServiceTest extends TestCase
 			remoteActors: $remoteActors,
 			actorInboxes: $actorInboxes,
 			remoteImporter: $remoteImporter,
+			replyPolicies: $replyPolicies,
 			peerRepresentation: $peerRepresentation,
 		);
 	}
 
-	private function remoteParent(Visibility $audience = Visibility::Public): RemotePost
-	{
+	private function remoteParent(
+		Visibility $audience = Visibility::Public,
+		?RemoteReplyPolicy $replyPolicy = null,
+	): RemotePost {
 		return new RemotePost(
 			activityId: 'https://remote.example/activities/1',
 			objectId: 'https://remote.example/notes/1',
@@ -794,6 +916,7 @@ final class PostServiceTest extends TestCase
 			publishedAt: Time::parse('2026-11-11T09:00:00Z'),
 			objectAuthorId: 'https://remote.example/users/bob',
 			audience: $audience,
+			replyPolicy: $replyPolicy,
 		);
 	}
 

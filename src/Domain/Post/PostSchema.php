@@ -71,6 +71,9 @@ final class PostSchema
 			'ALTER TABLE ' . self::REVISION_TABLE . ' ADD COLUMN language VARCHAR(35) NULL',
 			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN in_reply_to_remote_object_id VARCHAR(512) NULL',
 			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN in_reply_to_remote_author VARCHAR(512) NULL',
+			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN reply_rule VARCHAR(64) NOT NULL DEFAULT \'everyone\'',
+			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN reply_grantees TEXT NULL',
+			'ALTER TABLE ' . self::TABLE . ' ADD COLUMN mention_actor_ids TEXT NULL',
 		];
 	}
 
@@ -116,7 +119,10 @@ final class PostSchema
 			. ' quote_authorization_id VARCHAR(1024) NULL,'
 			. ' quote_request_id VARCHAR(1024) NULL,'
 			. ' archived_at VARCHAR(20) NULL,'
-			. ' language VARCHAR(35) NULL'
+			. ' language VARCHAR(35) NULL,'
+			. ' reply_rule VARCHAR(64) NOT NULL DEFAULT \'everyone\','
+			. ' reply_grantees TEXT NULL,'
+			. ' mention_actor_ids TEXT NULL'
 			. ')',
 			'CREATE INDEX ' . self::TABLE . '_timeline ON ' . self::TABLE . ' (visibility, published_at)',
 			'CREATE INDEX ' . self::TABLE . '_author ON ' . self::TABLE . ' (author_id, published_at)',
