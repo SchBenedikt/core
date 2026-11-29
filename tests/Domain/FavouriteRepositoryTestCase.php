@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Tests\Domain;
 
 use AlohaSocial\Core\Domain\Post\Favourite;
 use AlohaSocial\Core\Domain\Post\FavouriteRepository;
+use AlohaSocial\Core\Domain\Post\TimelineCursor;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Support\Time;
 use PHPUnit\Framework\TestCase;
@@ -116,6 +117,27 @@ abstract class FavouriteRepositoryTestCase extends TestCase
 		self::assertSame(1, $repository->countForPost('p1'));
 
 		self::assertFalse($repository->remove('alice', 'p1'));
+	}
+
+	public function testForPostPagesThePostsFavouritesNewestFirstWithACursor(): void
+	{
+		$repository = $this->repository();
+		$repository->insert(new Favourite('alice', 'p1', Time::parse('2026-11-11T10:00:00Z')));
+		$repository->insert(new Favourite('bob', 'p1', Time::parse('2026-11-11T10:01:00Z')));
+		$repository->insert(new Favourite('carol', 'p1', Time::parse('2026-11-11T10:01:00Z')));
+		$repository->insert(new Favourite('alice', 'p2', Time::parse('2026-11-11T10:02:00Z')));
+
+		// bob and carol share a timestamp; the member id orders carol first.
+		$page = $repository->forPost('p1', 2);
+		self::assertSame(['carol', 'bob'], array_column($page, 'userId'));
+
+		$next = $repository->forPost(
+			'p1',
+			2,
+			new TimelineCursor(Time::parse('2026-11-11T10:01:00Z'), 'bob'),
+		);
+		self::assertSame(['alice'], array_column($next, 'userId'));
+		self::assertSame([], $repository->forPost('missing', 2));
 	}
 
 	private function favourite(string $userId, string $postId): Favourite
