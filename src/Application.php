@@ -501,6 +501,7 @@ use AlohaSocial\Core\Service\BlockService;
 use AlohaSocial\Core\Service\BoostService;
 use AlohaSocial\Core\Service\Cleanup\CleanupJobHandler;
 use AlohaSocial\Core\Service\Cleanup\CleanupService;
+use AlohaSocial\Core\Service\ConversationGroupingService;
 use AlohaSocial\Core\Service\ConversationService;
 use AlohaSocial\Core\Service\Federation\WebFingerService;
 use AlohaSocial\Core\Service\FollowedHashtagService;
@@ -1621,6 +1622,20 @@ final readonly class Application
 			);
 		}
 		$timelines = new TimelineService($posts, $homeTimeline, $moderationPolicy, $hiddenDomainRepository);
+		// Grouped conversations resolve parents only from stored rows; the
+		// access service keeps restricted ancestors as placeholders.
+		$conversationGrouping = new ConversationGroupingService(
+			$posts,
+			$remotePosts,
+			$threadRepository,
+			new RemotePostAccess($followingRepository, $blockRepository, $inboundBlocks),
+			$activities,
+			$localRelationships,
+			$remoteObjectTombstones,
+			$moderationPolicy,
+			$hiddenDomainRepository,
+			$clock,
+		);
 		$conversationService = new ConversationService($postService, $posts, $conversationMarkers);
 		$feedMarkerService = new FeedMarkerService($feedMarkers, $clock);
 		$feedPreferenceService = new FeedPreferenceService($feedPreferences, $clock);
@@ -1902,7 +1917,7 @@ final readonly class Application
 			->with(DomainHidesHandler::class, static fn (): DomainHidesHandler => new DomainHidesHandler($domainHideService))
 			->with(HideDomainHandler::class, static fn (): HideDomainHandler => new HideDomainHandler($domainHideService))
 			->with(UnhideDomainHandler::class, static fn (): UnhideDomainHandler => new UnhideDomainHandler($domainHideService))
-			->with(HomeTimelineHandler::class, static fn (): HomeTimelineHandler => new HomeTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService))
+			->with(HomeTimelineHandler::class, static fn (): HomeTimelineHandler => new HomeTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService, $conversationGrouping))
 			->with(GetFeedPreferencesHandler::class, static fn (): GetFeedPreferencesHandler => new GetFeedPreferencesHandler($feedPreferenceService))
 			->with(UpdateFeedPreferencesHandler::class, static fn (): UpdateFeedPreferencesHandler => new UpdateFeedPreferencesHandler($feedPreferenceService))
 			->with(DirectTimelineHandler::class, static fn (): DirectTimelineHandler => new DirectTimelineHandler($timelines, $mediaService, $filterService, $conversationService))
