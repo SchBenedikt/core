@@ -48,6 +48,27 @@ final class PendingRemoteUpdateStoreTest extends TestCase
 		}
 	}
 
+	public function testTheAudienceClaimSurvivesTheRoundTrip(): void
+	{
+		foreach ($this->stores() as $name => $store) {
+			$store->store(new PendingRemoteUpdate(
+				objectId: self::OBJECT,
+				actorId: self::ACTOR,
+				activityId: self::OBJECT . '#update',
+				content: 'edited text',
+				contentWarning: null,
+				updatedAt: $this->now(),
+				receivedAt: $this->now(),
+				audience: Visibility::Followers,
+			));
+
+			$taken = $store->take(self::OBJECT, self::ACTOR, $this->now());
+
+			self::assertNotNull($taken, $name);
+			self::assertSame(Visibility::Followers, $taken->audience, $name);
+		}
+	}
+
 	public function testAnotherActorCannotConsumeOrReadTheEntry(): void
 	{
 		foreach ($this->stores() as $name => $store) {

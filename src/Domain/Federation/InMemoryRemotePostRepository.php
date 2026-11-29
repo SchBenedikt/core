@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Domain\Federation;
 
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Domain\Post\TimelineCursor;
+use AlohaSocial\Core\Domain\Post\Visibility;
 use DateTimeImmutable;
 
 /**
@@ -84,6 +85,7 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		string $content,
 		?string $contentWarning,
 		DateTimeImmutable $updatedAt,
+		?Visibility $audience = null,
 	): bool {
 		foreach ($this->posts as $activityId => $post) {
 			if ($post->kind !== RemotePostKind::Post
@@ -109,7 +111,7 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 				metadata: $post->metadata,
 				quotedObjectId: $post->quotedObjectId,
 				inReplyToId: $post->inReplyToId,
-				audience: $post->audience,
+				audience: $audience ?? $post->audience,
 			);
 
 			return true;
