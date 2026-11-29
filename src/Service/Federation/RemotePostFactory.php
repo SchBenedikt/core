@@ -20,6 +20,7 @@ use AlohaSocial\Core\Domain\Federation\RemotePlaceMetadata;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Federation\RemoteReplyPolicy;
+use AlohaSocial\Core\Domain\Post\Hashtags;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityStreams;
@@ -28,6 +29,7 @@ use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use Exception;
 
+use function array_diff;
 use function array_is_list;
 use function array_key_exists;
 use function array_slice;
@@ -115,6 +117,7 @@ final class RemotePostFactory
 			inReplyToId: $this->referenceId($object['inReplyTo'] ?? null),
 			audience: $audience,
 			replyPolicy: RemoteReplyPolicy::fromObject($object),
+			hashtags: $this->hashtags($object, $content ?? '', []),
 		);
 	}
 
@@ -351,6 +354,8 @@ final class RemotePostFactory
 			inReplyToId: $target?->inReplyToId ?? $this->referenceId($embedded['inReplyTo'] ?? null),
 			audience: $audience,
 			replyPolicy: $target?->replyPolicy ?? RemoteReplyPolicy::fromObject($embedded),
+			hashtags: $target?->hashtags
+				?? $this->hashtags($embedded, $target?->content ?? $content ?? '', []),
 		);
 	}
 
@@ -464,7 +469,99 @@ final class RemotePostFactory
 			// A revision that carries no policy keeps the stored one: an
 			// ambiguous edit must not silently drop a reply restriction.
 			replyPolicy: RemoteReplyPolicy::fromObject($object) ?? $target->replyPolicy,
+			hashtags: $this->hashtags(
+				$object,
+				$updated['content'],
+				array_diff($target->hashtags, Hashtags::extract(strip_tags($target->content))),
+			),
 		);
+	}
+
+	/**
+	 * The hashtag set a held revision leaves when only its text survived.
+	 *
+	 * A pending Update whose payload was too large to keep degrades to its
+	 * resolved text; like a revision with no `tag` field, the AP-derived tags
+	 * of the stored post are preserved and the body is re-scanned.
+	 */
+	public function revisionHashtags(RemotePost $base, string $content): array
+	{
+		return $this->hashtags(
+			[],
+			$content,
+			array_diff($base->hashtags, Hashtags::extract(strip_tags($base->content))),
+		);
+	}
+
+	/**
+	 * The normalized hashtag set an object claims.
+	 *
+	 * Two carriers exist: `#tag` markers in the body and `Hashtag` entries in
+	 * `tag`. The stored set is their union, so a peer that declares tags
+	 * without writing them in the text still surfaces in tag timelines. When
+	 * the object carries no `tag` field at all, `$keptTags` — the AP-derived
+	 * portion of the stored set — is preserved, matching how the emoji
+	 * catalog treats an ambiguous revision.
+	 *
+	 * @param array<string, mixed> $object
+	 * @param list<string> $keptTags
+	 *
+	 * @return list<string>
+	 */
+	private function hashtags(array $object, string $content, array $keptTags): array
+	{
+		$tags = Hashtags::extract(strip_tags($content));
+		$apTags = array_key_exists('tag', $object)
+			? $this->tagHashtags($object['tag'])
+			: $keptTags;
+
+		foreach ($apTags as $tag) {
+			if (!in_array($tag, $tags, true)) {
+				$tags[] = $tag;
+			}
+		}
+
+		return $tags;
+	}
+
+	/**
+	 * The normalized names of an object's `Hashtag` tag entries.
+	 *
+	 * @return list<string>
+	 */
+	private function tagHashtags(mixed $tags): array
+	{
+		if (!is_array($tags)) {
+			return [];
+		}
+
+		$result = [];
+		$seen = [];
+		$scanned = 0;
+		foreach ($tags as $tag) {
+			if (++$scanned > 256) {
+				break;
+			}
+
+			if (!is_array($tag) || strtolower((string) ($tag['type'] ?? '')) !== 'hashtag') {
+				continue;
+			}
+
+			$name = $tag['name'] ?? null;
+			if (!is_string($name)) {
+				continue;
+			}
+
+			$normalized = Hashtags::normalize($name);
+			if ($normalized === null || isset($seen[$normalized])) {
+				continue;
+			}
+
+			$seen[$normalized] = true;
+			$result[] = $normalized;
+		}
+
+		return $result;
 	}
 
 	/**

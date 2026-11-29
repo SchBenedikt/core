@@ -32,7 +32,7 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 
 	private const COLUMNS = 'activity_id, object_id, object_author_id, actor_id, kind,'
 		. ' object_type, object_metadata, quoted_object_id, in_reply_to_id, audience, content, content_warning,'
-		. ' published_at, updated_at, deleted_at, reply_policy';
+		. ' published_at, updated_at, deleted_at, reply_policy, hashtags';
 
 	public function __construct(
 		private readonly Connection $db,
@@ -47,9 +47,10 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 				. ' (' . self::COLUMNS . ')'
 				. ' VALUES (:activity_id, :object_id, :object_author_id, :actor_id, :kind,'
 				. ' :object_type, :object_metadata, :quoted_object_id, :in_reply_to_id, :audience, :content, :content_warning,'
-				. ' :published_at, :updated_at, :deleted_at, :reply_policy)',
+				. ' :published_at, :updated_at, :deleted_at, :reply_policy, :hashtags)',
 				$this->parameters($post),
 			);
+			$this->writeHashtags($post->activityId, $post->hashtags);
 		} catch (Throwable $exception) {
 			if ($exception instanceof DatabaseException) {
 				throw $exception;
@@ -65,6 +66,7 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 
 		if ($this->findByActivityId($post->activityId) !== null) {
 			$this->update($post->activityId, $parameters);
+			$this->writeHashtags($post->activityId, $post->hashtags);
 
 			return;
 		}
@@ -79,6 +81,7 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 			}
 
 			$this->update($post->activityId, $parameters);
+			$this->writeHashtags($post->activityId, $post->hashtags);
 		}
 	}
 
@@ -104,6 +107,7 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 			'updated_at' => $post->updatedAt === null ? null : Time::format($post->updatedAt),
 			'deleted_at' => $post->deletedAt === null ? null : Time::format($post->deletedAt),
 			'reply_policy' => $post->replyPolicy?->toJson(),
+			'hashtags' => $this->hashtagsJson($post->hashtags),
 		];
 	}
 
@@ -119,7 +123,8 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 			. ' object_metadata = :object_metadata, quoted_object_id = :quoted_object_id,'
 			. ' in_reply_to_id = :in_reply_to_id, audience = :audience, content = :content,'
 			. ' content_warning = :content_warning, published_at = :published_at,'
-			. ' updated_at = :updated_at, deleted_at = :deleted_at, reply_policy = :reply_policy'
+			. ' updated_at = :updated_at, deleted_at = :deleted_at, reply_policy = :reply_policy,'
+			. ' hashtags = :hashtags'
 			. ' WHERE activity_id = :activity_id',
 			['activity_id' => $activityId, ...$parameters],
 		);
@@ -236,6 +241,7 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		?RemoteObjectType $objectType = null,
 		?RemoteObjectMetadata $metadata = null,
 		?RemoteReplyPolicy $replyPolicy = null,
+		?array $hashtags = null,
 	): bool {
 		$updated = $this->db->execute(
 			'UPDATE ' . RemotePostSchema::TABLE
@@ -243,7 +249,8 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 			. ' audience = COALESCE(:audience, audience),'
 			. ' object_type = COALESCE(:object_type, object_type),'
 			. ' object_metadata = :object_metadata,'
-			. ' reply_policy = COALESCE(:reply_policy, reply_policy)'
+			. ' reply_policy = COALESCE(:reply_policy, reply_policy),'
+			. ' hashtags = COALESCE(:hashtags, hashtags)'
 			. ' WHERE object_id = :object_id AND actor_id = :actor_id'
 			. ' AND kind = :kind AND deleted_at IS NULL',
 			[
@@ -256,6 +263,7 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 				'object_type' => $objectType?->value,
 				'object_metadata' => $metadata?->toJson(),
 				'reply_policy' => $replyPolicy?->toJson(),
+				'hashtags' => $hashtags === null ? null : $this->hashtagsJson($hashtags),
 				'kind' => RemotePostKind::Post->value,
 			],
 		) > 0;
@@ -269,7 +277,8 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 				. ' SET content = :content, content_warning = :content_warning,'
 				. ' object_type = COALESCE(:object_type, object_type),'
 				. ' object_metadata = :object_metadata,'
-				. ' reply_policy = COALESCE(:reply_policy, reply_policy)'
+				. ' reply_policy = COALESCE(:reply_policy, reply_policy),'
+				. ' hashtags = COALESCE(:hashtags, hashtags)'
 				. ' WHERE object_id = :object_id AND kind = :kind AND deleted_at IS NULL',
 				[
 					'object_id' => $objectId,
@@ -278,9 +287,24 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 					'object_type' => $objectType?->value,
 					'object_metadata' => $metadata?->toJson(),
 					'reply_policy' => $replyPolicy?->toJson(),
+					'hashtags' => $hashtags === null ? null : $this->hashtagsJson($hashtags),
 					'kind' => RemotePostKind::Boost->value,
 				],
 			);
+
+			if ($hashtags !== null) {
+				// The tag index mirrors the stored set: rewrite it for every
+				// live row of the object so an edit that drops a tag cannot
+				// leave the old tag searchable.
+				$rows = $this->db->fetchAll(
+					'SELECT activity_id FROM ' . RemotePostSchema::TABLE
+					. ' WHERE object_id = :object_id AND deleted_at IS NULL',
+					['object_id' => $objectId],
+				);
+				foreach ($rows as $row) {
+					$this->writeHashtags((string) $row['activity_id'], $hashtags);
+				}
+			}
 		}
 
 		return $updated;
@@ -392,6 +416,173 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		return array_map(
 			fn (array $row): RemotePost => $this->hydrate($row),
 			$rows,
+		);
+	}
+
+	public function publicTimeline(
+		int $limit,
+		DateTimeImmutable|TimelineCursor|null $before = null,
+		bool $hideReplies = false,
+	): array {
+		return $this->federatedTimeline($limit, $before, $hideReplies);
+	}
+
+	public function hashtagTimeline(
+		string $hashtag,
+		int $limit,
+		DateTimeImmutable|TimelineCursor|null $before = null,
+		bool $hideReplies = false,
+	): array {
+		return $this->federatedTimeline($limit, $before, $hideReplies, [$hashtag]);
+	}
+
+	public function followedHashtagTimeline(
+		array $hashtags,
+		int $limit,
+		DateTimeImmutable|TimelineCursor|null $before = null,
+		bool $hideReplies = false,
+	): array {
+		$wanted = [];
+		foreach ($hashtags as $hashtag) {
+			if (is_string($hashtag) && $hashtag !== '') {
+				$wanted[$hashtag] = $hashtag;
+			}
+		}
+		$wanted = array_values($wanted);
+		if ($wanted === []) {
+			return [];
+		}
+
+		return $this->federatedTimeline($limit, $before, $hideReplies, $wanted);
+	}
+
+	/**
+	 * The fail-closed federated corpus shared by the three timeline reads.
+	 *
+	 * Only live `Post` rows whose stored audience is `public` qualify —
+	 * followers-only, direct, unlisted and never-verified (`null`) audiences
+	 * never appear, boosts and deleted rows are excluded, and at most one
+	 * row per object id survives: the newest live delivery, matching
+	 * {@see findPostByObjectId()}'s rule. `$hashtags` narrows the page to
+	 * rows whose tag index carries any of the given normalized tags.
+	 *
+	 * @param list<string>|null $hashtags
+	 *
+	 * @return list<RemotePost>
+	 */
+	private function federatedTimeline(
+		int $limit,
+		DateTimeImmutable|TimelineCursor|null $before,
+		bool $hideReplies,
+		?array $hashtags = null,
+	): array {
+		$sql = 'SELECT ' . self::COLUMNS . ' FROM ' . RemotePostSchema::TABLE . ' r'
+			. " WHERE r.deleted_at IS NULL AND r.kind = '" . RemotePostKind::Post->value . "'"
+			. " AND r.audience = '" . Visibility::Public->value . "'"
+			. ($hideReplies ? ' AND r.in_reply_to_id IS NULL' : '')
+			// One member per object: a redelivery under a fresh activity id is
+			// the same post, and only its newest live row survives.
+			. ' AND NOT EXISTS ('
+			. 'SELECT 1 FROM ' . RemotePostSchema::TABLE . ' newer'
+			. ' WHERE newer.object_id = r.object_id AND newer.kind = r.kind'
+			. ' AND newer.deleted_at IS NULL'
+			. ' AND (newer.published_at > r.published_at'
+			. ' OR (newer.published_at = r.published_at AND newer.activity_id > r.activity_id))'
+			. ')';
+		$parameters = [];
+
+		if ($hashtags !== null) {
+			$placeholders = [];
+			foreach ($hashtags as $index => $hashtag) {
+				$name = 'hashtag_' . $index;
+				$placeholders[] = ':' . $name;
+				$parameters[$name] = $hashtag;
+			}
+			$sql .= ' AND EXISTS ('
+				. 'SELECT 1 FROM ' . RemotePostSchema::TAG_TABLE . ' t'
+				. ' WHERE t.activity_id = r.activity_id'
+				. ' AND t.hashtag IN (' . implode(', ', $placeholders) . ')'
+				. ')';
+		}
+
+		if ($before instanceof TimelineCursor) {
+			$sql .= ' AND (r.published_at < :before OR (r.published_at = :before_equal AND r.activity_id < :before_id))';
+			$parameters['before'] = Time::format($before->publishedAt);
+			$parameters['before_equal'] = Time::format($before->publishedAt);
+			$parameters['before_id'] = $before->id;
+		} elseif ($before !== null) {
+			$sql .= ' AND r.published_at < :before';
+			$parameters['before'] = Time::format($before);
+		}
+
+		$sql .= ' ORDER BY r.published_at DESC, r.activity_id DESC LIMIT ' . max(1, $limit);
+
+		try {
+			$rows = $this->db->fetchAll($sql, $parameters);
+		} catch (Throwable $exception) {
+			if ($exception instanceof DatabaseException) {
+				throw $exception;
+			}
+
+			throw new DatabaseException('The federated timeline could not be read.', 0, $exception);
+		}
+
+		return array_map(fn (array $row): RemotePost => $this->hydrate($row), $rows);
+	}
+
+	/**
+	 * Replaces the tag index rows of one activity.
+	 *
+	 * @param list<string> $hashtags
+	 */
+	private function writeHashtags(string $activityId, array $hashtags): void
+	{
+		$hashtags = array_values(array_unique(array_filter(
+			$hashtags,
+			static fn (mixed $hashtag): bool => is_string($hashtag) && $hashtag !== '',
+		)));
+
+		try {
+			$this->db->transaction(function (Connection $db) use ($activityId, $hashtags): void {
+				$db->execute(
+					'DELETE FROM ' . RemotePostSchema::TAG_TABLE
+					. ' WHERE activity_id = :activity_id',
+					['activity_id' => $activityId],
+				);
+
+				foreach ($hashtags as $position => $hashtag) {
+					$db->execute(
+						'INSERT INTO ' . RemotePostSchema::TAG_TABLE
+						. ' (activity_id, hashtag, position) VALUES'
+						. ' (:activity_id, :hashtag, :position)',
+						[
+							'activity_id' => $activityId,
+							'hashtag' => $hashtag,
+							'position' => $position,
+						],
+					);
+				}
+			});
+		} catch (Throwable $exception) {
+			if ($exception instanceof DatabaseException) {
+				throw $exception;
+			}
+
+			throw new DatabaseException('The remote post hashtags could not be stored.', 0, $exception);
+		}
+	}
+
+	/**
+	 * @param list<string> $hashtags
+	 */
+	private function hashtagsJson(array $hashtags): string
+	{
+		return json_encode(
+			array_values(array_unique(array_filter(
+				$hashtags,
+				static fn (mixed $hashtag): bool => is_string($hashtag) && $hashtag !== '',
+			))),
+			JSON_THROW_ON_ERROR,
 		);
 	}
 
@@ -791,6 +982,27 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 			inReplyToId: ($row['in_reply_to_id'] ?? null) === null ? null : (string) $row['in_reply_to_id'],
 			audience: ($row['audience'] ?? null) === null ? null : Visibility::tryFrom((string) $row['audience']),
 			replyPolicy: RemoteReplyPolicy::fromJson(($row['reply_policy'] ?? null) === null ? null : (string) $row['reply_policy']),
+			hashtags: $this->hashtagsFromStored($row['hashtags'] ?? null),
 		);
+	}
+
+	/**
+	 * @return list<string>
+	 */
+	private function hashtagsFromStored(mixed $stored): array
+	{
+		if (!is_string($stored) || $stored === '') {
+			return [];
+		}
+
+		$decoded = json_decode($stored, true);
+		if (!is_array($decoded)) {
+			return [];
+		}
+
+		return array_values(array_filter(
+			$decoded,
+			static fn (mixed $hashtag): bool => is_string($hashtag) && $hashtag !== '',
+		));
 	}
 }

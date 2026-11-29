@@ -10,7 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Api;
 
 use AlohaSocial\Core\Domain\Filter\FilterContext;
-use AlohaSocial\Core\Domain\Post\Post;
+use AlohaSocial\Core\Domain\Timeline\TimelineScope;
 use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
@@ -23,10 +23,8 @@ use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\TimelinePageBudget;
 use AlohaSocial\Core\Service\TimelineService;
 
-use function array_map;
-
 /**
- * `GET /api/v1/timelines/followed_tags?limit=&before=&before_id=&include_filtered=`
+ * `GET /api/v1/timelines/followed_tags?limit=&before=&before_id=&include_filtered=&scope=`
  *
  * Posts carrying any tag the caller follows. The same limit, exclusive
  * timestamp cursor and public/unlisted visibility rules as the public tag
@@ -66,6 +64,15 @@ final class FollowedHashtagTimelineHandler implements Handler
 			? !in_array(strtolower($hideRepliesParam), ['0', 'false', 'no'], true)
 			: ($this->feedPreferences?->preference($userId)->hideReplies ?? true);
 
+		$scope = TimelineScope::Local;
+		$scopeParam = $request->queryParam('scope');
+		if ($scopeParam !== null) {
+			$scope = TimelineScope::parse($scopeParam);
+			if ($scope === null) {
+				throw HttpException::validationFailed(['scope' => 'Use local, federated or all.']);
+			}
+		}
+
 		try {
 			$page = PostTimelinePage::collect(
 				$limit,
@@ -77,11 +84,10 @@ final class FollowedHashtagTimelineHandler implements Handler
 					$beforeId,
 					hideReplies: $hideReplies,
 					viewerId: $userId,
+					scope: $scope,
 				),
 				$presenter === null
-					? fn (array $posts): array => $this->media === null
-						? array_map(static fn (Post $post): array => $post->toArray(), $posts)
-						: $this->media->presentPosts($posts)
+					? fn (array $posts): array => PostTimelinePage::presentRows($this->media, $posts)
 					: fn (array $posts): array => $presenter->present(
 						$userId,
 						FilterContext::Public,

@@ -1186,6 +1186,83 @@ final class RemotePostFactoryTest extends TestCase
 		self::assertSame(['https://peer.example/users/bob'], $updated->replyPolicy->automaticApproval);
 	}
 
+	public function testACreateUnionsBodyAndDeclaredHashtags(): void
+	{
+		$post = $this->factory->fromCreate(self::ACTOR, $this->create([
+			'id' => 'https://peer.example/notes/tagged',
+			'type' => 'Note',
+			'content' => '<p>launch day #News</p>',
+			'tag' => [
+				['type' => 'Hashtag', 'name' => '#Tech'],
+				['type' => 'Hashtag', 'name' => 'dev'],
+				// Emoji and Mention entries are not hashtags.
+				['type' => 'Emoji', 'name' => ':wave:', 'icon' => ['url' => 'https://cdn.example/wave.png']],
+				['type' => 'Mention', 'name' => '@bob'],
+			],
+			'attributedTo' => self::ACTOR,
+		]));
+
+		self::assertSame(['news', 'tech', 'dev'], $post->hashtags);
+	}
+
+	public function testAnUpdateWithoutATagFieldKeepsTheDeclaredTags(): void
+	{
+		$target = $this->factory->fromCreate(self::ACTOR, $this->create([
+			'id' => 'https://peer.example/notes/tagged-edit',
+			'type' => 'Note',
+			'content' => '<p>hello #old</p>',
+			'tag' => [['type' => 'Hashtag', 'name' => '#aptag']],
+			'attributedTo' => self::ACTOR,
+		]));
+		self::assertSame(['old', 'aptag'], $target->hashtags);
+
+		// No `tag` field: the AP-derived tags of the stored set survive and
+		// the new body is scanned for its own markers.
+		$updated = $this->factory->fromUpdate($target, [
+			'id' => 'https://peer.example/updates/tagged-edit',
+			'type' => 'Update',
+			'object' => [
+				'id' => 'https://peer.example/notes/tagged-edit',
+				'type' => 'Note',
+				'content' => '<p>edited #new</p>',
+				'updated' => '2026-11-11T11:30:00Z',
+				'attributedTo' => self::ACTOR,
+			],
+		]);
+		self::assertSame(['new', 'aptag'], $updated->hashtags);
+
+		// A claimed `tag` list replaces the declared set wholesale.
+		$updated = $this->factory->fromUpdate($updated, [
+			'id' => 'https://peer.example/updates/tagged-edit-2',
+			'type' => 'Update',
+			'object' => [
+				'id' => 'https://peer.example/notes/tagged-edit',
+				'type' => 'Note',
+				'content' => '<p>edited #newer</p>',
+				'tag' => [['type' => 'Hashtag', 'name' => '#fresh']],
+				'updated' => '2026-11-11T11:45:00Z',
+				'attributedTo' => self::ACTOR,
+			],
+		]);
+		self::assertSame(['newer', 'fresh'], $updated->hashtags);
+	}
+
+	public function testARevisionBodyKeepsTheStoredDeclaredHashtags(): void
+	{
+		$target = $this->factory->fromCreate(self::ACTOR, $this->create([
+			'id' => 'https://peer.example/notes/tagged-revision',
+			'type' => 'Note',
+			'content' => '<p>hello #old</p>',
+			'tag' => [['type' => 'Hashtag', 'name' => '#aptag']],
+			'attributedTo' => self::ACTOR,
+		]));
+
+		self::assertSame(
+			['fresh', 'aptag'],
+			$this->factory->revisionHashtags($target, 'edited #fresh'),
+		);
+	}
+
 	/**
 	 * @param array<string, mixed> $object
 	 *

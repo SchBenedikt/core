@@ -849,6 +849,21 @@ page can contain fewer than `limit` visible posts when reader filters hide
 entries and still have more results. The cursor advances past scanned hidden
 entries without skipping visible posts.
 
+Each of the three timelines accepts `scope=local|federated|all` (default
+`local`). `local` lists only this instance's own posts, the historical
+behaviour. `federated` lists only remote posts this instance already imported
+— reading a timeline never contacts a peer, so the federated-known scope can
+only show what federation previously delivered. `all` merges both stores into
+one `(published_at, key)`-ordered page; the cursor works across the mixed
+page unchanged. Remote rows appear only when their stored audience is
+`public` — followers-only, direct, unlisted and never-verified rows never
+do — and the reader's blocks, mutes, moderation and domain hides apply to
+them exactly like local rows. A `media=` filter excludes remote rows because
+they carry no local attachment kind. Every post carries `source` (`local` or
+`remote`); a remote row's `id` is its activity id and `next_before_id` may
+name either namespace. An unknown `scope` value is a `422 validation_failed`
+field error, like an unknown `media` value.
+
 Direct posts also carry `conversation_id`, `unread` and `dismissed`. The
 conversation ID is the direct thread root. Marking a visible direct post as
 read advances that account's read watermark through the selected message.
@@ -872,8 +887,9 @@ normalized URL as `url`. Tags are extracted from post content when
 the post is stored; matching is exact, so `#devops` does not match `#devops_extra`.
 Only `public` posts appear; unlisted posts are readable by link but never
 listed. A tag that is empty or contains anything
-other than letters, digits or underscores is `400 invalid_tag`. The public timeline
-contains local posts; the home timeline contains the caller's own local posts,
+other than letters, digits or underscores is `400 invalid_tag`. The public
+timeline's `local` scope contains local posts; the home timeline contains
+the caller's own local posts,
 remote posts and boosts from followed remote actors, and live local posts from
 followed local accounts, with `kind`, `object_id`, `object_author_id` and
 `boosted_by` on each entry. The private followed-hashtag page is described

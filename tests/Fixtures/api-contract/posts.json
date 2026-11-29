@@ -649,7 +649,8 @@
                             "quote_request_id": null,
                             "archived_at": null,
                             "recipient_ids": [],
-                            "reply_policy": "everyone"
+                            "reply_policy": "everyone",
+                            "source": "local"
                         }
                     ],
                     "has_more": false,
