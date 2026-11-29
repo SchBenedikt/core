@@ -2591,6 +2591,30 @@ final class MastodonService
 	}
 
 	/**
+	 * `GET /trends/tags` — top hashtags over the last seven days with their
+	 * per-day uses and distinct-author counts.
+	 *
+	 * @return list<array{name: string, url: string, history: list<array{day: string, accounts: int, uses: int}>}>
+	 */
+	public function trendsTags(int $limit): array
+	{
+		if ($this->trends === null) {
+			return [];
+		}
+
+		$tags = [];
+		foreach ($this->trends->daily($this->now()->modify('-7 days'), $limit) as $trend) {
+			$tags[] = [
+				'name' => $trend['hashtag'],
+				'url' => $this->baseUrl() . '/tags/' . rawurlencode($trend['hashtag']),
+				'history' => $trend['days'],
+			];
+		}
+
+		return $tags;
+	}
+
+	/**
 	 * @return array<string, mixed>
 	 */
 	public function verifyCredentials(string $userId): array

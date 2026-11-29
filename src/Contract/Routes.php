@@ -105,6 +105,7 @@ use AlohaSocial\Core\Api\OutboxHandler;
 use AlohaSocial\Core\Api\PublicTimelineHandler;
 use AlohaSocial\Core\Api\PublishAtprotoHandler;
 use AlohaSocial\Core\Api\ReactToRemotePostHandler;
+use AlohaSocial\Core\Api\RelatedTagsHandler;
 use AlohaSocial\Core\Api\RemotePollHandler;
 use AlohaSocial\Core\Api\RetryFollowHandler;
 use AlohaSocial\Core\Api\ShowRemotePostHandler;
@@ -192,6 +193,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonStatusRebloggersHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonTranslateStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonTranslationLanguagesHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonTrendsTagsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnfollowAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnmuteAccountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonUnreblogStatusHandler;
@@ -682,6 +684,15 @@ final class Routes
 				handler: HashtagTimelineHandler::class,
 				requiresAuth: false,
 				summary: 'Public posts carrying a hashtag, newest first.',
+			),
+			new Route(
+				name: 'tags.related',
+				method: 'GET',
+				path: $base . '/tags/{tag}/related',
+				handler: RelatedTagsHandler::class,
+				requiresAuth: false,
+				rateLimit: '60/60',
+				summary: 'Hashtags co-occurring with a tag on public posts, most shared first.',
 			),
 			new Route(
 				name: 'search',
@@ -1402,6 +1413,15 @@ final class Routes
 				requiresAuth: false,
 				rateLimit: '60/60',
 				summary: 'Public local statuses carrying a hashtag.',
+			),
+			new Route(
+				name: 'mastodon.trends.tags',
+				method: 'GET',
+				path: $mastodon . '/trends/tags',
+				handler: MastodonTrendsTagsHandler::class,
+				requiresAuth: false,
+				rateLimit: '60/60',
+				summary: 'Top hashtags over a bounded recent window with daily history.',
 			),
 			new Route(
 				name: 'mastodon.timelines.home',
