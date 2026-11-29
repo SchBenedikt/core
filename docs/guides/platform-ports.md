@@ -102,8 +102,8 @@ policy. Returning an empty list means the name did not resolve.
 
 The broker persists social stream events with an ordered replay cursor and
 returns only events visible to the authenticated `StreamSubscription`. It is
-injected into `Application::forHost()` and publishes post-created events in
-the post write transaction. A production adapter must keep the event row and
+injected into `Application::forHost()` and publishes post lifecycle events in
+the write transaction that mutates the post. A production adapter must keep the event row and
 post atomic, preserve ordering across processes, recheck current account,
 block, and mute state when reading, and cap every read. It must not rely on a
 process-global in-memory bus. `StreamEventDraft` carries a post id rather than
