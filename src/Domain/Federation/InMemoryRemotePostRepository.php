@@ -107,6 +107,7 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		?RemoteObjectType $objectType = null,
 		?RemoteObjectMetadata $metadata = null,
 		?RemoteReplyPolicy $replyPolicy = null,
+		?array $hashtags = null,
 	): bool {
 		foreach ($this->posts as $activityId => $post) {
 			if ($post->kind !== RemotePostKind::Post
@@ -130,8 +131,9 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 				$objectType ?? $post->objectType,
 				$metadata,
 				$replyPolicy,
+				$hashtags,
 			);
-			$this->refreshBoostSnapshots($objectId, $content, $contentWarning, $objectType, $metadata, $replyPolicy);
+			$this->refreshBoostSnapshots($objectId, $content, $contentWarning, $objectType, $metadata, $replyPolicy, $hashtags);
 
 			return true;
 		}
@@ -150,6 +152,7 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		?RemoteObjectType $objectType,
 		?RemoteObjectMetadata $metadata,
 		?RemoteReplyPolicy $replyPolicy,
+		?array $hashtags = null,
 	): void {
 		foreach ($this->posts as $activityId => $post) {
 			if ($post->kind === RemotePostKind::Boost
@@ -159,7 +162,8 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 					|| $post->contentWarning !== $contentWarning
 					|| ($objectType !== null && $post->objectType !== $objectType)
 					|| $post->metadata != $metadata
-					|| $post->replyPolicy != $replyPolicy)
+					|| $post->replyPolicy != $replyPolicy
+					|| ($hashtags !== null && $post->hashtags !== $hashtags))
 			) {
 				$this->posts[$activityId] = $this->rebuilt(
 					$post,
@@ -170,6 +174,7 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 					$objectType ?? $post->objectType,
 					$metadata,
 					$replyPolicy ?? $post->replyPolicy,
+					$hashtags,
 				);
 			}
 		}
@@ -184,6 +189,7 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		RemoteObjectType $objectType,
 		?RemoteObjectMetadata $metadata,
 		?RemoteReplyPolicy $replyPolicy = null,
+		?array $hashtags = null,
 	): RemotePost {
 		return new RemotePost(
 			activityId: $post->activityId,
@@ -202,6 +208,7 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 			inReplyToId: $post->inReplyToId,
 			audience: $audience,
 			replyPolicy: $replyPolicy ?? $post->replyPolicy,
+			hashtags: $hashtags ?? $post->hashtags,
 		);
 	}
 
@@ -297,6 +304,109 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 
 			return $byTime !== 0 ? $byTime : strcmp($b->activityId, $a->activityId);
 		});
+
+		return array_slice($posts, 0, max(1, $limit));
+	}
+
+	public function publicTimeline(
+		int $limit,
+		DateTimeImmutable|TimelineCursor|null $before = null,
+		bool $hideReplies = false,
+	): array {
+		return $this->federatedTimeline($limit, $before, $hideReplies);
+	}
+
+	public function hashtagTimeline(
+		string $hashtag,
+		int $limit,
+		DateTimeImmutable|TimelineCursor|null $before = null,
+		bool $hideReplies = false,
+	): array {
+		return $this->federatedTimeline($limit, $before, $hideReplies, [$hashtag]);
+	}
+
+	public function followedHashtagTimeline(
+		array $hashtags,
+		int $limit,
+		DateTimeImmutable|TimelineCursor|null $before = null,
+		bool $hideReplies = false,
+	): array {
+		$wanted = array_fill_keys($hashtags, true);
+
+		return $this->federatedTimeline($limit, $before, $hideReplies, null, $wanted);
+	}
+
+	/**
+	 * The fail-closed federated corpus shared by the three timeline reads:
+	 * live `Post` rows with a stored `public` audience, one row per object
+	 * id (the newest live delivery wins), newest first.
+	 *
+	 * @param list<string>|null $singleTag when set, only this tag matches
+	 * @param array<string, true>|null $tagSet when set, any of these tags match
+	 *
+	 * @return list<RemotePost>
+	 */
+	private function federatedTimeline(
+		int $limit,
+		DateTimeImmutable|TimelineCursor|null $before,
+		bool $hideReplies,
+		?array $singleTag = null,
+		?array $tagSet = null,
+	): array {
+		// The same dedupe findPostByObjectId applies: among live post rows of
+		// one object id the newest (published_at, activity_id) wins.
+		$latest = [];
+		foreach ($this->posts as $post) {
+			if ($post->kind !== RemotePostKind::Post
+				|| $post->deletedAt !== null
+				|| $post->audience !== Visibility::Public
+				|| ($hideReplies && $post->inReplyToId !== null)
+			) {
+				continue;
+			}
+
+			$current = $latest[$post->objectId] ?? null;
+			if ($current === null
+				|| $post->publishedAt > $current->publishedAt
+				|| ($post->publishedAt == $current->publishedAt && strcmp($post->activityId, $current->activityId) > 0)
+			) {
+				$latest[$post->objectId] = $post;
+			}
+		}
+
+		$posts = array_values(array_filter(
+			$latest,
+			static function (RemotePost $post) use ($singleTag, $tagSet): bool {
+				if ($singleTag !== null) {
+					return in_array($singleTag[0], $post->hashtags, true);
+				}
+				if ($tagSet !== null) {
+					foreach ($post->hashtags as $hashtag) {
+						if (isset($tagSet[$hashtag])) {
+							return true;
+						}
+					}
+
+					return false;
+				}
+
+				return true;
+			},
+		));
+
+		$posts = array_values(array_filter(
+			$posts,
+			static fn (RemotePost $post): bool => $before === null || ($before instanceof TimelineCursor
+				? ($post->publishedAt < $before->publishedAt
+					|| ($post->publishedAt == $before->publishedAt && strcmp($post->activityId, $before->id) < 0))
+				: $post->publishedAt < $before),
+		));
+
+		usort(
+			$posts,
+			static fn (RemotePost $a, RemotePost $b): int => $b->publishedAt <=> $a->publishedAt
+				?: strcmp($b->activityId, $a->activityId),
+		);
 
 		return array_slice($posts, 0, max(1, $limit));
 	}
@@ -554,6 +664,7 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 			inReplyToId: $post->inReplyToId,
 			audience: $post->audience,
 			replyPolicy: $post->replyPolicy,
+			hashtags: $post->hashtags,
 		);
 	}
 }

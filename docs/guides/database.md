@@ -210,7 +210,12 @@ timeline joins the table to `social_following`; remote rows are shared by all
 local followers and the join, rather than a per-user copy, scopes visibility.
 `social_remote_post_attachment` is the ordered link between a remote activity
 and imported local attachment rows; the attachment source URL is unique, so
-one remote image is stored once and reused.
+one remote image is stored once and reused. `hashtags` keeps the normalized
+tag set the newest applied revision claims — `#tag` markers in the body plus
+`Hashtag` entries in `tag` — as JSON for hydration, and
+`social_remote_post_tag` is the `(hashtag, activity_id)` index the federated
+public and hashtag timelines read. `RemotePostSchema::upgradeHashtags()` adds
+both to an existing installation and is idempotent.
 
 `social_remote_thread_post` is the on-demand context cache used by
 `GET /api/v1/remote-posts/{id}/thread`. Its primary key is the remote object id,

@@ -325,7 +325,7 @@ The core owns the schema classes, not the migration mechanism:
 - `AttachmentSchema` → `social_attachment` (metadata, including nullable `source_url` with its unique index; bytes are in `BlobStore`)
 - `FollowerSchema` → `social_follower` (includes the individual and nullable shared inbox plus `is_local` for local-to-local follows)
 - `FollowingSchema` → `social_following` (includes `inbox_url`, `state` and `follow_activity_id`; accepted rows feed the public collection)
-- `RemotePostSchema` → `social_remote_post` (remote posts and boosts) and `social_remote_post_attachment` (ordered remote-media links)
+- `RemotePostSchema` → `social_remote_post` (remote posts and boosts), `social_remote_post_attachment` (ordered remote-media links) and `social_remote_post_tag` (hashtag index for federated timelines)
 - `RemoteThreadSchema` → `social_remote_thread_post` (on-demand thread ancestors and direct replies, keyed by object id)
 - `PostSchema` → `social_post` (including optional post language), `social_post_attachment`, `social_post_recipient`, `social_post_hashtag` and language-aware `social_post_revision` rows
 - `BlockSchema` → `social_block` (per-user blocks)
@@ -355,6 +355,7 @@ JobSchema::upgrade($connection);
 AccountDeletionSchema::upgrade($connection);
 PostSchema::upgradeLinks($connection);
 RemotePostSchema::upgradeQuoteIndex($connection);
+RemotePostSchema::upgradeHashtags($connection);
 ```
 
 `JobSchema::upgrade()` adds the nullable `subject_type`/`subject_id` columns and
@@ -366,7 +367,10 @@ idempotent and does not backfill existing posts — new writes index their links
 either way, and a host that wants the feeds over older content may rebuild the
 rows itself. `RemotePostSchema::upgradeQuoteIndex()` creates the
 `social_remote_post_quote` index on `(quoted_object_id, published_at)` for the
-per-post quote collections. All four check the database catalogue before
+per-post quote collections. `RemotePostSchema::upgradeHashtags()` adds the
+`hashtags` column and the `social_remote_post_tag` table with its
+`(hashtag, activity_id)` index the federated timeline scopes read. All five
+check the database catalogue before
 changing anything,
 so a retried or partially applied migration is safe. Legacy queue rows keep
 `NULL` subject columns; they are not guessed from their JSON payload and are
@@ -856,7 +860,7 @@ owners for the same handle. Milestone order and current status are in the
 
 1. Add the Composer dependency and implement the ports; keep the host's UI.
 2. Create the core tables through the host's migration system (including
-   `social_remote_post`, `social_remote_post_attachment`, `social_block`, `social_inbound_block`,
+   `social_remote_post`, `social_remote_post_attachment`, `social_remote_post_tag`, `social_block`, `social_inbound_block`,
    `social_attachment` and `social_post_attachment`).
 3. Boot `Application::forHost()` in a test with SQLite, `PdoJobQueue`,
    `PdoActivityLog` and a fake HTTP client.

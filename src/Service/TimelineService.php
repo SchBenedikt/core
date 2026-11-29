@@ -11,6 +11,8 @@ namespace AlohaSocial\Core\Service;
 
 use AlohaSocial\Core\Domain\Media\MediaKind;
 use AlohaSocial\Core\Domain\Federation\HiddenDomainRepository;
+use AlohaSocial\Core\Domain\Federation\RemotePost;
+use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Moderation\DomainHides;
 use AlohaSocial\Core\Domain\Post\Hashtags;
 use AlohaSocial\Core\Domain\Post\Links;
@@ -22,6 +24,8 @@ use AlohaSocial\Core\Domain\Timeline\HomeTimelineRepository;
 use AlohaSocial\Core\Domain\Timeline\TimelineEntry;
 use AlohaSocial\Core\Domain\Timeline\TimelineEntryDeduplicator;
 use AlohaSocial\Core\Domain\Timeline\TimelinePage;
+use AlohaSocial\Core\Domain\Timeline\TimelineScope;
+use AlohaSocial\Core\Service\Federation\RemotePostAccess;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use InvalidArgumentException;
@@ -49,6 +53,9 @@ final class TimelineService
 		private readonly ?ModerationPolicy $moderation = null,
 		private readonly ?HiddenDomainRepository $hiddenDomains = null,
 		?TimelinePageBudget $pageBudget = null,
+		private readonly ?RemotePostRepository $remotePosts = null,
+		private readonly ?RemotePostAccess $remoteAccess = null,
+		private readonly ?MuteService $mutes = null,
 	) {
 		$this->pageBudget = $pageBudget ?? TimelinePageBudget::defaults();
 	}
@@ -176,7 +183,7 @@ final class TimelineService
 	}
 
 	/**
-	 * @return list<Post>
+	 * @return list<Post|RemotePost>
 	 *
 	 * @throws InvalidCursorException
 	 */
@@ -187,26 +194,46 @@ final class TimelineService
 		bool $hideReplies = false,
 		?MediaKind $mediaKind = null,
 		?string $viewerId = null,
+		TimelineScope $scope = TimelineScope::Local,
 	): array
 	{
+		$limit = $this->clamp($limit);
 		$cursor = $this->cursor($before, $beforeId);
+		$beforeTime = $cursor instanceof TimelineCursor ? $cursor->publishedAt : $cursor;
+		$beforeKey = $cursor instanceof TimelineCursor ? $cursor->id : null;
 
-		return $this->onlyAllowedForViewer(
-			$this->posts->publicTimeline(
-				$this->clamp($limit),
-				$cursor instanceof TimelineCursor ? $cursor->publishedAt : $cursor,
-				$cursor instanceof TimelineCursor ? $cursor->id : null,
-				hideReplies: $hideReplies,
-				mediaKind: $mediaKind,
-			),
-			$viewerId,
+		$remote = $this->remoteRows(
+			$scope,
+			$mediaKind,
+			fn (): array => $this->remotePosts?->publicTimeline($limit, $cursor, $hideReplies) ?? [],
 		);
+
+		if ($remote === null) {
+			return $scope === TimelineScope::Federated
+				? []
+				: $this->onlyAllowedForViewer(
+				$this->posts->publicTimeline(
+					$limit,
+					$beforeTime,
+					$beforeKey,
+					hideReplies: $hideReplies,
+					mediaKind: $mediaKind,
+				),
+				$viewerId,
+			);
+		}
+
+		$local = $scope === TimelineScope::Federated
+			? []
+			: $this->posts->publicTimeline($limit, $beforeTime, $beforeKey, hideReplies: $hideReplies);
+
+		return $this->mergeRows($local, $remote, $limit, $viewerId);
 	}
 
 	/**
 	 * Public posts carrying exactly one hashtag, newest first.
 	 *
-	 * @return list<Post>
+	 * @return list<Post|RemotePost>
 	 *
 	 * @throws InvalidHashtagException when the tag is empty or malformed
 	 * @throws InvalidCursorException  when the cursor is malformed
@@ -218,6 +245,7 @@ final class TimelineService
 		?string $beforeId = null,
 		bool $hideReplies = false,
 		?string $viewerId = null,
+		TimelineScope $scope = TimelineScope::Local,
 	): array
 	{
 		$normalized = Hashtags::normalize($tag);
@@ -225,18 +253,37 @@ final class TimelineService
 			throw new InvalidHashtagException($tag);
 		}
 
+		$limit = $this->clamp($limit);
 		$cursor = $this->cursor($before, $beforeId);
+		$beforeTime = $cursor instanceof TimelineCursor ? $cursor->publishedAt : $cursor;
+		$beforeKey = $cursor instanceof TimelineCursor ? $cursor->id : null;
 
-		return $this->onlyAllowedForViewer(
-			$this->posts->hashtagTimeline(
-				$normalized,
-				$this->clamp($limit),
-				$cursor instanceof TimelineCursor ? $cursor->publishedAt : $cursor,
-				$cursor instanceof TimelineCursor ? $cursor->id : null,
-				$hideReplies,
-			),
-			$viewerId,
+		$remote = $this->remoteRows(
+			$scope,
+			null,
+			fn (): array => $this->remotePosts?->hashtagTimeline($normalized, $limit, $cursor, $hideReplies) ?? [],
 		);
+
+		if ($remote === null) {
+			return $scope === TimelineScope::Federated
+				? []
+				: $this->onlyAllowedForViewer(
+				$this->posts->hashtagTimeline(
+					$normalized,
+					$limit,
+					$beforeTime,
+					$beforeKey,
+					$hideReplies,
+				),
+				$viewerId,
+			);
+		}
+
+		$local = $scope === TimelineScope::Federated
+			? []
+			: $this->posts->hashtagTimeline($normalized, $limit, $beforeTime, $beforeKey, $hideReplies);
+
+		return $this->mergeRows($local, $remote, $limit, $viewerId);
 	}
 
 	/**
@@ -303,7 +350,7 @@ final class TimelineService
 	 *
 	 * @param list<string> $hashtags
 	 *
-	 * @return list<Post>
+	 * @return list<Post|RemotePost>
 	 *
 	 * @throws InvalidCursorException when the cursor is malformed
 	 */
@@ -314,19 +361,160 @@ final class TimelineService
 		?string $beforeId = null,
 		bool $hideReplies = false,
 		?string $viewerId = null,
+		TimelineScope $scope = TimelineScope::Local,
 	): array {
+		$limit = $this->clamp($limit);
 		$cursor = $this->cursor($before, $beforeId);
+		$beforeTime = $cursor instanceof TimelineCursor ? $cursor->publishedAt : $cursor;
+		$beforeKey = $cursor instanceof TimelineCursor ? $cursor->id : null;
 
-		return $this->onlyAllowedForViewer(
-			$this->posts->followedHashtagTimeline(
-				$hashtags,
-				$this->clamp($limit),
-				$cursor instanceof TimelineCursor ? $cursor->publishedAt : $cursor,
-				$cursor instanceof TimelineCursor ? $cursor->id : null,
-				$hideReplies,
-			),
-			$viewerId,
+		$remote = $this->remoteRows(
+			$scope,
+			null,
+			fn (): array => $this->remotePosts?->followedHashtagTimeline($hashtags, $limit, $cursor, $hideReplies) ?? [],
 		);
+
+		if ($remote === null) {
+			return $scope === TimelineScope::Federated
+				? []
+				: $this->onlyAllowedForViewer(
+				$this->posts->followedHashtagTimeline(
+					$hashtags,
+					$limit,
+					$beforeTime,
+					$beforeKey,
+					$hideReplies,
+				),
+				$viewerId,
+			);
+		}
+
+		$local = $scope === TimelineScope::Federated
+			? []
+			: $this->posts->followedHashtagTimeline($hashtags, $limit, $beforeTime, $beforeKey, $hideReplies);
+
+		return $this->mergeRows($local, $remote, $limit, $viewerId);
+	}
+
+	/**
+	 * The remote rows a scope asks for, or null when remote content cannot
+	 * appear on this read at all.
+	 *
+	 * Three cases return null: the `local` scope, a `media` filter remote
+	 * rows can never satisfy, and an assembly without a remote-post store.
+	 * The `federated` scope still returns rows here — they are the whole
+	 * page — while `all` merges them with the local store.
+	 *
+	 * @param callable(): list<RemotePost> $fetch
+	 *
+	 * @return list<RemotePost>|null
+	 */
+	private function remoteRows(TimelineScope $scope, ?MediaKind $mediaKind, callable $fetch): ?array
+	{
+		if ($scope === TimelineScope::Local || $mediaKind !== null || $this->remotePosts === null) {
+			return null;
+		}
+
+		return $fetch();
+	}
+
+	/**
+	 * Merges one local and one federated page into a single (time, key)
+	 * ordered list, applying each row's own viewer rules first.
+	 *
+	 * Local and remote ids share one cursor namespace by string order, the
+	 * same convention the engagement collections already use, so a cursor
+	 * minted on a mixed page continues on either store without skipping or
+	 * repeating a row.
+	 *
+	 * @param list<Post>       $local
+	 * @param list<RemotePost> $remote
+	 *
+	 * @return list<Post|RemotePost>
+	 */
+	private function mergeRows(array $local, array $remote, int $limit, ?string $viewerId): array
+	{
+		$hidden = $viewerId === null ? [] : ($this->hiddenDomains?->domainsFor($viewerId) ?? []);
+		$muted = $viewerId !== null && $this->mutes !== null
+			? array_fill_keys($this->mutes->actorIds($viewerId), true)
+			: [];
+
+		$rows = [];
+		foreach ($local as $post) {
+			if ($this->postAllowed($post, $hidden)) {
+				$rows[] = ['at' => $post->publishedAt, 'key' => $post->id, 'row' => $post];
+			}
+		}
+		foreach ($remote as $post) {
+			if ($this->remoteAllowed($post, $viewerId, $hidden, $muted)) {
+				$rows[] = ['at' => $post->publishedAt, 'key' => $post->activityId, 'row' => $post];
+			}
+		}
+
+		usort(
+			$rows,
+			static fn (array $a, array $b): int => $b['at'] <=> $a['at'] ?: strcmp($b['key'], $a['key']),
+		);
+
+		return array_values(array_map(
+			static fn (array $row) => $row['row'],
+			array_slice($rows, 0, $limit),
+		));
+	}
+
+	/**
+	 * The local row's viewer rule: global moderation plus the reader's
+	 * personal domain hides. `$hidden` is empty for anonymous reads and for
+	 * assemblies without a hide store, matching the previous behaviour.
+	 *
+	 * @param list<string> $hidden
+	 */
+	private function postAllowed(Post $post, array $hidden): bool
+	{
+		if ($this->moderation?->allowsActor($post->authorId) === false) {
+			return false;
+		}
+
+		return !DomainHides::actorIsHidden($hidden, $post->authorId)
+			&& ($post->remoteParentAuthorId === null || !DomainHides::actorIsHidden($hidden, $post->remoteParentAuthorId));
+	}
+
+	/**
+	 * The federated row's viewer rule, fail-closed on top of what the store
+	 * already guarantees (`kind = post`, live, stored `public` audience):
+	 * moderation and domain hides apply to the author and the announcing
+	 * actor, the reader's mutes apply to both, and the shared remote read
+	 * rule re-checks blocks in either direction. Without a remote-access
+	 * service the block check cannot run, so the row stays hidden rather
+	 * than shown unverified.
+	 *
+	 * @param list<string>          $hidden
+	 * @param array<string, true>   $muted
+	 */
+	private function remoteAllowed(RemotePost $post, ?string $viewerId, array $hidden, array $muted): bool
+	{
+		$authorId = $post->objectAuthorId ?? $post->actorId;
+
+		if ($this->moderation?->allowsActor($authorId) === false
+			|| $this->moderation?->allowsActor($post->actorId) === false
+		) {
+			return false;
+		}
+
+		if (DomainHides::actorIsHidden($hidden, $authorId)
+			|| DomainHides::actorIsHidden($hidden, $post->actorId)
+		) {
+			return false;
+		}
+
+		if ($viewerId !== null
+			&& (isset($muted[$authorId]) || isset($muted[$post->actorId]))
+		) {
+			return false;
+		}
+
+		return $this->remoteAccess !== null
+			&& $this->remoteAccess->viewerMayRead($post, $viewerId);
 	}
 
 	/**
@@ -356,20 +544,11 @@ final class TimelineService
 	 */
 	private function onlyAllowedForViewer(array $posts, ?string $viewerId): array
 	{
-		$allowed = $this->onlyAllowed($posts);
-		if ($viewerId === null || $this->hiddenDomains === null) {
-			return $allowed;
-		}
-
-		$hidden = $this->hiddenDomains->domainsFor($viewerId);
-		if ($hidden === []) {
-			return $allowed;
-		}
+		$hidden = $viewerId === null ? [] : ($this->hiddenDomains?->domainsFor($viewerId) ?? []);
 
 		return array_values(array_filter(
-			$allowed,
-			fn (Post $post): bool => !DomainHides::actorIsHidden($hidden, $post->authorId)
-				&& ($post->remoteParentAuthorId === null || !DomainHides::actorIsHidden($hidden, $post->remoteParentAuthorId)),
+			$posts,
+			fn (Post $post): bool => $this->postAllowed($post, $hidden),
 		));
 	}
 

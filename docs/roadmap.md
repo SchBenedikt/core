@@ -75,7 +75,9 @@ the host that serves it. See
   revision, stored revision history and outbound ActivityPub `Update`),
   soft-delete, visibility, replies,
   local direct posts with `recipient_ids`, public, follow-based home, hashtag
-  and private followed-hashtag timelines with stable cursors, blocks, mutes,
+  and private followed-hashtag timelines with stable cursors and
+  `local`/`federated`/`all` source scopes that merge already-imported remote
+  posts fail-closed, blocks, mutes,
   exclusive lists and boosts. Durable scheduled posts wait for a queued
   publication job, keep their reserved post id and publish once under
   competing workers. See

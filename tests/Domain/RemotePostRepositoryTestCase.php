@@ -886,6 +886,166 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 		);
 	}
 
+	public function testPublicTimelineIsPublicOnlyOrderedDedupedAndPaged(): void
+	{
+		$repository = $this->repository();
+		$public = Visibility::Public;
+		$repository->insert($this->remote('a1', 'o1', 'bob', '2026-11-11T10:00:00Z', audience: $public));
+		$repository->insert($this->remote('a2', 'o2', 'bob', '2026-11-11T10:01:00Z', audience: $public));
+		// A second delivery of the same object under a fresh activity id is
+		// the same post: only the newest row may appear.
+		$repository->insert($this->remote('a2-retry', 'o2', 'bob', '2026-11-11T10:03:00Z', audience: $public));
+		$repository->insert($this->remote('a3', 'o3', 'bob', '2026-11-11T10:02:00Z', audience: $public));
+		$repository->insert($this->remote('followers', 'o4', 'bob', '2026-11-11T10:04:00Z', audience: Visibility::Followers));
+		$repository->insert($this->remote('unknown', 'o5', 'bob', '2026-11-11T10:05:00Z'));
+		$repository->insert($this->remote('boost', 'o6', 'bob', '2026-11-11T10:06:00Z', RemotePostKind::Boost, $public));
+		$repository->insert($this->remote('deleted', 'o7', 'bob', '2026-11-11T10:07:00Z', audience: $public));
+		$repository->softDeleteByActivityId('deleted', 'bob', Time::parse('2026-11-11T11:00:00Z'));
+		$repository->insert(new RemotePost(
+			'reply-1',
+			'o8',
+			'carol',
+			RemotePostKind::Post,
+			'a reply',
+			null,
+			Time::parse('2026-11-11T10:08:00Z'),
+			'carol',
+			inReplyToId: 'o1',
+			audience: $public,
+		));
+
+		$posts = $repository->publicTimeline(10);
+
+		self::assertSame(
+			['reply-1', 'a2-retry', 'a3', 'a1'],
+			array_map(static fn (RemotePost $post): string => $post->activityId, $posts),
+		);
+		self::assertSame(
+			['a2-retry', 'a3', 'a1'],
+			array_map(
+				static fn (RemotePost $post): string => $post->activityId,
+				$repository->publicTimeline(10, hideReplies: true),
+			),
+		);
+		self::assertSame(
+			['a3', 'a1'],
+			array_map(
+				static fn (RemotePost $post): string => $post->activityId,
+				$repository->publicTimeline(10, new TimelineCursor(Time::parse('2026-11-11T10:03:00Z'), 'a2-retry')),
+			),
+		);
+	}
+
+	public function testHashtagTimelineMatchesOnlyTheRequestedTag(): void
+	{
+		$repository = $this->repository();
+		$public = Visibility::Public;
+		$repository->insert($this->tagged('t1', 'o1', 'bob', '2026-11-11T10:00:00Z', ['news', 'tech'], $public));
+		$repository->insert($this->tagged('t2', 'o2', 'carol', '2026-11-11T10:01:00Z', ['news'], $public));
+		$repository->insert($this->tagged('t3', 'o3', 'dave', '2026-11-11T10:02:00Z', ['tech'], $public));
+		$repository->insert($this->tagged('t4', 'o4', 'erin', '2026-11-11T10:03:00Z', ['news'], Visibility::Followers));
+		$repository->insert($this->tagged('t5', 'o5', 'frank', '2026-11-11T10:04:00Z', ['news']));
+		$repository->insert($this->tagged('t6', 'o6', 'gina', '2026-11-11T10:05:00Z', ['news'], $public, RemotePostKind::Boost));
+
+		$posts = $repository->hashtagTimeline('news', 10);
+
+		self::assertSame(
+			['t2', 't1'],
+			array_map(static fn (RemotePost $post): string => $post->activityId, $posts),
+		);
+		self::assertSame(
+			['t3', 't1'],
+			array_map(
+				static fn (RemotePost $post): string => $post->activityId,
+				$repository->hashtagTimeline('tech', 10),
+			),
+		);
+		self::assertSame([], $repository->hashtagTimeline('missing', 10));
+	}
+
+	public function testFollowedHashtagTimelineMatchesAnyFollowedTag(): void
+	{
+		$repository = $this->repository();
+		$public = Visibility::Public;
+		$repository->insert($this->tagged('f1', 'o1', 'bob', '2026-11-11T10:00:00Z', ['news'], $public));
+		$repository->insert($this->tagged('f2', 'o2', 'carol', '2026-11-11T10:01:00Z', ['tech', 'news'], $public));
+		$repository->insert($this->tagged('f3', 'o3', 'dave', '2026-11-11T10:02:00Z', ['sports'], $public));
+
+		$posts = $repository->followedHashtagTimeline(['news', 'sports'], 10);
+
+		// A post carrying two followed tags appears once.
+		self::assertSame(
+			['f3', 'f2', 'f1'],
+			array_map(static fn (RemotePost $post): string => $post->activityId, $posts),
+		);
+		self::assertSame([], $repository->followedHashtagTimeline([], 10));
+	}
+
+	public function testUpdatePostContentReplacesHashtagsOnlyWhenGiven(): void
+	{
+		$repository = $this->repository();
+		$repository->insert($this->tagged('u1', 'o1', 'bob', '2026-11-11T10:00:00Z', ['old'], Visibility::Public));
+
+		// A null set keeps the stored tags, like the audience does.
+		self::assertTrue($repository->updatePostContent(
+			'o1',
+			'bob',
+			'edited',
+			null,
+			Time::parse('2026-11-11T11:00:00Z'),
+		));
+		self::assertSame(['old'], $repository->findPostByObjectId('o1')?->hashtags);
+		self::assertSame(
+			['u1'],
+			array_map(
+				static fn (RemotePost $post): string => $post->activityId,
+				$repository->hashtagTimeline('old', 10),
+			),
+		);
+
+		self::assertTrue($repository->updatePostContent(
+			'o1',
+			'bob',
+			'edited #new',
+			null,
+			Time::parse('2026-11-11T12:00:00Z'),
+			hashtags: ['new'],
+		));
+
+		self::assertSame(['new'], $repository->findPostByObjectId('o1')?->hashtags);
+		self::assertSame([], $repository->hashtagTimeline('old', 10));
+		self::assertSame(
+			['u1'],
+			array_map(
+				static fn (RemotePost $post): string => $post->activityId,
+				$repository->hashtagTimeline('new', 10),
+			),
+		);
+	}
+
+	private function tagged(
+		string $activityId,
+		string $objectId,
+		string $actorId,
+		string $publishedAt,
+		array $hashtags,
+		?Visibility $audience = null,
+		RemotePostKind $kind = RemotePostKind::Post,
+	): RemotePost {
+		return new RemotePost(
+			$activityId,
+			$objectId,
+			$actorId,
+			$kind,
+			'content of ' . $activityId,
+			null,
+			Time::parse($publishedAt),
+			$actorId,
+			audience: $audience,
+			hashtags: $hashtags,
+		);
+	}
+
 	private function reply(string $activityId, string $objectId, string $actorId, string $inReplyToId): RemotePost
 	{
 		return new RemotePost(

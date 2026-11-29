@@ -1952,7 +1952,16 @@ final readonly class Application
 			);
 		}
 		$timelinePageBudget = TimelinePageBudget::fromConfig($config);
-		$timelines = new TimelineService($posts, $homeTimeline, $moderationPolicy, $hiddenDomainRepository, $timelinePageBudget);
+		$timelines = new TimelineService(
+			$posts,
+			$homeTimeline,
+			$moderationPolicy,
+			$hiddenDomainRepository,
+			$timelinePageBudget,
+			remotePosts: $remotePosts,
+			remoteAccess: new RemotePostAccess($followingRepository, $blockRepository, $inboundBlocks),
+			mutes: $muteService,
+		);
 		// Grouped conversations resolve parents only from stored rows; the
 		// access service keeps restricted ancestors as placeholders.
 		$conversationGrouping = new ConversationGroupingService(

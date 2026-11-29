@@ -493,6 +493,7 @@ final class InboxService
 				$post->objectType,
 				$post->metadata,
 				$post->replyPolicy,
+				$post->hashtags,
 			);
 
 			$object = $activity['object'] ?? null;
@@ -584,6 +585,7 @@ final class InboxService
 					$updated->objectType,
 					$updated->metadata,
 					$updated->replyPolicy,
+					$updated->hashtags,
 				);
 
 				// The held revision reconciles its attachments exactly like a
@@ -627,6 +629,7 @@ final class InboxService
 			$post->objectType,
 			$post->metadata,
 			$post->replyPolicy,
+			$this->remotePostFactory->revisionHashtags($post, $pending->content),
 		);
 	}
 

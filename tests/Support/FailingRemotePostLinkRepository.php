@@ -69,6 +69,7 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 		?RemoteObjectType $objectType = null,
 		?RemoteObjectMetadata $metadata = null,
 		?RemoteReplyPolicy $replyPolicy = null,
+		?array $hashtags = null,
 	): bool {
 		return $this->inner->updatePostContent(
 			$objectId,
@@ -80,6 +81,7 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 			$objectType,
 			$metadata,
 			$replyPolicy,
+			$hashtags,
 		);
 	}
 
@@ -120,6 +122,43 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 	public function publicPostsSince(DateTimeImmutable $since, int $limit): array
 	{
 		return $this->inner->publicPostsSince($since, $limit);
+	}
+
+	/**
+	 * @return list<RemotePost>
+	 */
+	public function publicTimeline(
+		int $limit,
+		DateTimeImmutable|TimelineCursor|null $before = null,
+		bool $hideReplies = false,
+	): array {
+		return $this->inner->publicTimeline($limit, $before, $hideReplies);
+	}
+
+	/**
+	 * @return list<RemotePost>
+	 */
+	public function hashtagTimeline(
+		string $hashtag,
+		int $limit,
+		DateTimeImmutable|TimelineCursor|null $before = null,
+		bool $hideReplies = false,
+	): array {
+		return $this->inner->hashtagTimeline($hashtag, $limit, $before, $hideReplies);
+	}
+
+	/**
+	 * @param list<string> $hashtags
+	 *
+	 * @return list<RemotePost>
+	 */
+	public function followedHashtagTimeline(
+		array $hashtags,
+		int $limit,
+		DateTimeImmutable|TimelineCursor|null $before = null,
+		bool $hideReplies = false,
+	): array {
+		return $this->inner->followedHashtagTimeline($hashtags, $limit, $before, $hideReplies);
 	}
 
 	public function linkAttachments(string $activityId, array $attachmentIds): void

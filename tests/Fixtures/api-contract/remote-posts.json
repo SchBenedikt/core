@@ -50,7 +50,8 @@
                         "audience": "public",
                         "updated_at": null,
                         "deleted_at": null,
-                        "reply_policy": null
+                        "reply_policy": null,
+                        "hashtags": []
                     },
                     "interaction": {
                         "favourites_count": 0,

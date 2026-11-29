@@ -55,6 +55,14 @@ final readonly class RemotePost
 		 * origin stated no policy and the thread stays replyable.
 		 */
 		public ?RemoteReplyPolicy $replyPolicy = null,
+		/**
+		 * The normalized hashtags the row is indexed under: content-derived
+		 * tags unioned with the object's ActivityPub `Hashtag` tags, computed
+		 * by the ingest factory. The tag table mirrors this set for lookups.
+		 *
+		 * @var list<string>
+		 */
+		public array $hashtags = [],
 	) {
 		if ($activityId === '' || $objectId === '' || $actorId === '') {
 			throw new InvalidArgumentException('A remote post needs an activity, an object and an actor.');
@@ -100,6 +108,7 @@ final readonly class RemotePost
 			'updated_at' => $this->updatedAt === null ? null : Time::format($this->updatedAt),
 			'deleted_at' => $this->deletedAt === null ? null : Time::format($this->deletedAt),
 			'reply_policy' => $this->replyPolicy?->toArray(),
+			'hashtags' => $this->hashtags,
 		];
 	}
 }

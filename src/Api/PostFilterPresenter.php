@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Api;
 
+use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Filter\FilterAction;
 use AlohaSocial\Core\Domain\Filter\FilterContext;
 use AlohaSocial\Core\Domain\Filter\FilterMatch;
@@ -16,12 +17,22 @@ use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\MediaService;
 
+use function array_map;
+use function strip_tags;
+
 /**
  * Applies the reader's rules and then presents a page of posts.
  *
- * The three list handlers share this so a `hide` cannot be forgotten in one
+ * The list handlers share this so a `hide` cannot be forgotten in one
  * surface or a `warn` redacted differently in another. Media is optional, the
  * same way the routes work without a blob store.
+ *
+ * A page may mix local `Post` rows with federated `RemotePost` rows: local
+ * posts keep the full media and link-card projection and are filtered on
+ * content, warning, poll options and alt texts; remote rows are filtered on
+ * their stored text and warning and presented as the stored document plus
+ * their timeline key. Both kinds carry a `source` marker so a client can
+ * tell where a row came from.
  */
 final class PostFilterPresenter
 {
@@ -32,7 +43,7 @@ final class PostFilterPresenter
 	}
 
 	/**
-	 * @param list<Post> $posts
+	 * @param list<Post|RemotePost> $posts
 	 *
 	 * @return list<array<string, mixed>>
 	 */
@@ -42,26 +53,79 @@ final class PostFilterPresenter
 		array $posts,
 		bool $includeFiltered,
 	): array {
-		$altTexts = $this->media?->altTextsForPosts($posts) ?? [];
-
-		$kept = [];
-		$matches = [];
+		$localPosts = [];
+		$remotePosts = [];
 		foreach ($posts as $post) {
-			$match = $this->filters->matchPost($userId, $context, $post, $altTexts[$post->id] ?? []);
+			if ($post instanceof Post) {
+				$localPosts[] = $post;
+			} else {
+				$remotePosts[] = $post;
+			}
+		}
+
+		$altTexts = $this->media?->altTextsForPosts($localPosts) ?? [];
+		$remoteRules = null;
+
+		// One slot per input row, in input order: the kept local and remote
+		// queues are presented in batch afterwards and re-interleaved here.
+		$slots = [];
+		$keptLocal = [];
+		$keptRemote = [];
+		foreach ($posts as $post) {
+			if ($post instanceof Post) {
+				$match = $this->filters->matchPost($userId, $context, $post, $altTexts[$post->id] ?? []);
+				if ($match?->action === FilterAction::Hide) {
+					continue;
+				}
+
+				$keptLocal[] = $post;
+				$slots[] = ['local' => count($keptLocal) - 1, 'remote' => null, 'match' => $match];
+				continue;
+			}
+
+			$remoteRules ??= $this->filters->activeFor($userId, $context);
+			$match = $remoteRules === []
+				? null
+				: $this->filters->matchTexts(
+					$remoteRules,
+					$context,
+					[strip_tags($post->content), $post->contentWarning ?? ''],
+				);
 			if ($match?->action === FilterAction::Hide) {
 				continue;
 			}
 
-			if ($match !== null) {
-				$matches[$post->id] = $match;
-			}
-
-			$kept[] = $post;
+			$keptRemote[] = $post;
+			$slots[] = ['local' => null, 'remote' => count($keptRemote) - 1, 'match' => $match];
 		}
 
-		$presented = $this->media === null
-			? array_map(static fn (Post $post): array => $post->toArray(), $kept)
-			: $this->media->presentPosts($kept);
+		$localRows = $this->media === null
+			? array_map(
+				static fn (Post $post): array => $post->toArray() + ['source' => 'local'],
+				$keptLocal,
+			)
+			: array_map(
+				static fn (array $row): array => $row + ['source' => 'local'],
+				$this->media->presentPosts($keptLocal),
+			);
+		$remoteRows = array_map(
+			static fn (RemotePost $post): array => $post->toArray() + [
+				'id' => $post->activityId,
+				'source' => 'remote',
+			],
+			$keptRemote,
+		);
+
+		$presented = [];
+		$matches = [];
+		foreach ($slots as $slot) {
+			$row = $slot['local'] !== null ? $localRows[$slot['local']] : $remoteRows[$slot['remote']];
+			if ($slot['match'] instanceof FilterMatch) {
+				$matches[$row['id']] = $slot['match'];
+			}
+
+			$presented[] = $row;
+		}
 
 		if ($matches === []) {
 			return $presented;

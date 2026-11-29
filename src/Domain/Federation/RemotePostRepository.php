@@ -91,6 +91,14 @@ interface RemotePostRepository
 		?RemoteObjectType $objectType = null,
 		?RemoteObjectMetadata $metadata = null,
 		?RemoteReplyPolicy $replyPolicy = null,
+		/**
+		 * The hashtag set the revision leaves behind. Null keeps the stored
+		 * set — like the audience — while a list, even an empty one, replaces
+		 * it, so an edit that drops every tag clears the index.
+		 *
+		 * @param list<string>|null $hashtags
+		 */
+		?array $hashtags = null,
 	): bool;
 
 	/**
@@ -156,6 +164,64 @@ interface RemotePostRepository
 	 * @return list<RemotePost>
 	 */
 	public function publicPostsSince(DateTimeImmutable $since, int $limit): array;
+
+	/**
+	 * Live public posts for the federated public timeline, newest first.
+	 *
+	 * Fail-closed like {@see publicPostsSince()}: only `Post` rows whose
+	 * stored audience is `public` qualify — followers-only, direct, unlisted
+	 * and never-verified (`null`) audiences never appear, deleted rows and
+	 * boosts are excluded, and at most one row per object id survives (the
+	 * newest live one, matching {@see findPostByObjectId()}). Ordering is
+	 * `published_at` descending with the activity id as the deterministic
+	 * tie-break, so a {@see TimelineCursor} continues without repeating or
+	 * skipping a row. Per-viewer rules (blocks, mutes, moderation, domain
+	 * hides) are the caller's job.
+	 *
+	 * @return list<RemotePost>
+	 */
+	public function publicTimeline(
+		int $limit,
+		DateTimeImmutable|TimelineCursor|null $before = null,
+		bool $hideReplies = false,
+	): array;
+
+	/**
+	 * Live public posts carrying one normalized hashtag, newest first.
+	 *
+	 * Same corpus rule as {@see publicTimeline()}: the hashtag index only
+	 * covers rows that already passed the fail-closed audience check at
+	 * write time is NOT assumed — the query re-checks `audience = 'public'`
+	 * on every row, so a tag can never surface a restricted post. The tag is
+	 * already normalized by the caller. Ordering and cursor semantics match
+	 * {@see publicTimeline()}.
+	 *
+	 * @return list<RemotePost>
+	 */
+	public function hashtagTimeline(
+		string $hashtag,
+		int $limit,
+		DateTimeImmutable|TimelineCursor|null $before = null,
+		bool $hideReplies = false,
+	): array;
+
+	/**
+	 * Live public posts carrying any of the given normalized hashtags,
+	 * newest first. A post with two matching tags appears once.
+	 *
+	 * Same corpus and cursor rules as {@see hashtagTimeline()}; an empty tag
+	 * list is an empty page, not an error.
+	 *
+	 * @param list<string> $hashtags
+	 *
+	 * @return list<RemotePost>
+	 */
+	public function followedHashtagTimeline(
+		array $hashtags,
+		int $limit,
+		DateTimeImmutable|TimelineCursor|null $before = null,
+		bool $hideReplies = false,
+	): array;
 
 	/**
 	 * Replaces the imported-attachment links for one activity.
