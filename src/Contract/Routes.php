@@ -58,9 +58,11 @@ use AlohaSocial\Core\Api\FiltersHandler;
 use AlohaSocial\Core\Api\DeleteScheduledPostHandler;
 use AlohaSocial\Core\Api\ScheduledPostsHandler;
 use AlohaSocial\Core\Api\ShowCollectionHandler;
+use AlohaSocial\Core\Api\ShowFeedMarkerHandler;
 use AlohaSocial\Core\Api\ShowFilterHandler;
 use AlohaSocial\Core\Api\ShowScheduledPostHandler;
 use AlohaSocial\Core\Api\UpdateFilterHandler;
+use AlohaSocial\Core\Api\UpdateFeedMarkerHandler;
 use AlohaSocial\Core\Api\UpdateScheduledPostHandler;
 use AlohaSocial\Core\Api\DeleteCollectionHandler;
 use AlohaSocial\Core\Api\DeletePostHandler;
@@ -687,6 +689,22 @@ final class Routes
 				handler: DirectTimelineHandler::class,
 				requiresAuth: true,
 				summary: 'Direct posts sent by or addressed to the signed-in account.',
+			),
+			new Route(
+				name: 'markers.show',
+				method: 'GET',
+				path: $base . '/markers/{feed}',
+				handler: ShowFeedMarkerHandler::class,
+				requiresAuth: true,
+				summary: 'The signed-in account\'s read anchor for one feed.',
+			),
+			new Route(
+				name: 'markers.update',
+				method: 'PUT',
+				path: $base . '/markers/{feed}',
+				handler: UpdateFeedMarkerHandler::class,
+				requiresAuth: true,
+				summary: 'Advance or reset the signed-in account\'s read anchor for one feed.',
 			),
 			new Route(
 				name: 'conversations.read',

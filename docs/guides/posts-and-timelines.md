@@ -200,6 +200,23 @@ exclusive canonical timestamp cursor. A cursor that is not a timestamp is a 400
 (`invalid_cursor`) rather than "ignore and start over", because a client that
 silently receives page one again would loop forever.
 
+## Feed markers
+
+`GET /api/v1/markers/{feed}` returns the signed-in account's read anchor for
+one named feed — `marker: null` when nothing was recorded. `PUT
+/api/v1/markers/{feed}` accepts `{anchor_post_id, anchor_at}` to advance the
+anchor or `{reset: true}` to clear it; the response always carries the
+effective marker.
+
+Feed names are opaque lowercase tokens the host chooses (`home`, `public`,
+`tag:rust`, …) bounded by `FeedMarkerService`; the core does not interpret
+them. Anchors are private per account and move forward only — the repository
+enforces monotonicity by `(anchor_at, anchor_post_id)` so a stale device or
+two concurrent writers cannot rewind the read position, and a client that
+wants everything to be new again sends `reset`. A marker is an anchor, not a
+count: it stores the last post the reader saw, and the host compares it with
+the timeline page to draw the unread boundary.
+
 ## Remote deletes
 
 A remote `Delete` soft-deletes the stored post or boost by activity id or object
