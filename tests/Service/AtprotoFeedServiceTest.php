@@ -18,6 +18,7 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoFeedSubscriptionRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoLabel;
 use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoAccountResolver;
 use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoFeedSubscriptionRepository;
+use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoLabelerRepository;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoFeedException;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoFeedReader;
@@ -26,6 +27,7 @@ use AlohaSocial\Core\Protocol\Atproto\AtprotoTimelinePage;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoTimelineReader;
 use AlohaSocial\Core\Service\Atproto\AtprotoAccountNotConnectedException;
 use AlohaSocial\Core\Service\Atproto\AtprotoFeedService;
+use AlohaSocial\Core\Service\Atproto\AtprotoLabelerService;
 use AlohaSocial\Core\Service\Atproto\AtprotoNotConfiguredException;
 use AlohaSocial\Core\Service\ValidationException;
 use AlohaSocial\Core\Support\Time;
@@ -250,10 +252,62 @@ final class AtprotoFeedServiceTest extends TestCase
 		$service->subscriptions('alice');
 	}
 
+	public function testTheViewerLabelPolicyHidesAndMarksSubscribedLabelerLabels(): void
+	{
+		$labelers = new InMemoryAtprotoLabelerRepository();
+		$accounts = new InMemoryAtprotoAccountResolver([
+			'alice' => new AtprotoAccount('did:plc:alice', 'alice.test', 'https://pds.example', 'token'),
+		]);
+		$labelerService = new AtprotoLabelerService($accounts, $labelers, $this->clock);
+		$labelerService->subscribe('alice', 'did:plc:labeler');
+		$labelerService->setPreference('alice', 'spam', 'hide');
+
+		$service = $this->service(labelers: $labelerService);
+		$this->reader->page = new AtprotoTimelinePage([
+			$this->item('at://did:plc:bob/app.bsky.feed.post/1', 'did:plc:bob', 'hidden', [
+				new AtprotoLabel('spam', 'did:plc:labeler'),
+			]),
+			$this->item('at://did:plc:bob/app.bsky.feed.post/2', 'did:plc:bob', 'warned', [
+				new AtprotoLabel('gore', 'did:plc:labeler'),
+			]),
+			$this->item('at://did:plc:bob/app.bsky.feed.post/3', 'did:plc:bob', 'unsubscribed', [
+				new AtprotoLabel('spam', 'did:plc:stranger'),
+			]),
+		], null);
+
+		$page = $service->feed('alice', self::FEED_URI);
+
+		self::assertCount(2, $page->items);
+		self::assertSame('warned', $page->items[0]->text);
+		self::assertNotNull($page->items[0]->labelVerdict);
+		self::assertSame('warn', $page->items[0]->labelVerdict->action->value);
+		self::assertSame('unsubscribed', $page->items[1]->text);
+		self::assertNull($page->items[1]->labelVerdict);
+	}
+
+	private function item(string $uri, string $authorDid, string $text, array $labels = []): AtprotoTimelineItem
+	{
+		return new AtprotoTimelineItem(
+			uri: $uri,
+			cid: 'cid-' . $uri,
+			authorDid: $authorDid,
+			authorHandle: 'bob.test',
+			authorDisplayName: null,
+			text: $text,
+			createdAt: '2026-11-11T09:00:00Z',
+			replyCount: 0,
+			repostCount: 0,
+			likeCount: 0,
+			embed: null,
+			labels: $labels,
+		);
+	}
+
 	private function service(
 		?AtprotoFeedSubscriptionRepository $subscriptions = null,
 		?AtprotoAccountResolver $accounts = null,
 		?AtprotoModerationPolicy $moderation = null,
+		?AtprotoLabelerService $labelers = null,
 	): AtprotoFeedService {
 		$accounts ??= new InMemoryAtprotoAccountResolver([
 			'alice' => new AtprotoAccount('did:plc:alice', 'alice.test', 'https://pds.example', 'token'),
@@ -265,6 +319,7 @@ final class AtprotoFeedServiceTest extends TestCase
 			$subscriptions ?? $this->subscriptions,
 			$moderation,
 			$this->clock,
+			$labelers,
 		);
 	}
 

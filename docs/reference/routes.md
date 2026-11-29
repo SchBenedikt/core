@@ -9,7 +9,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 356 routes in total; 78 use the
+`/api/mastodon/v2`). There are 362 routes in total; 78 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -84,6 +84,12 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `atproto.migrations.resume` | `POST` | `/api/v1/atproto/migrations/{id}/resume` | yes | 30 / 60 s |
 | `atproto.migrations.cancel` | `POST` | `/api/v1/atproto/migrations/{id}/cancel` | yes | 12 / 3600 s |
 | `atproto.migrations.complete` | `POST` | `/api/v1/atproto/migrations/{id}/complete` | yes | 6 / 3600 s |
+| `atproto.labelers.list` | `GET` | `/api/v1/atproto/labelers` | yes | 120 / 60 s |
+| `atproto.labelers.subscribe` | `POST` | `/api/v1/atproto/labelers` | yes | 30 / 900 s |
+| `atproto.labelers.unsubscribe` | `DELETE` | `/api/v1/atproto/labelers` | yes | 30 / 900 s |
+| `atproto.labelPreferences.list` | `GET` | `/api/v1/atproto/label-preferences` | yes | 120 / 60 s |
+| `atproto.labelPreferences.set` | `PUT` | `/api/v1/atproto/label-preferences` | yes | 30 / 900 s |
+| `atproto.labelPreferences.remove` | `DELETE` | `/api/v1/atproto/label-preferences` | yes | 30 / 900 s |
 | `threads.get` | `GET` | `/api/v1/remote-posts/{id}/thread` | yes | 60 / 60 s |
 | `remote-posts.get` | `GET` | `/api/v1/remote-posts/{id}` | yes | 120 / 60 s |
 | `remote-posts.likes` | `GET` | `/api/v1/remote-posts/{id}/likes` | yes | 120 / 60 s |
