@@ -602,12 +602,13 @@ final class ReactionService
 	}
 
 	/**
-	 * The viewer's own state on a remote post.
+	 * The interaction projection of one remote post for one viewer.
 	 *
-	 * A remote post has no trusted count: the core only knows what its local
-	 * accounts sent, so `favourites_count` is one or zero and the emoji list
-	 * is the viewer's own reactions. Presenting a remote total would require a
-	 * count fetch the core does not perform on a read.
+	 * A remote post has no trusted total: the core only knows what its local
+	 * accounts sent, so the counts are the observed outbound rows across all
+	 * local accounts — a lower bound, never the peer's reported total. The
+	 * `viewer` key carries the requesting account's own state separately, so
+	 * a viewer toggle never masquerades as a count.
 	 *
 	 * @return array<string, mixed>
 	 */
@@ -621,7 +622,6 @@ final class ReactionService
 
 		$favourited = false;
 		$reblogged = false;
-		$emoji = [];
 		$viewerEmoji = [];
 		foreach ($rows as $row) {
 			if ($row->kind === ReactionKind::Like) {
@@ -633,13 +633,18 @@ final class ReactionService
 				continue;
 			}
 
-			$emoji[] = ['emoji' => $row->emojiKey(), 'count' => 1];
 			$viewerEmoji[] = $row->emojiKey();
 		}
 
+		$observed = $this->remoteCountsFor($post->objectId);
+		$emoji = [];
+		foreach ($this->reactions->emojiCountsForObjects(ReactionDirection::Out, [$post->objectId])[$post->objectId] ?? [] as $value => $total) {
+			$emoji[] = ['emoji' => $value, 'count' => $total];
+		}
+
 		return [
-			'favourites_count' => $favourited ? 1 : 0,
-			'reblogs_count' => $reblogged ? 1 : 0,
+			'favourites_count' => $observed['likes'],
+			'reblogs_count' => $observed['boosts'],
 			'emoji_reactions' => $emoji,
 			'viewer' => [
 				'favourited' => $favourited,

@@ -19,6 +19,13 @@ All notable changes to this project are documented here. The format follows
   Existing installations add the four `delivery_*` columns with the
   idempotent `FollowingSchema::upgrade()`.
 
+### Fixed
+
+- Remote-post interaction counts on the neutral API now report the observed
+  outbound likes, boosts and emoji reactions across all local accounts
+  instead of echoing the requesting viewer's own 0/1 state; the viewer's
+  personal state stays under `viewer`. Part of #160.
+
 ## [0.8.0] - 2026-11-24
 
 ### Added
