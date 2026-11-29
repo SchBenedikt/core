@@ -94,3 +94,18 @@ export function errorResponse(status: number, code: string, message: string): Ui
 		body: JSON.stringify({ error: { code, message } }),
 	};
 }
+
+export function capabilitiesResponse(
+	features: Record<string, { enabled: boolean; reason: string | null }> = {
+		posts: { enabled: true, reason: null },
+	},
+): UiResponse {
+	return {
+		status: 200,
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({
+			capabilities: { version: 1, features },
+			viewer: { authenticated: true, scopes: ['read', 'write'] },
+		}),
+	};
+}

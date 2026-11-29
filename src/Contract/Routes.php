@@ -13,6 +13,7 @@ use AlohaSocial\Core\Api\ActorHandler;
 use AlohaSocial\Core\Api\AttachGifHandler;
 use AlohaSocial\Core\Api\BlockActorHandler;
 use AlohaSocial\Core\Api\BlocksHandler;
+use AlohaSocial\Core\Api\CapabilitiesHandler;
 use AlohaSocial\Core\Api\ClearNotificationsHandler;
 use AlohaSocial\Core\Api\ConversationDetailHandler;
 use AlohaSocial\Core\Api\ConversationMuteStatusHandler;
@@ -280,6 +281,15 @@ final class Routes
 				handler: InstanceHandler::class,
 				requiresAuth: false,
 				summary: 'Public description of this instance.',
+			),
+			new Route(
+				name: 'capabilities.get',
+				method: 'GET',
+				path: $base . '/capabilities',
+				handler: CapabilitiesHandler::class,
+				requiresAuth: false,
+				rateLimit: '120/60',
+				summary: 'Feature capability manifest derived from the wired services; echoes the viewer scopes when authenticated.',
 			),
 			new Route(
 				name: 'posts.create',
