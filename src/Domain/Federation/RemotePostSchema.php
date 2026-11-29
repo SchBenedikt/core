@@ -53,6 +53,22 @@ final class RemotePostSchema
 	}
 
 	/**
+	 * Adds the per-link alt text column to an installation created before
+	 * remote attachments carried their own description. Idempotent through
+	 * the catalogue helper, so a host may call it from the same migration
+	 * step on every deploy.
+	 */
+	public static function upgradeAttachmentAltText(Connection $connection): void
+	{
+		SchemaUpgrade::addColumnIfMissing(
+			$connection,
+			self::ATTACHMENT_TABLE,
+			'alt_text',
+			'VARCHAR(1000) NULL',
+		);
+	}
+
+	/**
 	 * Adds the quote index to an installation created before quote
 	 * collections. Idempotent through the catalogue helper, so a host may
 	 * call it from the same migration step on every deploy.
@@ -153,6 +169,7 @@ final class RemotePostSchema
 			. ' activity_id VARCHAR(512) NOT NULL,'
 			. ' attachment_id VARCHAR(64) NOT NULL,'
 			. ' position INTEGER NOT NULL,'
+			. ' alt_text VARCHAR(1000) NULL,'
 			. ' PRIMARY KEY (activity_id, attachment_id)'
 			. ')',
 			'CREATE INDEX ' . self::ATTACHMENT_TABLE . '_activity ON ' . self::ATTACHMENT_TABLE

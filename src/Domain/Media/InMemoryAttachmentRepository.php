@@ -33,6 +33,11 @@ final class InMemoryAttachmentRepository implements AttachmentRepository
 	 */
 	private array $attachments = [];
 
+	/**
+	 * @var array<string, RemoteMediaSource>
+	 */
+	private array $remoteSources = [];
+
 	public function __construct(
 		private readonly ?PostRepository $posts = null,
 		private readonly ?RemotePostRepository $remotePosts = null,
@@ -134,9 +139,36 @@ final class InMemoryAttachmentRepository implements AttachmentRepository
 		return null;
 	}
 
+	public function update(Attachment $attachment): void
+	{
+		if (!isset($this->attachments[$attachment->id])) {
+			return;
+		}
+
+		$this->attachments[$attachment->id] = $attachment;
+	}
+
+	public function recordRemoteSource(
+		string $sourceUrl,
+		?string $etag,
+		?string $lastModified,
+		string $fingerprint,
+	): void {
+		$this->remoteSources[$sourceUrl] = new RemoteMediaSource($etag, $lastModified, $fingerprint);
+	}
+
+	public function remoteSourceFor(string $sourceUrl): ?RemoteMediaSource
+	{
+		return $this->remoteSources[$sourceUrl] ?? null;
+	}
+
 	public function delete(string $id): void
 	{
+		$attachment = $this->attachments[$id] ?? null;
 		unset($this->attachments[$id]);
+		if ($attachment?->sourceUrl !== null) {
+			unset($this->remoteSources[$attachment->sourceUrl]);
+		}
 	}
 
 	public function count(): int
@@ -176,7 +208,11 @@ final class InMemoryAttachmentRepository implements AttachmentRepository
 			return false;
 		}
 
+		$attachment = $this->attachments[$id];
 		unset($this->attachments[$id]);
+		if ($attachment->sourceUrl !== null) {
+			unset($this->remoteSources[$attachment->sourceUrl]);
+		}
 
 		return true;
 	}

@@ -156,10 +156,13 @@ owner or an accepted follower, and the authenticated media route applies the
   [jobs and delivery](guides/jobs-and-delivery.md).
 - **Discovery** — actor document, WebFinger, followers/following/outbox
   collections with bounded pages, and cursor-paged per-post replies/likes/shares collections linked from every Note. See [peer discovery](guides/peer-discovery.md).
-- **Remote content** — stored remote posts and boosts, guarded remote media,
-  bounded outbox backfill and on-demand thread/context fetching with an
-  idempotent object cache. See [remote threads](guides/remote-threads.md) and
-  [remote backfill](guides/remote-backfill.md).
+- **Remote content** — stored remote posts and boosts, guarded remote media
+  (images, video and audio through the same probe-and-store pipeline, with
+  conditional revalidation when a revision keeps an unchanged URL), bounded
+  outbox backfill and on-demand thread/context fetching with an idempotent
+  object cache. See [remote threads](guides/remote-threads.md),
+  [remote backfill](guides/remote-backfill.md) and
+  [media](guides/media.md).
 - **Media** — JPEG/PNG/WebP validation, untouched originals, GD thumbnails,
   authenticated upload, public fetch, post attachments, ActivityStreams
   `attachment` entries on the `Create(Note)` that delivery and the outbox send,

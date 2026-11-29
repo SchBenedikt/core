@@ -1023,7 +1023,7 @@ final class Routes
 				handler: ShowMediaHandler::class,
 				requiresAuth: false,
 				rateLimit: '240/60',
-				summary: 'Fetch an uploaded image, or its thumbnail with ?variant=thumbnail.',
+				summary: 'Fetch stored media bytes, or the thumbnail with ?variant=thumbnail, honoring a single bytes= range.',
 			),
 			new Route(
 				name: 'media.status',

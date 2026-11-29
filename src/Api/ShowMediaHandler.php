@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Api;
 
+use AlohaSocial\Core\Http\ByteRange;
 use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
@@ -17,7 +18,7 @@ use AlohaSocial\Core\Platform\Storage\StorageException;
 use AlohaSocial\Core\Service\MediaAccess;
 use AlohaSocial\Core\Service\MediaService;
 
-use function strlen;
+use function substr;
 
 /**
  * `GET /api/v1/media/{id}[?variant=thumbnail]`
@@ -70,14 +71,38 @@ final class ShowMediaHandler implements Handler
 			throw HttpException::notFound('Media not found.');
 		}
 
-		return new Response(200, [
+		// A single bytes= range is honored so video and audio clients can
+		// seek; the blob store has no ranged read, so the slice happens after
+		// the bounded read — the same trade the rendition route makes.
+		$size = strlen($bytes);
+		[$status, $offset, $length, $contentRange] = ByteRange::parse(
+			$request->headers['range'] ?? null,
+			$size,
+		);
+		if ($status === ByteRange::STATUS_UNSATISFIABLE) {
+			return new Response(416, [
+				'Content-Range' => 'bytes */' . $size,
+				'Accept-Ranges' => 'bytes',
+			], '');
+		}
+		if ($status === ByteRange::STATUS_PARTIAL) {
+			$bytes = substr($bytes, $offset, $length);
+		}
+
+		$headers = [
 			'Content-Type' => $attachment->mimeType,
 			'Content-Length' => (string) strlen($bytes),
+			'Accept-Ranges' => 'bytes',
 			'Cache-Control' => $decision->publiclyCacheable
 				? 'public, max-age=31536000, immutable'
 				: 'private, no-store',
 			'X-Content-Type-Options' => 'nosniff',
 			'Content-Disposition' => 'inline; filename="' . $attachment->id . '.' . $attachment->extension() . '"',
-		], $bytes);
+		];
+		if ($status === ByteRange::STATUS_PARTIAL && $contentRange !== null) {
+			$headers['Content-Range'] = $contentRange;
+		}
+
+		return new Response($status, $headers, $bytes);
 	}
 }

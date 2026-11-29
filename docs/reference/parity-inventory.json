@@ -6,7 +6,7 @@
             "repository": "SchBenedikt/core",
             "package_version": "0.8.0",
             "method": "derived: Routes::manifest() and the CapabilityManifest of Application::inMemory() at generation time",
-            "route_manifest_sha256": "7710e0f487e87f7b77bd7d1867182b9e956d9fe6d5df4845cfcf1f447d853cf7",
+            "route_manifest_sha256": "9a2e7722941efc006043a833a1213714da33360ab45ef5f8027a124d3b307fd3",
             "capability_manifest_sha256": "5bf1bb6543b15af75400bcb9f0d027df30cc2f5585c2cac69235f9194d3b95c0"
         },
         "nextcloud": {
@@ -1685,7 +1685,7 @@
                         "requires_auth": false,
                         "rate_limit": "240/60",
                         "required_scopes": [],
-                        "summary": "Fetch an uploaded image, or its thumbnail with ?variant=thumbnail."
+                        "summary": "Fetch stored media bytes, or the thumbnail with ?variant=thumbnail, honoring a single bytes= range."
                     },
                     {
                         "name": "media.status",

@@ -586,7 +586,7 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		);
 	}
 
-	public function linkAttachments(string $activityId, array $attachmentIds): void
+	public function linkAttachments(string $activityId, array $attachmentIds, ?array $altTexts = null): void
 	{
 		$attachmentIds = array_values(array_unique($attachmentIds));
 		if (count($attachmentIds) > self::MAX_ATTACHMENTS) {
@@ -594,7 +594,7 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		}
 
 		try {
-			$this->db->transaction(function (Connection $db) use ($activityId, $attachmentIds): void {
+			$this->db->transaction(function (Connection $db) use ($activityId, $attachmentIds, $altTexts): void {
 				$db->execute(
 					'DELETE FROM ' . RemotePostSchema::ATTACHMENT_TABLE
 					. ' WHERE activity_id = :activity_id',
@@ -604,12 +604,13 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 				foreach ($attachmentIds as $position => $attachmentId) {
 					$db->execute(
 						'INSERT INTO ' . RemotePostSchema::ATTACHMENT_TABLE
-						. ' (activity_id, attachment_id, position) VALUES'
-						. ' (:activity_id, :attachment_id, :position)',
+						. ' (activity_id, attachment_id, position, alt_text) VALUES'
+						. ' (:activity_id, :attachment_id, :position, :alt_text)',
 						[
 							'activity_id' => $activityId,
 							'attachment_id' => $attachmentId,
 							'position' => $position,
+							'alt_text' => $altTexts[$attachmentId] ?? null,
 						],
 					);
 				}
@@ -703,6 +704,38 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		$result = [];
 		foreach ($rows as $row) {
 			$result[(string) $row['activity_id']][] = (string) $row['attachment_id'];
+		}
+
+		return $result;
+	}
+
+	public function attachmentAltTextsFor(array $activityIds): array
+	{
+		$activityIds = array_values(array_unique($activityIds));
+		if ($activityIds === []) {
+			return [];
+		}
+
+		$placeholders = [];
+		$parameters = [];
+		foreach ($activityIds as $index => $activityId) {
+			$name = 'activity_' . $index;
+			$placeholders[] = ':' . $name;
+			$parameters[$name] = $activityId;
+		}
+
+		$rows = $this->db->fetchAll(
+			'SELECT activity_id, attachment_id, alt_text FROM ' . RemotePostSchema::ATTACHMENT_TABLE
+			. ' WHERE activity_id IN (' . implode(', ', $placeholders) . ')'
+			. ' ORDER BY activity_id, position',
+			$parameters,
+		);
+
+		$result = [];
+		foreach ($rows as $row) {
+			$altText = $row['alt_text'] ?? null;
+			$result[(string) $row['activity_id']][(string) $row['attachment_id']] =
+				is_string($altText) ? $altText : null;
 		}
 
 		return $result;

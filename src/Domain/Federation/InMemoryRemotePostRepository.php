@@ -35,6 +35,16 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 	private array $attachments = [];
 
 	/**
+	 * Per-link alt text, only for activities whose links were written with
+	 * descriptions. An absent activity means "no per-link values recorded";
+	 * {@see attachmentAltTextsFor()} still answers null for each of its links
+	 * so both adapters agree on the shape.
+	 *
+	 * @var array<string, array<string, ?string>>
+	 */
+	private array $attachmentAlts = [];
+
+	/**
 	 * @var array<string, list<string>>
 	 */
 	private array $mediaUrls = [];
@@ -411,7 +421,7 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		return array_slice($posts, 0, max(1, $limit));
 	}
 
-	public function linkAttachments(string $activityId, array $attachmentIds): void
+	public function linkAttachments(string $activityId, array $attachmentIds, ?array $altTexts = null): void
 	{
 		$attachmentIds = array_values(array_unique($attachmentIds));
 		if (count($attachmentIds) > self::MAX_ATTACHMENTS) {
@@ -419,12 +429,24 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		}
 
 		if ($attachmentIds === []) {
-			unset($this->attachments[$activityId]);
+			unset($this->attachments[$activityId], $this->attachmentAlts[$activityId]);
 
 			return;
 		}
 
 		$this->attachments[$activityId] = $attachmentIds;
+
+		if ($altTexts === null) {
+			unset($this->attachmentAlts[$activityId]);
+
+			return;
+		}
+
+		$alts = [];
+		foreach ($attachmentIds as $attachmentId) {
+			$alts[$attachmentId] = $altTexts[$attachmentId] ?? null;
+		}
+		$this->attachmentAlts[$activityId] = $alts;
 	}
 
 	public function remoteDomainCount(): int
@@ -484,6 +506,25 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		foreach (array_unique($activityIds) as $activityId) {
 			if (isset($this->attachments[$activityId])) {
 				$result[$activityId] = $this->attachments[$activityId];
+			}
+		}
+
+		return $result;
+	}
+
+	public function attachmentAltTextsFor(array $activityIds): array
+	{
+		$result = [];
+		foreach (array_unique($activityIds) as $activityId) {
+			$ids = $this->attachments[$activityId] ?? null;
+			if ($ids === null) {
+				continue;
+			}
+
+			$alts = $this->attachmentAlts[$activityId] ?? [];
+			$result[$activityId] = [];
+			foreach ($ids as $attachmentId) {
+				$result[$activityId][$attachmentId] = $alts[$attachmentId] ?? null;
 			}
 		}
 

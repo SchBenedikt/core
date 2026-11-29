@@ -113,6 +113,8 @@ final class RemoteFetcher
 		int $timeoutSeconds,
 		int $maxBytes,
 		int $maxRedirects,
+		?string $ifNoneMatch = null,
+		?string $ifModifiedSince = null,
 	): RemoteFetchResult {
 		$timeoutSeconds = max(1, $timeoutSeconds);
 		$maxBytes = max(1, $maxBytes);
@@ -121,6 +123,14 @@ final class RemoteFetcher
 		$current = trim($url);
 		$redirects = 0;
 
+		$headers = ['Accept' => $accept];
+		if ($ifNoneMatch !== null && trim($ifNoneMatch) !== '') {
+			$headers['If-None-Match'] = trim($ifNoneMatch);
+		}
+		if ($ifModifiedSince !== null && trim($ifModifiedSince) !== '') {
+			$headers['If-Modified-Since'] = trim($ifModifiedSince);
+		}
+
 		while (true) {
 			$ips = $this->validatedAddresses($current);
 
@@ -128,7 +138,7 @@ final class RemoteFetcher
 				$response = $this->http->requestBounded(
 					'GET',
 					$current,
-					['Accept' => $accept],
+					$headers,
 					'',
 					$timeoutSeconds,
 					$maxBytes,
@@ -173,6 +183,12 @@ final class RemoteFetcher
 				continue;
 			}
 
+			// A conditional request answered "unchanged": there is no body to
+			// bound and no content type to normalize, only the fact itself.
+			if ($response->status === 304) {
+				return new RemoteFetchResult('', null, null, null, true);
+			}
+
 			if (!$response->isSuccessful()) {
 				throw new RemoteFetchException(
 					'http_error',
@@ -187,8 +203,25 @@ final class RemoteFetcher
 				);
 			}
 
-			return new RemoteFetchResult($response->body, $this->normalizeContentType($response));
+			return new RemoteFetchResult(
+				$response->body,
+				$this->normalizeContentType($response),
+				$this->headerValue($response, 'etag'),
+				$this->headerValue($response, 'last-modified'),
+			);
 		}
+	}
+
+	private function headerValue(HttpResponse $response, string $name): ?string
+	{
+		$value = $response->header($name);
+		if ($value === null) {
+			return null;
+		}
+
+		$value = trim($value);
+
+		return $value === '' ? null : $value;
 	}
 
 	/**
