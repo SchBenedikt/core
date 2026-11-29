@@ -11,6 +11,12 @@ namespace AlohaSocial\Core\Protocol\Atproto;
 
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
+use InvalidArgumentException;
+
+use function is_string;
+use function strlen;
+use function str_starts_with;
+use function trim;
 
 /**
  * The `app.bsky.actor.profile` record.
@@ -25,6 +31,11 @@ final class AtprotoProfileRecord
 	public const RKEY = 'self';
 
 	/**
+	 * @param list<array{uri: string, cid: string}> $links strong references to
+	 *        `app.bsky.actor.link` records, in display order; the profile
+	 *        record only pins which links are shown — the links themselves are
+	 *        separate records the caller has already written
+	 *
 	 * @return array<string, mixed>
 	 */
 	public static function fromProfile(
@@ -32,6 +43,7 @@ final class AtprotoProfileRecord
 		?AtprotoBlob $avatar,
 		?AtprotoBlob $banner,
 		DateTimeImmutable $createdAt,
+		array $links = [],
 	): array {
 		$record = [
 			'$type' => self::COLLECTION,
@@ -54,6 +66,33 @@ final class AtprotoProfileRecord
 			$record['banner'] = $banner->toArray();
 		}
 
+		if ($links !== []) {
+			$record['links'] = self::linkRefs($links);
+		}
+
 		return $record;
+	}
+
+	/**
+	 * @param list<array{uri: string, cid: string}> $links
+	 *
+	 * @return list<array{uri: string, cid: string}>
+	 */
+	private static function linkRefs(array $links): array
+	{
+		$refs = [];
+		foreach ($links as $link) {
+			$uri = $link['uri'] ?? null;
+			$cid = $link['cid'] ?? null;
+			if (!is_string($uri) || !str_starts_with($uri, 'at://') || strlen($uri) > 512
+				|| !is_string($cid) || $cid === '' || trim($cid) !== $cid || strlen($cid) > 256
+			) {
+				throw new InvalidArgumentException('A profile link reference needs a valid AT URI and CID.');
+			}
+
+			$refs[] = ['uri' => $uri, 'cid' => $cid];
+		}
+
+		return $refs;
 	}
 }
