@@ -90,12 +90,13 @@ final class PdoNotificationRepository implements NotificationRepository
 		array $excludeTypes = [],
 		bool $includeRead = false,
 		array $excludeActorIds = [],
+		?string $accountId = null,
 	): array {
 		$sql = 'SELECT ' . self::COLUMNS . ' FROM ' . NotificationSchema::TABLE
 			. ' WHERE recipient_id = :recipient_id';
 		$parameters = ['recipient_id' => $recipientId];
 
-		$this->appendFilters($sql, $parameters, $types, $excludeTypes, null, !$includeRead, $excludeActorIds);
+		$this->appendFilters($sql, $parameters, $types, $excludeTypes, $accountId, !$includeRead, $excludeActorIds);
 		$sql .= ' AND (status IS NULL OR status = ' . $this->quote(NotificationRecordStatus::Visible->value) . ')';
 
 		if ($before !== null) {

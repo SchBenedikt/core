@@ -57,6 +57,7 @@ final class InMemoryNotificationRepository implements NotificationRepository
 		array $excludeTypes = [],
 		bool $includeRead = false,
 		array $excludeActorIds = [],
+		?string $accountId = null,
 	): array {
 		$notifications = array_values(array_filter(
 			$this->notifications,
@@ -70,6 +71,7 @@ final class InMemoryNotificationRepository implements NotificationRepository
 				$excludeTypes,
 				$includeRead,
 				$excludeActorIds,
+				$accountId,
 			): bool {
 				if ($notification->recipientId !== $recipientId) {
 					return false;
@@ -80,6 +82,10 @@ final class InMemoryNotificationRepository implements NotificationRepository
 				}
 
 				if (in_array($notification->actorId, $excludeActorIds, true)) {
+					return false;
+				}
+
+				if ($accountId !== null && $notification->actorId !== $accountId) {
 					return false;
 				}
 

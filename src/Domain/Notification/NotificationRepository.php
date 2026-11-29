@@ -38,6 +38,7 @@ interface NotificationRepository
 	 * @param list<NotificationType> $types           only these types when non-empty
 	 * @param list<NotificationType> $excludeTypes    omit these types
 	 * @param list<string>           $excludeActorIds omit events caused by these actors
+	 * @param string|null            $accountId       only events caused by this actor when set
 	 *
 	 * @return list<Notification>
 	 */
@@ -52,6 +53,7 @@ interface NotificationRepository
 		array $excludeTypes = [],
 		bool $includeRead = false,
 		array $excludeActorIds = [],
+		?string $accountId = null,
 	): array;
 
 	/**
