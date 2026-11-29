@@ -231,11 +231,18 @@ interface RemotePostRepository
 	 * existing links. The caller must keep the list within the post attachment
 	 * limit.
 	 *
+	 * The same remote media URL can be attached to several posts, so the
+	 * description travels with the link, not the shared attachment row:
+	 * `$altTexts` maps an attachment id to the alt text that post advertised
+	 * (null when it advertised none). Passing null stores no per-link text at
+	 * all, which is what callers that never parsed descriptions use.
+	 *
 	 * @param list<string> $attachmentIds
+	 * @param array<string, ?string>|null $altTexts
 	 *
 	 * @throws \AlohaSocial\Core\Platform\Db\DatabaseException
 	 */
-	public function linkAttachments(string $activityId, array $attachmentIds): void;
+	public function linkAttachments(string $activityId, array $attachmentIds, ?array $altTexts = null): void;
 
 	/**
 	 * @param list<string> $activityIds
@@ -244,6 +251,22 @@ interface RemotePostRepository
 	 *                                       in stored order
 	 */
 	public function attachmentIdsFor(array $activityIds): array;
+
+	/**
+	 * The per-link alt text of remote attachments.
+	 *
+	 * Every stored link contributes an entry, including links whose value is
+	 * null: the map distinguishes "this post advertised no description" from
+	 * "no per-link text was ever recorded". Presenters may still fall back to
+	 * the shared attachment row's own alt text for a null value, which is the
+	 * wording whichever post supplied when the bytes were first imported.
+	 *
+	 * @param list<string> $activityIds
+	 *
+	 * @return array<string, array<string, ?string>> attachment id to alt text,
+	 *         keyed by activity id
+	 */
+	public function attachmentAltTextsFor(array $activityIds): array;
 
 	/**
 	 * Replaces the advertised remote-media URL list of one activity.

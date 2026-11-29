@@ -10,13 +10,16 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Domain\Federation;
 
 use AlohaSocial\Core\Domain\Media\Attachment;
+use AlohaSocial\Core\Domain\Media\MediaKind;
 use InvalidArgumentException;
 
 /**
- * One image attachment advertised by a remote ActivityPub object.
+ * One media attachment advertised by a remote ActivityPub object.
  *
  * The URL is the remote identity used for idempotence; the declared media type
  * is optional and is still checked against the bytes by the media service.
+ * `kind` is the family the peer advertised (or the one its declared type
+ * implies); it only selects fetch limits — the probe decides what is stored.
  */
 final readonly class RemoteAttachment
 {
@@ -24,6 +27,7 @@ final readonly class RemoteAttachment
 		public string $url,
 		public ?string $declaredMimeType = null,
 		public ?string $altText = null,
+		public ?MediaKind $kind = null,
 	) {
 		if ($this->url === '' || mb_strlen($this->url) > Attachment::MAX_SOURCE_URL_LENGTH) {
 			throw new InvalidArgumentException('A remote attachment needs a bounded URL.');

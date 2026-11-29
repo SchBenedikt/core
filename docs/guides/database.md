@@ -69,7 +69,7 @@ Each table's definition lives next to its repository or adapter:
 - `src/Domain/Preference/UserPreferenceSchema.php` → `social_user_preference` (one row per reader with the posting defaults — visibility, language, sensitive — and the reading controls: media choice (`NULL` follows the instance `reading.media_policy`), hide-AI and hide-counts; deleting the row restores defaults)
 - `src/Domain/Search/SearchIndexSchema.php` → `social_search_index` (public local and cached remote accounts/posts with source, aliases, hashtags and cache timestamp)
 - `src/Domain/Search/TrendSchema.php` → `social_search_trend` (one hashtag row per indexed record, unique by entry and hashtag, with a time index for bounded trend windows)
-- `src/Domain/Media/AttachmentSchema.php` → `social_attachment` (including nullable `source_url` and its unique index, `media_kind`, `duration_seconds`, `animated`, the optional focal point `focus_x`/`focus_y`, the processing lifecycle columns `processing_state`/`processing_error`/`processing_attempts` and the derived caption columns `captions_key`/`caption_language`; `upgradeStatements()` adds them to an older installation)
+- `src/Domain/Media/AttachmentSchema.php` → `social_attachment` (including nullable `source_url` and its unique index, `media_kind`, `duration_seconds`, `animated`, the optional focal point `focus_x`/`focus_y`, the processing lifecycle columns `processing_state`/`processing_error`/`processing_attempts`, the derived caption columns `captions_key`/`caption_language` and the remote revalidation columns `source_etag`/`source_last_modified`/`source_fingerprint`; `upgradeStatements()` adds the earlier columns to an older installation and `upgradeRemoteSourceValidators()` adds the validator columns idempotently)
 - `src/Domain/Media/MediaRenditionSchema.php` → `social_media_rendition` (one row per adaptive rung of a processed video: bounded media-playlist TEXT with the `{media}` placeholder, mime type, dimensions, bandwidth and byte size, indexed by attachment and ordinal; `upgrade()` creates the table and index on an older installation)
 - `src/Domain/Emoji/EmojiSchema.php` → `social_emoji` (the host-owned instance catalog: shortcode, optional category, picker-visibility flag and the attachment id of the validated icon; `EmojiSchema::upgrade()` adds the table and its attachment index to an older installation)
 - `src/Domain/Gif/GifSchema.php` → `social_gif` (the host-owned curated GIF catalog: slug, title, optional attribution/license credit and the attachment id of the validated picture; `GifSchema::upgrade()` adds the table and its attachment index to an older installation)
@@ -81,7 +81,7 @@ Each table's definition lives next to its repository or adapter:
 - `src/Domain/Post/QuoteGrantSchema.php` → `social_quote_grant` (one FEP-044f grant per quoting object, with both object URLs, both actors and the revocable state)
 - `src/Domain/Post/ReplyGrantSchema.php` → `social_reply_grant` (one reply authorization per remote reply, with the target and reply object URLs, the replier and the approving local author; a unique index keeps one grant per reply)
 - `src/Domain/Federation/RemotePollSchema.php` → `social_remote_poll` (peer-owned Question options and counts as JSON) and `social_remote_poll_vote` (one optimistic local vote per viewer, with its queue state)
-- `src/Domain/Federation/RemotePostSchema.php` → `social_remote_post` (including nullable `updated_at`, bounded `object_type`, optional `object_metadata` JSON and the `quoted_object_id`/`in_reply_to_id` collection columns with their indexes) and `social_remote_post_attachment`; `RemotePostSchema::upgradeQuoteIndex()` adds the quote index to an older installation
+- `src/Domain/Federation/RemotePostSchema.php` → `social_remote_post` (including nullable `updated_at`, bounded `object_type`, optional `object_metadata` JSON and the `quoted_object_id`/`in_reply_to_id`/`media_urls`/`reply_policy` columns with their indexes) and `social_remote_post_attachment` (the ordered per-link rows, each carrying its own nullable `alt_text` so posts sharing one imported attachment keep separate descriptions); `RemotePostSchema::upgradeQuoteIndex()` adds the quote index and `RemotePostSchema::upgradeAttachmentAltText()` the per-link alt column to an older installation
 - `src/Domain/Federation/RemoteEmojiSchema.php` → `social_remote_emoji` (per-activity Emoji tags with origin-scoped names, validated icon URL and the locally imported attachment id, so a shortcode collision across origins never cross-resolves)
 - `src/Domain/Federation/PendingRemoteUpdateSchema.php` → `social_pending_remote_update` (bounded, expiring queue of `Update` activities whose post has not arrived yet)
 - `src/Domain/Federation/RemoteObjectTombstoneSchema.php` → `social_remote_object_tombstone` (owner-scoped, bounded, expiring record of remote objects an actor deleted, so a late Create, Update, backfill or thread fetch cannot resurrect them)
@@ -220,7 +220,12 @@ timeline joins the table to `social_following`; remote rows are shared by all
 local followers and the join, rather than a per-user copy, scopes visibility.
 `social_remote_post_attachment` is the ordered link between a remote activity
 and imported local attachment rows; the attachment source URL is unique, so
-one remote image is stored once and reused. `hashtags` keeps the normalized
+one remote image is stored once and reused. Each link row carries its own
+nullable `alt_text`: the description belongs to the post that advertised it,
+so two posts sharing one remote URL keep different alt texts and a revision
+that rewords `name` updates only its own row.
+`RemotePostSchema::upgradeAttachmentAltText()` adds the column to an
+installation created before it existed. `hashtags` keeps the normalized
 tag set the newest applied revision claims — `#tag` markers in the body plus
 `Hashtag` entries in `tag` — as JSON for hydration, and
 `social_remote_post_tag` is the `(hashtag, activity_id)` index the federated
@@ -360,7 +365,10 @@ reports `0`; nothing needs to be backfilled, migrated or cleaned up.
 
 `social_attachment` stores only metadata; the original and thumbnail bytes live
 under the keys in the host's `BlobStore`. `source_url` is nullable for local
-uploads and unique for imported remote media. `social_post_attachment` is the
+uploads and unique for imported remote media; `source_etag`,
+`source_last_modified` and `source_fingerprint` record the validators and byte
+fingerprint of the last fetch so a later revision can revalidate the remote
+object conditionally. `social_post_attachment` is the
 ordered join between a local post and its attachments; both are written by the
 post insert transaction. A remote post uses
 `social_remote_post_attachment` instead. `PdoAttachmentRepository::findMany`

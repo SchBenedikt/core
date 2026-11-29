@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Service\Federation;
 
 use AlohaSocial\Core\Domain\Federation\RemoteAttachment;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
+use AlohaSocial\Core\Domain\Media\MediaKind;
 use AlohaSocial\Core\Jobs\Job;
 use AlohaSocial\Core\Jobs\JobHandler;
 use InvalidArgumentException;
@@ -51,6 +52,7 @@ final class RemoteMediaJobHandler implements JobHandler
 		$activityId = $job->payload['activity_id'] ?? null;
 		$objectId = $job->payload['object_id'] ?? null;
 		$attachments = $job->payload['attachments'] ?? null;
+		$revalidate = ($job->payload['revalidate'] ?? null) === true;
 
 		if (!is_string($activityId) || $activityId === ''
 			|| !is_string($objectId) || $objectId === ''
@@ -72,7 +74,7 @@ final class RemoteMediaJobHandler implements JobHandler
 			$candidates[] = $this->candidate($entry);
 		}
 
-		$this->media->importCandidates($post, $candidates);
+		$this->media->importCandidates($post, $candidates, $revalidate);
 
 		// Emoji icons travel no payload: the tag rows the revision stored
 		// name their remote URLs, so the handler re-reads them and fetches
@@ -91,12 +93,24 @@ final class RemoteMediaJobHandler implements JobHandler
 
 		$mimeType = $entry['mime_type'] ?? null;
 		$altText = $entry['alt_text'] ?? null;
-		if (($mimeType !== null && !is_string($mimeType)) || ($altText !== null && !is_string($altText))) {
+		$kind = $entry['kind'] ?? null;
+		if (($mimeType !== null && !is_string($mimeType))
+			|| ($altText !== null && !is_string($altText))
+			|| ($kind !== null && !is_string($kind))
+		) {
 			throw new InvalidJobPayloadException('A remote media job attachment has a non-string field.');
 		}
 
+		$mediaKind = null;
+		if ($kind !== null) {
+			$mediaKind = MediaKind::tryFrom($kind);
+			if ($mediaKind === null) {
+				throw new InvalidJobPayloadException('A remote media job attachment has an unknown kind.');
+			}
+		}
+
 		try {
-			return new RemoteAttachment($entry['url'], $mimeType, $altText);
+			return new RemoteAttachment($entry['url'], $mimeType, $altText, $mediaKind);
 		} catch (InvalidArgumentException $exception) {
 			throw new InvalidJobPayloadException('A remote media job attachment is invalid.', 0, $exception);
 		}

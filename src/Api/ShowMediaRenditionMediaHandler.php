@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Api;
 
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Media\MediaRendition;
+use AlohaSocial\Core\Http\ByteRange;
 use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
@@ -19,11 +20,7 @@ use AlohaSocial\Core\Service\MediaAccess;
 use AlohaSocial\Core\Service\MediaAccessDecision;
 use AlohaSocial\Core\Service\MediaService;
 
-use function preg_match;
-use function substr;
 use function strlen;
-use function strtolower;
-use function trim;
 
 /**
  * `GET /api/v1/media/{id}/renditions/{ordinal}/media`
@@ -52,8 +49,11 @@ final class ShowMediaRenditionMediaHandler implements Handler
 		}
 
 		$size = $rendition->byteSize;
-		[$status, $offset, $length, $contentRange] = $this->range($request, $size);
-		if ($status === 416) {
+		[$status, $offset, $length, $contentRange] = ByteRange::parse(
+			$request->headers['range'] ?? null,
+			$size,
+		);
+		if ($status === ByteRange::STATUS_UNSATISFIABLE) {
 			return new Response(416, [
 				'Content-Range' => 'bytes */' . $size,
 				'Accept-Ranges' => 'bytes',
@@ -71,7 +71,7 @@ final class ShowMediaRenditionMediaHandler implements Handler
 				: 'private, no-store',
 			'X-Content-Type-Options' => 'nosniff',
 		];
-		if ($status === 206 && $contentRange !== null) {
+		if ($status === ByteRange::STATUS_PARTIAL && $contentRange !== null) {
 			$headers['Content-Range'] = $contentRange;
 		}
 
@@ -108,54 +108,5 @@ final class ShowMediaRenditionMediaHandler implements Handler
 		}
 
 		return $ordinal;
-	}
-
-	/**
-	 * Parse `Range: bytes=start-end` (open-ended and suffix forms allowed).
-	 * Multi-range requests and malformed headers are ignored per RFC 9110;
-	 * a well-formed but unsatisfiable range answers 416.
-	 *
-	 * @return array{0: int, 1: int, 2: int, 3: string|null}
-	 *         [status, offset, length, Content-Range]
-	 */
-	private function range(Request $request, int $size): array
-	{
-		$header = $request->headers['range'] ?? null;
-		if (!is_string($header)) {
-			return [200, 0, max(0, $size), null];
-		}
-
-		$header = trim($header);
-		if (!str_starts_with(strtolower($header), 'bytes=')) {
-			return [200, 0, max(0, $size), null];
-		}
-
-		$spec = trim(substr($header, 6));
-		if ($spec === '' || str_contains($spec, ',')) {
-			return [200, 0, max(0, $size), null];
-		}
-
-		if (preg_match('/^(\d*)-(\d*)$/', $spec, $matches) !== 1 || ($matches[1] === '' && $matches[2] === '')) {
-			return [200, 0, max(0, $size), null];
-		}
-
-		if ($matches[1] === '') {
-			$suffix = (int) $matches[2];
-			if ($suffix < 1) {
-				return [416, 0, 0, null];
-			}
-			$offset = max(0, $size - $suffix);
-			$length = $size - $offset;
-		} else {
-			$start = (int) $matches[1];
-			$end = $matches[2] === '' ? $size - 1 : min((int) $matches[2], $size - 1);
-			if ($start >= $size || $start > $end) {
-				return [416, 0, 0, null];
-			}
-			$offset = $start;
-			$length = $end - $start + 1;
-		}
-
-		return [206, $offset, $length, 'bytes ' . $offset . '-' . ($offset + $length - 1) . '/' . $size];
 	}
 }

@@ -366,6 +366,46 @@ final readonly class Attachment
 	}
 
 	/**
+	 * The stored bytes were replaced by a fresh fetch of the same remote
+	 * source: every derived fact (type, geometry, size, processing state,
+	 * captions) is recomputed, while identity — id, owner, alt text and the
+	 * remote URL — is preserved. Alt text survives because the per-post link
+	 * rows, not this row, carry it.
+	 */
+	public function withSource(
+		string $storageKey,
+		string $thumbnailKey,
+		string $mimeType,
+		int $width,
+		int $height,
+		int $byteSize,
+		MediaKind $kind,
+		int $durationSeconds,
+		bool $animated,
+		MediaProcessingState $processingState,
+	): self {
+		return new self(
+			id: $this->id,
+			ownerId: $this->ownerId,
+			storageKey: $storageKey,
+			thumbnailKey: $thumbnailKey,
+			mimeType: $mimeType,
+			width: $width,
+			height: $height,
+			byteSize: $byteSize,
+			altText: $this->altText,
+			createdAt: $this->createdAt,
+			sourceUrl: $this->sourceUrl,
+			kind: $kind,
+			durationSeconds: $durationSeconds,
+			animated: $animated,
+			focusX: $this->focusX,
+			focusY: $this->focusY,
+			processingState: $processingState,
+		);
+	}
+
+	/**
 	 * The metadata shape. URLs are added by the media service because only it
 	 * knows the instance base URL.
 	 *
