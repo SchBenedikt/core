@@ -16,6 +16,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteEventStatus;
 use AlohaSocial\Core\Domain\Federation\RemoteMediaMetadata;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectMetadata;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
+use AlohaSocial\Core\Domain\Federation\RemotePlaceMetadata;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Post\Visibility;
@@ -30,8 +31,12 @@ use function array_key_exists;
 use function array_slice;
 use function count;
 use function html_entity_decode;
+use function implode;
 use function in_array;
 use function is_array;
+use function is_float;
+use function is_int;
+use function is_numeric;
 use function is_string;
 use function json_encode;
 use function mb_strlen;
@@ -921,6 +926,8 @@ final class RemotePostFactory
 						location: $event->location,
 						participationUrl: $event->participationUrl,
 						status: $event->status,
+						allDay: $event->allDay,
+						place: $event->place,
 					);
 				}
 			}
@@ -1025,14 +1032,17 @@ final class RemotePostFactory
 		$endsAt = $this->eventTimestamp($object['endTime'] ?? null);
 
 		try {
+			$place = $this->place($object['location'] ?? null);
+
 			return new RemoteEventMetadata(
 				name: $name,
 				startsAt: $startsAt[0],
 				endsAt: $endsAt[0] ?? null,
-				location: $this->location($object['location'] ?? null),
+				location: $place?->name,
 				participationUrl: $this->url($object['externalParticipationUrl'] ?? null, 'externalParticipationUrl'),
 				status: RemoteEventStatus::fromActivityValue($object['eventStatus'] ?? null),
 				allDay: $startsAt[1] || ($endsAt[1] ?? false),
+				place: $place,
 			);
 		} catch (\InvalidArgumentException $exception) {
 			throw new InboxRejectedException('invalid_activity', $exception->getMessage());
@@ -1084,13 +1094,31 @@ final class RemotePostFactory
 		}
 	}
 
-	private function location(mixed $value): ?string
+	/**
+	 * The place an Event's `location` claims, kept exactly as published.
+	 *
+	 * A bare string is a name only; a Place object may add an `address`
+	 * (a string or a PostalAddress whose parts are joined in order) and
+	 * coordinates from `latitude`/`longitude` or a `geo` GeoCoordinates
+	 * object. Out-of-range coordinates are dropped rather than stored —
+	 * a malformed fix must not reject the whole event, and nothing is
+	 * ever inferred or completed locally.
+	 */
+	private function place(mixed $value): ?RemotePlaceMetadata
 	{
 		if ($value === null) {
 			return null;
 		}
 
-		$name = is_array($value) ? ($value['name'] ?? null) : $value;
+		if (is_string($value)) {
+			return $this->placeFromName($value);
+		}
+
+		if (!is_array($value)) {
+			throw new InboxRejectedException('invalid_activity', 'An event location must be a string or a place name.');
+		}
+
+		$name = $value['name'] ?? null;
 		if ($name === null) {
 			return null;
 		}
@@ -1099,16 +1127,112 @@ final class RemotePostFactory
 			throw new InboxRejectedException('invalid_activity', 'An event location must be a string or a place name.');
 		}
 
+		$place = $this->placeFromName($name);
+		if ($place === null) {
+			return null;
+		}
+
+		[$latitude, $longitude] = $this->placeCoordinates($value);
+
+		return new RemotePlaceMetadata(
+			name: $place->name,
+			address: $this->placeAddress($value['address'] ?? null),
+			latitude: $latitude,
+			longitude: $longitude,
+		);
+	}
+
+	private function placeFromName(string $name): ?RemotePlaceMetadata
+	{
 		$location = trim(html_entity_decode(strip_tags($name), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
 		if ($location === '') {
 			return null;
 		}
 
-		if (mb_strlen($location) > RemoteEventMetadata::MAX_LOCATION_LENGTH) {
+		if (mb_strlen($location) > RemotePlaceMetadata::MAX_NAME_LENGTH) {
 			throw new InboxRejectedException('invalid_activity', 'The event location is too long.');
 		}
 
-		return $location;
+		return new RemotePlaceMetadata(name: $location);
+	}
+
+	/**
+	 * A PostalAddress arrives either as one string or as an object whose
+	 * parts (`streetAddress`, `addressLocality`, `addressRegion`,
+	 * `postalCode`, `addressCountry`) are joined in that order. Anything
+	 * else is ignored: an unreadable address must not hide the place name.
+	 */
+	private function placeAddress(mixed $value): ?string
+	{
+		if (is_string($value)) {
+			$address = trim(html_entity_decode(strip_tags($value), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+		} elseif (is_array($value)) {
+			$parts = [];
+			foreach (['streetAddress', 'addressLocality', 'addressRegion', 'postalCode', 'addressCountry'] as $part) {
+				$piece = $value[$part] ?? null;
+				if (is_string($piece)) {
+					$piece = trim(html_entity_decode(strip_tags($piece), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+					if ($piece !== '') {
+						$parts[] = $piece;
+					}
+				}
+			}
+			$address = implode(', ', $parts);
+		} else {
+			return null;
+		}
+
+		if ($address === '') {
+			return null;
+		}
+
+		if (mb_strlen($address) > RemotePlaceMetadata::MAX_ADDRESS_LENGTH) {
+			throw new InboxRejectedException('invalid_activity', 'The event location address is too long.');
+		}
+
+		return $address;
+	}
+
+	/**
+	 * The position of a Place, read from the flat `latitude`/`longitude`
+	 * properties or from a `geo` GeoCoordinates object. Coordinates are a
+	 * pair: when either side is missing or out of range both are dropped,
+	 * so a malformed fix never rejects the event nor survives half-stored.
+	 *
+	 * @param array<string, mixed> $place
+	 *
+	 * @return array{0: ?float, 1: ?float}
+	 */
+	private function placeCoordinates(array $place): array
+	{
+		$source = $place;
+		if (($place['latitude'] ?? null) === null
+			&& ($place['longitude'] ?? null) === null
+			&& is_array($place['geo'] ?? null)) {
+			$source = $place['geo'];
+		}
+
+		$latitude = $this->coordinateValue($source['latitude'] ?? null, -90.0, 90.0);
+		$longitude = $this->coordinateValue($source['longitude'] ?? null, -180.0, 180.0);
+
+		if ($latitude === null || $longitude === null) {
+			return [null, null];
+		}
+
+		return [$latitude, $longitude];
+	}
+
+	private function coordinateValue(mixed $value, float $minimum, float $maximum): ?float
+	{
+		if (is_int($value) || is_float($value)) {
+			$coordinate = (float) $value;
+		} elseif (is_string($value) && is_numeric($value)) {
+			$coordinate = (float) $value;
+		} else {
+			return null;
+		}
+
+		return $coordinate >= $minimum && $coordinate <= $maximum ? $coordinate : null;
 	}
 
 	/**

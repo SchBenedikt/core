@@ -82,8 +82,9 @@ final class IcsExporter
 
 		$lines[] = 'SUMMARY:' . self::escape($event->name);
 
-		if ($event->location !== null) {
-			$lines[] = 'LOCATION:' . self::escape($event->location);
+		$location = $event->place?->summary() ?? $event->location;
+		if ($location !== null) {
+			$lines[] = 'LOCATION:' . self::escape($location);
 		}
 
 		$lines[] = 'URL:' . self::escape($event->participationUrl ?? $post->objectId);

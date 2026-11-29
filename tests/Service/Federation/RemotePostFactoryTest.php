@@ -188,6 +188,155 @@ final class RemotePostFactoryTest extends TestCase
 		self::assertSame('event', $presented['object_type']);
 		self::assertSame('Concert', $presented['metadata']['event']['name']);
 		self::assertSame('cancelled', $presented['metadata']['event']['status']);
+		self::assertSame('Town hall', $presented['metadata']['event']['place']['name']);
+		self::assertNull($presented['metadata']['event']['place']['address']);
+		self::assertNull($presented['metadata']['event']['place']['latitude']);
+	}
+
+	public function testAPlaceObjectKeepsItsPublishedAddressAndCoordinates(): void
+	{
+		$post = $this->eventWith([
+			'location' => [
+				'type' => 'Place',
+				'name' => 'Town <i>hall</i>',
+				'address' => [
+					'type' => 'PostalAddress',
+					'streetAddress' => '1 Main St',
+					'addressLocality' => 'Springfield',
+					'addressCountry' => 'US',
+				],
+				'latitude' => 52.52,
+				'longitude' => 13.405,
+			],
+		]);
+
+		$place = $post->metadata?->event?->place;
+		self::assertSame('Town hall', $post->metadata?->event?->location);
+		self::assertSame('Town hall', $place?->name);
+		self::assertSame('1 Main St, Springfield, US', $place?->address);
+		self::assertSame(52.52, $place?->latitude);
+		self::assertSame(13.405, $place?->longitude);
+		self::assertSame('Town hall, 1 Main St, Springfield, US', $place?->summary());
+	}
+
+	public function testAGeoCoordinatesObjectSuppliesThePlacePosition(): void
+	{
+		$post = $this->eventWith([
+			'location' => [
+				'type' => 'Place',
+				'name' => 'Park',
+				'geo' => ['type' => 'GeoCoordinates', 'latitude' => '48.2', 'longitude' => 11.6],
+			],
+		]);
+
+		self::assertSame(48.2, $post->metadata?->event?->place?->latitude);
+		self::assertSame(11.6, $post->metadata?->event?->place?->longitude);
+	}
+
+	public function testAnOutOfRangeCoordinateDropsTheWholePair(): void
+	{
+		$post = $this->eventWith([
+			'location' => [
+				'type' => 'Place',
+				'name' => 'Nowhere',
+				'latitude' => 999.0,
+				'longitude' => 0.0,
+			],
+		]);
+
+		$place = $post->metadata?->event?->place;
+		self::assertSame('Nowhere', $place?->name);
+		self::assertNull($place?->latitude);
+		self::assertNull($place?->longitude);
+	}
+
+	public function testABareLocationNameHasNoStructuredPlaceFields(): void
+	{
+		$post = $this->eventWith(['location' => 'Community garden']);
+
+		$place = $post->metadata?->event?->place;
+		self::assertSame('Community garden', $post->metadata?->event?->location);
+		self::assertSame('Community garden', $place?->name);
+		self::assertNull($place?->address);
+		self::assertNull($place?->latitude);
+		self::assertNull($place?->longitude);
+	}
+
+	public function testAPlaceWithoutANameIsIgnored(): void
+	{
+		$post = $this->eventWith([
+			'location' => [
+				'type' => 'Place',
+				'address' => '1 Main St',
+				'latitude' => 52.52,
+				'longitude' => 13.405,
+			],
+		]);
+
+		self::assertNull($post->metadata?->event?->location);
+		self::assertNull($post->metadata?->event?->place);
+	}
+
+	public function testAnUpdateRefreshesThePublishedPlace(): void
+	{
+		$target = $this->eventWith([
+			'location' => 'Old hall',
+		]);
+
+		$updated = $this->factory->fromUpdate($target, [
+			'id' => 'https://gancio.example/updates/2',
+			'type' => 'Update',
+			'object' => [
+				'id' => 'https://gancio.example/events/1',
+				'type' => 'Event',
+				'name' => 'Concert',
+				'content' => '',
+				'startTime' => '2026-12-01T18:00:00Z',
+				'location' => [
+					'type' => 'Place',
+					'name' => 'New arena',
+					'address' => '5 Arena Way',
+				],
+				'updated' => '2026-11-20T09:00:00Z',
+				'attributedTo' => self::ACTOR,
+			],
+		]);
+
+		self::assertSame('New arena', $updated->metadata?->event?->place?->name);
+		self::assertSame('5 Arena Way', $updated->metadata?->event?->place?->address);
+	}
+
+	public function testARetitledEventKeepsItsPlaceAndAllDayFlag(): void
+	{
+		$target = $this->eventWith([
+			'name' => 'Old name',
+			'startTime' => '2026-06-01',
+			'location' => [
+				'type' => 'Place',
+				'name' => 'Town hall',
+				'latitude' => 52.52,
+				'longitude' => 13.405,
+			],
+		]);
+
+		$updated = $this->factory->fromUpdate($target, [
+			'id' => 'https://gancio.example/updates/3',
+			'type' => 'Update',
+			'object' => [
+				'id' => 'https://gancio.example/events/1',
+				'type' => 'Event',
+				'name' => 'Renamed fair',
+				'content' => '',
+				'updated' => '2026-11-20T09:00:00Z',
+				'attributedTo' => self::ACTOR,
+			],
+		]);
+
+		$event = $updated->metadata?->event;
+		self::assertSame('Renamed fair', $event?->name);
+		self::assertTrue($event?->allDay);
+		self::assertSame('Town hall', $event?->place?->name);
+		self::assertSame(52.52, $event?->place?->latitude);
 	}
 
 	public function testAnUnknownEventStatusIsIgnored(): void
