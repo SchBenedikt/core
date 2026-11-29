@@ -18,6 +18,7 @@ use PDOException;
 use function array_fill_keys;
 use function array_values;
 use function implode;
+use function ksort;
 
 /**
  * Federated reactions in SQL.
@@ -194,6 +195,45 @@ final class PdoReactionRepository implements ReactionRepository
 		foreach ($stored as $row) {
 			$counts[(string) $row['object_id']] = (int) $row['total'];
 		}
+
+		return $counts;
+	}
+
+	public function emojiCountsForObjects(ReactionDirection $direction, array $objectIds): array
+	{
+		$counts = array_fill_keys(array_values(array_unique($objectIds)), []);
+		if ($objectIds === []) {
+			return $counts;
+		}
+
+		[$placeholders, $parameters] = $this->placeholders($objectIds);
+		$stored = $this->db->fetchAll(
+			'SELECT object_id, emoji, COUNT(*) AS total FROM ' . ReactionSchema::TABLE
+			. ' WHERE direction = :direction AND kind = :kind'
+			. ' AND object_id IN (' . implode(', ', $placeholders) . ')'
+			. ' GROUP BY object_id, emoji'
+			. ' ORDER BY object_id, emoji',
+			$parameters + [
+				'direction' => $direction->value,
+				'kind' => ReactionKind::Emoji->value,
+			],
+		);
+
+		foreach ($stored as $row) {
+			$emoji = (string) $row['emoji'];
+			if ($emoji === '') {
+				continue;
+			}
+
+			$counts[(string) $row['object_id']][$emoji] = (int) $row['total'];
+		}
+
+		// Database collations do not agree on emoji order; the contract pins
+		// byte order so both adapters project the same list.
+		foreach ($counts as &$emojis) {
+			ksort($emojis);
+		}
+		unset($emojis);
 
 		return $counts;
 	}

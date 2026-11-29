@@ -13,6 +13,7 @@ use AlohaSocial\Core\Platform\Db\DatabaseException;
 
 use function array_fill_keys;
 use function array_values;
+use function ksort;
 
 /**
  * Reactions in memory, for tests, the demo and tools.
@@ -126,6 +127,30 @@ final class InMemoryReactionRepository implements ReactionRepository
 				$counts[$row->objectId]++;
 			}
 		}
+
+		return $counts;
+	}
+
+	public function emojiCountsForObjects(ReactionDirection $direction, array $objectIds): array
+	{
+		$counts = array_fill_keys(array_values(array_unique($objectIds)), []);
+		foreach ($this->rows as $row) {
+			if ($row->direction !== $direction || $row->kind !== ReactionKind::Emoji) {
+				continue;
+			}
+
+			if (!array_key_exists($row->objectId, $counts)) {
+				continue;
+			}
+
+			$key = $row->emojiKey();
+			$counts[$row->objectId][$key] = ($counts[$row->objectId][$key] ?? 0) + 1;
+		}
+
+		foreach ($counts as &$emojis) {
+			ksort($emojis);
+		}
+		unset($emojis);
 
 		return $counts;
 	}

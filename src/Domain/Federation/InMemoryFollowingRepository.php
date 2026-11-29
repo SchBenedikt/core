@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Domain\Federation;
 
 use AlohaSocial\Core\Platform\Db\DatabaseException;
+use DateTimeImmutable;
 
 /**
  * The outgoing follow graph in memory, for tests, the demo and tools.
@@ -81,6 +82,27 @@ final class InMemoryFollowingRepository implements FollowingRepository
 		$this->following[$id] = $stored->withState($state);
 
 		return true;
+	}
+
+	public function updateDelivery(
+		string $id,
+		FollowDeliveryState $state,
+		?int $attempts,
+		?string $error,
+		DateTimeImmutable $at,
+	): void {
+		$stored = $this->following[$id] ?? null;
+		if ($stored === null) {
+			return;
+		}
+
+		$current = $stored->delivery;
+		$this->following[$id] = $stored->withDelivery(new FollowDelivery(
+			state: $state,
+			attempts: $attempts ?? $current?->attempts ?? 0,
+			lastError: $error ?? $current?->lastError,
+			updatedAt: $at,
+		));
 	}
 
 	public function remove(string $localUserId, string $actorId): bool

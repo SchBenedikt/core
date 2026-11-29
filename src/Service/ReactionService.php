@@ -37,6 +37,7 @@ use AlohaSocial\Core\Jobs\JobSubject;
 use AlohaSocial\Core\Jobs\JobType;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
+use AlohaSocial\Core\Platform\Db\TransactionRunner;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
 use AlohaSocial\Core\Service\Federation\RemoteEmoji;
 use AlohaSocial\Core\Support\Time;
@@ -92,6 +93,7 @@ final class ReactionService
 		private readonly ?RemoteActorFetcher $remoteActors = null,
 		private readonly ?ActorInboxResolver $actorInboxes = null,
 		private readonly ?HiddenDomainRepository $hiddenDomains = null,
+		private readonly ?TransactionRunner $transactions = null,
 	) {
 	}
 
@@ -353,8 +355,25 @@ final class ReactionService
 			createdAt: $this->now(),
 		);
 
-		if ($this->insertOutbound($reaction) && $inbox !== null) {
-			$this->pushDelivery($userId, $inbox, $this->activities->like($userId, $post->objectId, $reaction->activityId));
+		try {
+			$this->write(function () use ($reaction, $inbox, $userId, $post): void {
+				$this->insertOutbound($reaction);
+				if ($inbox !== null) {
+					$this->pushDelivery($userId, $inbox, $this->activities->like($userId, $post->objectId, $reaction->activityId));
+				}
+			});
+		} catch (DatabaseException $exception) {
+			// The unique key is the identity: a concurrent like won the race.
+			// The read runs after the rollback so it works on every driver.
+			if ($this->reactions->find(
+				ReactionDirection::Out,
+				$userId,
+				$post->objectId,
+				ReactionKind::Like,
+				null,
+			) === null) {
+				throw $exception;
+			}
 		}
 
 		return $this->remoteInteractionsFor($userId, $post);
@@ -384,17 +403,19 @@ final class ReactionService
 		$inbox = $this->mayDeliverRemoteInteraction($userId, $post->actorId)
 			? $this->remoteInbox($userId, $post->actorId)
 			: null;
-		$removed = $this->reactions->remove(
-			ReactionDirection::Out,
-			$userId,
-			$post->objectId,
-			ReactionKind::Like,
-			null,
-		);
+		$this->write(function () use ($userId, $post, $inbox, $stored): void {
+			$removed = $this->reactions->remove(
+				ReactionDirection::Out,
+				$userId,
+				$post->objectId,
+				ReactionKind::Like,
+				null,
+			);
 
-		if ($removed && $inbox !== null) {
-			$this->pushDelivery($userId, $inbox, $this->activities->undoLike($userId, $post->objectId, $stored->activityId));
-		}
+			if ($removed && $inbox !== null) {
+				$this->pushDelivery($userId, $inbox, $this->activities->undoLike($userId, $post->objectId, $stored->activityId));
+			}
+		});
 
 		return $this->remoteInteractionsFor($userId, $post);
 	}
@@ -426,12 +447,27 @@ final class ReactionService
 			createdAt: $createdAt,
 		);
 
-		if ($this->insertOutbound($reaction) && $inbox !== null) {
-			$this->pushDelivery(
+		try {
+			$this->write(function () use ($reaction, $inbox, $userId, $post): void {
+				$this->insertOutbound($reaction);
+				if ($inbox !== null) {
+					$this->pushDelivery(
+						$userId,
+						$inbox,
+						$this->activities->announceRemote($userId, $post->objectId, $reaction->activityId),
+					);
+				}
+			});
+		} catch (DatabaseException $exception) {
+			if ($this->reactions->find(
+				ReactionDirection::Out,
 				$userId,
-				$inbox,
-				$this->activities->announceRemote($userId, $post->objectId, $reaction->activityId),
-			);
+				$post->objectId,
+				ReactionKind::Boost,
+				null,
+			) === null) {
+				throw $exception;
+			}
 		}
 
 		return $this->remoteInteractionsFor($userId, $post);
@@ -449,15 +485,17 @@ final class ReactionService
 		$inbox = $this->mayDeliverRemoteInteraction($userId, $post->actorId)
 			? $this->remoteInbox($userId, $post->actorId)
 			: null;
-		$removed = $this->reactions->remove(ReactionDirection::Out, $userId, $post->objectId, ReactionKind::Boost, null);
+		$this->write(function () use ($userId, $post, $inbox, $stored): void {
+			$removed = $this->reactions->remove(ReactionDirection::Out, $userId, $post->objectId, ReactionKind::Boost, null);
 
-		if ($removed && $inbox !== null) {
-			$this->pushDelivery(
-				$userId,
-				$inbox,
-				$this->activities->undoRemoteAnnounce($userId, $post->objectId, $stored->activityId),
-			);
-		}
+			if ($removed && $inbox !== null) {
+				$this->pushDelivery(
+					$userId,
+					$inbox,
+					$this->activities->undoRemoteAnnounce($userId, $post->objectId, $stored->activityId),
+				);
+			}
+		});
 
 		return $this->remoteInteractionsFor($userId, $post);
 	}
@@ -493,12 +531,27 @@ final class ReactionService
 			createdAt: $this->now(),
 		);
 
-		if ($this->insertOutbound($reaction) && $inbox !== null) {
-			$this->pushDelivery(
+		try {
+			$this->write(function () use ($reaction, $inbox, $userId, $post, $emoji): void {
+				$this->insertOutbound($reaction);
+				if ($inbox !== null) {
+					$this->pushDelivery(
+						$userId,
+						$inbox,
+						$this->activities->emojiReact($userId, $post->objectId, $emoji, $reaction->activityId),
+					);
+				}
+			});
+		} catch (DatabaseException $exception) {
+			if ($this->reactions->find(
+				ReactionDirection::Out,
 				$userId,
-				$inbox,
-				$this->activities->emojiReact($userId, $post->objectId, $emoji, $reaction->activityId),
-			);
+				$post->objectId,
+				ReactionKind::Emoji,
+				$emoji,
+			) === null) {
+				throw $exception;
+			}
 		}
 
 		return $this->remoteInteractionsFor($userId, $post);
@@ -527,32 +580,35 @@ final class ReactionService
 		$inbox = $this->mayDeliverRemoteInteraction($userId, $post->actorId)
 			? $this->remoteInbox($userId, $post->actorId)
 			: null;
-		$removed = $this->reactions->remove(
-			ReactionDirection::Out,
-			$userId,
-			$post->objectId,
-			ReactionKind::Emoji,
-			$emoji,
-		);
-
-		if ($removed && $inbox !== null) {
-			$this->pushDelivery(
+		$this->write(function () use ($userId, $post, $emoji, $inbox, $stored): void {
+			$removed = $this->reactions->remove(
+				ReactionDirection::Out,
 				$userId,
-				$inbox,
-				$this->activities->undoEmojiReact($userId, $post->objectId, $emoji, $stored->activityId),
+				$post->objectId,
+				ReactionKind::Emoji,
+				$emoji,
 			);
-		}
+
+			if ($removed && $inbox !== null) {
+				$this->pushDelivery(
+					$userId,
+					$inbox,
+					$this->activities->undoEmojiReact($userId, $post->objectId, $emoji, $stored->activityId),
+				);
+			}
+		});
 
 		return $this->remoteInteractionsFor($userId, $post);
 	}
 
 	/**
-	 * The viewer's own state on a remote post.
+	 * The interaction projection of one remote post for one viewer.
 	 *
-	 * A remote post has no trusted count: the core only knows what its local
-	 * accounts sent, so `favourites_count` is one or zero and the emoji list
-	 * is the viewer's own reactions. Presenting a remote total would require a
-	 * count fetch the core does not perform on a read.
+	 * A remote post has no trusted total: the core only knows what its local
+	 * accounts sent, so the counts are the observed outbound rows across all
+	 * local accounts — a lower bound, never the peer's reported total. The
+	 * `viewer` key carries the requesting account's own state separately, so
+	 * a viewer toggle never masquerades as a count.
 	 *
 	 * @return array<string, mixed>
 	 */
@@ -566,7 +622,6 @@ final class ReactionService
 
 		$favourited = false;
 		$reblogged = false;
-		$emoji = [];
 		$viewerEmoji = [];
 		foreach ($rows as $row) {
 			if ($row->kind === ReactionKind::Like) {
@@ -578,13 +633,18 @@ final class ReactionService
 				continue;
 			}
 
-			$emoji[] = ['emoji' => $row->emojiKey(), 'count' => 1];
 			$viewerEmoji[] = $row->emojiKey();
 		}
 
+		$observed = $this->remoteCountsFor($post->objectId);
+		$emoji = [];
+		foreach ($this->reactions->emojiCountsForObjects(ReactionDirection::Out, [$post->objectId])[$post->objectId] ?? [] as $value => $total) {
+			$emoji[] = ['emoji' => $value, 'count' => $total];
+		}
+
 		return [
-			'favourites_count' => $favourited ? 1 : 0,
-			'reblogs_count' => $reblogged ? 1 : 0,
+			'favourites_count' => $observed['likes'],
+			'reblogs_count' => $observed['boosts'],
 			'emoji_reactions' => $emoji,
 			'viewer' => [
 				'favourited' => $favourited,
@@ -883,25 +943,9 @@ final class ReactionService
 		return $this->reactions->countsForPosts($postIds);
 	}
 
-	private function insertOutbound(Reaction $reaction): bool
+	private function insertOutbound(Reaction $reaction): void
 	{
-		try {
-			$this->reactions->insert($reaction);
-
-			return true;
-		} catch (DatabaseException $exception) {
-			if ($this->reactions->find(
-				ReactionDirection::Out,
-				$reaction->subjectId,
-				$reaction->objectId,
-				$reaction->kind,
-				$reaction->emoji,
-			) === null) {
-				throw $exception;
-			}
-
-			return false;
-		}
+		$this->reactions->insert($reaction);
 	}
 
 	/**
@@ -961,6 +1005,22 @@ final class ReactionService
 			'activity' => $activity,
 			'key_id' => $this->activities->keyId($userId),
 		], subject: JobSubject::account($userId));
+	}
+
+	/**
+	 * Runs the reaction row and its delivery enqueue in one transaction when
+	 * the host supplied a runner. Without it a queue failure after the row
+	 * commits would strand the interaction: the retry sees the stored row
+	 * and never enqueues the delivery again.
+	 */
+	private function write(callable $work): void
+	{
+		if ($this->transactions === null) {
+			$work();
+			return;
+		}
+
+		$this->transactions->transaction($work);
 	}
 
 	private function mayDeliverRemoteInteraction(string $userId, string $actorId): bool

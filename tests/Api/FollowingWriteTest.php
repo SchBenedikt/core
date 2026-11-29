@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Tests\Api;
 
 use AlohaSocial\Core\Application;
+use AlohaSocial\Core\Domain\Federation\FollowDeliveryState;
 use AlohaSocial\Core\Domain\Federation\FollowState;
 use AlohaSocial\Core\Domain\Federation\InMemoryActorDirectory;
 use AlohaSocial\Core\Domain\Federation\InMemoryFollowingRepository;
@@ -363,14 +364,106 @@ final class FollowingWriteTest extends TestCase
 		self::assertSame(404, $this->unfollowRequest($app, 'unknown', 'alice')->status);
 	}
 
-	private function app(?FakeHttpClient $http = null, ?InMemoryInboundBlockRepository $inboundBlocks = null): Application
+	public function testFollowReportsDeliveryDiagnosticsAndRetryability(): void
 	{
+		$app = $this->app();
+
+		$body = $this->followRequest($app)->decodedBody()['following'];
+
+		self::assertSame('waiting', $body['delivery']['state']);
+		self::assertSame(0, $body['delivery']['attempts']);
+		self::assertFalse($body['retryable']);
+	}
+
+	public function testRetryQueuesTheSameFollowAfterAbandonment(): void
+	{
+		$http = new FakeHttpClient();
+		$following = new InMemoryFollowingRepository();
+		$app = $this->app($http, following: $following);
+
+		$created = $this->followRequest($app)->decodedBody()['following'];
+		$id = $created['id'];
+
+		// While the job is still queued a retry is a conflict, not a no-op.
+		$early = $this->retryRequest($app, $id);
+		self::assertSame(409, $early->status);
+		self::assertSame('follow_not_retryable', $early->decodedBody()['error']['code']);
+		self::assertSame(1, $app->queue->pendingCount());
+
+		// The worker gives up after its bounded retries.
+		$stored = $following->find('alice', self::BOB);
+		self::assertNotNull($stored);
+		$following->updateDelivery(
+			$stored->id,
+			FollowDeliveryState::Abandoned,
+			null,
+			'dead letter',
+			$this->clock->now(),
+		);
+
+		$response = $this->retryRequest($app, $id);
+
+		self::assertSame(200, $response->status);
+		$retried = $response->decodedBody()['following'];
+		self::assertSame($id, $retried['id']);
+		self::assertSame('waiting', $retried['delivery']['state']);
+		self::assertSame(2, $app->queue->pendingCount());
+
+		// The retried job delivers the identical activity id.
+		self::assertSame(2, $app->worker->runOnce());
+		self::assertCount(2, $http->requests);
+		$activity = json_decode($http->requests[1]['body'], true, 64, JSON_THROW_ON_ERROR);
+		self::assertSame('Follow', $activity['type']);
+		self::assertSame(
+			'https://localhost:8080/api/v1/following/' . $id . '/follow',
+			$activity['id'],
+		);
+	}
+
+	public function testRetryHidesAnotherAccountsEdge(): void
+	{
+		$following = new InMemoryFollowingRepository();
+		$app = $this->app(following: $following);
+
+		$created = $this->followRequest($app)->decodedBody()['following'];
+		$stored = $following->find('alice', self::BOB);
+		self::assertNotNull($stored);
+		$following->updateDelivery(
+			$stored->id,
+			FollowDeliveryState::Abandoned,
+			null,
+			null,
+			$this->clock->now(),
+		);
+
+		self::assertSame(404, $this->retryRequest($app, $created['id'], 'bob')->status);
+		self::assertSame(404, $this->retryRequest($app, 'unknown')->status);
+		self::assertSame(401, $app->handle(new Request(
+			method: 'POST',
+			path: '/api/v1/following/' . $created['id'] . '/retry',
+		))->status);
+	}
+
+	private function retryRequest(Application $app, string $id, string $userId = 'alice'): Response
+	{
+		return $app->handle(new Request(
+			method: 'POST',
+			path: '/api/v1/following/' . $id . '/retry',
+			userId: $userId,
+		));
+	}
+
+	private function app(
+		?FakeHttpClient $http = null,
+		?InMemoryInboundBlockRepository $inboundBlocks = null,
+		?InMemoryFollowingRepository $following = null,
+	): Application {
 		return Application::inMemory(
 			clock: $this->clock,
 			httpClient: $http ?? new FakeHttpClient(),
 			signingKey: self::$localKey,
 			localActors: new InMemoryActorDirectory(['alice', 'bob']),
-			followingRepository: new InMemoryFollowingRepository(),
+			followingRepository: $following ?? new InMemoryFollowingRepository(),
 			inboundBlocks: $inboundBlocks,
 			remoteActors: RemoteActors::fetcher(RemoteActors::actor(self::BOB, self::BOB_INBOX)),
 		);
