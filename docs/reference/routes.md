@@ -728,14 +728,21 @@ emoji shortcode is refused because the core has no verified local emoji source.
   "favourites_count": 1,
   "reblogs_count": 1,
   "emoji_reactions": [{"emoji": "❤", "count": 1}],
+  "reported_counts": {"likes": 9, "boosts": 2, "fetched_at": "2026-11-29T09:00:00Z", "stale": false},
   "viewer": {"favourited": true, "reblogged": true, "reactions": ["❤"]}
 }}
 ```
 
-The remote projection counts only this caller's own state, not a remote total: the core
-does not fetch a remote count on a read. Inbound reactions on local posts are
-counted in the neutral post detail (`post.interactions`) and in the Mastodon
-`favourites_count`; emoji reactions stay a separate list.
+The `favourites_count`/`reblogs_count` integers count only what this instance
+observed — its own outbound reactions and stored inbound rows — so they are a
+lower bound on the peer's totals, never the peer's number. `reported_counts`
+carries the peer's own reported like/share totals when a scheduled
+`RemoteEngagementTotalsRefresher` pass cached them, with `fetched_at` and a
+`stale` flag marking answers older than one hour; it is `null` when nothing is
+cached, so observed-only never masquerades as the peer's total. Inbound
+reactions on local posts are counted in the neutral post detail
+(`post.interactions`) and in the Mastodon `favourites_count`; emoji reactions
+stay a separate list.
 
 ## Per-post engagement collections
 

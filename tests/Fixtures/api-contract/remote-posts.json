@@ -56,6 +56,7 @@
                         "favourites_count": 0,
                         "reblogs_count": 0,
                         "emoji_reactions": [],
+                        "reported_counts": null,
                         "viewer": {
                             "favourited": false,
                             "reblogged": false,
@@ -253,6 +254,7 @@
                         "favourites_count": 1,
                         "reblogs_count": 0,
                         "emoji_reactions": [],
+                        "reported_counts": null,
                         "viewer": {
                             "favourited": true,
                             "reblogged": false,
@@ -279,6 +281,7 @@
                         "favourites_count": 1,
                         "reblogs_count": 0,
                         "emoji_reactions": [],
+                        "reported_counts": null,
                         "viewer": {
                             "favourited": true,
                             "reblogged": false,
@@ -305,6 +308,7 @@
                         "favourites_count": 0,
                         "reblogs_count": 0,
                         "emoji_reactions": [],
+                        "reported_counts": null,
                         "viewer": {
                             "favourited": false,
                             "reblogged": false,
@@ -342,6 +346,7 @@
                                 "count": 1
                             }
                         ],
+                        "reported_counts": null,
                         "viewer": {
                             "favourited": false,
                             "reblogged": false,
@@ -370,6 +375,7 @@
                         "favourites_count": 0,
                         "reblogs_count": 0,
                         "emoji_reactions": [],
+                        "reported_counts": null,
                         "viewer": {
                             "favourited": false,
                             "reblogged": false,

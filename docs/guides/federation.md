@@ -144,6 +144,25 @@ inbox interaction). It is `null` unless the assembly was given a
 `BoundedHttpClient`. A failed fetch still stores a fresh "software unknown"
 row, so a dead peer is not re-asked on every pass.
 
+### Remote engagement totals
+
+A remote post's like and share totals are the peer's own reported numbers,
+not the observed local count. The core never asks a peer for them on a read:
+`ReactionService::remoteInteractionsForObjects` reports the cached answer as
+`reported_counts` — `likes`, `boosts`, `fetched_at` and a `stale` flag — or
+`null` when nothing is cached, so a reader never mistakes the observed-only
+lower bound for the peer's total. Mastodon integer counts keep their observed
+meaning; the native `interaction` payload carries the provenance instead.
+
+Refreshing is explicit and off-path: the host schedules
+`$app->remoteEngagementTotalsRefresher->refresh($remotePost)` (cron, worker,
+or after an inbox interaction). It fetches only stored `Post` rows whose
+verified audience is public or unlisted, through the same SSRF-guarded
+`RemoteFetcher`, and stores even an answer that reports no totals so a
+checked peer is not re-asked on every pass. A failed fetch stores nothing.
+The cache (`social_remote_engagement_totals`) holds at most 2,048 rows and
+answers go stale after one hour.
+
 ## Account moves
 
 A signed `Move` is accepted only when the signing origin actor names the target
