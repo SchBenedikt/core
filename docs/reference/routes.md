@@ -8,7 +8,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 278 routes in total; 65 use the
+`/api/mastodon/v2`). There are 288 routes in total; 70 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -82,6 +82,11 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `markers.update` | `PUT` | `/api/v1/markers/{feed}` | yes | — |
 | `conversations.read` | `POST` | `/api/v1/conversations/{id}/read` | yes | — |
 | `conversations.dismiss` | `POST` | `/api/v1/conversations/{id}/dismiss` | yes | — |
+| `conversations.list` | `GET` | `/api/v1/conversations` | yes | 60 / 60 s |
+| `conversations.unread_count` | `GET` | `/api/v1/conversations/unread_count` | yes | 60 / 60 s |
+| `conversations.read_all` | `POST` | `/api/v1/conversations/read_all` | yes | 30 / 900 s |
+| `conversations.show` | `GET` | `/api/v1/conversations/{id}` | yes | 60 / 60 s |
+| `conversations.delete` | `DELETE` | `/api/v1/conversations/{id}` | yes | 30 / 900 s |
 | `followed_tags.list` | `GET` | `/api/v1/followed_tags` | yes | — |
 | `followed_tags.follow` | `POST` | `/api/v1/followed_tags` | yes | — |
 | `followed_tags.unfollow` | `DELETE` | `/api/v1/followed_tags/{tag}` | yes | — |
@@ -247,6 +252,11 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `mastodon.notifications.clear` | `POST` | `/api/mastodon/v1/notifications/clear` | yes, `write:notifications` | 30 / 900 s |
 | `mastodon.markers.list` | `GET` | `/api/mastodon/v1/markers` | yes | 60 / 60 s |
 | `mastodon.markers.update` | `PUT` | `/api/mastodon/v1/markers` | yes | 30 / 60 s |
+| `mastodon.conversations.list` | `GET` | `/api/mastodon/v1/conversations` | yes, `read:conversations` | 60 / 60 s |
+| `mastodon.conversations.unread_count` | `GET` | `/api/mastodon/v1/conversations/unread_count` | yes, `read:conversations` | 60 / 60 s |
+| `mastodon.conversations.read_all` | `POST` | `/api/mastodon/v1/conversations/read_all` | yes, `write:conversations` | 30 / 900 s |
+| `mastodon.conversations.read` | `POST` | `/api/mastodon/v1/conversations/{id}/read` | yes, `write:conversations` | 30 / 900 s |
+| `mastodon.conversations.delete` | `DELETE` | `/api/mastodon/v1/conversations/{id}` | yes, `write:conversations` | 30 / 900 s |
 | `mastodon.search` | `GET` | `/api/mastodon/v1/search` | yes, `read:search` | 60 / 60 s |
 
 | `compat.mastodon.media.update` | `PUT` | `/api/v1/media/{id}` | yes, `write:media` | 30 / 900 s |
@@ -1120,6 +1130,38 @@ missing mute on delete is a successful no-op. The notification list and unread
 count apply the visible status before pagination, filters and Mastodon
 notification projections; held and dropped rows stay available to the policy
 audit and cleanup.
+
+## Conversations
+
+```http
+GET    /api/v1/conversations?limit=20&before=…&before_id=…
+GET    /api/v1/conversations/unread_count
+POST   /api/v1/conversations/read_all
+GET    /api/v1/conversations/{id}?limit=20&before=…&before_id=…
+DELETE /api/v1/conversations/{id}
+POST   /api/v1/conversations/{id}/read
+POST   /api/v1/conversations/{id}/dismiss
+```
+
+A conversation is the thread of direct posts rooted at one post; its id is the
+root id and stays stable across replies. The list returns the signed-in
+account's threads, newest message first, each with `id`, `unread`, `muted`,
+the sorted `participants` (thread authors and explicit recipients, never
+anyone only mentioned in public text), `e2ee` (always `false`: direct
+messages are not end-to-end encrypted on this surface), `last_message` and
+`last_message_at`. Dismissed threads are excluded until a newer message
+arrives. Paging continues with `next_before`/`next_before_id`, the newest
+message of the last returned thread; `before`/`before_id` page backwards the
+same way.
+
+`GET /api/v1/conversations/{id}` accepts the root id or any message id of the
+thread and returns `conversation`, a newest-first page of `messages`, and the
+same `has_more`/`next_*` cursor fields. A missing, foreign or non-direct id is
+`404 not_found`. `unread_count` returns `{count}` capped at 99;
+`read_all` returns `{count}` of threads marked read. `DELETE` removes the
+thread from the account's list only — it answers `{conversation_id,
+dismissed: true}` and no message is deleted, so a later reply restores the
+thread. These are local dismiss semantics, distinct from deleting a post.
 
 ## Search and trends
 

@@ -13,11 +13,16 @@ use AlohaSocial\Core\Api\ActorHandler;
 use AlohaSocial\Core\Api\BlockActorHandler;
 use AlohaSocial\Core\Api\BlocksHandler;
 use AlohaSocial\Core\Api\ClearNotificationsHandler;
+use AlohaSocial\Core\Api\ConversationDetailHandler;
 use AlohaSocial\Core\Api\ConversationMuteStatusHandler;
+use AlohaSocial\Core\Api\ConversationsHandler;
+use AlohaSocial\Core\Api\ConversationUnreadCountHandler;
+use AlohaSocial\Core\Api\DeleteConversationHandler;
 use AlohaSocial\Core\Api\DismissConversationHandler;
 use AlohaSocial\Core\Api\DomainHidesHandler;
 use AlohaSocial\Core\Api\HideDomainHandler;
 use AlohaSocial\Core\Api\MarkConversationReadHandler;
+use AlohaSocial\Core\Api\ReadAllConversationsHandler;
 use AlohaSocial\Core\Api\BoostPostHandler;
 use AlohaSocial\Core\Api\ActorCollectionsHandler;
 use AlohaSocial\Core\Api\ActorFeaturedHandler;
@@ -148,8 +153,11 @@ use AlohaSocial\Core\Api\Mastodon\MastodonAddListAccountsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonBookmarkStatusHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonBookmarksHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonClearNotificationsHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonConversationsHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonConversationUnreadCountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonCreateListHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonCreateStatusHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonDeleteConversationHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDeleteListHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonDeleteMediaHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonCreateFilterHandler;
@@ -174,6 +182,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonListAccountsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonListHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonListsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonListTimelineHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonMarkConversationReadHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonMarkersHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonMediaUploadHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonMuteAccountHandler;
@@ -181,6 +190,7 @@ use AlohaSocial\Core\Api\Mastodon\MastodonMutesHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonNotificationUnreadCountHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonNotificationsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonPollHandler;
+use AlohaSocial\Core\Api\Mastodon\MastodonReadAllConversationsHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonPublicTimelineHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonHashtagTimelineHandler;
 use AlohaSocial\Core\Api\Mastodon\MastodonHomeTimelineHandler;
@@ -805,6 +815,51 @@ final class Routes
 				handler: DismissConversationHandler::class,
 				requiresAuth: true,
 				summary: 'Dismiss a direct-message thread until a newer message arrives.',
+			),
+			new Route(
+				name: 'conversations.list',
+				method: 'GET',
+				path: $base . '/conversations',
+				handler: ConversationsHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/60',
+				summary: 'The signed-in account\'s direct-message threads, newest message first.',
+			),
+			new Route(
+				name: 'conversations.unread_count',
+				method: 'GET',
+				path: $base . '/conversations/unread_count',
+				handler: ConversationUnreadCountHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/60',
+				summary: 'Conversations holding an unread message, capped at 99.',
+			),
+			new Route(
+				name: 'conversations.read_all',
+				method: 'POST',
+				path: $base . '/conversations/read_all',
+				handler: ReadAllConversationsHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				summary: 'Mark every unread direct-message thread read.',
+			),
+			new Route(
+				name: 'conversations.show',
+				method: 'GET',
+				path: $base . '/conversations/{id}',
+				handler: ConversationDetailHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/60',
+				summary: 'One direct-message thread and a page of its visible messages.',
+			),
+			new Route(
+				name: 'conversations.delete',
+				method: 'DELETE',
+				path: $base . '/conversations/{id}',
+				handler: DeleteConversationHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				summary: 'Remove a direct-message thread from the account\'s list; no message is deleted.',
 			),
 			new Route(
 				name: 'timelines.home',
@@ -2053,6 +2108,58 @@ final class Routes
 				requiresAuth: true,
 				rateLimit: '30/60',
 				summary: 'Advance or clear read anchors for the supported feeds.',
+			),
+			new Route(
+				name: 'mastodon.conversations.list',
+				method: 'GET',
+				path: $mastodon . '/conversations',
+				handler: MastodonConversationsHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/60',
+				requiredScopes: ['read:conversations'],
+				summary: 'Direct-message threads of the signed-in account as Mastodon Conversation entities.',
+			),
+			new Route(
+				name: 'mastodon.conversations.unread_count',
+				method: 'GET',
+				path: $mastodon . '/conversations/unread_count',
+				handler: MastodonConversationUnreadCountHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/60',
+				requiredScopes: ['read:conversations'],
+				summary: 'Capped count of unread conversations for the signed-in account.',
+			),
+			new Route(
+				name: 'mastodon.conversations.read_all',
+				method: 'POST',
+				path: $mastodon . '/conversations/read_all',
+				handler: MastodonReadAllConversationsHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				requiredScopes: ['write:conversations'],
+				summary: 'Mark every unread conversation of the signed-in account read.',
+			),
+			// The {id} routes must stay behind every literal /conversations/*
+			// path so `unread_count` and `read_all` are never swallowed as an id.
+			new Route(
+				name: 'mastodon.conversations.read',
+				method: 'POST',
+				path: $mastodon . '/conversations/{id}/read',
+				handler: MastodonMarkConversationReadHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				requiredScopes: ['write:conversations'],
+				summary: 'Mark one conversation read through its newest message and return the entity.',
+			),
+			new Route(
+				name: 'mastodon.conversations.delete',
+				method: 'DELETE',
+				path: $mastodon . '/conversations/{id}',
+				handler: MastodonDeleteConversationHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				requiredScopes: ['write:conversations'],
+				summary: 'Remove one conversation from the signed-in account\'s list; no message is deleted.',
 			),
 			new Route(
 				name: 'mastodon.search',
