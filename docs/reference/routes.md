@@ -8,7 +8,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/@{handle}/collections`, `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 321 routes in total; 78 use the
+`/api/mastodon/v2`). There are 328 routes in total; 78 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -22,6 +22,13 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `instance.get` | `GET` | `/api/v1/instance` | no | — |
 | `media.upload` | `POST` | `/api/v1/media` | yes | 20 / 900 s |
 | `media.get` | `GET` | `/api/v1/media/{id}` | no | 240 / 60 s |
+| `media.status` | `GET` | `/api/v1/media/{id}/status` | no | 240 / 60 s |
+| `media.playlist` | `GET` | `/api/v1/media/{id}/playlist` | no | 240 / 60 s |
+| `media.rendition` | `GET` | `/api/v1/media/{id}/renditions/{ordinal}` | no | 240 / 60 s |
+| `media.rendition.media` | `GET` | `/api/v1/media/{id}/renditions/{ordinal}/media` | no | 240 / 60 s |
+| `media.captions` | `GET` | `/api/v1/media/{id}/captions` | no | 240 / 60 s |
+| `media.processing.retry` | `POST` | `/api/v1/media/{id}/processing/retry` | yes | 20 / 900 s |
+| `media.processing.cancel` | `DELETE` | `/api/v1/media/{id}/processing` | yes | 20 / 900 s |
 | `emoji.catalog` | `GET` | `/api/v1/custom_emojis` | no | 120 / 60 s |
 | `emoji.image` | `GET` | `/api/v1/emoji/{shortcode}` | no | 240 / 60 s |
 | `posts.create` | `POST` | `/api/v1/posts` | yes | 30 / 900 s |
@@ -447,6 +454,40 @@ is deleted only its author may read its media.
 A missing id or blob is `404 not_found`; an unknown variant is `400
 invalid_media_variant`; an instance without a configured `BlobStore` is `503
 media_not_configured`. The rule lives in `Service\\MediaAccess`.
+
+## Media processing
+
+```http
+GET    /api/v1/media/{id}/status
+GET    /api/v1/media/{id}/playlist
+GET    /api/v1/media/{id}/renditions/{ordinal}
+GET    /api/v1/media/{id}/renditions/{ordinal}/media
+GET    /api/v1/media/{id}/captions
+POST   /api/v1/media/{id}/processing/retry
+DELETE /api/v1/media/{id}/processing
+```
+
+A video uploaded while the host supplies a `MediaProcessor` starts `pending`:
+the original is already stored and playable, and a `media.process` job fills in
+the poster, adaptive renditions and captions. `GET …/status` is the polling
+surface — `{processing: {state, error, attempts, renditions, playlist_url,
+captions_url}}` with `state` one of `pending`, `processing`, `ready`, `failed`,
+`cancelled`. It follows the same `MediaAccess` rule as the media route, so a
+private video's processing state answers the same `404` as its bytes.
+
+Once `ready`, `…/playlist` serves the HLS master playlist derived from the
+stored rendition rows, `…/renditions/{ordinal}` the media playlist of one rung
+(its `{media}` placeholder resolved to the authorized media URL) and
+`…/renditions/{ordinal}/media` the rung bytes with single-range `206`/`416`
+answers. `…/captions` serves the WebVTT track as `text/vtt`. Every derived
+object is `404` while the attachment is not `ready` or never had one — a host
+without a processor simply finishes `ready` with an empty ladder.
+
+`POST …/processing/retry` (owner only) returns a `failed` or `cancelled`
+attachment to `pending` and re-queues the job; any other state is `422
+invalid_media_state`. `DELETE …/processing` (owner only) cancels queued or
+running work and removes already-written derived objects; terminal states are
+`422` as well. Non-owners get `404`, indistinguishable from an unknown id.
 
 ## Write a post
 

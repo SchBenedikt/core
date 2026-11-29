@@ -15,6 +15,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteThreadRepository;
 use AlohaSocial\Core\Domain\LinkCard\LinkCardRepository;
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Media\AttachmentRepository;
+use AlohaSocial\Core\Domain\Media\MediaRenditionRepository;
 use AlohaSocial\Core\Domain\Notification\NotificationRepository;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Storage\BlobStore;
@@ -47,6 +48,7 @@ final class CleanupService
 		private readonly LoggerInterface $logger = new NullLogger(),
 		private readonly ?MediaBlobDeletion $blobDeletion = null,
 		private readonly ?LinkCardRepository $linkCards = null,
+		private readonly ?MediaRenditionRepository $renditions = null,
 		private readonly ?RemoteEmojiRepository $remoteEmojis = null,
 		private readonly ?EmojiCatalog $emojiCatalog = null,
 	) {
@@ -195,7 +197,16 @@ final class CleanupService
 
 	private function deleteBlob(Attachment $attachment): void
 	{
-		foreach ([$attachment->storageKey, $attachment->thumbnailKey] as $path) {
+		$renditions = $this->renditions?->deleteForAttachment($attachment->id) ?? [];
+		$paths = [$attachment->storageKey, $attachment->thumbnailKey, $attachment->captionsKey];
+		foreach ($renditions as $rendition) {
+			$paths[] = $rendition->storageKey;
+		}
+
+		foreach ($paths as $path) {
+			if ($path === null) {
+				continue;
+			}
 			if ($this->blobDeletion !== null) {
 				$this->blobDeletion->delete($path);
 				continue;

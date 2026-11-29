@@ -33,6 +33,7 @@ use AlohaSocial\Core\Domain\Filter\FilterSchema;
 use AlohaSocial\Core\Domain\Interaction\ReactionSchema;
 use AlohaSocial\Core\Domain\LinkCard\LinkCardSchema;
 use AlohaSocial\Core\Domain\Media\AttachmentSchema;
+use AlohaSocial\Core\Domain\Media\MediaRenditionSchema;
 use AlohaSocial\Core\Domain\Moderation\HeldPostSchema;
 use AlohaSocial\Core\Domain\Moderation\ReportSchema;
 use AlohaSocial\Core\Domain\Notification\ConversationMuteSchema;
@@ -328,6 +329,11 @@ final class PdoAccountDataRepository implements AccountDataRepository
 			'delete' => 'owner_id = :user',
 			'order' => 'id',
 		],
+		MediaRenditionSchema::TABLE => [
+			'export' => 'attachment_id IN (SELECT id FROM ' . AttachmentSchema::TABLE . ' WHERE owner_id = :user)',
+			'delete' => 'attachment_id IN (SELECT id FROM ' . AttachmentSchema::TABLE . ' WHERE owner_id = :user)',
+			'order' => 'attachment_id, ordinal',
+		],
 		RecommendationSchema::PREFERENCE_TABLE => [
 			'export' => 'user_id = :user',
 			'delete' => 'user_id = :user',
@@ -426,6 +432,7 @@ final class PdoAccountDataRepository implements AccountDataRepository
 		AtprotoFollowSchema::TABLE,
 		AtprotoInteractionSchema::TABLE,
 		AtprotoPublicationSchema::TABLE,
+		MediaRenditionSchema::TABLE,
 		AttachmentSchema::TABLE,
 		FavouriteSchema::TABLE,
 		BookmarkSchema::TABLE,
@@ -942,15 +949,29 @@ final class PdoAccountDataRepository implements AccountDataRepository
 		$paths = [];
 		if ($this->tableExists(AttachmentSchema::TABLE)) {
 			$rows = $this->database->fetchAll(
-				'SELECT storage_key, thumbnail_key FROM ' . AttachmentSchema::TABLE . ' WHERE owner_id = :user',
+				'SELECT id, storage_key, thumbnail_key, captions_key FROM ' . AttachmentSchema::TABLE . ' WHERE owner_id = :user',
 				['user' => $userId],
 			);
 			foreach ($rows as $row) {
-				foreach (['storage_key', 'thumbnail_key'] as $column) {
+				foreach (['storage_key', 'thumbnail_key', 'captions_key'] as $column) {
 					$path = (string) ($row[$column] ?? '');
 					if ($path !== '') {
 						$paths[] = $path;
 					}
+				}
+			}
+		}
+
+		if ($this->tableExists(MediaRenditionSchema::TABLE) && $this->tableExists(AttachmentSchema::TABLE)) {
+			$rows = $this->database->fetchAll(
+				'SELECT storage_key FROM ' . MediaRenditionSchema::TABLE
+				. ' WHERE attachment_id IN (SELECT id FROM ' . AttachmentSchema::TABLE . ' WHERE owner_id = :user)',
+				['user' => $userId],
+			);
+			foreach ($rows as $row) {
+				$path = (string) ($row['storage_key'] ?? '');
+				if ($path !== '') {
+					$paths[] = $path;
 				}
 			}
 		}
