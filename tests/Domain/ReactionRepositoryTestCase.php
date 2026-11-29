@@ -165,6 +165,41 @@ abstract class ReactionRepositoryTestCase extends TestCase
 		self::assertSame([], $rows['https://remote.example/notes/10']);
 	}
 
+	public function testCountsForObjectsCountsOnlyTheRequestedDirectionAndKind(): void
+	{
+		$repository = $this->repository();
+		foreach ([['alice', 'like-a'], ['bob', 'like-b'], ['carol', 'boost-a']] as [$subject, $activityId]) {
+			$kind = $activityId === 'boost-a' ? ReactionKind::Boost : ReactionKind::Like;
+			$repository->insert(new Reaction(
+				direction: ReactionDirection::Out,
+				subjectId: $subject,
+				objectId: 'https://remote.example/notes/9',
+				localPostId: null,
+				kind: $kind,
+				emoji: null,
+				iconUrl: null,
+				activityId: 'https://social.example/api/v1/interactions/' . $activityId,
+				createdAt: Time::parse('2026-11-11T10:00:00Z'),
+			));
+		}
+		$repository->insert($this->inboundLike('https://remote.example/activities/like-in'));
+
+		$likes = $repository->countsForObjects(
+			ReactionDirection::Out,
+			['https://remote.example/notes/9', 'https://remote.example/notes/10'],
+			ReactionKind::Like,
+		);
+		$boosts = $repository->countsForObjects(
+			ReactionDirection::Out,
+			['https://remote.example/notes/9'],
+			ReactionKind::Boost,
+		);
+
+		self::assertSame(['https://remote.example/notes/9' => 2, 'https://remote.example/notes/10' => 0], $likes);
+		self::assertSame(['https://remote.example/notes/9' => 1], $boosts);
+		self::assertSame([], $repository->countsForObjects(ReactionDirection::Out, [], ReactionKind::Like));
+	}
+
 	private function inboundLike(
 		string $activityId = 'https://remote.example/activities/like-1',
 		string $subject = 'https://remote.example/users/bob',

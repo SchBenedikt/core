@@ -172,6 +172,32 @@ final class PdoReactionRepository implements ReactionRepository
 		return $rows;
 	}
 
+	public function countsForObjects(ReactionDirection $direction, array $objectIds, ReactionKind $kind): array
+	{
+		$counts = array_fill_keys(array_values(array_unique($objectIds)), 0);
+		if ($objectIds === []) {
+			return $counts;
+		}
+
+		[$placeholders, $parameters] = $this->placeholders($objectIds);
+		$stored = $this->db->fetchAll(
+			'SELECT object_id, COUNT(*) AS total FROM ' . ReactionSchema::TABLE
+			. ' WHERE direction = :direction AND kind = :kind'
+			. ' AND object_id IN (' . implode(', ', $placeholders) . ')'
+			. ' GROUP BY object_id',
+			$parameters + [
+				'direction' => $direction->value,
+				'kind' => $kind->value,
+			],
+		);
+
+		foreach ($stored as $row) {
+			$counts[(string) $row['object_id']] = (int) $row['total'];
+		}
+
+		return $counts;
+	}
+
 	/**
 	 * @param array<string, mixed> $row
 	 */

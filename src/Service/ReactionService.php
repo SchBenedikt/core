@@ -592,6 +592,31 @@ final class ReactionService
 	}
 
 	/**
+	 * Observed outbound engagement stored for one remote object.
+	 *
+	 * These are counts over local accounts' stored reactions only — the
+	 * remote side's own totals are not tracked, so the numbers are a lower
+	 * bound, never the peer's reported total.
+	 *
+	 * @return array{likes: int, boosts: int}
+	 */
+	public function remoteCountsFor(string $objectId): array
+	{
+		return [
+			'likes' => $this->reactions->countsForObjects(
+				ReactionDirection::Out,
+				[$objectId],
+				ReactionKind::Like,
+			)[$objectId] ?? 0,
+			'boosts' => $this->reactions->countsForObjects(
+				ReactionDirection::Out,
+				[$objectId],
+				ReactionKind::Boost,
+			)[$objectId] ?? 0,
+		];
+	}
+
+	/**
 	 * @param array<string, mixed> $activity
 	 */
 	private function storeInbound(

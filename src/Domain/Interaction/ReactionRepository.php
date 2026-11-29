@@ -70,4 +70,13 @@ interface ReactionRepository
 	 * @return array<string, list<Reaction>> every requested object id
 	 */
 	public function forSubject(ReactionDirection $direction, string $subjectId, array $objectIds): array;
+
+	/**
+	 * Stored reactions of one direction and kind per remote object id.
+	 *
+	 * @param list<string> $objectIds
+	 *
+	 * @return array<string, int> every requested object id, zero when unknown
+	 */
+	public function countsForObjects(ReactionDirection $direction, array $objectIds, ReactionKind $kind): array;
 }
