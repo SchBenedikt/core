@@ -1733,6 +1733,407 @@
                     }
                 ]
             }
+        },
+        {
+            "name": "mastodon.accounts.block.anonymous",
+            "request": {
+                "method": "POST",
+                "path": "/api/mastodon/v1/accounts/carol/block"
+            },
+            "response": {
+                "status": 401,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "WWW-Authenticate": "Bearer"
+                },
+                "body": {
+                    "error": {
+                        "code": "authentication_required",
+                        "message": "Authentication is required."
+                    }
+                }
+            }
+        },
+        {
+            "name": "mastodon.accounts.block.self",
+            "request": {
+                "method": "POST",
+                "path": "/api/mastodon/v1/accounts/alice/block",
+                "user": "alice",
+                "scopes": [
+                    "write:blocks"
+                ]
+            },
+            "response": {
+                "status": 422,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "error": {
+                        "code": "validation_failed",
+                        "message": "You cannot block yourself."
+                    }
+                }
+            }
+        },
+        {
+            "name": "mastodon.accounts.block",
+            "request": {
+                "method": "POST",
+                "path": "/api/mastodon/v1/accounts/carol/block",
+                "user": "alice",
+                "scopes": [
+                    "write:blocks"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "id": "carol",
+                    "following": false,
+                    "showing_reblogs": true,
+                    "notifying": false,
+                    "languages": [],
+                    "followed_by": false,
+                    "blocking": true,
+                    "blocked_by": false,
+                    "muting": false,
+                    "muting_notifications": false,
+                    "requested": false,
+                    "domain_blocking": false,
+                    "endorsed": false,
+                    "note": ""
+                }
+            }
+        },
+        {
+            "name": "mastodon.accounts.block.repeat",
+            "request": {
+                "method": "POST",
+                "path": "/api/mastodon/v1/accounts/carol/block",
+                "user": "alice",
+                "scopes": [
+                    "write:blocks"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "id": "carol",
+                    "following": false,
+                    "showing_reblogs": true,
+                    "notifying": false,
+                    "languages": [],
+                    "followed_by": false,
+                    "blocking": true,
+                    "blocked_by": false,
+                    "muting": false,
+                    "muting_notifications": false,
+                    "requested": false,
+                    "domain_blocking": false,
+                    "endorsed": false,
+                    "note": ""
+                }
+            }
+        },
+        {
+            "name": "mastodon.blocks.anonymous",
+            "request": {
+                "method": "GET",
+                "path": "/api/mastodon/v1/blocks"
+            },
+            "response": {
+                "status": 401,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "WWW-Authenticate": "Bearer"
+                },
+                "body": {
+                    "error": {
+                        "code": "authentication_required",
+                        "message": "Authentication is required."
+                    }
+                }
+            }
+        },
+        {
+            "name": "mastodon.blocks",
+            "request": {
+                "method": "GET",
+                "path": "/api/mastodon/v1/blocks",
+                "user": "alice",
+                "scopes": [
+                    "read:blocks"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Link": "<https://social.example/api/mastodon/v1/blocks?limit=40&max_id=carol>; rel=\"next\""
+                },
+                "body": [
+                    {
+                        "id": "carol",
+                        "username": "carol",
+                        "acct": "carol",
+                        "display_name": "carol",
+                        "locked": false,
+                        "bot": false,
+                        "discoverable": true,
+                        "group": false,
+                        "created_at": "1970-01-01T00:00:00.000Z",
+                        "note": "<p></p>",
+                        "url": "https://social.example/@carol",
+                        "avatar": "",
+                        "avatar_static": "",
+                        "header": "",
+                        "header_static": "",
+                        "followers_count": 0,
+                        "following_count": 0,
+                        "statuses_count": 0,
+                        "last_status_at": null,
+                        "noindex": false,
+                        "emojis": [],
+                        "fields": []
+                    }
+                ]
+            }
+        },
+        {
+            "name": "mastodon.accounts.unblock",
+            "request": {
+                "method": "POST",
+                "path": "/api/mastodon/v1/accounts/carol/unblock",
+                "user": "alice",
+                "scopes": [
+                    "write:blocks"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "id": "carol",
+                    "following": false,
+                    "showing_reblogs": true,
+                    "notifying": false,
+                    "languages": [],
+                    "followed_by": false,
+                    "blocking": false,
+                    "blocked_by": false,
+                    "muting": false,
+                    "muting_notifications": false,
+                    "requested": false,
+                    "domain_blocking": false,
+                    "endorsed": false,
+                    "note": ""
+                }
+            }
+        },
+        {
+            "name": "mastodon.accounts.unblock.repeat",
+            "request": {
+                "method": "POST",
+                "path": "/api/mastodon/v1/accounts/carol/unblock",
+                "user": "alice",
+                "scopes": [
+                    "write:blocks"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "id": "carol",
+                    "following": false,
+                    "showing_reblogs": true,
+                    "notifying": false,
+                    "languages": [],
+                    "followed_by": false,
+                    "blocking": false,
+                    "blocked_by": false,
+                    "muting": false,
+                    "muting_notifications": false,
+                    "requested": false,
+                    "domain_blocking": false,
+                    "endorsed": false,
+                    "note": ""
+                }
+            }
+        },
+        {
+            "name": "mastodon.blocks.after_unblock",
+            "request": {
+                "method": "GET",
+                "path": "/api/mastodon/v1/blocks",
+                "user": "alice",
+                "scopes": [
+                    "read:blocks"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": []
+            }
+        },
+        {
+            "name": "mastodon.accounts.update_credentials.anonymous",
+            "request": {
+                "method": "PUT",
+                "path": "/api/mastodon/v1/accounts/update_credentials",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "display_name": "x"
+                }
+            },
+            "response": {
+                "status": 401,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "WWW-Authenticate": "Bearer"
+                },
+                "body": {
+                    "error": {
+                        "code": "authentication_required",
+                        "message": "Authentication is required."
+                    }
+                }
+            }
+        },
+        {
+            "name": "mastodon.accounts.update_credentials.bad_type",
+            "request": {
+                "method": "PUT",
+                "path": "/api/mastodon/v1/accounts/update_credentials",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "display_name": 42
+                },
+                "user": "alice",
+                "scopes": [
+                    "write:accounts"
+                ]
+            },
+            "response": {
+                "status": 422,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "error": {
+                        "code": "validation_failed",
+                        "message": "display_name must be a string."
+                    }
+                }
+            }
+        },
+        {
+            "name": "mastodon.accounts.update_credentials",
+            "request": {
+                "method": "PUT",
+                "path": "/api/mastodon/v1/accounts/update_credentials",
+                "headers": {
+                    "Content-Type": "application/json"
+                },
+                "body": {
+                    "display_name": "Alice Contract",
+                    "note": "<p>hello <b>there</b></p>"
+                },
+                "user": "alice",
+                "scopes": [
+                    "write:accounts"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "id": "alice",
+                    "username": "alice",
+                    "acct": "alice",
+                    "display_name": "Alice Contract",
+                    "locked": false,
+                    "bot": false,
+                    "discoverable": true,
+                    "group": false,
+                    "created_at": "1970-01-01T00:00:00.000Z",
+                    "note": "<p>hello there</p>",
+                    "url": "https://social.example/@alice",
+                    "avatar": "",
+                    "avatar_static": "",
+                    "header": "",
+                    "header_static": "",
+                    "followers_count": 0,
+                    "following_count": 1,
+                    "statuses_count": 0,
+                    "last_status_at": null,
+                    "noindex": false,
+                    "emojis": [],
+                    "fields": []
+                }
+            }
+        },
+        {
+            "name": "mastodon.verify_credentials.after_update",
+            "request": {
+                "method": "GET",
+                "path": "/api/mastodon/v1/accounts/verify_credentials",
+                "user": "alice",
+                "scopes": [
+                    "read:accounts"
+                ]
+            },
+            "response": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "application/json; charset=utf-8"
+                },
+                "body": {
+                    "id": "alice",
+                    "username": "alice",
+                    "acct": "alice",
+                    "display_name": "Alice Contract",
+                    "locked": false,
+                    "bot": false,
+                    "discoverable": true,
+                    "group": false,
+                    "created_at": "1970-01-01T00:00:00.000Z",
+                    "note": "<p>hello there</p>",
+                    "url": "https://social.example/@alice",
+                    "avatar": "",
+                    "avatar_static": "",
+                    "header": "",
+                    "header_static": "",
+                    "followers_count": 0,
+                    "following_count": 1,
+                    "statuses_count": 0,
+                    "last_status_at": null,
+                    "noindex": false,
+                    "emojis": [],
+                    "fields": []
+                }
+            }
         }
     ]
 }
