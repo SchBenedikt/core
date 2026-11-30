@@ -9,7 +9,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 382 routes in total; 89 use the
+`/api/mastodon/v2`). There are 383 routes in total; 89 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -75,6 +75,7 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `atproto.feeds.suggested` | `GET` | `/api/v1/atproto/feeds/suggested` | yes | 120 / 60 s |
 | `atproto.feeds.timeline` | `GET` | `/api/v1/atproto/feeds/timeline` | yes | 120 / 60 s |
 | `atproto.feedGenerators.get` | `GET` | `/api/v1/atproto/feed-generators` | yes | 120 / 60 s |
+| `atproto.search` | `GET` | `/api/v1/atproto/search` | yes | 120 / 60 s |
 | `atproto.migrations.list` | `GET` | `/api/v1/atproto/migrations` | yes | 60 / 60 s |
 | `atproto.migrations.moveIn` | `POST` | `/api/v1/atproto/migrations/move-in` | yes | 6 / 3600 s |
 | `atproto.migrations.moveOut` | `POST` | `/api/v1/atproto/migrations/move-out` | yes | 6 / 3600 s |

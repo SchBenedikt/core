@@ -72,6 +72,17 @@ All notable changes to this project are documented here. The format follows
   harness (`tests/Recommendation/RecommendationEvaluationTest.php` with the
   public-only corpus in `tests/Fixtures/recommendations/`) pins relevance,
   diversity, coverage and the bounded retrieval budget. Refs #168.
+- **AT Protocol search reads:** `GET /api/v1/atproto/search` serves post and
+  actor search (`q`, `type=posts|actors`, `limit`, `cursor`, `sort`) through
+  the linked identity's AppView via the new `AtprotoSearchReader` port and
+  `XrpcAtprotoSearchReader` (`app.bsky.feed.searchPosts`,
+  `app.bsky.actor.searchActors`). The moderated `AtprotoSearchService`
+  applies the host `AtprotoModerationPolicy` and the viewer's subscribed
+  labeler preferences exactly like the timeline and feed reads — `hide`
+  drops a result, `warn`/`ignore` keep it with the resolved
+  `label_verdict`, and labelled results fail closed when no viewer label
+  context exists. Hosts that want unfiltered AppView data use the raw
+  `atprotoSearchReader` port on the application. Refs #193.
 
 ### Fixed
 

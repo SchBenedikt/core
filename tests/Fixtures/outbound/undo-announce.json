@@ -1,0 +1,22 @@
+{
+    "name": "undo-announce",
+    "activity": {
+        "@context": "https://www.w3.org/ns/activitystreams",
+        "id": "https://a.example/api/v1/boosts/770502bb10e2365e0f49a0ba249c5f86/undo",
+        "type": "Undo",
+        "actor": "https://a.example/@alice",
+        "object": {
+            "@context": "https://www.w3.org/ns/activitystreams",
+            "id": "https://a.example/api/v1/boosts/770502bb10e2365e0f49a0ba249c5f86",
+            "type": "Announce",
+            "actor": "https://a.example/@alice",
+            "object": "https://b.example/api/v1/posts/{{post_id}}",
+            "to": [
+                "https://www.w3.org/ns/activitystreams#Public"
+            ],
+            "cc": [
+                "https://a.example/@alice/followers"
+            ]
+        }
+    }
+}

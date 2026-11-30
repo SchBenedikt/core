@@ -1,0 +1,10 @@
+{
+    "name": "like",
+    "activity": {
+        "@context": "https://www.w3.org/ns/activitystreams",
+        "id": "https://a.example/api/v1/likes/770502bb10e2365e0f49a0ba249c5f86",
+        "type": "Like",
+        "actor": "https://a.example/@alice",
+        "object": "https://b.example/api/v1/posts/{{post_id}}"
+    }
+}
