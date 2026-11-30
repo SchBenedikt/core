@@ -218,6 +218,7 @@ use AlohaSocial\Core\Api\PublicTimelineHandler;
 use AlohaSocial\Core\Api\AtprotoFeedHandler;
 use AlohaSocial\Core\Api\AtprotoLabelerHandler;
 use AlohaSocial\Core\Api\AtprotoMigrationHandler;
+use AlohaSocial\Core\Api\AtprotoSearchHandler;
 use AlohaSocial\Core\Api\PublishAtprotoHandler;
 use AlohaSocial\Core\Api\ReactToRemotePostHandler;
 use AlohaSocial\Core\Api\RelatedTagsHandler;
@@ -596,8 +597,10 @@ use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoBlobUploader;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoIdentityResolver;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoPublisher;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoTimelineReader;
+use AlohaSocial\Core\Protocol\Atproto\AtprotoSearchReader;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoRecordResolver;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoFeedReader;
+use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoSearchReader;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoTimelineReader;
 use AlohaSocial\Core\Service\Account\AccountDataService;
 use AlohaSocial\Core\Service\Account\AccountErasureBlobRetryHandler;
@@ -619,6 +622,7 @@ use AlohaSocial\Core\Service\Atproto\AtprotoFollowService;
 use AlohaSocial\Core\Service\Atproto\AtprotoSyncHandler;
 use AlohaSocial\Core\Service\Atproto\AtprotoSyncService;
 use AlohaSocial\Core\Service\Atproto\AtprotoTimelineService;
+use AlohaSocial\Core\Service\Atproto\AtprotoSearchService;
 use AlohaSocial\Core\Service\Atproto\PdsMigrationService;
 use AlohaSocial\Core\Service\Federation\ActorDocumentService;
 use AlohaSocial\Core\Service\Federation\ActorOutboxService;
@@ -800,6 +804,8 @@ final readonly class Application
 		public ?GifService $gifs = null,
 		public ?TeamService $teams = null,
 		public ?PhotoTagService $photoTags = null,
+		public ?AtprotoSearchReader $atprotoSearchReader = null,
+		public ?AtprotoSearchService $atprotoSearch = null,
 	) {
 	}
 
@@ -1843,6 +1849,20 @@ final readonly class Application
 				$atprotoModeration,
 				$atprotoLabelerService,
 			);
+		// The moderated search read shares the same fail-closed label policy
+		// as the timeline: hosts that want unfiltered AppView results keep
+		// using `atprotoSearchReader` directly.
+		$atprotoSearchReader = $httpClient === null
+			? null
+			: new XrpcAtprotoSearchReader($httpClient, $atprotoDpop);
+		$atprotoSearch = $atprotoSearchReader === null
+			? null
+			: new AtprotoSearchService(
+				$atprotoAccounts,
+				$atprotoSearchReader,
+				$atprotoModeration,
+				$atprotoLabelerService,
+			);
 		$atprotoSync = $atprotoEventSource === null
 			? null
 			: new AtprotoSyncService(
@@ -2534,6 +2554,7 @@ final readonly class Application
 			'translation' => Capability::fromAvailability($translationService->enabled()),
 			'atproto_publish' => self::atprotoPublishCapability($atprotoService, $atprotoAccounts, $atprotoPublisher),
 			'atproto_feeds' => Capability::fromAvailability($atprotoFeeds !== null),
+			'atproto_search' => Capability::fromAvailability($atprotoSearch !== null),
 			'atproto_labelers' => Capability::fromAvailability($atprotoLabelerService !== null),
 			'atproto_sync' => Capability::fromAvailability($atprotoSync !== null),
 			'atproto_pds' => Capability::fromFlag(PdsConfig::enabled($config)),
@@ -2616,6 +2637,7 @@ final readonly class Application
 			->with(PublishAtprotoHandler::class, static fn (): PublishAtprotoHandler => new PublishAtprotoHandler($atprotoService))
 			->with(ShowAtprotoPublicationHandler::class, static fn (): ShowAtprotoPublicationHandler => new ShowAtprotoPublicationHandler($atprotoService))
 			->with(AtprotoFeedHandler::class, static fn (): AtprotoFeedHandler => new AtprotoFeedHandler($atprotoFeeds))
+			->with(AtprotoSearchHandler::class, static fn (): AtprotoSearchHandler => new AtprotoSearchHandler($atprotoSearch))
 			->with(AtprotoLabelerHandler::class, static fn (): AtprotoLabelerHandler => new AtprotoLabelerHandler($atprotoLabelerService))
 			->with(ShowRemoteThreadHandler::class, static fn (): ShowRemoteThreadHandler => new ShowRemoteThreadHandler($remoteThreadService))
 			->with(UploadMediaHandler::class, static fn (): UploadMediaHandler => new UploadMediaHandler($mediaService))
@@ -2979,6 +3001,8 @@ final readonly class Application
 			$gifService,
 			$teamService,
 			$photoTagService,
+			$atprotoSearchReader,
+			$atprotoSearch,
 		);
 	}
 

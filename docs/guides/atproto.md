@@ -330,6 +330,28 @@ per page — `hide` drops the item, `warn`/`ignore` keep it with the resolved
 context resolves, exactly like the synced reads. Hosts that want the raw
 AppView page keep calling `atprotoTimeline->getTimeline()` directly.
 
+## Searching Bluesky
+
+`AtprotoSearchReader` is the matching read port for discovery:
+`XrpcAtprotoSearchReader` calls `app.bsky.feed.searchPosts` (`q`, `limit`,
+opaque `cursor`, `sort` of `top` or `latest`) and
+`app.bsky.actor.searchActors`, returning `AtprotoTimelinePage` post items
+and `AtprotoActorSearchPage` profile results. The same transport, limit
+clamping and failure reasons apply — a refused request raises
+`search_unavailable`, an unreadable body `search_invalid_response`.
+
+`AtprotoSearchService` (`$app->atprotoSearch`) is the moderated read path:
+`posts($userId, $query, $limit, $cursor, $sort, $accountDid)` and
+`actors($userId, $query, $limit, $cursor, $accountDid)` resolve the viewer's
+linked identity and apply the identical host `AtprotoModerationPolicy` plus
+viewer `AtprotoViewerLabelPolicy` as the timeline — `hide` drops a result,
+`warn`/`ignore` keep it with `labelVerdict` attached, labelled results fail
+closed without a viewer context. The neutral route
+`GET /api/v1/atproto/search` (`q` required, `type=posts|actors`, `limit`,
+`cursor`, `sort`, `account_did`) serializes both shapes with `label_verdict`
+like the feed routes. Hosts that want unfiltered AppView results keep using
+`$app->atprotoSearchReader` directly.
+
 ## Inbound sync
 
 `Domain\Atproto\AtprotoEventSource` is the host transport port. It names one
