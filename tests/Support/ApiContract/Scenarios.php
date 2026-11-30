@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Tests\Support\ApiContract;
 
+use AlohaSocial\Core\Domain\Federation\InMemoryLocalActorProfileProvider;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemoteActorFetcher;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemoteThreadRepository;
@@ -56,7 +57,10 @@ final class Scenarios
 				'app' => self::remotePostsApp(...),
 				'steps' => self::remotePosts(),
 			],
-			'mastodon-client' => ['steps' => self::mastodonClient()],
+			'mastodon-client' => [
+				'app' => self::mastodonClientApp(...),
+				'steps' => self::mastodonClient(),
+			],
 		];
 	}
 
@@ -548,6 +552,11 @@ final class Scenarios
 				'emoji' => '🎉',
 			]),
 			self::step('remote.unreact', 'DELETE', '/api/v1/remote-posts/https%3A%2F%2Fremote.example%2Fnotes%2F1/reactions/%F0%9F%8E%89', user: 'alice'),
+
+			// The Mastodon compatibility surface reads the same cached
+			// remote rows for a remote actor's account timeline.
+			self::step('remote.mastodon_account_statuses', 'GET', '/api/mastodon/v1/accounts/https%3A%2F%2Fremote.example%2Fusers%2Fcarol/statuses', user: 'alice'),
+			self::step('remote.mastodon_account_statuses.page', 'GET', '/api/mastodon/v1/accounts/https%3A%2F%2Fremote.example%2Fusers%2Fcarol/statuses', user: 'alice', query: ['limit' => '1']),
 		];
 	}
 
@@ -603,6 +612,41 @@ final class Scenarios
 			self::step('mastodon.notifications', 'GET', $prefix . '/notifications', user: 'bob', scopes: ['read:notifications']),
 			self::step('mastodon.notifications.unread_count', 'GET', $prefix . '/notifications/unread_count', user: 'bob', scopes: ['read:notifications']),
 			self::step('mastodon.timelines.home', 'GET', $prefix . '/timelines/home', user: 'alice', scopes: ['read:statuses']),
+
+			// Account blocks: validation boundary, idempotent write, list, unblock.
+			self::step('mastodon.accounts.block.anonymous', 'POST', $prefix . '/accounts/carol/block'),
+			self::step('mastodon.accounts.block.self', 'POST', $prefix . '/accounts/alice/block', user: 'alice', scopes: ['write:blocks']),
+			self::step('mastodon.accounts.block', 'POST', $prefix . '/accounts/carol/block', user: 'alice', scopes: ['write:blocks']),
+			self::step('mastodon.accounts.block.repeat', 'POST', $prefix . '/accounts/carol/block', user: 'alice', scopes: ['write:blocks']),
+			self::step('mastodon.blocks.anonymous', 'GET', $prefix . '/blocks'),
+			self::step('mastodon.blocks', 'GET', $prefix . '/blocks', user: 'alice', scopes: ['read:blocks']),
+			self::step('mastodon.accounts.unblock', 'POST', $prefix . '/accounts/carol/unblock', user: 'alice', scopes: ['write:blocks']),
+			self::step('mastodon.accounts.unblock.repeat', 'POST', $prefix . '/accounts/carol/unblock', user: 'alice', scopes: ['write:blocks']),
+			self::step('mastodon.blocks.after_unblock', 'GET', $prefix . '/blocks', user: 'alice', scopes: ['read:blocks']),
+
+			// Credential updates persist through the host profile writer;
+			// the canonical app wires the in-memory provider for it.
+			self::step('mastodon.accounts.update_credentials.anonymous', 'PUT', $prefix . '/accounts/update_credentials', body: ['display_name' => 'x']),
+			self::step('mastodon.accounts.update_credentials.bad_type', 'PUT', $prefix . '/accounts/update_credentials', user: 'alice', scopes: ['write:accounts'], body: ['display_name' => 42]),
+			self::step('mastodon.accounts.update_credentials', 'PUT', $prefix . '/accounts/update_credentials', user: 'alice', scopes: ['write:accounts'], body: [
+				'display_name' => 'Alice Contract',
+				'note' => '<p>hello <b>there</b></p>',
+			]),
+			self::step('mastodon.verify_credentials.after_update', 'GET', $prefix . '/accounts/verify_credentials', user: 'alice', scopes: ['read:accounts']),
+		];
+	}
+
+	/**
+	 * Extra `Application::inMemory()` ports for the Mastodon scenario: the
+	 * profile writer `update_credentials` persists through. An empty provider
+	 * reads exactly like the unconfigured default until the first write.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private static function mastodonClientApp(): array
+	{
+		return [
+			'localProfiles' => new InMemoryLocalActorProfileProvider(),
 		];
 	}
 
