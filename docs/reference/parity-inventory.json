@@ -6,8 +6,8 @@
             "repository": "SchBenedikt/core",
             "package_version": "0.8.0",
             "method": "derived: Routes::manifest() and the CapabilityManifest of Application::inMemory() at generation time",
-            "route_manifest_sha256": "251e2e1f9aa00848fca4bdb814f5097ba75ea7ebebc413cdd3a2de951ce5dfe9",
-            "capability_manifest_sha256": "5bf1bb6543b15af75400bcb9f0d027df30cc2f5585c2cac69235f9194d3b95c0"
+            "route_manifest_sha256": "8c78687c9145f2ffe4f52e5d88780ba79e27ac2d7ab58560c9ae1a82d4cf779c",
+            "capability_manifest_sha256": "90145df6f894f9b0cd9dad66fbd63b2632e0693585391eb3cf6b9768820b2b13"
         },
         "nextcloud": {
             "label": "Nextcloud Social app",
@@ -2834,6 +2834,7 @@
                 "features": [
                     "atproto_publish",
                     "atproto_feeds",
+                    "atproto_search",
                     "atproto_sync",
                     "atproto_pds",
                     "atproto_migrations",
@@ -2919,6 +2920,16 @@
                         "rate_limit": "120/60",
                         "required_scopes": [],
                         "summary": "Resolve one app.bsky.feed.generator record through the AppView."
+                    },
+                    {
+                        "name": "atproto.search",
+                        "method": "GET",
+                        "path": "/api/v1/atproto/search",
+                        "handler": "AlohaSocial\\Core\\Api\\AtprotoSearchHandler",
+                        "requires_auth": true,
+                        "rate_limit": "120/60",
+                        "required_scopes": [],
+                        "summary": "Search AT Protocol posts or actors through the AppView with viewer label moderation."
                     },
                     {
                         "name": "atproto.migrations.list",
@@ -3331,7 +3342,7 @@
                         "summary": "Page through the blobs of a public repository."
                     }
                 ],
-                "route_count": 49,
+                "route_count": 50,
                 "verbs": [
                     "DELETE",
                     "GET",

@@ -128,6 +128,7 @@ use AlohaSocial\Core\Api\UnmuteConversationHandler;
 use AlohaSocial\Core\Api\AtprotoFeedHandler;
 use AlohaSocial\Core\Api\AtprotoLabelerHandler;
 use AlohaSocial\Core\Api\AtprotoMigrationHandler;
+use AlohaSocial\Core\Api\AtprotoSearchHandler;
 use AlohaSocial\Core\Api\OutboxHandler;
 use AlohaSocial\Core\Api\PublicTimelineHandler;
 use AlohaSocial\Core\Api\PublishAtprotoHandler;
@@ -625,6 +626,15 @@ final class Routes
 				requiresAuth: true,
 				rateLimit: '120/60',
 				summary: 'Resolve one app.bsky.feed.generator record through the AppView.',
+			),
+			new Route(
+				name: 'atproto.search',
+				method: 'GET',
+				path: $base . '/atproto/search',
+				handler: AtprotoSearchHandler::class,
+				requiresAuth: true,
+				rateLimit: '120/60',
+				summary: 'Search AT Protocol posts or actors through the AppView with viewer label moderation.',
 			),
 			new Route(
 				name: 'atproto.migrations.list',
