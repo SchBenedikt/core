@@ -255,7 +255,7 @@ server or a product decision.
 | M5a | Host-neutral interaction API and shared write screens | done | core / `ui` | Profile/follow, notification and composer routes plus the three screens are tested end to end |
 | M5 | Shared UI rollout | partial | `ui` + hosts | The standalone bridge and `/app` mount exist in [SchBenedikt/server](https://github.com/SchBenedikt/server); the Nextcloud bridge and mount page, and the host smoke tests in both hosts, remain |
 | M6 | Compatibility remainder | partial / external | core + hosts | The external remainder is either implemented by a host or explicitly not planned |
-| M7 | Operations and packaging | partial | `server` / ops | Installer, worker, container and optional S3-compatible storage exist in [SchBenedikt/server](https://github.com/SchBenedikt/server); backup, restore and monitoring remain, and the core cleanup job is available |
+| M7 | Operations and packaging | done | `server` / ops | Installer, worker, container, optional S3-compatible storage, verified backups with manifests, guarded encrypted export/restore and Prometheus/Grafana monitoring exist in [SchBenedikt/server](https://github.com/SchBenedikt/server); the core cleanup job is available |
 
 ## Now (core)
 
@@ -311,7 +311,10 @@ server or a product decision.
   The external-PDS client remains independent.
 - **AT Protocol after this publishing slice:** link cards, video transcoding and
   full multi-layer repository writes.
-- **Operations:** backup/restore and monitoring for the standalone host. Core
+- **Operations:** disaster-recovery drills and off-host backup automation are
+  deployment practice, not code; the tooling (verified snapshots, encrypted
+  export bundles, guarded restore, `/metrics` with alerts and dashboards)
+  lives in [SchBenedikt/server](https://github.com/SchBenedikt/server). Core
   provides an S3-compatible `BlobStore` over a host-injected client; the server
   configures it optionally and keeps local storage as its default.
 - **Admin UI:** host pages; the core keeps the settings rules.
