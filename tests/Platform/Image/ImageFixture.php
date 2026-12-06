@@ -13,7 +13,6 @@ use function imagecolorallocate;
 use function imagecreatetruecolor;
 use function imagefill;
 use function imagepng;
-use function imagedestroy;
 use function ob_get_clean;
 use function ob_start;
 
@@ -28,7 +27,6 @@ final class ImageFixture
 		ob_start();
 		imagepng($image);
 		$bytes = ob_get_clean();
-		imagedestroy($image);
 
 		return $bytes;
 	}

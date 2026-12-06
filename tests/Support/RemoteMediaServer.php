@@ -20,7 +20,6 @@ use function imagecolorallocate;
 use function imagecreatetruecolor;
 use function imagefill;
 use function imagepng;
-use function imagedestroy;
 use function is_dir;
 use function is_resource;
 use function is_string;
@@ -91,7 +90,6 @@ final class RemoteMediaServer
 		ob_start();
 		imagepng($image);
 		$bytes = ob_get_clean();
-		imagedestroy($image);
 		if (!is_string($bytes) || file_put_contents($fixture, $bytes) === false) {
 			throw new RuntimeException('Could not write the remote-media fixture.');
 		}

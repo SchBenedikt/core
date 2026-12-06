@@ -14,12 +14,12 @@ use GdImage;
 
 use function function_exists;
 use function getimagesizefromstring;
+use function imagealphablending;
 use function imagecolorallocate;
 use function imagecolorallocatealpha;
 use function imagecopyresampled;
 use function imagecreatefromstring;
 use function imagecreatetruecolor;
-use function imagedestroy;
 use function imagefill;
 use function imagegif;
 use function imagejpeg;
@@ -75,11 +75,7 @@ final class GdImageProcessor implements ImageProcessor
 			throw new ImageProcessingException('The upload is not a decodable image.');
 		}
 
-		try {
-			return $this->resize($source, $width, $height, $mimeType, $maxWidth, $maxHeight);
-		} finally {
-			imagedestroy($source);
-		}
+		return $this->resize($source, $width, $height, $mimeType, $maxWidth, $maxHeight);
 	}
 
 	private function resize(
@@ -99,48 +95,44 @@ final class GdImageProcessor implements ImageProcessor
 			throw new ImageProcessingException('The thumbnail canvas could not be created.');
 		}
 
-		try {
-			if ($mimeType === 'image/png' || $mimeType === 'image/webp') {
-				imagealphablending($target, false);
-				imagesavealpha($target, true);
-				$transparent = imagecolorallocatealpha($target, 0, 0, 0, 127);
-				imagefill($target, 0, 0, $transparent);
-				imagealphablending($target, true);
-			} else {
-				$white = imagecolorallocate($target, 255, 255, 255);
-				imagefill($target, 0, 0, $white);
-			}
-
-			imagecopyresampled(
-				$target,
-				$source,
-				0,
-				0,
-				0,
-				0,
-				$targetWidth,
-				$targetHeight,
-				$width,
-				$height,
-			);
-
-			ob_start();
-			$encoded = match ($mimeType) {
-				'image/png' => imagepng($target, null, 6),
-				'image/gif' => imagegif($target),
-				'image/webp' => function_exists('imagewebp') && imagewebp($target, null, 85),
-				'image/jpeg' => imagejpeg($target, null, 85),
-				default => false,
-			};
-			$output = ob_get_clean();
-
-			if ($encoded === false || !is_string($output) || $output === '') {
-				throw new ImageProcessingException('The thumbnail could not be encoded.');
-			}
-
-			return new ProcessedImage($output, $mimeType, $targetWidth, $targetHeight);
-		} finally {
-			imagedestroy($target);
+		$transparent = $mimeType === 'image/png' || $mimeType === 'image/webp';
+		if ($transparent) {
+			imagealphablending($target, false);
+			imagesavealpha($target, true);
+			$background = imagecolorallocatealpha($target, 0, 0, 0, 127);
+		} else {
+			$background = imagecolorallocate($target, 255, 255, 255);
 		}
+		imagefill($target, 0, 0, $background);
+		imagealphablending($target, true);
+
+		imagecopyresampled(
+			$target,
+			$source,
+			0,
+			0,
+			0,
+			0,
+			$targetWidth,
+			$targetHeight,
+			$width,
+			$height,
+		);
+
+		ob_start();
+		$encoded = match ($mimeType) {
+			'image/png' => imagepng($target, null, 6),
+			'image/gif' => imagegif($target),
+			'image/webp' => function_exists('imagewebp') && imagewebp($target, null, 85),
+			'image/jpeg' => imagejpeg($target, null, 85),
+			default => false,
+		};
+		$output = ob_get_clean();
+
+		if ($encoded === false || !is_string($output) || $output === '') {
+			throw new ImageProcessingException('The thumbnail could not be encoded.');
+		}
+
+		return new ProcessedImage($output, $mimeType, $targetWidth, $targetHeight);
 	}
 }
