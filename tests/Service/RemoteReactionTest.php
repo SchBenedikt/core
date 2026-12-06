@@ -24,6 +24,7 @@ use AlohaSocial\Core\Domain\Federation\InMemoryRemoteEngagementTotalsStore;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
 use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
+use AlohaSocial\Core\Domain\Federation\RemoteAudienceRefresher;
 use AlohaSocial\Core\Domain\Federation\RemoteEngagementTotals;
 use AlohaSocial\Core\Domain\Federation\RemoteEngagementTotalsStore;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
@@ -532,6 +533,102 @@ final class RemoteReactionTest extends TestCase
 		}
 	}
 
+	public function testANullAudienceRowIsRefreshedOnceBeforeTheFollowGate(): void
+	{
+		$this->remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/create-legacy',
+			objectId: 'https://remote.example/notes/legacy',
+			actorId: self::ACTOR,
+			kind: RemotePostKind::Post,
+			content: 'Legacy row without audience',
+			contentWarning: null,
+			publishedAt: Time::parse('2026-11-11T09:00:00Z'),
+			audience: null,
+		));
+		$this->following->remove('alice', self::ACTOR);
+
+		$calls = 0;
+		$refresher = new class ($this->remotePosts, $calls) implements RemoteAudienceRefresher {
+			public function __construct(
+				private readonly InMemoryRemotePostRepository $posts,
+				private int $calls = 0,
+			) {
+			}
+
+			public function refreshAudience(string $objectId): void
+			{
+				$this->calls++;
+				$post = $this->posts->findPostByObjectId($objectId);
+				if ($post === null) {
+					return;
+				}
+				$this->posts->upsert(new RemotePost(
+					activityId: $post->activityId,
+					objectId: $post->objectId,
+					actorId: $post->actorId,
+					kind: $post->kind,
+					content: $post->content,
+					contentWarning: $post->contentWarning,
+					publishedAt: $post->publishedAt,
+					objectAuthorId: $post->objectAuthorId,
+					deletedAt: $post->deletedAt,
+					updatedAt: $post->updatedAt,
+					objectType: $post->objectType,
+					metadata: $post->metadata,
+					quotedObjectId: $post->quotedObjectId,
+					inReplyToId: $post->inReplyToId,
+					audience: Visibility::Public,
+					replyPolicy: $post->replyPolicy,
+					hashtags: $post->hashtags,
+				));
+			}
+
+			public function callCount(): int
+			{
+				return $this->calls;
+			}
+		};
+
+		$service = $this->service(remoteActors: $this->fetcher(), refresher: $refresher);
+		$interaction = $service->likeRemote('alice', 'https://remote.example/notes/legacy');
+
+		self::assertTrue($interaction['viewer']['favourited']);
+		self::assertSame(1, $refresher->callCount());
+	}
+
+	public function testARefresherThatCannotProveAnAudienceKeepsTheRefusal(): void
+	{
+		$this->remotePosts->insert(new RemotePost(
+			activityId: 'https://remote.example/activities/create-legacy-2',
+			objectId: 'https://remote.example/notes/legacy-2',
+			actorId: self::ACTOR,
+			kind: RemotePostKind::Post,
+			content: 'Legacy row without audience',
+			contentWarning: null,
+			publishedAt: Time::parse('2026-11-11T09:00:00Z'),
+			audience: null,
+		));
+		$this->following->remove('alice', self::ACTOR);
+
+		$refresher = new class implements RemoteAudienceRefresher {
+			public int $calls = 0;
+
+			public function refreshAudience(string $objectId): void
+			{
+				$this->calls++;
+			}
+		};
+
+		try {
+			$this->service(remoteActors: $this->fetcher(), refresher: $refresher)
+				->likeRemote('alice', 'https://remote.example/notes/legacy-2');
+			self::fail('Expected a still-unknown audience to be refused.');
+		} catch (ReactionException $exception) {
+			self::assertSame('remote_post_not_followed', $exception->reason);
+		}
+		self::assertSame(1, $refresher->calls);
+	}
+
 	public function testAPendingFollowerCannotReactToAFollowersOnlyLocalPost(): void
 	{
 		$post = new \AlohaSocial\Core\Domain\Post\Post(
@@ -848,6 +945,7 @@ final class RemoteReactionTest extends TestCase
 		?ActorInboxResolver $actorInboxes = null,
 		?RemoteEngagementTotalsStore $engagementTotals = null,
 		?ModerationPolicy $moderation = null,
+		?RemoteAudienceRefresher $refresher = null,
 	): ReactionService
 	{
 		return new ReactionService(
@@ -867,6 +965,7 @@ final class RemoteReactionTest extends TestCase
 			actorInboxes: $actorInboxes,
 			engagementTotals: $engagementTotals,
 			moderation: $moderation,
+			remoteAudienceRefresher: $refresher,
 		);
 	}
 

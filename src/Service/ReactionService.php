@@ -23,6 +23,7 @@ use AlohaSocial\Core\Domain\Federation\InteractionDeliveryState;
 use AlohaSocial\Core\Domain\Federation\MuteRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
 use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
+use AlohaSocial\Core\Domain\Federation\RemoteAudienceRefresher;
 use AlohaSocial\Core\Domain\Federation\RemoteEngagementTotalsStore;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
@@ -110,6 +111,7 @@ final class ReactionService
 		private readonly ?InteractionDeliveryRepository $interactionDeliveries = null,
 		private readonly ?UserPreferenceService $userPreferences = null,
 		private readonly ?ModerationPolicy $moderation = null,
+		private readonly ?RemoteAudienceRefresher $remoteAudienceRefresher = null,
 	) {
 	}
 
@@ -336,14 +338,46 @@ final class ReactionService
 			$isFollowOnly = $post->audience === Visibility::Followers || $post->audience === null;
 
 			if (!$isPublic && !($isFollowOnly && $acceptedFollow)) {
-				throw new ReactionException(
-					'remote_post_not_followed',
-					'Follow the author before reacting to this post.',
-				);
+				$post = $this->refreshAudienceOnce($objectId, $post) ?? $post;
+				$followed = $this->following->find($userId, $post->actorId);
+				$acceptedFollow = $followed !== null && $followed->state === FollowState::Accepted;
+				$isPublic = $post->audience === Visibility::Public || $post->audience === Visibility::Unlisted;
+				$isFollowOnly = $post->audience === Visibility::Followers || $post->audience === null;
+
+				if (!$isPublic && !($isFollowOnly && $acceptedFollow)) {
+					throw new ReactionException(
+						'remote_post_not_followed',
+						'Follow the author before reacting to this post.',
+					);
+				}
 			}
 		}
 
 		return $post;
+	}
+
+	/**
+	 * One audience re-check for a stored row whose audience was never
+	 * recorded. Only `NULL` rows qualify — a known followers or direct
+	 * audience is a decision, not missing data. The refreshed row is
+	 * returned so the caller re-evaluates the policy against it; any
+	 * failure keeps the original row and the fail-closed refusal.
+	 */
+	private function refreshAudienceOnce(string $objectId, RemotePost $post): ?RemotePost
+	{
+		if ($post->audience !== null || $this->remoteAudienceRefresher === null || $this->remotePosts === null) {
+			return null;
+		}
+
+		try {
+			$this->remoteAudienceRefresher->refreshAudience($objectId);
+		} catch (\Throwable) {
+			return null;
+		}
+
+		$refreshed = $this->remotePosts->findPostByObjectId($objectId);
+
+		return $refreshed !== null && $refreshed->deletedAt === null ? $refreshed : null;
 	}
 
 	/**

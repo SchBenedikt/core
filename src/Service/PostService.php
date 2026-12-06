@@ -19,6 +19,7 @@ use AlohaSocial\Core\Domain\Federation\PostDeliveryRepository;
 use AlohaSocial\Core\Domain\Federation\PostDeliveryState;
 use AlohaSocial\Core\Domain\Federation\ActorInboxResolver;
 use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
+use AlohaSocial\Core\Domain\Federation\RemoteAudienceRefresher;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostImporter;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
@@ -130,6 +131,7 @@ final class PostService
 		private readonly ?PeerRepresentation $peerRepresentation = null,
 		private readonly ?TeamService $teams = null,
 		private readonly ?ModerationPolicy $moderation = null,
+		private readonly ?RemoteAudienceRefresher $remoteAudienceRefresher = null,
 	) {
 	}
 
@@ -1208,10 +1210,55 @@ final class PostService
 		}
 
 		if ($post->deletedAt !== null || !$visible) {
-			throw new ValidationException($missing);
+			$missing = [
+				'in_reply_to_id' => 'The reply target does not exist or is not visible to this account.',
+			];
+			if (!$visible && $post->deletedAt === null) {
+				$refreshed = $this->refreshAudienceOnce($objectId, $post, $authorId);
+				if ($refreshed !== null) {
+					$post = $refreshed;
+					$visible = true;
+				}
+			}
+			if ($post->deletedAt !== null || !$visible) {
+				throw new ValidationException($missing);
+			}
 		}
 
 		return $post;
+	}
+
+	/**
+	 * One audience re-check for a stored row whose audience was never
+	 * recorded. Mirrors the reaction path: only `NULL` rows qualify, the
+	 * refreshed row is re-authorized through the same read rule, and any
+	 * failure keeps the original refusal.
+	 */
+	private function refreshAudienceOnce(string $objectId, RemotePost $post, string $authorId): ?RemotePost
+	{
+		if ($post->audience !== null
+			|| $this->remoteAudienceRefresher === null
+			|| $this->remotePosts === null
+		) {
+			return null;
+		}
+
+		try {
+			$this->remoteAudienceRefresher->refreshAudience($objectId);
+		} catch (\Throwable) {
+			return null;
+		}
+
+		$refreshed = $this->remotePosts->findPostByObjectId($objectId);
+		if ($refreshed === null || $refreshed->deletedAt !== null) {
+			return null;
+		}
+
+		$visible = $this->remoteAccess !== null
+			? $this->remoteAccess->viewerMayRead($refreshed, $authorId)
+			: ($refreshed->audience === Visibility::Public || $refreshed->audience === Visibility::Unlisted);
+
+		return $visible ? $refreshed : null;
 	}
 
 	/**
