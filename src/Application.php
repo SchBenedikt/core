@@ -1274,6 +1274,7 @@ final readonly class Application
 		?PhotoTagRepository $photoTagRepository = null,
 		?MediaProcessor $mediaProcessor = null,
 		?MediaRenditionRepository $mediaRenditions = null,
+		?StoryRepository $storyRepository = null,
 	): self {
 		$clock ??= new SystemClock();
 		$pds = PdsConfig::enabled($config)
@@ -1391,7 +1392,7 @@ final readonly class Application
 			recommendationRepository: new PdoRecommendationRepository($database),
 			recommendationCandidates: new PdoRecommendationCandidateSource($database),
 			recommendationSnapshots: new InMemoryRecommendationSnapshotCache(),
-			storyRepository: new PdoStoryRepository($database),
+			storyRepository: $storyRepository ?? new PdoStoryRepository($database),
 			pinRepository: new PdoPostPinRepository($database),
 			mediaCollectionRepository: new PdoMediaCollectionRepository($database),
 			linkCardRepository: $linkCardRepository ?? new PdoLinkCardRepository($database),
