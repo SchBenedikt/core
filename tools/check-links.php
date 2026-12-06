@@ -53,9 +53,8 @@ function markdownFiles(string $root, array $arguments): array
 
 		$path = $file->getPathname();
 		$relative = substr($path, strlen($root) + 1);
-		if (str_starts_with($relative, 'vendor/')
-			|| str_starts_with($relative, '.git/')
-			|| preg_match('#(^|/)node_modules/#', $relative) === 1) {
+		if (preg_match('#(^|/)(vendor|node_modules|\.claude)/#', $relative) === 1
+			|| str_starts_with($relative, '.git/')) {
 			continue;
 		}
 
