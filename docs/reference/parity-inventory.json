@@ -6,7 +6,7 @@
             "repository": "SchBenedikt/core",
             "package_version": "0.8.0",
             "method": "derived: Routes::manifest() and the CapabilityManifest of Application::inMemory() at generation time",
-            "route_manifest_sha256": "8c78687c9145f2ffe4f52e5d88780ba79e27ac2d7ab58560c9ae1a82d4cf779c",
+            "route_manifest_sha256": "169fb110860ed640fd6983f63b15ac637cc735a9d85cb78ca1ad02834dbdcd75",
             "capability_manifest_sha256": "90145df6f894f9b0cd9dad66fbd63b2632e0693585391eb3cf6b9768820b2b13"
         },
         "nextcloud": {
@@ -2559,6 +2559,16 @@
                         "summary": "Add a private reaction to a visible story."
                     },
                     {
+                        "name": "stories.reactions.unreact",
+                        "method": "DELETE",
+                        "path": "/api/v1/stories/{id}/reactions/{emoji}",
+                        "handler": "AlohaSocial\\Core\\Api\\UnreactFromStoryHandler",
+                        "requires_auth": true,
+                        "rate_limit": "60/900",
+                        "required_scopes": [],
+                        "summary": "Remove the signed-in account's emoji reaction from a visible story."
+                    },
+                    {
                         "name": "stories.reactions.list",
                         "method": "GET",
                         "path": "/api/v1/stories/{id}/reactions",
@@ -2589,7 +2599,7 @@
                         "summary": "Read private replies to a visible story."
                     }
                 ],
-                "route_count": 11,
+                "route_count": 12,
                 "verbs": [
                     "DELETE",
                     "GET",

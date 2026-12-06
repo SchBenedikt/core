@@ -262,6 +262,25 @@ final class StoryService
 	}
 
 	/**
+	 * Removes the viewer's own emoji reaction. Removing an absent reaction is
+	 * a successful no-op so a retried delete never errors.
+	 *
+	 * @throws StoryDisabledException
+	 * @throws StoryNotFoundException
+	 * @throws ValidationException
+	 */
+	public function unreact(string $viewerId, string $storyId, string $emoji): void
+	{
+		$story = $this->visible($viewerId, $storyId);
+		$emoji = trim($emoji);
+		if ($emoji === '' || mb_strlen($emoji) > StoryReaction::MAX_EMOJI_LENGTH) {
+			throw new ValidationException(['emoji' => 'An emoji is required.']);
+		}
+
+		$this->stories->removeReaction($story->id, $viewerId, $emoji);
+	}
+
+	/**
 	 * @throws StoryNotFoundException
 	 *
 	 * @return list<array<string, mixed>>

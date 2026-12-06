@@ -251,6 +251,7 @@ use AlohaSocial\Core\Api\UnblockActorHandler;
 use AlohaSocial\Core\Api\UnboostPostHandler;
 use AlohaSocial\Core\Api\UnlikeRemotePostHandler;
 use AlohaSocial\Core\Api\UnreactFromRemotePostHandler;
+use AlohaSocial\Core\Api\UnreactFromStoryHandler;
 use AlohaSocial\Core\Api\UploadMediaHandler;
 use AlohaSocial\Core\Api\UnfollowHandler;
 use AlohaSocial\Core\Api\UnfollowHashtagHandler;
@@ -2604,6 +2605,7 @@ final readonly class Application
 			->with(StoryViewersHandler::class, static fn (): StoryViewersHandler => new StoryViewersHandler($storyService))
 			->with(CreateStoryReactionHandler::class, static fn (): CreateStoryReactionHandler => new CreateStoryReactionHandler($storyService))
 			->with(StoryReactionsHandler::class, static fn (): StoryReactionsHandler => new StoryReactionsHandler($storyService))
+			->with(UnreactFromStoryHandler::class, static fn (): UnreactFromStoryHandler => new UnreactFromStoryHandler($storyService))
 			->with(CreateStoryReplyHandler::class, static fn (): CreateStoryReplyHandler => new CreateStoryReplyHandler($storyService))
 			->with(StoryRepliesHandler::class, static fn (): StoryRepliesHandler => new StoryRepliesHandler($storyService))
 			->with(RemotePollHandler::class, static fn (): RemotePollHandler => new RemotePollHandler($remotePollService))

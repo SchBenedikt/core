@@ -171,6 +171,7 @@ use AlohaSocial\Core\Api\VoteRemotePollHandler;
 use AlohaSocial\Core\Api\QuoteAuthorizationHandler;
 use AlohaSocial\Core\Api\RevokeQuoteAuthorizationHandler;
 use AlohaSocial\Core\Api\UnreactFromRemotePostHandler;
+use AlohaSocial\Core\Api\UnreactFromStoryHandler;
 use AlohaSocial\Core\Api\UnfollowHashtagHandler;
 use AlohaSocial\Core\Api\UnhideDomainHandler;
 use AlohaSocial\Core\Api\UploadMediaHandler;
@@ -1606,6 +1607,15 @@ final class Routes
 				requiresAuth: true,
 				rateLimit: '120/900',
 				summary: 'Add a private reaction to a visible story.',
+			),
+			new Route(
+				name: 'stories.reactions.unreact',
+				method: 'DELETE',
+				path: $base . '/stories/{id}/reactions/{emoji}',
+				handler: UnreactFromStoryHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/900',
+				summary: 'Remove the signed-in account\'s emoji reaction from a visible story.',
 			),
 			new Route(
 				name: 'stories.reactions.list',
