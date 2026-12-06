@@ -26,7 +26,6 @@ use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
 use function getimagesizefromstring;
-use function imagedestroy;
 use function pack;
 use function strlen;
 use function sys_get_temp_dir;
@@ -446,7 +445,6 @@ final class MediaKindsTest extends TestCase
 		ob_start();
 		imagepng($image);
 		$bytes = ob_get_clean();
-		imagedestroy($image);
 
 		self::assertIsString($bytes);
 
@@ -463,7 +461,6 @@ final class MediaKindsTest extends TestCase
 		ob_start();
 		imagegif($image);
 		$bytes = ob_get_clean();
-		imagedestroy($image);
 
 		self::assertIsString($bytes);
 

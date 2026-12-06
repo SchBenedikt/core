@@ -28,7 +28,6 @@ use PHPUnit\Framework\TestCase;
 
 use function imagecolorallocate;
 use function imagecreatetruecolor;
-use function imagedestroy;
 use function imagefill;
 use function imagepng;
 use function ob_get_clean;
@@ -378,7 +377,6 @@ final class MediaAccessTest extends TestCase
 		ob_start();
 		imagepng($image);
 		$bytes = ob_get_clean();
-		imagedestroy($image);
 
 		self::assertIsString($bytes);
 

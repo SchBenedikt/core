@@ -39,7 +39,6 @@ use function file_put_contents;
 use function getimagesizefromstring;
 use function imagecolorallocate;
 use function imagecreatetruecolor;
-use function imagedestroy;
 use function imagefill;
 use function imagepng;
 use function in_array;
@@ -1469,7 +1468,6 @@ final class RemoteMediaTest extends TestCase
 		ob_start();
 		imagepng($image);
 		$bytes = ob_get_clean();
-		imagedestroy($image);
 
 		if (!is_string($bytes)) {
 			self::fail('Could not encode the test PNG.');

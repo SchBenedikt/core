@@ -29,7 +29,6 @@ use function imagecolorallocate;
 use function imagecreatetruecolor;
 use function imagefill;
 use function imagepng;
-use function imagedestroy;
 use function is_array;
 use function json_encode;
 use function ob_get_clean;
@@ -290,7 +289,6 @@ final class PreferenceEnforcementTest extends TestCase
 		ob_start();
 		imagepng($image);
 		$bytes = ob_get_clean();
-		imagedestroy($image);
 
 		self::assertIsString($bytes);
 		self::assertNotFalse(getimagesizefromstring($bytes));

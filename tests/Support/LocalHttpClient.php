@@ -178,20 +178,16 @@ final class LocalHttpClient implements BoundedHttpClient
 
 		$result = curl_exec($handle);
 		if ($tooLarge) {
-			curl_close($handle);
-
 			throw new ResponseLimitExceededException('The response exceeded the allowed size.');
 		}
 
 		if ($result === false) {
 			$reason = curl_error($handle);
-			curl_close($handle);
 
 			throw new HttpClientException('Request failed: ' . $reason);
 		}
 
 		$status = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
-		curl_close($handle);
 
 		return new HttpResponse($status, $responseHeaders, $responseBody);
 	}
