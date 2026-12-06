@@ -364,6 +364,7 @@ use AlohaSocial\Core\Domain\Federation\PdoFollowingRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryAccountMoveRepository;
 use AlohaSocial\Core\Domain\Federation\AccountMoveRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
+use AlohaSocial\Core\Domain\Federation\RemoteAudienceRefresher;
 use AlohaSocial\Core\Domain\Federation\PdoMuteRepository;
 use AlohaSocial\Core\Domain\Federation\PdoHiddenDomainRepository;
 use AlohaSocial\Core\Domain\Federation\PdoRemoteEngagementTotalsStore;
@@ -1904,6 +1905,7 @@ final readonly class Application
 			interactionDeliveries: $interactionDeliveries,
 			userPreferences: $userPreferenceService,
 			moderation: $moderationPolicy,
+			remoteAudienceRefresher: $remotePostImporter instanceof RemoteAudienceRefresher ? $remotePostImporter : null,
 		);
 		$blockService = new BlockService(
 			$blockRepository,
@@ -2073,6 +2075,7 @@ final readonly class Application
 			peerRepresentation: $peerRepresentation,
 			teams: $teamService,
 			moderation: $moderationPolicy,
+			remoteAudienceRefresher: $remotePostImporter instanceof RemoteAudienceRefresher ? $remotePostImporter : null,
 		);
 		$postEngagement = new PostEngagementService(
 			$postService,
