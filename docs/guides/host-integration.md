@@ -150,6 +150,10 @@ $app = Application::forHost(
     atprotoInbound: null,        // optional; default is PdoAtprotoInboundRepository($database)
     atprotoModeration: null,     // optional; default is AllowAllAtprotoContent
     atprotoBlobs: null,          // optional; builds blob URLs for the cached post projection
+    remotePostImporter: $importer, // optional RemotePostImporter; fetches a live-discovered remote object into the store once.
+                                // Implement RemoteAudienceRefresher on the same object to let the
+                                // reaction and reply policies re-prove a stored NULL audience from
+                                // the origin before refusing — one retry, fail-closed otherwise.
     logger: $logger,             // optional PSR-3 logger
     debug: false,                // never true in production
 );
