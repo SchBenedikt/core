@@ -47,6 +47,13 @@ final class StoryApiTest extends TestCase
 		$reactions = $app->handle($this->request('GET', '/api/v1/stories/s1/reactions'));
 		self::assertCount(1, $reactions->decodedBody()['reactions']);
 
+		$unreact = $app->handle($this->request('DELETE', '/api/v1/stories/s1/reactions/%E2%9D%A4%EF%B8%8F'));
+		self::assertSame(204, $unreact->status);
+		$reactions = $app->handle($this->request('GET', '/api/v1/stories/s1/reactions'));
+		self::assertCount(0, $reactions->decodedBody()['reactions']);
+		// Removing an absent reaction is a successful no-op.
+		self::assertSame(204, $app->handle($this->request('DELETE', '/api/v1/stories/s1/reactions/%E2%9D%A4%EF%B8%8F'))->status);
+
 		$reply = $app->handle($this->request('POST', '/api/v1/stories/s1/replies', ['content' => 'nice']));
 		self::assertSame(201, $reply->status);
 		$replies = $app->handle($this->request('GET', '/api/v1/stories/s1/replies'));
