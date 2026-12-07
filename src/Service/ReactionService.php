@@ -83,8 +83,10 @@ use function trim;
  *   visibility rule a reader needs (direct posts are never reacted to).
  * - **Reactions are never mirrored to a remote object we cannot verify.**
  *   Outbound targets must be a stored remote post whose author the local
- *   account follows; the stored inbox is the delivery target, so no new
- *   network resolution happens on a write.
+ *   account follows. The inbox is resolved live at write time — resolver,
+ *   then actor fetch — with the stored follow edge only as a fallback
+ *   when no live source answers, so a Like and a reply to the same post
+ *   always agree on the target (see RemoteReactionReplyParityTest).
  */
 final class ReactionService
 {
@@ -1253,48 +1255,53 @@ final class ReactionService
 	/**
 	 * The inbox a remote interaction is delivered to.
 	 *
-	 * A stored follow edge wins because it was resolved by a signed fetch at
-	 * follow time. The host's inbox resolver signs its actor request for
-	 * peers that require authorized fetch and does not demand a signing key;
-	 * the full actor document is the fallback and also covers hosts without
-	 * an inbox resolver.
+	 * Fresh wins: the inbox is resolved live first — the host's inbox
+	 * resolver, then the full actor document — because a peer may have
+	 * moved its inbox since the follow edge was stored. The reply path
+	 * resolves the same way (PostService::remoteParentInbox()), so a Like
+	 * and a reply to the same post agree on the target.
+	 *
+	 * A stored follow edge is only the fallback when no live source
+	 * answers: the host's inbox resolver signs its actor request for
+	 * peers that require authorized fetch and does not demand a signing
+	 * key, and the full actor document also covers hosts without an
+	 * inbox resolver. A failed live fetch (including a transient peer
+	 * outage, which the HTTP fetcher reports as an unknown actor) falls
+	 * back to the stored edge instead of refusing a delivery the stored
+	 * address can still carry. Only when no source at all names an
+	 * inbox does the write refuse, as before.
 	 *
 	 * @throws ReactionException when no usable inbox can be resolved
 	 */
 	private function remoteInbox(string $userId, string $actorId): string
 	{
+		$inbox = $this->actorInboxes?->inboxFor($actorId);
+		if (is_string($inbox) && trim($inbox) !== '') {
+			return trim($inbox);
+		}
+
+		if ($this->remoteActors !== null) {
+			try {
+				$actor = $this->remoteActors->fetch($actorId);
+			} catch (UnknownActorException) {
+				$actor = null;
+			}
+
+			if ($actor !== null && $actor->actorId === $actorId && trim($actor->inboxUrl) !== '') {
+				return $actor->inboxUrl;
+			}
+		}
+
 		$followed = $this->following->find($userId, $actorId);
 		$inbox = $followed?->inboxUrl;
 		if (is_string($inbox) && trim($inbox) !== '') {
 			return trim($inbox);
 		}
 
-		$inbox = $this->actorInboxes?->inboxFor($actorId);
-		if (is_string($inbox) && trim($inbox) !== '') {
-			return trim($inbox);
-		}
-
-		if ($this->remoteActors === null) {
-			throw new ReactionException(
-				'remote_delivery_unreachable',
-				'The remote author inbox cannot be resolved on this instance.',
-			);
-		}
-
-		try {
-			$actor = $this->remoteActors->fetch($actorId);
-		} catch (UnknownActorException $exception) {
-			throw new ReactionException('remote_delivery_unreachable', $exception->getMessage());
-		}
-
-		if ($actor->actorId !== $actorId || trim($actor->inboxUrl) === '') {
-			throw new ReactionException(
-				'remote_delivery_unreachable',
-				'The remote actor document did not name a usable inbox.',
-			);
-		}
-
-		return $actor->inboxUrl;
+		throw new ReactionException(
+			'remote_delivery_unreachable',
+			'The remote author inbox cannot be resolved on this instance.',
+		);
 	}
 
 	/**
