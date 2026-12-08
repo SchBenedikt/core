@@ -63,8 +63,9 @@ use function count;
  *
  * The remote post is always one this instance fetched, and the local account
  * must follow its author. That is the access rule: the core does not invent an
- * inbox for an actor it has no edge to, and it never resolves a new URL while
- * handling a write.
+ * inbox for an actor it has no edge to. The inbox itself is resolved live at
+ * write time (resolver, then actor fetch), with the stored follow edge only
+ * as a fallback — see RemoteReactionReplyParityTest.
  */
 final class RemoteReactionTest extends TestCase
 {
