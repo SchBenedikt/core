@@ -173,7 +173,7 @@ final class ReactionTransactionTest extends TestCase
 				return new \AlohaSocial\Core\Domain\Federation\RemoteActor(
 					actorId: $actorId,
 					keyId: $actorId . '#main-key',
-					inboxUrl: self::INBOX,
+					inboxUrl: 'https://remote.example/users/bob/inbox',
 					publicKeyPem: 'test-public-key',
 				);
 			}
