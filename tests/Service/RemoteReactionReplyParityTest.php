@@ -136,7 +136,15 @@ final class RemoteReactionReplyParityTest extends TestCase
 			$inboxes[] = $job->payload['inbox'];
 		}
 		self::assertSame([self::NEW_INBOX, self::NEW_INBOX], $inboxes);
-		self::assertSame(self::OBJECT, $deliveries[1]->payload['activity']['object']['inReplyTo']);
+
+		// pending() orders by (availableAt, id), not by creation order, so
+		// the reply is found by activity type instead of by index.
+		$replies = array_values(array_filter(
+			$deliveries,
+			static fn (Job $job): bool => ($job->payload['activity']['type'] ?? null) === 'Create',
+		));
+		self::assertCount(1, $replies);
+		self::assertSame(self::OBJECT, $replies[0]->payload['activity']['object']['inReplyTo']);
 	}
 
 	/** @return list<Job> */
