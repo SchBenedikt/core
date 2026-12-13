@@ -92,6 +92,8 @@ final class PdoScheduledPostRepository implements ScheduledPostRepository
 		int $limit,
 		?DateTimeImmutable $before = null,
 		?string $beforeId = null,
+		?DateTimeImmutable $after = null,
+		?string $afterId = null,
 	): array {
 		$sql = 'SELECT * FROM ' . ScheduledPostSchema::TABLE . ' WHERE author_id = :author_id';
 		$parameters = ['author_id' => $authorId];
@@ -105,6 +107,17 @@ final class PdoScheduledPostRepository implements ScheduledPostRepository
 			}
 
 			$parameters['before'] = Time::format($before);
+		}
+
+		if ($after !== null) {
+			if ($afterId === null) {
+				$sql .= ' AND created_at > :after';
+			} else {
+				$sql .= ' AND (created_at > :after OR (created_at = :after AND id > :after_id))';
+				$parameters['after_id'] = $afterId;
+			}
+
+			$parameters['after'] = Time::format($after);
 		}
 
 		$sql .= ' ORDER BY created_at DESC, id DESC LIMIT ' . max(1, $limit);

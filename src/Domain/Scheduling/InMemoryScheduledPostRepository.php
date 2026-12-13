@@ -54,6 +54,8 @@ final class InMemoryScheduledPostRepository implements ScheduledPostRepository
 		int $limit,
 		?DateTimeImmutable $before = null,
 		?string $beforeId = null,
+		?DateTimeImmutable $after = null,
+		?string $afterId = null,
 	): array {
 		$rows = array_values(array_filter(
 			$this->rows,
@@ -73,6 +75,16 @@ final class InMemoryScheduledPostRepository implements ScheduledPostRepository
 					? $row->createdAt < $before
 					: ($row->createdAt < $before
 						|| ($row->createdAt == $before && $row->id < $beforeId)),
+			));
+		}
+
+		if ($after !== null) {
+			$rows = array_values(array_filter(
+				$rows,
+				static fn (ScheduledPost $row): bool => $afterId === null
+					? $row->createdAt > $after
+					: ($row->createdAt > $after
+						|| ($row->createdAt == $after && $row->id > $afterId)),
 			));
 		}
 

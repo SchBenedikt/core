@@ -18,7 +18,10 @@ use AlohaSocial\Core\Service\ScheduledPostService;
 use AlohaSocial\Core\Service\ValidationException;
 
 /**
- * `GET /api/v1/scheduled-posts?limit=&before=`
+ * `GET /api/v1/scheduled-posts?limit=&before=&after=`
+ *
+ * `before` pages older, `after` pages newer (newest first either way);
+ * the two cannot be combined. A cursor must be a schedule of the caller.
  */
 final class ScheduledPostsHandler implements Handler
 {
@@ -39,6 +42,7 @@ final class ScheduledPostsHandler implements Handler
 				$userId,
 				$request->queryInt('limit', ScheduledPostService::DEFAULT_LIMIT, 1, ScheduledPostService::MAX_LIMIT),
 				$request->queryParam('before'),
+				$request->queryParam('after'),
 			);
 		} catch (ValidationException $exception) {
 			throw HttpException::validationFailed($exception->fields(), $exception->getMessage());

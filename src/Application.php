@@ -2793,7 +2793,7 @@ final readonly class Application
 			->with(MastodonMarkConversationReadHandler::class, static fn (): MastodonMarkConversationReadHandler => new MastodonMarkConversationReadHandler($mastodonService))
 			->with(MastodonDeleteConversationHandler::class, static fn (): MastodonDeleteConversationHandler => new MastodonDeleteConversationHandler($mastodonService))
 			->with(MastodonCreateStatusHandler::class, static fn (): MastodonCreateStatusHandler => new MastodonCreateStatusHandler($mastodonService, $scheduledPostService, $scheduledPresenter))
-			->with(MastodonScheduledStatusesHandler::class, static fn (): MastodonScheduledStatusesHandler => new MastodonScheduledStatusesHandler($scheduledPostService, $scheduledPresenter))
+			->with(MastodonScheduledStatusesHandler::class, static fn (): MastodonScheduledStatusesHandler => new MastodonScheduledStatusesHandler($scheduledPostService, $scheduledPresenter, $mastodonService))
 			->with(MastodonFiltersHandler::class, static fn (): MastodonFiltersHandler => new MastodonFiltersHandler($filterService, $filterPresenter, $clock))
 			->with(MastodonCreateFilterHandler::class, static fn (): MastodonCreateFilterHandler => new MastodonCreateFilterHandler($filterService, $filterPresenter, $clock))
 			->with(MastodonShowFilterHandler::class, static fn (): MastodonShowFilterHandler => new MastodonShowFilterHandler($filterService, $filterPresenter, $clock))

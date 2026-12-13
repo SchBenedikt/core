@@ -14,7 +14,9 @@ use AlohaSocial\Core\Service\Mastodon\MastodonRequestException;
 use AlohaSocial\Core\Domain\Scheduling\ScheduledPostNotFoundException;
 use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
+use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
+use AlohaSocial\Core\Service\Mastodon\MastodonService;
 use AlohaSocial\Core\Service\Mastodon\MastodonScheduledStatusPresenter;
 use AlohaSocial\Core\Service\ScheduledPostService;
 use AlohaSocial\Core\Service\ValidationException;
@@ -32,7 +34,18 @@ abstract class MastodonScheduledHandler implements Handler
 	public function __construct(
 		protected readonly ScheduledPostService $scheduled,
 		protected readonly MastodonScheduledStatusPresenter $presenter,
+		protected readonly ?MastodonService $mastodon = null,
 	) {
+	}
+
+	/**
+	 * The `rel="next"` link for a list page, same shape MastodonHandler uses.
+	 */
+	protected function nextLink(Request $request, string $lastId, int $limit): string
+	{
+		$base = rtrim($this->mastodon?->baseUrl() ?? '', '/');
+
+		return '<' . $base . $request->path . '?limit=' . $limit . '&max_id=' . rawurlencode($lastId) . '>; rel="next"';
 	}
 
 	/**
