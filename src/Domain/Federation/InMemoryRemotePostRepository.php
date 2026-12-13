@@ -354,8 +354,9 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		int $limit,
 		DateTimeImmutable|TimelineCursor|null $before = null,
 		bool $hideReplies = false,
+		DateTimeImmutable|TimelineCursor|null $after = null,
 	): array {
-		return $this->federatedTimeline($limit, $before, $hideReplies, [$hashtag]);
+		return $this->federatedTimeline($limit, $before, $hideReplies, [$hashtag], null, $after);
 	}
 
 	public function followedHashtagTimeline(
@@ -385,6 +386,7 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		bool $hideReplies,
 		?array $singleTag = null,
 		?array $tagSet = null,
+		DateTimeImmutable|TimelineCursor|null $after = null,
 	): array {
 		// The same dedupe findPostByObjectId applies: among live post rows of
 		// one object id the newest (published_at, activity_id) wins.
@@ -433,6 +435,14 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 				? ($post->publishedAt < $before->publishedAt
 					|| ($post->publishedAt == $before->publishedAt && strcmp($post->activityId, $before->id) < 0))
 				: $post->publishedAt < $before),
+		));
+
+		$posts = array_values(array_filter(
+			$posts,
+			static fn (RemotePost $post): bool => $after === null || ($after instanceof TimelineCursor
+				? ($post->publishedAt > $after->publishedAt
+					|| ($post->publishedAt == $after->publishedAt && strcmp($post->activityId, $after->id) > 0))
+				: $post->publishedAt > $after),
 		));
 
 		usort(

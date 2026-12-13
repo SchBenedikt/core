@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Api\Mastodon;
 
-use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
 use AlohaSocial\Core\Service\Mastodon\MastodonService;
@@ -19,10 +18,6 @@ final class MastodonHashtagTimelineHandler extends MastodonHandler
 {
 	public function handle(Request $request): Response
 	{
-		if (($request->queryParam('since_id') ?? '') !== '' || ($request->queryParam('min_id') ?? '') !== '') {
-			throw new HttpException(422, 'validation_failed', 'Hashtag timelines currently support max_id pagination only.');
-		}
-
 		$limit = $this->mastodon->clamp($request->queryInt(
 			'limit',
 			MastodonService::DEFAULT_LIMIT,
@@ -34,6 +29,8 @@ final class MastodonHashtagTimelineHandler extends MastodonHandler
 			$limit,
 			$request->queryParam('max_id'),
 			$request->userId,
+			$request->queryParam('since_id'),
+			$request->queryParam('min_id'),
 		);
 
 		$response = Response::json($statuses);

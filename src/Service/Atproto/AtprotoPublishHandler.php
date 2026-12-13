@@ -19,9 +19,14 @@ use function is_string;
 /**
  * Runs one queued AT Protocol publication.
  *
- * Configuration and account problems are terminal for this job and are
- * logged without retrying. A PDS transport error is left to the queue's
- * backoff; the deterministic record key makes the retry an upsert.
+ * Configuration problems and deterministic PDS refusals are terminal for
+ * this job and are logged without retrying. A missing account connection
+ * is NOT swallowed: the exception propagates so the queue retries with
+ * backoff and dead-letters after the attempt ceiling, from where an
+ * operator can retry it once the account is connected again. Swallowing
+ * it would mark the job complete and silently lose a publication the
+ * user later reconnects for. A PDS transport error likewise goes to the
+ * queue backoff; the deterministic record key makes the retry an upsert.
  */
 final class AtprotoPublishHandler implements JobHandler
 {
@@ -49,7 +54,6 @@ final class AtprotoPublishHandler implements JobHandler
 			$this->service->publish($userId, $postId, update: $update, accountDid: $accountDid);
 		} catch (AtprotoPublishDisabledException
 			| AtprotoNotConfiguredException
-			| AtprotoAccountNotConnectedException
 			| AtprotoPostRejectedException $exception
 		) {
 			$this->logger->info('Skipped AT Protocol publication.', [

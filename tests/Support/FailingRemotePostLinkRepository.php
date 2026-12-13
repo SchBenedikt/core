@@ -144,8 +144,9 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 		int $limit,
 		DateTimeImmutable|TimelineCursor|null $before = null,
 		bool $hideReplies = false,
+		DateTimeImmutable|TimelineCursor|null $after = null,
 	): array {
-		return $this->inner->hashtagTimeline($hashtag, $limit, $before, $hideReplies);
+		return $this->inner->hashtagTimeline($hashtag, $limit, $before, $hideReplies, $after);
 	}
 
 	/**

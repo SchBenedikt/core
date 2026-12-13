@@ -124,6 +124,8 @@ interface PostRepository
 		?DateTimeImmutable $before = null,
 		?string $beforeId = null,
 		bool $hideReplies = false,
+		?DateTimeImmutable $after = null,
+		?string $afterId = null,
 	): array;
 
 	/**

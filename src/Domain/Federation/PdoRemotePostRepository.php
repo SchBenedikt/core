@@ -443,8 +443,9 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		int $limit,
 		DateTimeImmutable|TimelineCursor|null $before = null,
 		bool $hideReplies = false,
+		DateTimeImmutable|TimelineCursor|null $after = null,
 	): array {
-		return $this->federatedTimeline($limit, $before, $hideReplies, [$hashtag]);
+		return $this->federatedTimeline($limit, $before, $hideReplies, [$hashtag], $after);
 	}
 
 	public function followedHashtagTimeline(
@@ -486,6 +487,7 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		DateTimeImmutable|TimelineCursor|null $before,
 		bool $hideReplies,
 		?array $hashtags = null,
+		DateTimeImmutable|TimelineCursor|null $after = null,
 	): array {
 		$sql = 'SELECT ' . self::COLUMNS . ' FROM ' . RemotePostSchema::TABLE . ' r'
 			. " WHERE r.deleted_at IS NULL AND r.kind = '" . RemotePostKind::Post->value . "'"
@@ -524,6 +526,16 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		} elseif ($before !== null) {
 			$sql .= ' AND r.published_at < :before';
 			$parameters['before'] = Time::format($before);
+		}
+
+		if ($after instanceof TimelineCursor) {
+			$sql .= ' AND (r.published_at > :after OR (r.published_at = :after_equal AND r.activity_id > :after_id))';
+			$parameters['after'] = Time::format($after->publishedAt);
+			$parameters['after_equal'] = Time::format($after->publishedAt);
+			$parameters['after_id'] = $after->id;
+		} elseif ($after !== null) {
+			$sql .= ' AND r.published_at > :after';
+			$parameters['after'] = Time::format($after);
 		}
 
 		$sql .= ' ORDER BY r.published_at DESC, r.activity_id DESC LIMIT ' . max(1, $limit);
