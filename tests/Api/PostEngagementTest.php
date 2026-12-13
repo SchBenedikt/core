@@ -298,6 +298,78 @@ final class PostEngagementTest extends TestCase
 		self::assertSame(['carol', 'alice'], array_column($accounts, 'id'));
 	}
 
+	public function testMastodonEngagementListsPageByAccountCursor(): void
+	{
+		$postId = $this->createPostId($this->createPost('bob', 'liked', 'public'));
+		$this->favourites->insert(new Favourite('alice', $postId, Time::parse('2026-11-11T10:01:00Z')));
+		$this->favourites->insert(new Favourite('carol', $postId, Time::parse('2026-11-11T10:02:00Z')));
+
+		$first = $this->app->handle(new Request(
+			'GET',
+			'/api/mastodon/v1/statuses/' . $postId . '/favourited_by',
+			query: ['limit' => '1'],
+			userId: 'bob',
+			scopes: ['read:statuses'],
+		));
+		self::assertSame(200, $first->status, (string) json_encode($first->decodedBody()));
+		$firstBody = $first->decodedBody();
+		assert(is_array($firstBody));
+		self::assertSame(['carol'], array_column($firstBody, 'id'));
+		self::assertStringContainsString('max_id=carol', (string) $first->header('Link'));
+
+		$second = $this->app->handle(new Request(
+			'GET',
+			'/api/mastodon/v1/statuses/' . $postId . '/favourited_by',
+			query: ['limit' => '1', 'max_id' => 'carol'],
+			userId: 'bob',
+			scopes: ['read:statuses'],
+		));
+		self::assertSame(200, $second->status, (string) json_encode($second->decodedBody()));
+		self::assertSame(['alice'], array_column((array) $second->decodedBody(), 'id'));
+
+		foreach (['since_id', 'min_id'] as $parameter) {
+			$forward = $this->app->handle(new Request(
+				'GET',
+				'/api/mastodon/v1/statuses/' . $postId . '/favourited_by',
+				query: [$parameter => 'alice'],
+				userId: 'bob',
+				scopes: ['read:statuses'],
+			));
+			self::assertSame(200, $forward->status, (string) json_encode($forward->decodedBody()));
+			self::assertSame(['carol'], array_column((array) $forward->decodedBody(), 'id'));
+		}
+
+		$combined = $this->app->handle(new Request(
+			'GET',
+			'/api/mastodon/v1/statuses/' . $postId . '/favourited_by',
+			query: ['max_id' => 'carol', 'min_id' => 'alice'],
+			userId: 'bob',
+			scopes: ['read:statuses'],
+		));
+		self::assertSame(422, $combined->status);
+
+		self::assertSame(404, $this->app->handle(new Request(
+			'GET',
+			'/api/mastodon/v1/statuses/' . $postId . '/favourited_by',
+			query: ['max_id' => 'nobody'],
+			userId: 'bob',
+			scopes: ['read:statuses'],
+		))->status);
+
+		// The rebloggers twin pages the same way over boosts.
+		$this->boosts->insert(new Boost('b1', 'alice', $postId, Time::parse('2026-11-11T10:01:00Z')));
+		$this->boosts->insert(new Boost('b2', 'carol', $postId, Time::parse('2026-11-11T10:02:00Z')));
+		$reblogPage = $this->app->handle(new Request(
+			'GET',
+			'/api/mastodon/v1/statuses/' . $postId . '/rebloggers',
+			query: ['limit' => '1', 'max_id' => 'carol'],
+			userId: 'bob',
+			scopes: ['read:statuses'],
+		));
+		self::assertSame(200, $reblogPage->status, (string) json_encode($reblogPage->decodedBody()));
+		self::assertSame(['alice'], array_column((array) $reblogPage->decodedBody(), 'id'));
+	}
+
 	/**
 	 * @param array<string, string> $query
 	 */
