@@ -132,14 +132,14 @@ describe('PublicTimeline', () => {
 		expect(bridge.navigations).toHaveLength(0);
 	});
 
-	it('loads the next page with the last published timestamp as cursor', async () => {
+	it('loads the next page with the server cursor pair', async () => {
 		const first = post('one', { published_at: '2026-11-11T10:00:00Z' });
-		const second = post('two', { published_at: '2026-11-11T09:59:00Z' });
-		const third = post('three', { published_at: '2026-11-11T09:58:00Z' });
+		const second = post('two', { published_at: '2026-11-11T10:00:00Z' });
+		const third = post('three', { published_at: '2026-11-11T09:59:00Z' });
 		const bridge = new FakeHostBridge({
 			responses: {
 				'GET /api/v1/timelines/public': (request) => request.query?.before === undefined
-					? timelineResponse([first, second])
+					? timelineResponse([first, second], 200, { hasMore: true, nextBefore: second.published_at, nextBeforeId: second.id })
 					: timelineResponse([third]),
 			},
 		});
@@ -150,27 +150,30 @@ describe('PublicTimeline', () => {
 		await wrapper.get('button').trigger('click');
 		await flushPromises();
 
+		// Identical timestamps: the id tie-breaker must travel with the page.
 		expect(bridge.calls[1]?.query).toEqual({
 			limit: '2',
-			before: '2026-11-11T09:59:00Z',
+			before: '2026-11-11T10:00:00Z',
+			before_id: 'two',
 		});
 		expect(wrapper.findAll('article')).toHaveLength(3);
 		expect(wrapper.find('button').exists()).toBe(false);
 	});
 
-	it('hides the load-more button when an exact page has no successor', async () => {
-		const first = post('one');
+	it('continues from a short filtered page when the server reports has_more', async () => {
+		const only = post('one');
 		const second = post('two', { published_at: '2026-11-11T09:59:00Z' });
 		const bridge = new FakeHostBridge({
 			responses: {
 				'GET /api/v1/timelines/public': (request) => request.query?.before === undefined
-					? timelineResponse([first, second])
-					: timelineResponse([]),
+					? timelineResponse([only], 200, { hasMore: true, nextBefore: only.published_at, nextBeforeId: only.id })
+					: timelineResponse([second]),
 			},
 		});
 		const wrapper = mountTimeline(bridge, 2);
 		await flushPromises();
 
+		expect(wrapper.find('button').exists()).toBe(true);
 		await wrapper.get('button').trigger('click');
 		await flushPromises();
 

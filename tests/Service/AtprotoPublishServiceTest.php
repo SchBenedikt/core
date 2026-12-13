@@ -515,6 +515,54 @@ final class AtprotoPublishServiceTest extends TestCase
 		self::assertArrayNotHasKey('embed', $record);
 	}
 
+	public function testAReplyToAnotherLocalUsersPublishedPostPublishes(): void
+	{
+		// The parent was written by bob on bob's PDS; alice's reply must
+		// reference bob's record (and resolve it on bob's PDS), not look for
+		// the parent under alice's own account.
+		$parentUri = 'at://did:plc:bob/app.bsky.feed.post/parent';
+		$this->posts->insert($this->post(id: 'parent', authorId: 'bob'));
+		$this->posts->insert($this->post(id: 'reply', authorId: 'alice', inReplyToId: 'parent'));
+		$this->publications->insert(new AtprotoPublication(
+			'bob',
+			'parent',
+			'parent-rkey',
+			$parentUri,
+			Time::parse('2026-11-11T10:00:00Z'),
+		));
+		$this->http->queueResponse($this->record($parentUri, 'bafy-parent', ['text' => 'parent']));
+		$this->http->queueResponseFactory($this->published());
+
+		$accounts = new InMemoryAtprotoAccountResolver([
+			'alice' => new AtprotoAccount('did:plc:alice', 'alice.test', 'https://pds.example', 'token'),
+			'bob' => new AtprotoAccount('did:plc:bob', 'bob.test', 'https://pds-bob.example', 'token'),
+		]);
+
+		$this->serviceWith(accounts: $accounts)->publish('alice', 'reply');
+
+		self::assertStringContainsString('https://pds-bob.example/', $this->http->requests[0]['url']);
+		$record = json_decode($this->http->requests[1]['body'], true, 64, JSON_THROW_ON_ERROR)['record'];
+		self::assertSame([
+			'root' => ['uri' => $parentUri, 'cid' => 'bafy-parent'],
+			'parent' => ['uri' => $parentUri, 'cid' => 'bafy-parent'],
+		], $record['reply']);
+	}
+
+	public function testAReplyToAnotherLocalUsersUnpublishedPostIsRefused(): void
+	{
+		$this->posts->insert($this->post(id: 'parent', authorId: 'bob'));
+		$this->posts->insert($this->post(id: 'reply', authorId: 'alice', inReplyToId: 'parent'));
+
+		try {
+			$this->serviceWith()->publish('alice', 'reply');
+			self::fail('A reply to an unpublished parent should have been refused.');
+		} catch (AtprotoPostRejectedException $exception) {
+			self::assertSame(AtprotoPostRejectedException::REPLY_PARENT_NOT_PUBLISHED, $exception->reason);
+		}
+
+		self::assertCount(0, $this->http->requests);
+	}
+
 	public function testMediaIsUploadedAndEmbedded(): void
 	{
 		$post = $this->post(content: 'look');

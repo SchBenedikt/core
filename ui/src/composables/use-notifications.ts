@@ -23,9 +23,11 @@ export interface NotificationsState {
 }
 
 /**
- * The first page of unread notifications. The cursor is the last notification
- * id; the core returns the current unread count with every page, so the badge
- * and list cannot disagree after a dismiss or clear.
+ * The first page of unread notifications. The cursor is the server-issued
+ * `next_before`/`next_before_id` pair; `hasMore` comes from the server, so
+ * a short filtered page does not end the list. A generation guard stops a
+ * late page from resurrecting rows a dismiss/clear already removed, and
+ * disabling the screen resets the list so re-enabling reloads fresh.
  */
 export function useNotifications(limit?: number, enabled?: Ref<boolean>): NotificationsState {
 	const api = useCoreApi();
@@ -38,21 +40,32 @@ export function useNotifications(limit?: number, enabled?: Ref<boolean>): Notifi
 	const hasMore = ref(false);
 	let disposed = false;
 	let started = false;
+	let generation = 0;
+	let cursor: { before: string | null; beforeId: string | null } | null = null;
+
+	function resetState(): void {
+		generation++;
+		notifications.value = [];
+		unreadCount.value = 0;
+		hasMore.value = false;
+		error.value = null;
+		cursor = null;
+		started = false;
+		loading.value = true;
+	}
 
 	async function loadPage(reset: boolean): Promise<void> {
 		if (reset) {
-			if (started && loading.value) {
-				return;
-			}
+			generation++;
 			started = true;
 		} else if (loading.value || !hasMore.value) {
 			return;
 		}
 
-		const before = reset ? undefined : notifications.value.at(-1)?.id;
-		if (!reset && before === undefined) {
+		const current = generation;
+		const requestCursor = reset ? null : cursor;
+		if (!reset && (requestCursor === null || (requestCursor.before === null && requestCursor.beforeId === null))) {
 			hasMore.value = false;
-
 			return;
 		}
 
@@ -61,10 +74,16 @@ export function useNotifications(limit?: number, enabled?: Ref<boolean>): Notifi
 
 		try {
 			const page = await api.notifications(
-				before === undefined ? { limit: pageLimit } : { limit: pageLimit, before },
+				requestCursor === null
+					? { limit: pageLimit }
+					: {
+						limit: pageLimit,
+						...(requestCursor.before !== null ? { before: requestCursor.before } : {}),
+						...(requestCursor.beforeId !== null ? { beforeId: requestCursor.beforeId } : {}),
+					},
 			);
 
-			if (disposed) {
+			if (disposed || current !== generation) {
 				return;
 			}
 
@@ -72,13 +91,16 @@ export function useNotifications(limit?: number, enabled?: Ref<boolean>): Notifi
 				? page.notifications
 				: mergeNotifications(notifications.value, page.notifications);
 			unreadCount.value = page.unreadCount;
-			hasMore.value = page.notifications.length === pageLimit;
+			cursor = { before: page.nextBefore, beforeId: page.nextBeforeId };
+			hasMore.value = page.hasMore
+				&& (page.nextBefore !== null || page.nextBeforeId !== null)
+				&& (page.nextBefore !== requestCursor?.before || page.nextBeforeId !== requestCursor?.beforeId);
 		} catch (failure) {
-			if (!disposed) {
+			if (!disposed && current === generation) {
 				error.value = toUiFailure(failure);
 			}
 		} finally {
-			if (!disposed) {
+			if (!disposed && current === generation) {
 				loading.value = false;
 			}
 		}
@@ -89,19 +111,27 @@ export function useNotifications(limit?: number, enabled?: Ref<boolean>): Notifi
 			return;
 		}
 
+		// Invalidate any in-flight page first: it would otherwise resurrect
+		// the dismissed row (or the old count) when it lands.
+		generation++;
+		const generationAtDismiss = generation;
+
 		mutating.value = true;
 		error.value = null;
 
 		try {
 			await api.dismissNotification(id);
-			if (disposed) {
+			if (disposed || generation !== generationAtDismiss) {
 				return;
 			}
 
+			const present = notifications.value.some((notification) => notification.id === id);
 			notifications.value = notifications.value.filter((notification) => notification.id !== id);
-			unreadCount.value = Math.max(0, unreadCount.value - 1);
+			if (present) {
+				unreadCount.value = Math.max(0, unreadCount.value - 1);
+			}
 		} catch (failure) {
-			if (!disposed) {
+			if (!disposed && generation === generationAtDismiss) {
 				error.value = toUiFailure(failure);
 			}
 		} finally {
@@ -113,6 +143,8 @@ export function useNotifications(limit?: number, enabled?: Ref<boolean>): Notifi
 		if (mutating.value) {
 			return;
 		}
+
+		generation++;
 
 		mutating.value = true;
 		error.value = null;
@@ -126,6 +158,7 @@ export function useNotifications(limit?: number, enabled?: Ref<boolean>): Notifi
 			notifications.value = [];
 			unreadCount.value = 0;
 			hasMore.value = false;
+			cursor = null;
 		} catch (failure) {
 			if (!disposed) {
 				error.value = toUiFailure(failure);
@@ -141,16 +174,21 @@ export function useNotifications(limit?: number, enabled?: Ref<boolean>): Notifi
 		});
 	} else {
 		// The screen checks the host session first. Waiting keeps an anonymous
-		// page from making a request that can only answer 401.
+		// page from making a request that can only answer 401. Disabling
+		// resets the list, so a later enable reloads instead of showing the
+		// previous session's rows.
 		watch(enabled, (active) => {
-			if (active && !started) {
+			if (active) {
 				void loadPage(true);
+			} else if (started) {
+				resetState();
 			}
 		}, { immediate: true });
 	}
 
 	onBeforeUnmount(() => {
 		disposed = true;
+		generation++;
 	});
 
 	return {

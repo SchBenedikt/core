@@ -17,6 +17,7 @@ use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
 use AlohaSocial\Core\Support\Time;
 
 use function array_map;
+use function count;
 use function max;
 use function min;
 use function rawurlencode;
@@ -131,19 +132,31 @@ final class LocalAccountService
 	 *
 	 * The cursor is a notification id owned by the caller, not a timestamp:
 	 * two events can share a second and an id cursor keeps the page stable.
+	 * `before_id` is the tie-breaker of the previous page's last row and is
+	 * resolved the same way `before` is, so a client that only memorised the
+	 * id keeps working. One extra row is read so `has_more` is exact instead
+	 * of inferred from the page length (a short page caused by filtering is
+	 * not the end of the list).
 	 *
 	 * @throws ValidationException when the cursor is unknown or foreign
 	 *
-	 * @return array{notifications: list<array<string, mixed>>, unread_count: int}
+	 * @return array{notifications: list<array<string, mixed>>, unread_count: int, has_more: bool, next_before: ?string, next_before_id: ?string, scanned: int}
 	 */
-	public function notifications(string $userId, int $limit, ?string $before = null): array
+	public function notifications(string $userId, int $limit, ?string $before = null, ?string $beforeId = null): array
 	{
 		$limit = max(1, min(self::MAX_NOTIFICATION_LIMIT, $limit));
 		$beforeAt = null;
-		$beforeId = null;
+		$cursorId = null;
 
-		if ($before !== null && trim($before) !== '') {
-			$cursor = $this->notifications->find(trim($before));
+		foreach ([$before, $beforeId] as $rawCursor) {
+			if ($rawCursor !== null && trim($rawCursor) !== '') {
+				$cursorId = trim($rawCursor);
+				break;
+			}
+		}
+
+		if ($cursorId !== null) {
+			$cursor = $this->notifications->find($cursorId);
 			if ($cursor === null || $cursor->recipientId !== $userId) {
 				throw new ValidationException([
 					'before' => 'The notification cursor does not exist for this account.',
@@ -151,10 +164,12 @@ final class LocalAccountService
 			}
 
 			$beforeAt = $cursor->createdAt;
-			$beforeId = $cursor->id;
 		}
 
-		$rows = $this->notifications->listFor($userId, $limit, $beforeAt, $beforeId);
+		$rows = $this->notifications->listFor($userId, $limit + 1, $beforeAt, $cursorId);
+		$hasMore = count($rows) > $limit;
+		$rows = $hasMore ? array_slice($rows, 0, $limit) : $rows;
+		$last = $rows === [] ? null : $rows[count($rows) - 1];
 
 		return [
 			'notifications' => array_map(
@@ -162,6 +177,10 @@ final class LocalAccountService
 				$rows,
 			),
 			'unread_count' => $this->notifications->unreadCount($userId),
+			'has_more' => $hasMore,
+			'next_before' => $hasMore && $last !== null ? $last->id : null,
+			'next_before_id' => $hasMore && $last !== null ? $last->id : null,
+			'scanned' => count($rows),
 		];
 	}
 

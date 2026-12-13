@@ -52,6 +52,40 @@ final class AtprotoSessionServiceTest extends TestCase
 		self::assertSame($new, $store->find('alice'));
 	}
 
+	public function testAConcurrentRotationIsNotOverwritten(): void
+	{
+		// Two workers refresh the same expiring session. The winner's pair
+		// lands in the store while the loser is still refreshing; the loser
+		// must keep the winner's session instead of saving its own over it.
+		$old = $this->session('2026-11-11T10:00:30Z');
+		$winner = $this->session('2026-11-11T10:05:00Z', 'winner-access', 'winner-refresh');
+		$loser = $this->session('2026-11-11T10:05:00Z', 'loser-access', 'loser-refresh');
+		$store = new InMemoryAtprotoSessionStore(['alice' => $old]);
+		$refresher = new class ($store, $winner, $loser) implements AtprotoSessionRefresher {
+			public function __construct(
+				private readonly InMemoryAtprotoSessionStore $store,
+				private readonly AtprotoOAuthSession $winner,
+				private readonly AtprotoOAuthSession $loser,
+			) {
+			}
+
+			public function refresh(AtprotoOAuthSession $session): AtprotoOAuthSession
+			{
+				$this->store->save('alice', $this->winner);
+
+				return $this->loser;
+			}
+		};
+		$service = new AtprotoSessionService(
+			$store,
+			$refresher,
+			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
+		);
+
+		self::assertSame($winner, $service->current('alice'));
+		self::assertSame($winner, $store->find('alice'));
+	}
+
 	public function testAnUnknownUserHasNoSession(): void
 	{
 		$service = new AtprotoSessionService(

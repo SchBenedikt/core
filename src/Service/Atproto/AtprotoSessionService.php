@@ -52,7 +52,21 @@ final class AtprotoSessionService
 			throw AtprotoSessionRefreshException::invalidResponse('the refreshed session changed the DID');
 		}
 
-		$this->sessions->save($localUserId, $rotated);
+		// A concurrent worker may have rotated the same expiring session
+		// while this refresh was in flight. Its token pair is now the stored
+		// one; overwriting it with ours would strand both workers on a
+		// consumed refresh token. Re-read and keep the winner.
+		if (!$this->sessions->saveIfUnchanged($localUserId, $session, $rotated)) {
+			$stored = $this->sessions->find($localUserId);
+			if ($stored !== null && $stored->did === $session->did && !$stored->needsRefresh($this->clock->now(), self::REFRESH_LEEWAY_SECONDS)) {
+				return $stored;
+			}
+
+			// The store changed under us and offers no usable session. Fall
+			// back to a plain save so the caller still gets a working session
+			// instead of a failure caused by a lost race.
+			$this->sessions->save($localUserId, $rotated);
+		}
 
 		return $rotated;
 	}

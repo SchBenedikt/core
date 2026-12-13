@@ -2723,7 +2723,7 @@ final readonly class Application
 			->with(FollowLocalAccountHandler::class, static fn (): FollowLocalAccountHandler => new FollowLocalAccountHandler($localAccounts))
 			->with(UnfollowLocalAccountHandler::class, static fn (): UnfollowLocalAccountHandler => new UnfollowLocalAccountHandler($localAccounts))
 			->with(NotificationsHandler::class, static fn (): NotificationsHandler => new NotificationsHandler($localAccounts, $filterService, $posts))
-			->with(NotificationUnreadCountHandler::class, static fn (): NotificationUnreadCountHandler => new NotificationUnreadCountHandler($localAccounts))
+			->with(NotificationUnreadCountHandler::class, static fn (): NotificationUnreadCountHandler => new NotificationUnreadCountHandler($localAccounts, $filterService, $posts))
 			->with(ShowFeedMarkerHandler::class, static fn (): ShowFeedMarkerHandler => new ShowFeedMarkerHandler($feedMarkerService))
 			->with(UpdateFeedMarkerHandler::class, static fn (): UpdateFeedMarkerHandler => new UpdateFeedMarkerHandler($feedMarkerService))
 			->with(DismissNotificationHandler::class, static fn (): DismissNotificationHandler => new DismissNotificationHandler($localAccounts))

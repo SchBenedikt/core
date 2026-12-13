@@ -543,6 +543,38 @@ final class AtprotoPublishService
 	/**
 	 * @throws AtprotoPostRejectedException
 	 */
+	/**
+	 * The published record of a reply's parent, whoever authored the parent.
+	 *
+	 * The parent is a local post id ({@see Post::$inReplyToId}) indexed by its
+	 * author's local id; looking it up under the reply author's id rejected
+	 * every reply to another local user's post. When the author matches the
+	 * reply's own account the lookup stays pinned to that DID (two linked
+	 * identities may have published the parent); across authors the parent's
+	 * own publication is the only one that can be referenced. A remote parent
+	 * (an ActivityPub URL) has no local publication row and stays refused.
+	 */
+	private function replyParentPublication(Post $post, ?string $accountDid): ?AtprotoPublication
+	{
+		$parentRef = $post->replyParentRef();
+		if ($parentRef === null || $post->inReplyToId === null) {
+			return null;
+		}
+
+		$parentPost = $this->posts->find($parentRef);
+		if ($parentPost !== null) {
+			return $this->publications->findForPost(
+				$parentPost->authorId,
+				$parentPost->id,
+				$parentPost->authorId === $post->authorId ? $accountDid : null,
+			);
+		}
+
+		// Legacy rows may reference a parent publication without the parent
+		// post row: keep the reply author's pinned lookup as the fallback.
+		return $this->publications->findForPost($post->authorId, $parentRef, $accountDid);
+	}
+
 	private function replyReference(Post $post, AtprotoAccount $account): ?AtprotoReplyRef
 	{
 		$parentRef = $post->replyParentRef();
@@ -550,8 +582,8 @@ final class AtprotoPublishService
 			return null;
 		}
 
-		$parent = $this->publications->findForPost($post->authorId, $parentRef, $account->did);
-		if ($parent === null) {
+		$parentPublication = $this->replyParentPublication($post, $account->did);
+		if ($parentPublication === null) {
 			throw new AtprotoPostRejectedException(AtprotoPostRejectedException::REPLY_PARENT_NOT_PUBLISHED);
 		}
 
@@ -559,8 +591,13 @@ final class AtprotoPublishService
 			throw new AtprotoPostRejectedException(AtprotoPostRejectedException::REPLIES_UNSUPPORTED);
 		}
 
+		// The parent record lives on its author's PDS, not on the reply
+		// author's, so the ancestor walk reads from there.
+		$parentAccount = $this->account($parentPublication->localUserId, $parentPublication->accountDid);
+		$pdsUrl = $parentAccount?->pdsUrl ?? $parentPublication->pdsUrl ?? $account->pdsUrl;
+
 		try {
-			return $this->replies->build($account->pdsUrl, $parent->uri);
+			return $this->replies->build($pdsUrl, $parentPublication->uri);
 		} catch (AtprotoReplyException $exception) {
 			throw new AtprotoPostRejectedException($exception->reason);
 		}
@@ -608,7 +645,7 @@ final class AtprotoPublishService
 			// Only a parent that was itself published to AT Protocol has a
 			// record to reply to; a local-only or remote-federation parent has
 			// no AT URI.
-			if ($this->publications->findForPost($post->authorId, $replyParentRef, $accountDid) === null) {
+			if ($this->replyParentPublication($post, $accountDid) === null) {
 				return AtprotoPostRejectedException::REPLY_PARENT_NOT_PUBLISHED;
 			}
 		}

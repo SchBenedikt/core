@@ -17,11 +17,21 @@ export function post(id: string, overrides: Partial<Post> = {}): Post {
 	};
 }
 
-export function timelineResponse(posts: Post[], status = 200): UiResponse {
+export function timelineResponse(
+	posts: Post[],
+	status = 200,
+	cursor: { hasMore?: boolean; nextBefore?: string | null; nextBeforeId?: string | null } = {},
+): UiResponse {
+	const last = posts.at(-1);
 	return {
 		status,
 		headers: { 'content-type': 'application/json' },
-		body: JSON.stringify({ posts }),
+		body: JSON.stringify({
+			posts,
+			has_more: cursor.hasMore ?? false,
+			next_before: cursor.nextBefore === undefined ? (last?.published_at ?? null) : cursor.nextBefore,
+			next_before_id: cursor.nextBeforeId === undefined ? (last?.id ?? null) : cursor.nextBeforeId,
+		}),
 	};
 }
 
@@ -79,11 +89,19 @@ export function notification(id: string, overrides: Partial<Notification> = {}):
 export function notificationPageResponse(
 	notifications: Notification[],
 	unreadCount = notifications.length,
+	cursor: { hasMore?: boolean; nextBefore?: string | null; nextBeforeId?: string | null } = {},
 ): UiResponse {
+	const last = notifications.at(-1);
 	return {
 		status: 200,
 		headers: { 'content-type': 'application/json' },
-		body: JSON.stringify({ notifications, unread_count: unreadCount }),
+		body: JSON.stringify({
+			notifications,
+			unread_count: unreadCount,
+			has_more: cursor.hasMore ?? false,
+			next_before: cursor.nextBefore === undefined ? (last?.id ?? null) : cursor.nextBefore,
+			next_before_id: cursor.nextBeforeId === undefined ? (last?.id ?? null) : cursor.nextBeforeId,
+		}),
 	};
 }
 
