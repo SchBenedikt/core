@@ -16,8 +16,11 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoAccountResolver;
 use AlohaSocial\Core\Domain\Atproto\AtprotoFeedGenerator;
 use AlohaSocial\Core\Domain\Atproto\AtprotoFeedSubscription;
 use AlohaSocial\Core\Domain\Atproto\AtprotoFeedSubscriptionRepository;
+use AlohaSocial\Core\Domain\Atproto\AtprotoLabel;
 use AlohaSocial\Core\Domain\Atproto\AtprotoLabelAction;
+use AlohaSocial\Core\Domain\Atproto\AtprotoLabelVerdict;
 use AlohaSocial\Core\Domain\Atproto\AtprotoModerationPolicy;
+use AlohaSocial\Core\Domain\Atproto\AtprotoViewerLabelPolicy;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoFeedException;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoFeedReader;
@@ -34,9 +37,13 @@ use function array_values;
  * Subscriptions are persisted per local user and per linked AT identity;
  * reads always run as the resolved identity, so the AppView applies that
  * identity's own blocks and mutes server-side. Labels on returned posts are
- * filtered through the host's `AtprotoModerationPolicy`, and the provider's
- * cursor passes through unchanged so pagination stays bounded by the
- * AppView.
+ * filtered through the host's `AtprotoModerationPolicy` plus the viewer's
+ * `AtprotoViewerLabelPolicy`: `hide` drops the item, `warn` and `ignore`
+ * keep it with the resolved verdict attached. Like the timeline and search
+ * reads, a labelled item fails closed when no viewer context can be
+ * resolved — a custom feed must not serve labels the viewer never judged.
+ * The provider's cursor passes through unchanged so pagination stays
+ * bounded by the AppView.
  */
 final class AtprotoFeedService
 {
@@ -222,40 +229,82 @@ final class AtprotoFeedService
 		$page = $reader->getFeed($account, $feedUri, $limit, $cursor);
 
 		$moderation = $this->moderation ?? new AllowAllAtprotoContent();
-		$labelPolicy = $this->labelers?->viewerPolicy($localUserId, $account->did);
+		$labelPolicy = $this->viewerLabelPolicy($localUserId, $account->did);
 		$items = [];
 		foreach ($page->items as $item) {
 			if (!$moderation->allowsAuthor($item->authorDid)) {
 				continue;
 			}
 
-			$allowed = true;
-			foreach ($item->labels as $label) {
-				if (!$moderation->allowsLabel($label)) {
-					$allowed = false;
-					break;
-				}
-			}
-
-			if (!$allowed) {
+			$verdict = $this->labelVerdict($item->labels, $item->uri, $item->authorDid, $labelPolicy, $moderation);
+			if ($verdict === false) {
 				continue;
 			}
 
-			if ($labelPolicy !== null) {
-				$verdict = $labelPolicy->verdict($item->labels, $item->uri, $item->authorDid);
-				if ($verdict->action === AtprotoLabelAction::Hide) {
-					continue;
-				}
-
-				if ($verdict->labels !== []) {
-					$item = $item->withLabelVerdict($verdict);
-				}
+			if ($verdict instanceof AtprotoLabelVerdict && $verdict->labels !== []) {
+				$item = $item->withLabelVerdict($verdict);
 			}
 
 			$items[] = $item;
 		}
 
 		return new AtprotoTimelinePage($items, $page->cursor);
+	}
+
+	/**
+	 * The viewer's resolved label policy, or `null` when no viewer context
+	 * exists. A `null` policy fails closed for labelled items.
+	 */
+	private function viewerLabelPolicy(string $localUserId, string $accountDid): ?AtprotoViewerLabelPolicy
+	{
+		$labelers = $this->labelers;
+		if ($labelers === null) {
+			return null;
+		}
+
+		try {
+			return $labelers->viewerPolicy($localUserId, $accountDid);
+		} catch (AtprotoAccountNotConnectedException) {
+			return null;
+		}
+	}
+
+	/**
+	 * Judges one item's labels for a read.
+	 *
+	 * @param list<AtprotoLabel> $labels
+	 *
+	 * @return AtprotoLabelVerdict|false|null the verdict to attach, `false`
+	 *         when the item must be hidden, `null` when there is nothing to judge
+	 */
+	private function labelVerdict(
+		array $labels,
+		string $subjectUri,
+		string $authorDid,
+		?AtprotoViewerLabelPolicy $policy,
+		AtprotoModerationPolicy $moderation,
+	): AtprotoLabelVerdict|false|null {
+		if ($labels === []) {
+			return null;
+		}
+
+		// The host policy is re-checked at read so a labeler blocked after the
+		// page was fetched cannot resurface through it.
+		foreach ($labels as $label) {
+			if (!$moderation->allowsLabel($label)) {
+				return false;
+			}
+		}
+
+		if ($policy === null) {
+			// No viewer context: the verdict cannot be computed, so the
+			// labelled item fails closed rather than being served unjudged.
+			return false;
+		}
+
+		$verdict = $policy->verdict($labels, $subjectUri, $authorDid);
+
+		return $verdict->action === AtprotoLabelAction::Hide ? false : $verdict;
 	}
 
 	/**

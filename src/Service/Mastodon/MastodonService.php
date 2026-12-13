@@ -1077,8 +1077,14 @@ final class MastodonService
 	 *
 	 * @return list<array<string, mixed>>
 	 */
-	public function statusRebloggers(string $postId, ?string $viewerId, int $limit): array
-	{
+		public function statusRebloggers(
+		string $postId,
+		?string $viewerId,
+		int $limit,
+		?string $maxId = null,
+		?string $sinceId = null,
+		?string $minId = null,
+	): array {
 		$this->requireEnabled();
 		$post = $this->visiblePost($postId, $viewerId);
 
@@ -1098,7 +1104,7 @@ final class MastodonService
 			];
 		}
 
-		usort($entries, static fn (array $a, array $b): int => $b['at'] <=> $a['at']);
+		usort($entries, static fn (array $a, array $b): int => $b['at'] <=> $a['at'] ?: strcmp((string) $b['account']['id'], (string) $a['account']['id']));
 
 		$accounts = [];
 		foreach ($entries as $entry) {
@@ -1107,8 +1113,9 @@ final class MastodonService
 				$accounts[$id] = $entry['account'];
 			}
 		}
+		$accounts = array_values($accounts);
 
-		return array_slice(array_values($accounts), 0, $this->clamp($limit));
+		return $this->engagementPage($accounts, $limit, $maxId, $sinceId, $minId);
 	}
 
 	/**
@@ -1119,11 +1126,19 @@ final class MastodonService
 	 *
 	 * @return list<array<string, mixed>>
 	 */
-	public function statusFavouriters(string $postId, ?string $viewerId, int $limit): array
-	{
+		public function statusFavouriters(
+		string $postId,
+		?string $viewerId,
+		int $limit,
+		?string $maxId = null,
+		?string $sinceId = null,
+		?string $minId = null,
+	): array {
 		$this->requireEnabled();
 		$post = $this->visiblePost($postId, $viewerId);
-		$cap = $this->clamp($limit);
+		// Scan past the page: cursors are account ids, and a page may need
+		// entries past the first merged chunk when a cursor skips ahead.
+		$cap = max(100, $this->clamp($limit) * 4);
 
 		$entries = [];
 		foreach ($this->favourites?->forPost($post->id, $cap) ?? [] as $favourite) {
@@ -1140,7 +1155,7 @@ final class MastodonService
 			];
 		}
 
-		usort($entries, static fn (array $a, array $b): int => $b['at'] <=> $a['at']);
+		usort($entries, static fn (array $a, array $b): int => $b['at'] <=> $a['at'] ?: strcmp((string) $b['account']['id'], (string) $a['account']['id']));
 
 		$accounts = [];
 		foreach ($entries as $entry) {
@@ -1150,7 +1165,7 @@ final class MastodonService
 			}
 		}
 
-		return array_slice(array_values($accounts), 0, $cap);
+		return $this->engagementPage(array_values($accounts), $limit, $maxId, $sinceId, $minId);
 	}
 
 	/**
@@ -5457,6 +5472,58 @@ final class MastodonService
 			fn (string $accountId): array => $this->presenter->actorAccount($accountId),
 			$page,
 		);
+	}
+
+	/**
+	 * One cursor page of an already-projected engagement list
+	 * (`reblogged_by`/`favourited_by`). The cursor is the account id, in
+	 * the same newest-first order the list presents; `since_id` and
+	 * `min_id` are the same forward cursor. Unknown cursors fail closed
+	 * with 404 instead of silently restarting the list.
+	 *
+	 * @param list<array<string, mixed>> $accounts
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	private function engagementPage(
+		array $accounts,
+		int $limit,
+		?string $maxId,
+		?string $sinceId,
+		?string $minId,
+	): array {
+		$max = $maxId !== null && $maxId !== '' ? $maxId : null;
+		$since = $sinceId !== null && $sinceId !== ''
+			? $sinceId
+			: ($minId !== null && $minId !== '' ? $minId : null);
+
+		if ($max !== null && $since !== null) {
+			throw new MastodonRequestException(
+				422,
+				'validation_failed',
+				'max_id and since_id/min_id cannot be combined.',
+			);
+		}
+
+		$cursor = $max ?? $since;
+		if ($cursor !== null) {
+			$index = null;
+			foreach ($accounts as $position => $account) {
+				if ((string) $account['id'] === $cursor) {
+					$index = $position;
+					break;
+				}
+			}
+			if ($index === null) {
+				throw new MastodonRequestException(404, 'not_found', 'Account cursor not found.');
+			}
+
+			$accounts = $max !== null
+				? array_slice($accounts, $index + 1)
+				: array_slice($accounts, 0, $index);
+		}
+
+		return array_slice($accounts, 0, $this->clamp($limit));
 	}
 
 	/**

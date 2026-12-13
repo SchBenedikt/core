@@ -86,9 +86,8 @@ what a host must provide.
   `warn` attaches the resolved verdict to the timeline item, which the
   `/api/v1/atproto/feeds/timeline` route serializes as `label_verdict`
   (`{action, labels[]}`) so clients can tell a warned item from an unjudged
-  one. The host
-  `AtprotoModerationPolicy` remains the instance-wide ingest and read gate —
-  viewer preferences never widen it.
+  one. A labelled item fails closed when no viewer context can be resolved,
+  exactly like the timeline, search and synced reads.
 - `Domain\Atproto\AtprotoProvenanceAware` lets an event source declare its
   trust tier (`unverified`, `signed_repo` or `appview`). Destructive claims —
   record tombstones and account takedowns — from an unverified source are

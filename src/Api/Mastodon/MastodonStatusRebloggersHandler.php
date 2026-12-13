@@ -14,15 +14,25 @@ use AlohaSocial\Core\Http\Response;
 
 /**
  * `GET {mastodon.prefix}/statuses/{id}/rebloggers`
+ *
+ * `max_id` continues after the cursor account; `since_id`/`min_id` page
+ * forward to newer accounts. A `Link` header carries the next page.
  */
 final class MastodonStatusRebloggersHandler extends MastodonHandler
 {
 	public function handle(Request $request): Response
 	{
-		return $this->respond(fn (): array => $this->mastodon->statusRebloggers(
-			(string) $request->attribute('id', ''),
-			$request->userId,
-			$this->mastodon->clamp($request->queryInt('limit', 40, 1, 1000)),
-		));
+		return $this->respondAccountList(
+			$request,
+			fn (int $limit, ?string $maxId, ?string $sinceId, ?string $minId): array
+				=> $this->mastodon->statusRebloggers(
+					(string) $request->attribute('id', ''),
+					$request->userId,
+					$limit,
+					$maxId,
+					$sinceId,
+					$minId,
+				),
+		);
 	}
 }

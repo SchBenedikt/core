@@ -797,6 +797,7 @@ GET /api/v1/posts/{id}/likes|boosts|quotes
 GET /api/v1/remote-posts/{id}/likes|boosts|quotes
 GET /api/v1/posts/{id}/replies
 GET /api/mastodon/v1/statuses/{id}/favourited_by
+GET /api/mastodon/v1/statuses/{id}/rebloggers
 ```
 
 Every collection pages newest first with `limit` (default 20, max 40) plus a
@@ -820,8 +821,13 @@ remote object's collections include this instance's outbound reactions and
 stored remote quotes. Only **observed** engagement is listed — peer-reported
 totals are never fetched or fabricated, and a remote actor's likes on a remote
 object are not stored anywhere, so they cannot appear. The Mastodon
-`favourited_by` collection is the same observed set in account shape, capped
-like `rebloggers`.
+`favourited_by` and `rebloggers` collections are the same observed sets in
+account shape: they page newest first with `limit` (default 20, max 40)
+plus the Mastodon cursors `max_id`, `since_id` and `min_id` (alias of
+`since_id`), where the cursor is the account id in the newest-first order;
+`max_id` and `since_id`/`min_id` cannot be combined (`422`), an unknown
+cursor answers `404`, and the response carries a `Link` header whose
+`max_id` continues the list.
 
 ## Per-post ActivityPub collections
 

@@ -285,6 +285,24 @@ final class AtprotoFeedServiceTest extends TestCase
 		self::assertNull($page->items[1]->labelVerdict);
 	}
 
+	public function testALabelledItemFailsClosedWithoutViewerContext(): void
+	{
+		// No labeler service wired: a labelled item must not be served
+		// unjudged, matching the timeline and search read paths.
+		$service = $this->service();
+		$this->reader->page = new AtprotoTimelinePage([
+			$this->item('at://did:plc:bob/app.bsky.feed.post/1', 'did:plc:bob', 'clean'),
+			$this->item('at://did:plc:bob/app.bsky.feed.post/2', 'did:plc:bob', 'labelled', [
+				new AtprotoLabel('spam', 'did:plc:labeler'),
+			]),
+		], null);
+
+		$page = $service->feed('alice', self::FEED_URI);
+
+		self::assertCount(1, $page->items);
+		self::assertSame('clean', $page->items[0]->text);
+	}
+
 	private function item(string $uri, string $authorDid, string $text, array $labels = []): AtprotoTimelineItem
 	{
 		return new AtprotoTimelineItem(

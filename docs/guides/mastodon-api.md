@@ -208,7 +208,10 @@ which points at the origin's own URL.
 
 Local statuses count every stored boost: `reblogs_count` is the local boost
 rows plus the remote Announce rows other instances delivered for the same
-object, matching what `/statuses/{id}/rebloggers` already lists.
+object, matching what `/statuses/{id}/rebloggers` already lists. Both
+`rebloggers` and `favourited_by` page with the Mastodon cursors `max_id`,
+`since_id` and `min_id`; the cursor is the account id in the newest-first
+order, and the `Link` header's `max_id` continues the list.
 
 Remote poll reads and votes are supported for cached Questions when the local
 account follows the author and the poll has not expired. They use the shared
