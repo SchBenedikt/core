@@ -937,8 +937,12 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 		return $this->hydrateAll($this->db->fetchAll($sql, $parameters));
 	}
 
-	public function directTimelineForUser(string $userId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
-	{
+		public function directTimelineForUser(
+		string $userId,
+		int $limit,
+		DateTimeImmutable|TimelineCursor|null $before = null,
+		DateTimeImmutable|TimelineCursor|null $after = null,
+	): array {
 		$sql = 'SELECT ' . self::COLUMNS . ' FROM ' . PostSchema::TABLE . ' p'
 			. ' WHERE p.deleted_at IS NULL AND p.archived_at IS NULL'
 			. ' AND p.visibility = :direct AND (p.author_id = :author OR EXISTS ('
@@ -958,6 +962,16 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 		} elseif ($before !== null) {
 			$sql .= ' AND p.published_at < :before';
 			$parameters['before'] = Time::format($before);
+		}
+
+		if ($after instanceof TimelineCursor) {
+			$sql .= ' AND (p.published_at > :after_time OR (p.published_at = :after_equal_time AND p.id > :after_id))';
+			$parameters['after_time'] = Time::format($after->publishedAt);
+			$parameters['after_equal_time'] = Time::format($after->publishedAt);
+			$parameters['after_id'] = $after->id;
+		} elseif ($after !== null) {
+			$sql .= ' AND p.published_at > :after';
+			$parameters['after'] = Time::format($after);
 		}
 
 		$sql .= ' ORDER BY p.published_at DESC, p.id DESC LIMIT ' . $this->limit($limit);

@@ -291,7 +291,7 @@ interface PostRepository
 	 *
 	 * @return list<Post>
 	 */
-	public function directTimelineForUser(string $userId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array;
+	public function directTimelineForUser(string $userId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null, DateTimeImmutable|TimelineCursor|null $after = null): array;
 
 	/**
 	 * Live posts of several local authors, newest first.

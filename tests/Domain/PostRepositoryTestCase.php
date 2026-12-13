@@ -300,6 +300,17 @@ abstract class PostRepositoryTestCase extends TestCase
 				new TimelineCursor(Time::parse('2026-11-11T10:03:00Z'), 'incoming-b'),
 			)),
 		);
+		self::assertSame(
+			['own-dm'],
+			array_map(
+				static fn (Post $post): string => $post->id,
+				$repository->directTimelineForUser(
+					'alice',
+					10,
+					after: new TimelineCursor(Time::parse('2026-11-11T10:03:00Z'), 'incoming-b'),
+				),
+			),
+		);
 		self::assertSame([], $repository->directTimelineForUser('nobody', 10));
 	}
 
