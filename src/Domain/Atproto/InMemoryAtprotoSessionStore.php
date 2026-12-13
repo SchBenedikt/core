@@ -46,6 +46,19 @@ final class InMemoryAtprotoSessionStore implements AtprotoSessionStore
 		$this->sessions[$localUserId] = $session;
 	}
 
+	public function saveIfUnchanged(string $localUserId, AtprotoOAuthSession $expected, AtprotoOAuthSession $session): bool
+	{
+		$this->assertUserId($localUserId);
+		$stored = $this->sessions[$localUserId] ?? null;
+		if ($stored === null || $stored->refreshToken !== $expected->refreshToken) {
+			return false;
+		}
+
+		$this->sessions[$localUserId] = $session;
+
+		return true;
+	}
+
 	private function assertUserId(string $localUserId): void
 	{
 		if ($localUserId === '' || trim($localUserId) !== $localUserId) {

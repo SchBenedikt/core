@@ -62,6 +62,24 @@ export interface Notification {
 export interface NotificationPage {
 	notifications: Notification[];
 	unreadCount: number;
+	/** True while the server has more rows behind the returned page. */
+	hasMore: boolean;
+	/** Cursor (notification id) for the next page; pass as `before`. */
+	nextBefore: string | null;
+	/** Tie-breaker cursor for the next page; pass as `before_id`. */
+	nextBeforeId: string | null;
+}
+
+/**
+ * One server-paged timeline page. `nextBefore`/`nextBeforeId` are the
+ * cursor pair for the next request (sent back unchanged as `before` and
+ * `before_id`); `hasMore` is authoritative, a short page is not.
+ */
+export interface TimelinePage {
+	posts: Post[];
+	hasMore: boolean;
+	nextBefore: string | null;
+	nextBeforeId: string | null;
 }
 
 export interface CreatePostInput {

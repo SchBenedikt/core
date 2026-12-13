@@ -71,6 +71,7 @@ export function useActorProfile(accountId: Ref<string>): ActorProfileState {
 			return;
 		}
 
+		const expectedGeneration = generation;
 		busy.value = true;
 		error.value = null;
 
@@ -79,13 +80,19 @@ export function useActorProfile(accountId: Ref<string>): ActorProfileState {
 				? await api.unfollowAccount(current.id)
 				: await api.followAccount(current.id);
 
-			if (account.value?.id === current.id) {
+			if (!disposed && expectedGeneration === generation && account.value?.id === current.id) {
 				account.value = { ...account.value, relationship };
 			}
 		} catch (failure) {
-			error.value = toUiFailure(failure);
+			// A failure for a previous profile must not land on the profile
+			// that replaced it while the request was in flight.
+			if (!disposed && expectedGeneration === generation && account.value?.id === current.id) {
+				error.value = toUiFailure(failure);
+			}
 		} finally {
-			busy.value = false;
+			if (!disposed && expectedGeneration === generation) {
+				busy.value = false;
+			}
 		}
 	}
 

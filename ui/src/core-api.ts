@@ -15,6 +15,7 @@ import type {
 	NotificationPage,
 	Post,
 	Relationship,
+	TimelinePage,
 	UiCapabilitiesReport,
 	UiCapabilityReason,
 	UiFeatureCapability,
@@ -38,6 +39,8 @@ export const MAX_CONTENT_WARNING_LENGTH = 200;
 export interface PublicTimelineOptions {
 	limit?: number;
 	before?: string;
+	/** Tie-breaker of the previous page's last row; sent as `before_id`. */
+	beforeId?: string;
 }
 
 /**
@@ -68,8 +71,21 @@ export function normalizeNotificationLimit(limit: number | undefined): number {
 export class CoreApi {
 	constructor(private readonly bridge: HostBridge) {}
 
+	async publicTimelinePage(options: PublicTimelineOptions = {}): Promise<TimelinePage> {
+		return this.timelinePage(coreRoutes.publicTimeline, options);
+	}
+
+	async hashtagTimelinePage(tag: string, options: PublicTimelineOptions = {}): Promise<TimelinePage> {
+		const normalized = tag.trim().replace(/^#/, '');
+		if (normalized === '') {
+			throw new UiApiError(400, 'invalid_tag', 'A hashtag is required.');
+		}
+
+		return this.timelinePage(coreRoutes.hashtagTimeline(normalized), options);
+	}
+
 	async publicTimeline(options: PublicTimelineOptions = {}): Promise<Post[]> {
-		return this.timeline(coreRoutes.publicTimeline, options);
+		return (await this.publicTimelinePage(options)).posts;
 	}
 
 	async hashtagTimeline(tag: string, options: PublicTimelineOptions = {}): Promise<Post[]> {
@@ -78,7 +94,7 @@ export class CoreApi {
 			throw new UiApiError(400, 'invalid_tag', 'A hashtag is required.');
 		}
 
-		return this.timeline(coreRoutes.hashtagTimeline(normalized), options);
+		return (await this.hashtagTimelinePage(tag, options)).posts;
 	}
 
 	async getPost(id: string): Promise<Post> {
@@ -141,15 +157,24 @@ export class CoreApi {
 		return relationshipFrom(data);
 	}
 
-	async notifications(options: { limit?: number; before?: string } = {}): Promise<NotificationPage> {
+	async notifications(options: { limit?: number; before?: string; beforeId?: string } = {}): Promise<NotificationPage> {
 		const query: Record<string, string> = {
 			limit: String(normalizeNotificationLimit(options.limit)),
 		};
 		if (options.before !== undefined && options.before !== '') {
 			query.before = options.before;
 		}
+		if (options.beforeId !== undefined && options.beforeId !== '') {
+			query.before_id = options.beforeId;
+		}
 
-		const data = await this.request<{ notifications?: unknown; unread_count?: unknown }>({
+		const data = await this.request<{
+			notifications?: unknown;
+			unread_count?: unknown;
+			has_more?: unknown;
+			next_before?: unknown;
+			next_before_id?: unknown;
+		}>({
 			method: 'GET',
 			path: coreRoutes.notifications,
 			query,
@@ -159,9 +184,22 @@ export class CoreApi {
 			throw new UiApiError(502, 'invalid_response', 'The notification response is incomplete.');
 		}
 
+		const hasExplicitMore = typeof data.has_more === 'boolean';
+		const nextBefore = typeof data.next_before === 'string' && data.next_before !== ''
+			? data.next_before
+			: null;
+		const nextBeforeId = typeof data.next_before_id === 'string' && data.next_before_id !== ''
+			? data.next_before_id
+			: null;
+
 		return {
 			notifications: data.notifications as Notification[],
 			unreadCount: data.unread_count,
+			// Older cores omit the cursor metadata; fall back to the page
+			// length so a host on an old core keeps paging as before.
+			hasMore: hasExplicitMore ? data.has_more as boolean : data.notifications.length === normalizeNotificationLimit(options.limit),
+			nextBefore,
+			nextBeforeId: nextBeforeId ?? nextBefore,
 		};
 	}
 
@@ -448,7 +486,7 @@ export class CoreApi {
 		return data.feed as unknown as AtprotoFeedGenerator;
 	}
 
-	private async timeline(path: string, options: PublicTimelineOptions): Promise<Post[]> {
+	private async timelinePage(path: string, options: PublicTimelineOptions): Promise<TimelinePage> {
 		const query: Record<string, string> = {
 			limit: String(normalizeTimelineLimit(options.limit)),
 		};
@@ -456,8 +494,16 @@ export class CoreApi {
 		if (options.before !== undefined && options.before !== '') {
 			query.before = options.before;
 		}
+		if (options.beforeId !== undefined && options.beforeId !== '') {
+			query.before_id = options.beforeId;
+		}
 
-		const data = await this.request<{ posts?: unknown }>({
+		const data = await this.request<{
+			posts?: unknown;
+			has_more?: unknown;
+			next_before?: unknown;
+			next_before_id?: unknown;
+		}>({
 			method: 'GET',
 			path,
 			query,
@@ -467,7 +513,31 @@ export class CoreApi {
 			throw new UiApiError(502, 'invalid_response', 'The timeline response has no posts array.');
 		}
 
-		return data.posts as Post[];
+		const posts = data.posts as Post[];
+		const nextBefore = typeof data.next_before === 'string' && data.next_before !== ''
+			? data.next_before
+			: null;
+		const nextBeforeId = typeof data.next_before_id === 'string' && data.next_before_id !== ''
+			? data.next_before_id
+			: null;
+		const hasExplicitMore = typeof data.has_more === 'boolean';
+
+		return {
+			posts,
+			// Older cores omit the cursor metadata. Fall back to the last
+			// row's timestamp/id so an old core still pages, knowing the
+			// identical-timestamp seam stays with that core.
+			hasMore: hasExplicitMore
+				? data.has_more as boolean
+				: posts.length === normalizeTimelineLimit(options.limit),
+			nextBefore: nextBefore ?? (hasExplicitMore ? null : posts.at(-1)?.published_at ?? null),
+			nextBeforeId: nextBeforeId
+				?? (hasExplicitMore ? null : posts.at(-1)?.id ?? null),
+		};
+	}
+
+	private async timeline(path: string, options: PublicTimelineOptions): Promise<Post[]> {
+		return (await this.timelinePage(path, options)).posts;
 	}
 
 	private async request<T>(request: {

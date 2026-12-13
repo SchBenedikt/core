@@ -172,7 +172,12 @@
                             "read": false
                         }
                     ],
-                    "unread_count": 2
+                    "unread_count": 2,
+                    "has_more": false,
+                    "next_before": null,
+                    "next_before_id": null,
+                    "scanned": 2,
+                    "count": 2
                 }
             }
         },

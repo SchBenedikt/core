@@ -9,8 +9,6 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Api;
 
-use AlohaSocial\Core\Domain\Filter\FilterAction;
-use AlohaSocial\Core\Domain\Filter\FilterContext;
 use AlohaSocial\Core\Domain\Post\PostRepository;
 use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
@@ -21,29 +19,33 @@ use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\LocalAccountService;
 use AlohaSocial\Core\Service\ValidationException;
 
-use function is_array;
-use function is_string;
-use function max;
+use function array_slice;
+use function count;
 
 /**
  * `GET /api/v1/notifications?limit=&before=`
  *
- * One page of the caller's unread notifications, newest first, plus the
- * current unread count. The cursor is a notification id owned by the caller,
- * so a page cannot probe another account's events.
+ * One page of the caller's notifications, newest first, plus the current
+ * unread count. The cursor is a notification id owned by the caller, so a
+ * page cannot probe another account's events.
  *
  * Keyword rules run here too: a hidden notification is removed and a warned
- * one carries its `filtered` evidence. The count is reduced by the hidden
- * unread rows on the returned page — the handler only sees that page, so the
- * adjustment is bounded by it rather than scanning the whole inbox.
+ * one carries its `filtered` evidence. A page is filled past hidden rows
+ * within a bounded scan budget and reports `has_more`/`next_before` from
+ * the scan, so a short or empty filtered page never ends pagination early.
+ * The unread count is the globally filtered count, identical to the one the
+ * unread-count endpoint returns (see {@see NotificationFilter}).
  */
 final class NotificationsHandler implements Handler
 {
+	private readonly NotificationFilter $filter;
+
 	public function __construct(
 		private readonly LocalAccountService $accounts,
-		private readonly ?FilterService $filters = null,
-		private readonly ?PostRepository $posts = null,
+		?FilterService $filters = null,
+		?PostRepository $posts = null,
 	) {
+		$this->filter = new NotificationFilter($accounts, $filters, $posts);
 	}
 
 	public function handle(Request $request): Response
@@ -60,53 +62,26 @@ final class NotificationsHandler implements Handler
 			LocalAccountService::MAX_NOTIFICATION_LIMIT,
 		);
 		$before = $request->queryParam('before');
+		$beforeId = $request->queryParam('before_id');
 
 		try {
-			$page = $this->accounts->notifications(
-				$userId,
-				min(LocalAccountService::MAX_NOTIFICATION_LIMIT, $limit * 2),
-				$before,
-			);
+			$cursor = $before ?? $beforeId;
+			$page = $this->filter->page($userId, $limit, $cursor);
+			$unreadCount = $this->filter->unreadCount($userId);
 		} catch (ValidationException $exception) {
 			throw HttpException::validationFailed($exception->fields(), $exception->getMessage());
 		} catch (DatabaseException) {
 			throw new HttpException(503, 'notifications_unavailable', 'Notification storage is not available.');
 		}
 
-		if ($this->filters !== null && $this->posts !== null) {
-			$kept = [];
-			$hiddenUnread = 0;
-			foreach ($page['notifications'] as $notification) {
-				$postId = $notification['post_id'] ?? null;
-				$match = null;
-				if (is_string($postId)) {
-					$post = $this->posts->find($postId);
-					if ($post !== null && !$post->isDeleted()) {
-						$match = $this->filters->matchPost($userId, FilterContext::Notifications, $post);
-					}
-				}
-
-				if ($match?->action === FilterAction::Hide) {
-					if (($notification['read'] ?? false) !== true) {
-						$hiddenUnread++;
-					}
-
-					continue;
-				}
-
-				if ($match !== null) {
-					$notification['filtered'] = [$this->filters->filterBlock($match)];
-				}
-
-				$kept[] = $notification;
-			}
-
-			$page['notifications'] = $kept;
-			$page['unread_count'] = max(0, ($page['unread_count'] ?? 0) - $hiddenUnread);
-		}
-
-		$page['notifications'] = array_slice($page['notifications'], 0, $limit);
-
-		return Response::json($page);
+		return Response::json([
+			'notifications' => array_slice($page['notifications'], 0, $limit),
+			'unread_count' => $unreadCount,
+			'has_more' => $page['has_more'],
+			'next_before' => $page['next_before'],
+			'next_before_id' => $page['next_before_id'],
+			'scanned' => $page['scanned'],
+			'count' => count($page['notifications']),
+		]);
 	}
 }

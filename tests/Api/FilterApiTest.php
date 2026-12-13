@@ -293,6 +293,73 @@ final class FilterApiTest extends TestCase
 		self::assertSame(0, $page['unread_count']);
 	}
 
+	public function testHiddenNotificationsBeyondTheFirstPageAreCountedAndSkipped(): void
+	{
+		// 45 hidden unread rows plus one visible older row. The old handler
+		// only looked at the first page, so the count stayed wrong and the
+		// short first page ended pagination before the visible row.
+		$visiblePost = $this->createPost('an ordinary mention');
+		$hiddenPost = $this->createPost('a spoiler mention');
+		$this->notifications->insert(new Notification(
+			id: 'notification-visible',
+			recipientId: 'alice',
+			actorId: 'bob',
+			type: NotificationType::Mention,
+			postId: $visiblePost,
+			createdAt: Time::parse('2026-11-11T09:00:00Z'),
+		));
+		for ($index = 44; $index >= 0; --$index) {
+			$this->notifications->insert(new Notification(
+				id: sprintf('notification-hidden-%02d', $index),
+				recipientId: 'alice',
+				actorId: 'bob',
+				type: NotificationType::Mention,
+				postId: $hiddenPost,
+				createdAt: Time::parse('2026-11-11T09:30:00Z')->modify(sprintf('+%d seconds', $index)),
+			));
+		}
+		$this->createFilter('hide', ['notifications'], 'spoiler');
+
+		$page = $this->request('GET', '/api/v1/notifications', [], 'alice', [], ['limit' => '5'])->decodedBody();
+		self::assertSame(['notification-visible'], array_column($page['notifications'], 'id'));
+		self::assertSame(1, $page['unread_count']);
+		self::assertFalse($page['has_more']);
+
+		$count = $this->request('GET', '/api/v1/notifications/unread_count')->decodedBody();
+		self::assertSame(1, $count['count']);
+	}
+
+	public function testNotificationsPageFillsPastAHiddenFirstPage(): void
+	{
+		$start = Time::parse('2026-11-11T09:00:00Z');
+		for ($index = 0; $index < 5; ++$index) {
+			$post = $this->createPost('secret notification ' . $index);
+			$this->notifications->insert(new Notification(
+				id: 'notification-hidden-' . $index,
+				recipientId: 'alice',
+				actorId: 'bob',
+				type: NotificationType::Mention,
+				postId: $post,
+				createdAt: $start->modify('+' . $index . ' seconds'),
+			));
+		}
+		$visiblePost = $this->createPost('ordinary notification');
+		$this->notifications->insert(new Notification(
+			id: 'notification-visible',
+			recipientId: 'alice',
+			actorId: 'bob',
+			type: NotificationType::Mention,
+			postId: $visiblePost,
+			createdAt: $start->modify('-60 seconds'),
+		));
+		$this->createFilter('hide', ['notifications'], 'secret');
+
+		$first = $this->request('GET', '/api/v1/notifications', [], 'alice', [], ['limit' => '2'])->decodedBody();
+		self::assertSame(['notification-visible'], array_column($first['notifications'], 'id'));
+		self::assertFalse($first['has_more']);
+		self::assertSame(1, $first['unread_count']);
+	}
+
 	public function testAKeywordMatchIsCaseInsensitiveAndWholeWordAware(): void
 	{
 		$hidden = $this->createPost('That SPOILER again');

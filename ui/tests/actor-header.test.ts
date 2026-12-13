@@ -124,6 +124,34 @@ describe('ActorHeader', () => {
 		expect(wrapper.get('button').text()).toBe('Follow');
 	});
 
+	it('does not show a follow error from the previous profile after a switch', async () => {
+		let rejectFollow: ((response: ReturnType<typeof errorResponse>) => void) | undefined;
+		const pending = new Promise<ReturnType<typeof errorResponse>>((resolve) => {
+			rejectFollow = resolve;
+		});
+		const bridge = new FakeHostBridge({
+			responses: {
+				'GET /api/v1/accounts/bob': accountResponse(account('bob')),
+				'GET /api/v1/accounts/carol': accountResponse(account('carol')),
+				'POST /api/v1/accounts/bob/follow': () => pending,
+			},
+		});
+		const wrapper = mountHeader(bridge);
+		await flushPromises();
+
+		const following = wrapper.get('button').trigger('click');
+		await wrapper.setProps({ accountId: 'carol' });
+		await flushPromises();
+		expect(wrapper.text()).toContain('@carol');
+
+		rejectFollow?.(errorResponse(422, 'validation_failed', 'You cannot follow bob.'));
+		await following;
+		await flushPromises();
+
+		expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+		expect(wrapper.text()).toContain('@carol');
+	});
+
 	it('reloads when the account id changes', async () => {
 		const bridge = new FakeHostBridge({
 			responses: {

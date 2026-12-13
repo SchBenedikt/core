@@ -217,16 +217,19 @@ final class AtprotoSearchService
 		}
 
 		if ($accountDid !== null) {
-			if (!$accounts instanceof AtprotoAccountCollectionResolver) {
-				throw new AtprotoAccountNotConnectedException();
-			}
-
-			$account = null;
-			foreach ($accounts->resolveAll($localUserId) as $candidate) {
-				if ($candidate->did === $accountDid) {
-					$account = $candidate;
-					break;
+			if ($accounts instanceof AtprotoAccountCollectionResolver) {
+				$account = null;
+				foreach ($accounts->resolveAll($localUserId) as $candidate) {
+					if ($candidate->did === $accountDid) {
+						$account = $candidate;
+						break;
+					}
 				}
+			} else {
+				// Same fallback as publication: a plain resolver that answers
+				// with the requested DID serves the explicit-account read.
+				$resolved = $accounts->resolve($localUserId);
+				$account = $resolved?->did === $accountDid ? $resolved : null;
 			}
 		} else {
 			$account = $accounts->resolve($localUserId);
