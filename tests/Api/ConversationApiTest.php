@@ -295,6 +295,42 @@ final class ConversationApiTest extends TestCase
 		self::assertSame([], $after);
 	}
 
+	public function testTheMastodonListPagesForwardWithSinceAndMinId(): void
+	{
+		$first = $this->post('older', 'direct', recipientIds: ['bob'])->decodedBody()['post'];
+		$this->clock->advance(1);
+		$newer = $this->post('newer', 'direct', recipientIds: ['carol'])->decodedBody()['post'];
+
+		$mastodon = MastodonApiConfig::DEFAULT_PREFIX;
+		foreach (['since_id', 'min_id'] as $parameter) {
+			$response = $this->app->handle(new Request(
+				'GET',
+				$mastodon . '/conversations',
+				query: [$parameter => $first['id']],
+				userId: 'alice',
+				scopes: ['read:conversations'],
+			));
+			self::assertSame(200, $response->status, json_encode($response->decodedBody(), JSON_THROW_ON_ERROR));
+			self::assertSame([$newer['id']], array_column($response->decodedBody(), 'id'));
+		}
+
+		$combined = $this->app->handle(new Request(
+			'GET',
+			$mastodon . '/conversations',
+			query: ['max_id' => $newer['id'], 'min_id' => $first['id']],
+			userId: 'alice',
+			scopes: ['read:conversations'],
+		));
+		self::assertSame(422, $combined->status);
+		self::assertSame(404, $this->app->handle(new Request(
+			'GET',
+			$mastodon . '/conversations',
+			query: ['since_id' => 'missing'],
+			userId: 'alice',
+			scopes: ['read:conversations'],
+		))->status);
+	}
+
 	public function testAMutedConversationReportsTheMute(): void
 	{
 		$root = $this->post('hello', 'direct', recipientIds: ['bob'])->decodedBody()['post'];

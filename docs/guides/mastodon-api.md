@@ -90,14 +90,14 @@ not_found`, invalid input is `422 validation_failed`, and the route needs
 
 The public hashtag timeline at `GET /api/mastodon/v1/timelines/tag/{tag}`
 returns local public statuses carrying the normalized hashtag. It supports
-`limit` and `max_id` with a next-page `Link` header. `since_id` and `min_id`
-are rejected until the shared hashtag repository supports stable forward
-pagination.
+`limit`, `max_id`, `since_id` and `min_id` (`since_id` and `min_id` are the
+same forward cursor) with a next-page `Link` header.
 
 The authenticated home timeline at `GET /api/mastodon/v1/timelines/home`
 combines the caller's local and accepted-follow remote posts and boosts. It
-requires `read:statuses`, supports `limit`, `max_id` and `since_id`, and returns
-a `Link` next-page cursor; `min_id` is not supported on this route.
+requires `read:statuses`, supports `limit`, `max_id`, `since_id` and `min_id`
+(`since_id` and `min_id` are the same forward cursor), and returns
+ a `Link` next-page cursor.
 
 The home, public and hashtag timelines honor the reader's stored feed
 preferences (`reply_mode`, `hide_boosts`, `sources` and `languages`, managed

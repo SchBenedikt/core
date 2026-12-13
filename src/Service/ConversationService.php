@@ -118,8 +118,15 @@ final class ConversationService
 		int $limit,
 		?string $before = null,
 		?string $beforeId = null,
+		?string $after = null,
+		?string $afterId = null,
 	): ConversationPage {
-		$scan = $this->scanRoots($userId, $limit, $this->cursor($before, $beforeId));
+		$scan = $this->scanRoots(
+			$userId,
+			$limit,
+			$this->cursor($before, $beforeId),
+			$this->cursor($after, $afterId),
+		);
 
 		$conversations = [];
 		foreach (array_keys($scan['roots']) as $rootId) {
@@ -349,7 +356,7 @@ final class ConversationService
 	 *
 	 * @throws InvalidCursorException
 	 */
-	private function scanRoots(string $userId, ?int $limit, ?TimelineCursor $cursor): array
+	private function scanRoots(string $userId, ?int $limit, ?TimelineCursor $cursor, ?TimelineCursor $after = null): array
 	{
 		$roots = [];
 		$cursorPost = null;
@@ -359,7 +366,9 @@ final class ConversationService
 		$scanned = 0;
 
 		while ($scanned < self::MAX_SCAN_POSTS) {
-			$batch = $this->posts->directTimelineForUser($userId, self::SCAN_BATCH, $scanCursor);
+			$batch = $after !== null
+				? $this->posts->directTimelineForUser($userId, self::SCAN_BATCH, null, $after)
+				: $this->posts->directTimelineForUser($userId, self::SCAN_BATCH, $scanCursor);
 			if ($batch === []) {
 				$exhausted = true;
 				break;

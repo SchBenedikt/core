@@ -3826,7 +3826,8 @@ final class MastodonService
 	 *
 	 * Paging is by message: `max_id` continues after the newest message of the
 	 * last returned thread, which is also the `Link` cursor the handler sends.
-	 * `since_id`/`min_id` are refused rather than silently ignored.
+	 * `since_id` and `min_id` are the same forward cursor here (exclusively
+	 * newer messages, newest first); they cannot be combined with `max_id`.
 	 *
 	 * @return array{conversations: list<array<string, mixed>>, next_max_id: ?string}
 	 */
@@ -3838,11 +3839,12 @@ final class MastodonService
 		?string $minId,
 	): array {
 		$this->requireEnabled();
-		if ($sinceId !== null && $sinceId !== '' || $minId !== null && $minId !== '') {
+		$since = $sinceId !== null && $sinceId !== '' ? $sinceId : ($minId !== null && $minId !== '' ? $minId : null);
+		if ($maxId !== null && $maxId !== '' && $since !== null) {
 			throw new MastodonRequestException(
 				422,
 				'validation_failed',
-				'Only max_id paging is supported for conversations.',
+				'max_id and since_id/min_id cannot be combined.',
 			);
 		}
 
@@ -3857,11 +3859,24 @@ final class MastodonService
 			$beforeId = $post->id;
 		}
 
+		$after = null;
+		$afterId = null;
+		if ($since !== null) {
+			$post = $this->posts->find($since);
+			if ($post === null || $post->isDeleted()) {
+				throw new MastodonRequestException(404, 'not_found', 'Conversation cursor not found.');
+			}
+			$after = $post->publishedAt;
+			$afterId = $post->id;
+		}
+
 		$page = $this->requireConversations()->page(
 			$userId,
 			$this->clamp($limit),
 			$before?->format('Y-m-d\\TH:i:s\\Z'),
 			$beforeId,
+			$after?->format('Y-m-d\\TH:i:s\\Z'),
+			$afterId,
 		);
 
 		$conversations = [];

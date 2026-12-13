@@ -645,8 +645,12 @@ final class InMemoryPostRepository implements PostRepository, PostSearchReposito
 		);
 	}
 
-	public function directTimelineForUser(string $userId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
-	{
+	public function directTimelineForUser(
+		string $userId,
+		int $limit,
+		DateTimeImmutable|TimelineCursor|null $before = null,
+		DateTimeImmutable|TimelineCursor|null $after = null,
+	): array {
 		return $this->slice(
 			array_values(array_filter(
 				$this->posts,
@@ -658,6 +662,8 @@ final class InMemoryPostRepository implements PostRepository, PostSearchReposito
 			$limit,
 			$before instanceof TimelineCursor ? $before->publishedAt : $before,
 			$before instanceof TimelineCursor ? $before->id : null,
+			$after instanceof TimelineCursor ? $after->publishedAt : $after,
+			$after instanceof TimelineCursor ? $after->id : null,
 		);
 	}
 
