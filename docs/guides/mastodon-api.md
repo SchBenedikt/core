@@ -307,7 +307,12 @@ A status write with `scheduled_at` (`POST /statuses`) stores a
 `GET /scheduled_statuses/{id}`, `PUT /scheduled_statuses/{id}` (new
 `scheduled_at`) and `DELETE /scheduled_statuses/{id}` list, read, move and
 cancel it. Only the owner can see a schedule; the neutral routes are
-`/api/v1/scheduled-posts`.
+`/api/v1/scheduled-posts`. The list pages newest first with `limit` plus
+the Mastodon cursors `max_id` (older), `since_id` and `min_id` (newer,
+the same forward cursor) — combining them is `422`, an unknown or foreign
+cursor is `404` — and a non-empty page carries a `Link` header. The
+neutral list takes `before` (older) and `after` (newer) instead, with the
+same rules.
 
 A schedule needs at least five minutes of lead time (configurable) and counts
 against a per-account daily quota. A `poll` parameter is stored unresolved:

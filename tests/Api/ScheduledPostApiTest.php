@@ -326,6 +326,59 @@ final class ScheduledPostApiTest extends TestCase
 		self::assertSame($scheduled['id'], $list->decodedBody()[0]['id']);
 	}
 
+	public function testMastodonScheduledStatusesPageByAccountCursor(): void
+	{
+		$ids = [];
+		foreach (['One', 'Two', 'Three'] as $text) {
+			$ids[] = $this->create($text, $this->in(600))->decodedBody()['scheduled_post']['id'];
+			$this->clock->advance(1);
+		}
+
+		$list = fn (array $query): Response => $this->app->handle(new Request(
+			method: 'GET',
+			path: '/api/mastodon/v1/scheduled_statuses',
+			query: $query,
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+		$listIds = static fn (Response $response): array => array_map(
+			static fn (array $row): string => (string) $row['id'],
+			$response->decodedBody(),
+		);
+
+		// Newest first; all three rows share the creation order of the inserts,
+		// so the page walks them in reverse insertion order.
+		$first = $list(['limit' => '2']);
+		self::assertSame(200, $first->status);
+		self::assertSame([$ids[2], $ids[1]], $listIds($first));
+		self::assertStringContainsString('max_id=' . $ids[1], $first->header('Link'));
+
+		self::assertSame([$ids[0]], $listIds($list(['limit' => '2', 'max_id' => $ids[1]])));
+		self::assertSame([$ids[2]], $listIds($list(['since_id' => $ids[1]])));
+		self::assertSame([$ids[2]], $listIds($list(['min_id' => $ids[1]])));
+
+		self::assertSame(422, $list(['max_id' => $ids[1], 'since_id' => $ids[0]])->status);
+		self::assertSame(404, $list(['max_id' => 'missing-schedule'])->status);
+
+		// The neutral route keeps its own `before`/`after` names.
+		$neutral = fn (array $query): Response => $this->app->handle(new Request(
+			method: 'GET',
+			path: '/api/v1/scheduled-posts',
+			query: $query,
+			userId: 'alice',
+		));
+		$neutralIds = static fn (Response $response): array => array_map(
+			static fn (array $row): string => (string) $row['id'],
+			$response->decodedBody()['scheduled_posts'],
+		);
+
+		self::assertSame([$ids[2], $ids[1]], $neutralIds($neutral(['limit' => '2'])));
+		self::assertSame([$ids[0]], $neutralIds($neutral(['before' => $ids[1]])));
+		self::assertSame([$ids[2]], $neutralIds($neutral(['after' => $ids[1]])));
+		self::assertSame(422, $neutral(['before' => $ids[1], 'after' => $ids[0]])->status);
+		self::assertSame(422, $neutral(['before' => 'missing-schedule'])->status);
+	}
+
 	public function testAMastodonScheduledPollIsStoredAndPublished(): void
 	{
 		$response = $this->app->handle(new Request(

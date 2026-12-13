@@ -311,20 +311,33 @@ final class ScheduledPostService
 	 *
 	 * The cursor is a schedule id owned by the caller; a foreign id is a
 	 * validation error rather than an empty page, so paging cannot be used to
-	 * test whether somebody else's schedule exists.
+	 * test whether somebody else's schedule exists. `$before` pages older,
+	 * `$after` pages newer (the forward twin, used by the Mastodon
+	 * `since_id`/`min_id` cursors); the two cannot be combined.
 	 *
 	 * @throws ValidationException
 	 *
 	 * @return list<ScheduledPost>
 	 */
-	public function forAuthor(string $authorId, int $limit, ?string $before = null): array
+	public function forAuthor(string $authorId, int $limit, ?string $before = null, ?string $after = null): array
 	{
 		$limit = max(1, min(self::MAX_LIMIT, $limit));
 		$beforeAt = null;
 		$beforeId = null;
+		$afterAt = null;
+		$afterId = null;
 
-		if ($before !== null && trim($before) !== '') {
-			$cursor = $this->scheduled->find(trim($before));
+		$before = $before !== null && trim($before) !== '' ? trim($before) : null;
+		$after = $after !== null && trim($after) !== '' ? trim($after) : null;
+
+		if ($before !== null && $after !== null) {
+			throw new ValidationException([
+				'before' => 'The before and after cursors cannot be combined.',
+			]);
+		}
+
+		if ($before !== null) {
+			$cursor = $this->scheduled->find($before);
 			if ($cursor === null || $cursor->authorId !== $authorId) {
 				throw new ValidationException(['before' => 'The schedule cursor does not exist for this account.']);
 			}
@@ -333,7 +346,17 @@ final class ScheduledPostService
 			$beforeId = $cursor->id;
 		}
 
-		return $this->scheduled->forAuthor($authorId, $limit, $beforeAt, $beforeId);
+		if ($after !== null) {
+			$cursor = $this->scheduled->find($after);
+			if ($cursor === null || $cursor->authorId !== $authorId) {
+				throw new ValidationException(['after' => 'The schedule cursor does not exist for this account.']);
+			}
+
+			$afterAt = $cursor->createdAt;
+			$afterId = $cursor->id;
+		}
+
+		return $this->scheduled->forAuthor($authorId, $limit, $beforeAt, $beforeId, $afterAt, $afterId);
 	}
 
 	/**

@@ -30,6 +30,8 @@ interface ScheduledPostRepository
 
 	/**
 	 * Newest first, with the id as the tie-breaker so paging is stable.
+	 * `$after`/`$afterId` are the forward twin of the `before` cursor: rows
+	 * strictly newer than the given position, still newest first.
 	 *
 	 * @return list<ScheduledPost>
 	 */
@@ -38,6 +40,8 @@ interface ScheduledPostRepository
 		int $limit,
 		?DateTimeImmutable $before = null,
 		?string $beforeId = null,
+		?DateTimeImmutable $after = null,
+		?string $afterId = null,
 	): array;
 
 	/**
