@@ -273,17 +273,27 @@ final class MastodonService
 	 *
 	 * @return list<array<string, mixed>>
 	 */
-	public function hashtagTimeline(string $tag, int $limit, ?string $maxId, ?string $userId): array
+	public function hashtagTimeline(string $tag, int $limit, ?string $maxId, ?string $userId, ?string $sinceId = null, ?string $minId = null): array
 	{
 		$this->requireEnabled();
 		if ($this->homeTimelines === null) {
 			throw new MastodonRequestException(503, 'timeline_not_configured', 'Hashtag timeline storage is not configured.');
+		}
+		$since = $sinceId !== null && $sinceId !== '' ? $sinceId : ($minId !== null && $minId !== '' ? $minId : null);
+		if ($maxId !== null && $maxId !== '' && $since !== null) {
+			throw new MastodonRequestException(422, 'validation_failed', 'max_id and since_id/min_id cannot be combined.');
 		}
 		[$before, $beforeId] = [null, null];
 		if ($maxId !== null && $maxId !== '') {
 			$post = $this->cursorPost($maxId);
 			$before = $post->publishedAt;
 			$beforeId = $post->id;
+		}
+		[$after, $afterId] = [null, null];
+		if ($since !== null) {
+			$post = $this->cursorPost($since);
+			$after = $post->publishedAt;
+			$afterId = $post->id;
 		}
 
 		try {
@@ -294,6 +304,8 @@ final class MastodonService
 				$beforeId,
 				hideReplies: $this->replyMode($userId) === FeedPreference::REPLY_MODE_NONE,
 				viewerId: $userId,
+				after: $after?->format('Y-m-d\\TH:i:s\\Z'),
+				afterId: $afterId,
 			);
 		} catch (\AlohaSocial\Core\Service\InvalidHashtagException $exception) {
 			throw new MastodonRequestException(422, 'validation_failed', $exception->getMessage());
@@ -316,15 +328,16 @@ final class MastodonService
 	 *
 	 * @return list<array<string, mixed>>
 	 */
-	public function homeTimeline(string $userId, int $limit, ?string $maxId, ?string $sinceId): array
+	public function homeTimeline(string $userId, int $limit, ?string $maxId, ?string $sinceId, ?string $minId = null): array
 	{
 		$this->requireEnabled();
 		if ($this->homeTimelines === null || $this->remotePosts === null) {
 			throw new MastodonRequestException(503, 'timeline_not_configured', 'Home timeline storage is not configured.');
 		}
 
-		if ($maxId !== null && $maxId !== '' && $sinceId !== null && $sinceId !== '') {
-			throw new MastodonRequestException(422, 'validation_failed', 'max_id and since_id cannot be combined.');
+		$sinceId = $sinceId !== null && $sinceId !== '' ? $sinceId : ($minId !== null && $minId !== '' ? $minId : null);
+		if ($maxId !== null && $maxId !== '' && $sinceId !== null) {
+			throw new MastodonRequestException(422, 'validation_failed', 'max_id and since_id/min_id cannot be combined.');
 		}
 
 		$cursorId = null;
@@ -2438,17 +2451,18 @@ final class MastodonService
 	 *
 	 * @return list<array<string, mixed>>
 	 */
-	public function followRequests(string $userId, int $limit, ?string $maxId, ?string $sinceId): array
+	public function followRequests(string $userId, int $limit, ?string $maxId, ?string $sinceId, ?string $minId = null): array
 	{
 		$this->requireEnabled();
 		$this->requireLocalAccount($userId);
 		$requests = $this->requireFollowRequests();
+		$since = $sinceId !== null && $sinceId !== '' ? $sinceId : ($minId !== null && $minId !== '' ? $minId : null);
 		try {
 			$pending = $requests->pendingBetweenActors(
 				$userId,
 				$this->clampAccountList($limit),
 				$maxId,
-				$sinceId,
+				$since,
 			);
 		} catch (PendingFollowCursorUnavailableException $exception) {
 			throw new MastodonRequestException(

@@ -1045,6 +1045,13 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 				$repository->hashtagTimeline('tech', 10),
 			),
 		);
+					self::assertSame(
+			['t2'],
+			array_map(
+				static fn (RemotePost $post): string => $post->activityId,
+				$repository->hashtagTimeline('news', 10, after: new TimelineCursor(Time::parse('2026-11-11T10:00:00Z'), 't1')),
+			),
+		);
 		self::assertSame([], $repository->hashtagTimeline('missing', 10));
 	}
 

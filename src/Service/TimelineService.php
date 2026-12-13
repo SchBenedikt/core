@@ -246,6 +246,8 @@ final class TimelineService
 		bool $hideReplies = false,
 		?string $viewerId = null,
 		TimelineScope $scope = TimelineScope::Local,
+		?string $after = null,
+		?string $afterId = null,
 	): array
 	{
 		$normalized = Hashtags::normalize($tag);
@@ -257,11 +259,14 @@ final class TimelineService
 		$cursor = $this->cursor($before, $beforeId);
 		$beforeTime = $cursor instanceof TimelineCursor ? $cursor->publishedAt : $cursor;
 		$beforeKey = $cursor instanceof TimelineCursor ? $cursor->id : null;
+		$afterCursor = $this->cursor($after, $afterId);
+		$afterTime = $afterCursor instanceof TimelineCursor ? $afterCursor->publishedAt : $afterCursor;
+		$afterKey = $afterCursor instanceof TimelineCursor ? $afterCursor->id : null;
 
 		$remote = $this->remoteRows(
 			$scope,
 			null,
-			fn (): array => $this->remotePosts?->hashtagTimeline($normalized, $limit, $cursor, $hideReplies) ?? [],
+			fn (): array => $this->remotePosts?->hashtagTimeline($normalized, $limit, $cursor, $hideReplies, $afterCursor) ?? [],
 		);
 
 		if ($remote === null) {
@@ -274,6 +279,8 @@ final class TimelineService
 					$beforeTime,
 					$beforeKey,
 					$hideReplies,
+					$afterTime,
+					$afterKey,
 				),
 				$viewerId,
 			);
@@ -281,7 +288,7 @@ final class TimelineService
 
 		$local = $scope === TimelineScope::Federated
 			? []
-			: $this->posts->hashtagTimeline($normalized, $limit, $beforeTime, $beforeKey, $hideReplies);
+			: $this->posts->hashtagTimeline($normalized, $limit, $beforeTime, $beforeKey, $hideReplies, $afterTime, $afterKey);
 
 		return $this->mergeRows($local, $remote, $limit, $viewerId);
 	}

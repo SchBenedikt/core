@@ -679,6 +679,14 @@ abstract class PostRepositoryTestCase extends TestCase
 			['t1'],
 			array_column($repository->hashtagTimeline('devops', 10, Time::parse('2026-11-11T10:01:00Z'), 't2'), 'id'),
 		);
+		self::assertSame(
+			['t1'],
+			array_column($repository->hashtagTimeline('devops', 10, after: Time::parse('2026-10-01T00:00:00Z'), afterId: 't0'), 'id'),
+		);
+		self::assertSame(
+			[],
+			array_column($repository->hashtagTimeline('devops', 10, after: Time::parse('2026-11-11T10:00:00Z'), afterId: 't1'), 'id'),
+		);
 		self::assertSame(['t1'], array_column($repository->hashtagTimeline('devops', 1), 'id'));
 		self::assertSame([], $repository->hashtagTimeline('missing', 10));
 	}

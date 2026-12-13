@@ -209,6 +209,7 @@ interface RemotePostRepository
 		int $limit,
 		DateTimeImmutable|TimelineCursor|null $before = null,
 		bool $hideReplies = false,
+		DateTimeImmutable|TimelineCursor|null $after = null,
 	): array;
 
 	/**

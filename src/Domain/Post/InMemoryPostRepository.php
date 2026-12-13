@@ -255,6 +255,8 @@ final class InMemoryPostRepository implements PostRepository, PostSearchReposito
 		?DateTimeImmutable $before = null,
 		?string $beforeId = null,
 		bool $hideReplies = false,
+		?DateTimeImmutable $after = null,
+		?string $afterId = null,
 	): array {
 		return $this->slice(
 			array_values(array_filter(
@@ -268,6 +270,8 @@ final class InMemoryPostRepository implements PostRepository, PostSearchReposito
 			$limit,
 			$before,
 			$beforeId,
+			$after,
+			$afterId,
 		);
 	}
 

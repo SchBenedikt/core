@@ -230,6 +230,16 @@ final class MastodonApiTest extends TestCase
 		self::assertSame(200, $newer->status);
 		self::assertSame($remoteObjectId, $newer->decodedBody()[0]['id']);
 
+		$afterMin = $app->handle(new Request(
+			method: 'GET',
+			path: MastodonApiConfig::DEFAULT_PREFIX . '/timelines/home',
+			query: ['limit' => '1', 'min_id' => $local['id']],
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+		self::assertSame(200, $afterMin->status, json_encode($afterMin->decodedBody()));
+		self::assertSame($remoteObjectId, $afterMin->decodedBody()[0]['id']);
+
 		self::assertSame(401, $app->handle(new Request(
 			method: 'GET',
 			path: MastodonApiConfig::DEFAULT_PREFIX . '/timelines/home',
@@ -1267,8 +1277,13 @@ final class MastodonApiTest extends TestCase
 		self::assertSame([$older['id']], array_column($second->decodedBody(), 'id'));
 		self::assertNotContains($private['id'], array_column($first->decodedBody(), 'id'));
 
-		$unsupported = $app->handle(new Request('GET', $path, ['since_id' => $older['id']]));
-		self::assertSame(422, $unsupported->status);
+		$forward = $app->handle(new Request('GET', $path, ['since_id' => $older['id']]));
+		self::assertSame(200, $forward->status, json_encode($forward->decodedBody()));
+		self::assertSame([$newer['id']], array_column($forward->decodedBody(), 'id'));
+
+		$forwardMin = $app->handle(new Request('GET', $path, ['min_id' => $older['id']]));
+		self::assertSame(200, $forwardMin->status, json_encode($forwardMin->decodedBody()));
+		self::assertSame([$newer['id']], array_column($forwardMin->decodedBody(), 'id'));
 		self::assertSame(422, $app->handle(new Request('GET', MastodonApiConfig::DEFAULT_PREFIX . '/timelines/tag/!'))->status);
 	}
 
@@ -4373,6 +4388,16 @@ final class MastodonApiTest extends TestCase
 		));
 		self::assertEqualsCanonicalizing(array_slice($pendingIds, 0, 2), array_column($newer->decodedBody(), 'id'));
 
+		$afterMin = $app->handle(new Request(
+			method: 'GET',
+			path: MastodonApiConfig::DEFAULT_PREFIX . '/follow_requests',
+			query: ['limit' => '10', 'min_id' => $pendingIds[2]],
+			userId: 'alice',
+			scopes: ['read:follows'],
+		));
+		self::assertSame(200, $afterMin->status);
+		self::assertEqualsCanonicalizing(array_slice($pendingIds, 0, 2), array_column($afterMin->decodedBody(), 'id'));
+
 		$authorized = $app->handle(new Request(
 			method: 'POST',
 			path: MastodonApiConfig::DEFAULT_PREFIX . '/follow_requests/' . rawurlencode($actors[0]) . '/authorize',
@@ -4413,13 +4438,6 @@ final class MastodonApiTest extends TestCase
 			path: MastodonApiConfig::DEFAULT_PREFIX . '/follow_requests',
 			userId: 'alice',
 			scopes: ['read:accounts'],
-		))->status);
-		self::assertSame(422, $app->handle(new Request(
-			method: 'GET',
-			path: MastodonApiConfig::DEFAULT_PREFIX . '/follow_requests',
-			query: ['min_id' => $actors[0]],
-			userId: 'alice',
-			scopes: ['read:follows'],
 		))->status);
 		self::assertSame(404, $app->handle(new Request(
 			method: 'POST',

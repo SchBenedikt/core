@@ -19,10 +19,16 @@ use function is_string;
 /**
  * Runs one queued AT Protocol remote delete.
  *
- * Configuration, a disconnected account or a hard-deleted local post is
- * terminal and logged; a PDS transport/refusal failure is retried by the
- * queue. A retry after a lost success finds no publication row or receives a
- * 404 from the PDS, both of which are idempotent success.
+ * Configuration problems and a hard-deleted local post are terminal and
+ * logged. A missing account connection is NOT swallowed: the exception
+ * propagates so the queue retries with backoff and dead-letters after the
+ * attempt ceiling, from where an operator can retry it once the account is
+ * connected again. Swallowing it would mark the job complete while the
+ * remote record stays published and the publication row is retained for a
+ * delete that will never run again. A PDS transport/refusal failure is
+ * retried by the queue likewise. A retry after a lost success finds no
+ * publication row or receives a 404 from the PDS, both of which are
+ * idempotent success.
  */
 final class AtprotoDeleteHandler implements JobHandler
 {
@@ -47,9 +53,7 @@ final class AtprotoDeleteHandler implements JobHandler
 
 		try {
 			$this->service->deleteRemote($userId, $postId, $accountDid);
-		} catch (AtprotoNotConfiguredException
-			| AtprotoAccountNotConnectedException $exception
-		) {
+		} catch (AtprotoNotConfiguredException $exception) {
 			$this->logger->info('Skipped AT Protocol remote delete.', [
 				'post_id' => $postId,
 				'reason' => $exception->getMessage(),

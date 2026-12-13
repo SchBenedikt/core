@@ -26,10 +26,6 @@ final class MastodonHomeTimelineHandler extends MastodonHandler
 			throw HttpException::unauthorized();
 		}
 
-		if (($request->queryParam('min_id') ?? '') !== '') {
-			throw HttpException::badRequest('unsupported_cursor', 'min_id is not supported by the home timeline.');
-		}
-
 		$limit = $this->mastodon->clamp($request->queryInt(
 			'limit',
 			MastodonService::DEFAULT_LIMIT,
@@ -41,6 +37,7 @@ final class MastodonHomeTimelineHandler extends MastodonHandler
 			$limit,
 			$request->queryParam('max_id'),
 			$request->queryParam('since_id'),
+			$request->queryParam('min_id'),
 		);
 
 		$response = Response::json($statuses);

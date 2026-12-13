@@ -444,6 +444,8 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 		?DateTimeImmutable $before = null,
 		?string $beforeId = null,
 		bool $hideReplies = false,
+		?DateTimeImmutable $after = null,
+		?string $afterId = null,
 	): array {
 		$sql = 'SELECT ' . self::COLUMNS . ' FROM ' . PostSchema::TABLE . ' p'
 			. ' INNER JOIN ' . PostSchema::HASHTAG_TABLE . ' h ON h.post_id = p.id'
@@ -465,6 +467,16 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 				$parameters['before_id'] = $beforeId;
 			}
 			$parameters['before'] = Time::format($before);
+		}
+
+		if ($after !== null) {
+			if ($afterId === null) {
+				$sql .= ' AND p.published_at > :after';
+			} else {
+				$sql .= ' AND (p.published_at > :after OR (p.published_at = :after AND p.id > :after_id))';
+				$parameters['after_id'] = $afterId;
+			}
+			$parameters['after'] = Time::format($after);
 		}
 
 		$sql .= ' ORDER BY p.published_at DESC, p.id DESC LIMIT ' . $this->limit($limit);
