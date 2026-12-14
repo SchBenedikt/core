@@ -168,6 +168,17 @@ All notable changes to this project are documented here. The format follows
   every record — reply checks and rkey generation resolve on demand
   (batch overlay for `applyWrites`), record limits use `countRecords()`.
   Firehose commit CARs now carry only the new blocks.
+- Native PDS `getRepo` now streams end to end: `getRepoChunks()` yields
+  the archive chunk by chunk (the XRPC handler answers with
+  `Response::stream`), `getRepoTempStream()` writes it to a bounded
+  `php://temp` stream with an optional byte limit enforced while writing
+  (the migration export uses it against its 64 MiB cap), and string
+  callers collect per-chunk without the old chunk-array-plus-`implode`
+  double copy. `Car::chunks()` is the shared generator behind
+  `writeTo()`; duplicate tracking is optional for sources that are
+  unique by construction (paged/diff exports), so peak memory is one
+  export page plus the current chunk. Validation and diff selection run
+  eagerly, before any byte is streamed.
 - Native PDS CAR export streams instead of materializing the whole
   repository: `getRepo` pages blocks through the new
   `PdsRepository::blocksPage()`/`block()` reads and emits them via the new

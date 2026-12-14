@@ -114,29 +114,35 @@ final readonly class Car
 
 	/**
 	 * Stream a CAR archive chunk by chunk without materializing it (or
-	 * the whole block set) as one string: the header is emitted first,
+	 * the whole block set) as one string: the header is yielded first,
 	 * then each block as the iterable yields it. Every block keeps the
 	 * size cap and CID digest verification {@see encode()} applies, and
 	 * a repeated CID is refused (a map cannot repeat one, an iterator
-	 * can). Callers that must return one string collect the chunks —
-	 * peak memory is then the archive plus one block instead of the
-	 * archive plus the full block map.
+	 * can) unless the caller guarantees uniqueness by construction —
+	 * the seen-set costs one CID string per block, so paged/diff export
+	 * sources (primary-key pages, map keys) pass false and pay nothing.
+	 * Callers that must return one string collect the chunks — peak
+	 * memory is then the archive plus one block instead of the archive
+	 * plus the full block map.
 	 *
 	 * @param iterable<string, string> $blocks CID string to block bytes
-	 * @param callable(string): void $emit
+	 *
+	 * @return iterable<string>
 	 */
-	public static function writeTo(Cid $root, iterable $blocks, callable $emit): void
+	public static function chunks(Cid $root, iterable $blocks, bool $rejectDuplicates = true): iterable
 	{
 		$header = DagCbor::encode(['roots' => [$root], 'version' => 1]);
-		$emit(Varint::encode(strlen($header)) . $header);
+		yield Varint::encode(strlen($header)) . $header;
 
 		$seen = [];
 		foreach ($blocks as $key => $block) {
 			$cid = Cid::fromString((string) $key);
-			if (isset($seen[$key])) {
-				throw new InvalidArgumentException('A CAR archive contains a duplicate block.');
+			if ($rejectDuplicates) {
+				if (isset($seen[$key])) {
+					throw new InvalidArgumentException('A CAR archive contains a duplicate block.');
+				}
+				$seen[$key] = true;
 			}
-			$seen[$key] = true;
 
 			if (strlen($block) > self::MAX_BLOCK_BYTES) {
 				throw new InvalidArgumentException('A CAR block exceeds the maximum size.');
@@ -147,7 +153,18 @@ final readonly class Car
 			}
 
 			$payload = $cid->bytes() . $block;
-			$emit(Varint::encode(strlen($payload)) . $payload);
+			yield Varint::encode(strlen($payload)) . $payload;
+		}
+	}
+
+	/**
+	 * @param iterable<string, string> $blocks CID string to block bytes
+	 * @param callable(string): void $emit
+	 */
+	public static function writeTo(Cid $root, iterable $blocks, callable $emit, bool $rejectDuplicates = true): void
+	{
+		foreach (self::chunks($root, $blocks, $rejectDuplicates) as $chunk) {
+			$emit($chunk);
 		}
 	}
 }
