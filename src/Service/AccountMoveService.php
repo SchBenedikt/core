@@ -267,9 +267,14 @@ final class AccountMoveService
 	/**
 	 * Processes one bounded batch and queues a continuation while work remains.
 	 *
+	 * @param null|callable(): bool $heartbeat worker lease heartbeat: checked
+	 *        after every processed edge; false stops the batch immediately
+	 *        (progress already saved per edge, the continuation is left to
+	 *        the reservation's new owner)
+	 *
 	 * @throws AccountMoveNotFoundException
 	 */
-	public function continue(string $eventId): AccountMove
+	public function continue(string $eventId, ?callable $heartbeat = null): AccountMove
 	{
 		$move = $this->moves->find($eventId);
 		if ($move === null) {
@@ -288,6 +293,10 @@ final class AccountMoveService
 			$this->moves->save($move);
 			$processed++;
 
+			if ($heartbeat !== null && !$heartbeat()) {
+				return $move;
+			}
+
 			if ($processed >= self::BATCH_SIZE) {
 				$this->queue->push(JobType::ACCOUNT_MOVE, ['event_id' => $move->eventId]);
 
@@ -300,6 +309,10 @@ final class AccountMoveService
 			$move = $move->withFollowerProcessed($follower->id, Time::toSecondPrecision($this->clock->now()));
 			$this->moves->save($move);
 			$processed++;
+
+			if ($heartbeat !== null && !$heartbeat()) {
+				return $move;
+			}
 
 			if ($processed >= self::BATCH_SIZE) {
 				$this->queue->push(JobType::ACCOUNT_MOVE, ['event_id' => $move->eventId]);

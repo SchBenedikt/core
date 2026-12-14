@@ -27,6 +27,13 @@ final class InMemoryJobQueue implements LeaseRenewableJobQueue
 	/** After this many failed attempts a job is not retried again. */
 	public const MAX_ATTEMPTS = 5;
 
+	/**
+	 * A reservation older than this is considered abandoned by a crashed
+	 * worker and may be taken again — mirrors PdoJobQueue so both
+	 * implementations reclaim (and fence) identically.
+	 */
+	public const RESERVATION_SECONDS = 300;
+
 	/** The first retry waits this long; every further one doubles it. */
 	public const BASE_BACKOFF_SECONDS = 30;
 
@@ -84,8 +91,9 @@ final class InMemoryJobQueue implements LeaseRenewableJobQueue
 		}
 
 		$reserved = [];
+		$staleBefore = Time::toSecondPrecision($now->modify('-' . self::RESERVATION_SECONDS . ' seconds'));
 
-		foreach ($this->ordered() as $job) {
+		foreach ($this->ordered($staleBefore) as $job) {
 			if (count($reserved) >= $limit) {
 				break;
 			}
@@ -188,6 +196,13 @@ final class InMemoryJobQueue implements LeaseRenewableJobQueue
 
 	public function fail(Job $job, Throwable $error, DateTimeImmutable $now): void
 	{
+		// Fencing, mirroring complete()/deadLetter(): a copy whose lease
+		// was reclaimed must not reschedule or dead-letter the new
+		// owner's reservation.
+		if ($job->reservedAt !== null && !$this->isCurrentReservation($job)) {
+			return;
+		}
+
 		unset($this->reserved[$job->id]);
 
 		$attempts = $job->attempts + 1;
@@ -245,7 +260,11 @@ final class InMemoryJobQueue implements LeaseRenewableJobQueue
 	 */
 	public function pending(): array
 	{
-		return $this->ordered();
+		$staleBefore = Time::toSecondPrecision(
+			$this->clock->now()->modify('-' . self::RESERVATION_SECONDS . ' seconds'),
+		);
+
+		return $this->ordered($staleBefore);
 	}
 
 	public function pendingCount(): int
@@ -271,9 +290,16 @@ final class InMemoryJobQueue implements LeaseRenewableJobQueue
 	/**
 	 * @return list<Job>
 	 */
-	private function ordered(): array
+	private function ordered(DateTimeImmutable $staleBefore): array
 	{
 		$jobs = array_values($this->pending);
+		// Stale reservations are reclaimable exactly like the PDO queue:
+		// a crashed worker's job becomes reservable again after the TTL.
+		foreach ($this->reserved as $job) {
+			if ($job->reservedAt !== null && $job->reservedAt <= $staleBefore) {
+				$jobs[] = $job;
+			}
+		}
 		usort($jobs, static function (Job $a, Job $b): int {
 			$byTime = $a->availableAt <=> $b->availableAt;
 

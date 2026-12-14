@@ -38,6 +38,7 @@ final class JobWorker
 		private readonly ?AccountWriteGuard $accountWriteGuard = null,
 		private readonly ?AccountDeletionSweeper $accountDeletionSweeper = null,
 		private readonly ?JobLifecycleObserver $observer = null,
+		private readonly int $leaseRenewAfterSeconds = LeaseRenewableJobQueue::RENEW_AFTER_SECONDS,
 	) {
 	}
 
@@ -61,7 +62,7 @@ final class JobWorker
 				$now = $this->clock->now();
 				$age = $now->getTimestamp() - $job->reservedAt->getTimestamp();
 
-				if ($age >= LeaseRenewableJobQueue::RENEW_AFTER_SECONDS) {
+				if ($age >= $this->leaseRenewAfterSeconds) {
 					$renewed = null;
 					$renewFailed = false;
 					try {
@@ -125,8 +126,63 @@ final class JobWorker
 				continue;
 			}
 
+			// Cooperative heartbeat for handlers that run long loops:
+			// renews this reservation once the renewal threshold passes
+			// and reports ownership loss. The renewed copy replaces
+			// $job (by reference) so completion/failure stay fenced to
+			// the current reservation; a lost lease marks the outcome
+			// abandonment below instead of touching the foreign record.
+			$leaseLost = false;
+			$heartbeat = null;
+			if ($this->queue instanceof LeaseRenewableJobQueue && $job->reservedAt !== null) {
+				$renewableQueue = $this->queue;
+				$heartbeat = function () use (&$job, &$leaseLost, $renewableQueue): bool {
+					if ($leaseLost) {
+						return false;
+					}
+					$now = $this->clock->now();
+					$reservedAt = $job->reservedAt;
+					if ($reservedAt === null || $now->getTimestamp() - $reservedAt->getTimestamp() < $this->leaseRenewAfterSeconds) {
+						return true;
+					}
+					try {
+						$renewed = $renewableQueue->renew($job, $now);
+					} catch (Throwable $exception) {
+						$leaseLost = true;
+						$this->logger->warning(
+							'Job {id} of type {type} could not renew its lease during handling with {code}: {message}',
+							[
+								'id' => $job->id,
+								'type' => $job->type,
+								'code' => JobFailureCode::LEASE_LOST,
+								'message' => $exception->getMessage(),
+								'exception' => $exception,
+							],
+						);
+
+						return false;
+					}
+					if ($renewed === null) {
+						$leaseLost = true;
+						$this->logger->warning(
+							'Job {id} of type {type} lost its lease during handling with {code}: another worker owns the reservation',
+							[
+								'id' => $job->id,
+								'type' => $job->type,
+								'code' => JobFailureCode::LEASE_LOST,
+							],
+						);
+
+						return false;
+					}
+					$job = $renewed;
+
+					return true;
+				};
+			}
+
 			try {
-				$this->handlers->handle($job);
+				$this->handlers->handle($job, $heartbeat);
 			} catch (TerminalJobException $exception) {
 				$this->logger->warning(
 					'Job {id} of type {type} stopped with terminal error {code}: {message}',
@@ -143,7 +199,27 @@ final class JobWorker
 
 				$this->sweepIfBlocked($job);
 				$this->observe('abandoned', $job);
-				$this->queue->deadLetter($job, $exception, $this->clock->now());
+				if ($leaseLost) {
+					continue;
+				}
+				try {
+					$this->queue->deadLetter($job, $exception, $this->clock->now());
+				} catch (Throwable $queueException) {
+					// Dead-lettering is bookkeeping: a queue failure here
+					// must not abort the rest of the batch. The
+					// reservation TTL recovers the row if this process
+					// dies before recording it.
+					$this->logger->error(
+						'Job {id} of type {type} stopped terminally but could not be dead-lettered with {code}: {message}',
+						[
+							'id' => $job->id,
+							'type' => $job->type,
+							'code' => JobFailureCode::OUTCOME_RECORD_FAILED,
+							'message' => $queueException->getMessage(),
+							'exception' => $queueException,
+						],
+					);
+				}
 
 				continue;
 			} catch (Throwable $exception) {
@@ -161,8 +237,35 @@ final class JobWorker
 				);
 
 				$this->sweepIfBlocked($job);
+				if ($leaseLost) {
+					$this->observe('abandoned', $job);
+
+					continue;
+				}
 				$this->observe('failed', $job, $exception);
-				$this->queue->fail($job, $exception, $this->clock->now());
+				try {
+					$this->queue->fail($job, $exception, $this->clock->now());
+				} catch (Throwable $queueException) {
+					// Recording the failure is bookkeeping: a queue
+					// failure here must not abort the rest of the batch.
+					// The reservation TTL recovers the row instead.
+					$this->logger->error(
+						'Job {id} of type {type} failed but the failure could not be recorded with {code}: {message}',
+						[
+							'id' => $job->id,
+							'type' => $job->type,
+							'code' => JobFailureCode::OUTCOME_RECORD_FAILED,
+							'message' => $queueException->getMessage(),
+							'exception' => $queueException,
+						],
+					);
+				}
+
+				continue;
+			}
+
+			if ($leaseLost) {
+				$this->observe('abandoned', $job);
 
 				continue;
 			}

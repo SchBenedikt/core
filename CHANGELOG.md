@@ -168,6 +168,15 @@ All notable changes to this project are documented here. The format follows
   every record — reply checks and rkey generation resolve on demand
   (batch overlay for `applyWrites`), record limits use `countRecords()`.
   Firehose commit CARs now carry only the new blocks.
+- Jobs: cooperative lease heartbeat for long handlers
+  (`HeartbeatJobHandler` + registry dispatch; the worker renews the
+  reservation when due and abandons outcomes after a lost lease instead
+  of completing/failing a foreign reservation), `fail()` is now fenced
+  by reservation in both queue implementations like `complete()`/
+  `deadLetter()` already were, queue failures while recording fail/
+  dead-letter outcomes are isolated per job instead of aborting the
+  batch, the in-memory queue reclaims stale reservations like the PDO
+  one, and `AccountMoveService::continue()` heartbeats between edges.
 - Native PDS `listMissingBlobs` is served from a maintained
   blob-reference index instead of rescanning and decoding every record
   per call: `applyCommit` replaces a touched record's references inside
