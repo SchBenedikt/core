@@ -283,13 +283,13 @@ parameters:
 			message: '#^Strict comparison using \!\=\= between AlohaSocial\\Core\\Platform\\Storage\\BlobStore and null will always evaluate to true\.$#'
 			identifier: notIdentical.alwaysTrue
 			count: 1
-			path: src/Application.php
+			path: src/Assembly/ApplicationAssembler.php
 
 		-
 			message: '#^Variable \$inboundBlocks on left side of \?\? always exists and is not nullable\.$#'
 			identifier: nullCoalesce.variable
 			count: 2
-			path: src/Application.php
+			path: src/Assembly/ApplicationAssembler.php
 
 		-
 			message: '#^Offset ''redact'' on array\{export\: ''account_id \= \:user…''\|''actor_id \= \:actor''\|''attachment_id IN …''\|''author_id \= \:user''\|''collection_id IN …''\|''local_user_id \= …''\|''origin_actor_id \= …''\|''owner_id \= \:user''\|''post_id IN \(SELECT…''\|''recipient_id \= \:user''\|''recipient_id \= …''\|''reporter_id \= \:user''\|''subject_id \= \:user''\|''user_id \= \:user''\|''viewer_id \= \:user'', delete\: ''account_id \= \:user…''\|''actor_id \= \:actor''\|''attachment_id IN …''\|''author_id \= \:user''\|''author_id \= \:user…''\|''collection_id IN …''\|''local_user_id \= …''\|''origin_actor_id \= …''\|''owner_id \= \:user''\|''post_id IN \(SELECT…''\|''recipient_id \= \:user''\|''recipient_id \= …''\|''reporter_id \= \:user''\|''subject_id \= \:user…''\|''user_id \= \:user''\|''user_id \= \:user OR…''\|''viewer_id \= \:user…'', order\: ''attachment_id,…''\|''collection_id, post…''\|''event_id''\|''id''\|''list_id, account_id''\|''local_user_id,…''\|''object_id''\|''object_id, user_id''\|''owner_id, post_id''\|''post_id''\|''post_id, attachment…''\|''post_id, hashtag''\|''post_id, job_id''\|''post_id, position''\|''post_id, revision''\|''post_id, revision,…''\|''post_id, url''\|''post_id, user_id''\|''story_id, id''\|''story_id, user_id,…''\|''story_id, viewer_id''\|''user_id''\|''user_id, account…''\|''user_id, actor_id''\|''user_id, candidate…''\|''user_id,…''\|''user_id, domain''\|''user_id, endorsed…''\|''user_id, feed''\|''user_id, hashtag''\|''user_id, post_id''\|''user_id, target_id''\} in isset\(\) does not exist\.$#'
