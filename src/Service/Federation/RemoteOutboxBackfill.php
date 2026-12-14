@@ -18,6 +18,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Platform\Clock\Clock;
+use AlohaSocial\Core\Platform\Clock\MonotonicClock;
 use AlohaSocial\Core\Platform\Clock\SystemClock;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Platform\Http\BoundedHttpClient;
@@ -142,12 +143,15 @@ final class RemoteOutboxBackfill
 		private readonly ?RemoteActorFetcher $actors = null,
 		private readonly ?BoostChainResolver $boostChains = null,
 		private readonly int $referencesPerPage = self::DEFAULT_REFERENCES_PER_PAGE,
+		?MonotonicClock $monotonicClock = null,
 	) {
 		if ($referencesPerPage < 1) {
 			throw new InvalidArgumentException('The per-page reference budget must be at least one.');
 		}
 
-		$this->documents = new RemoteFetcher($http, $resolver);
+		$this->documents = $monotonicClock !== null
+			? new RemoteFetcher($http, $resolver, $monotonicClock)
+			: new RemoteFetcher($http, $resolver);
 	}
 
 	/**
