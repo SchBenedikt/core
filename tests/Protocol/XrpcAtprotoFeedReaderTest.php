@@ -13,6 +13,7 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoAccount;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoFeedException;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoFeedReader;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Tests\Support\FakeHttpClient;
 use PHPUnit\Framework\TestCase;
 
@@ -35,7 +36,7 @@ final class XrpcAtprotoFeedReaderTest extends TestCase
 			'likeCount' => 12,
 		], JSON_THROW_ON_ERROR)));
 
-		$generator = (new XrpcAtprotoFeedReader($http))->getFeedGenerator($this->account(), self::FEED_URI);
+		$generator = (new XrpcAtprotoFeedReader($http, null, new FederationTargetGuard()))->getFeedGenerator($this->account(), self::FEED_URI);
 
 		self::assertSame(self::FEED_URI, $generator->uri);
 		self::assertSame('bafy-generator', $generator->cid);
@@ -71,7 +72,7 @@ final class XrpcAtprotoFeedReaderTest extends TestCase
 			]],
 		], JSON_THROW_ON_ERROR)));
 
-		$page = (new XrpcAtprotoFeedReader($http))->getFeed($this->account(), self::FEED_URI, 25, 'incoming cursor');
+		$page = (new XrpcAtprotoFeedReader($http, null, new FederationTargetGuard()))->getFeed($this->account(), self::FEED_URI, 25, 'incoming cursor');
 
 		self::assertSame('next-page', $page->cursor);
 		self::assertCount(1, $page->items);
@@ -90,7 +91,7 @@ final class XrpcAtprotoFeedReaderTest extends TestCase
 		$http = new FakeHttpClient();
 		$http->queueResponse(new HttpResponse(200, [], '{"feed":[]}'));
 
-		(new XrpcAtprotoFeedReader($http))->getFeed($this->account(), self::FEED_URI, 5000);
+		(new XrpcAtprotoFeedReader($http, null, new FederationTargetGuard()))->getFeed($this->account(), self::FEED_URI, 5000);
 
 		self::assertStringContainsString('limit=100', $http->requests[0]['url']);
 	}
@@ -110,7 +111,7 @@ final class XrpcAtprotoFeedReaderTest extends TestCase
 			],
 		], JSON_THROW_ON_ERROR)));
 
-		$generators = (new XrpcAtprotoFeedReader($http))->getSuggestedFeeds($this->account());
+		$generators = (new XrpcAtprotoFeedReader($http, null, new FederationTargetGuard()))->getSuggestedFeeds($this->account());
 
 		self::assertCount(1, $generators);
 		self::assertSame(self::FEED_URI, $generators[0]->uri);
@@ -126,7 +127,7 @@ final class XrpcAtprotoFeedReaderTest extends TestCase
 		$http->queueResponse(new HttpResponse(404, [], '{}'));
 
 		try {
-			(new XrpcAtprotoFeedReader($http))->getFeedGenerator($this->account(), self::FEED_URI);
+			(new XrpcAtprotoFeedReader($http, null, new FederationTargetGuard()))->getFeedGenerator($this->account(), self::FEED_URI);
 			self::fail('Expected an AtprotoFeedException.');
 		} catch (AtprotoFeedException $exception) {
 			self::assertSame(AtprotoFeedException::GENERATOR_UNAVAILABLE, $exception->reason);
@@ -139,7 +140,7 @@ final class XrpcAtprotoFeedReaderTest extends TestCase
 		$http->queueResponse(new HttpResponse(502, [], '{}'));
 
 		try {
-			(new XrpcAtprotoFeedReader($http))->getFeed($this->account(), self::FEED_URI);
+			(new XrpcAtprotoFeedReader($http, null, new FederationTargetGuard()))->getFeed($this->account(), self::FEED_URI);
 			self::fail('Expected an AtprotoFeedException.');
 		} catch (AtprotoFeedException $exception) {
 			self::assertSame(AtprotoFeedException::UNAVAILABLE, $exception->reason);
@@ -152,7 +153,7 @@ final class XrpcAtprotoFeedReaderTest extends TestCase
 		$http->queueResponse(new HttpResponse(200, [], 'not json'));
 
 		try {
-			(new XrpcAtprotoFeedReader($http))->getFeed($this->account(), self::FEED_URI);
+			(new XrpcAtprotoFeedReader($http, null, new FederationTargetGuard()))->getFeed($this->account(), self::FEED_URI);
 			self::fail('Expected an AtprotoFeedException.');
 		} catch (AtprotoFeedException $exception) {
 			self::assertSame(AtprotoFeedException::INVALID_RESPONSE, $exception->reason);

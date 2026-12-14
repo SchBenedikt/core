@@ -13,6 +13,7 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoAccount;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoTimelineException;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoTimelineReader;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Tests\Support\FakeHttpClient;
 use PHPUnit\Framework\TestCase;
 
@@ -46,7 +47,7 @@ final class XrpcAtprotoTimelineReaderTest extends TestCase
 			]],
 		], JSON_THROW_ON_ERROR)));
 
-		$page = (new XrpcAtprotoTimelineReader($http))->getTimeline($this->account(), 50, 'incoming cursor');
+		$page = (new XrpcAtprotoTimelineReader($http, null, new FederationTargetGuard()))->getTimeline($this->account(), 50, 'incoming cursor');
 
 		self::assertSame('next-page', $page->cursor);
 		self::assertCount(1, $page->items);
@@ -66,7 +67,7 @@ final class XrpcAtprotoTimelineReaderTest extends TestCase
 		$http = new FakeHttpClient();
 		$http->queueResponse(new HttpResponse(200, [], '{"feed":[]}'));
 
-		$page = (new XrpcAtprotoTimelineReader($http))->getTimeline($this->account());
+		$page = (new XrpcAtprotoTimelineReader($http, null, new FederationTargetGuard()))->getTimeline($this->account());
 
 		self::assertSame([], $page->items);
 		self::assertNull($page->cursor);
@@ -77,7 +78,7 @@ final class XrpcAtprotoTimelineReaderTest extends TestCase
 		$http = new FakeHttpClient();
 		$http->queueResponse(new HttpResponse(200, [], '{"feed":[]}'));
 
-		(new XrpcAtprotoTimelineReader($http))->getTimeline($this->account(), 5000);
+		(new XrpcAtprotoTimelineReader($http, null, new FederationTargetGuard()))->getTimeline($this->account(), 5000);
 
 		self::assertStringContainsString('limit=100', $http->requests[0]['url']);
 	}
@@ -88,7 +89,7 @@ final class XrpcAtprotoTimelineReaderTest extends TestCase
 		$http->queueResponse(new HttpResponse(502, [], '{}'));
 
 		try {
-			(new XrpcAtprotoTimelineReader($http))->getTimeline($this->account());
+			(new XrpcAtprotoTimelineReader($http, null, new FederationTargetGuard()))->getTimeline($this->account());
 			self::fail('A refused timeline must raise.');
 		} catch (AtprotoTimelineException $exception) {
 			self::assertSame(AtprotoTimelineException::UNAVAILABLE, $exception->reason);
@@ -103,7 +104,7 @@ final class XrpcAtprotoTimelineReaderTest extends TestCase
 		$this->expectException(AtprotoTimelineException::class);
 
 		try {
-			(new XrpcAtprotoTimelineReader($http))->getTimeline($this->account());
+			(new XrpcAtprotoTimelineReader($http, null, new FederationTargetGuard()))->getTimeline($this->account());
 		} catch (AtprotoTimelineException $exception) {
 			self::assertSame(AtprotoTimelineException::INVALID_RESPONSE, $exception->reason);
 

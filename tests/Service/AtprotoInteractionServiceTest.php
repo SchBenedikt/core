@@ -14,12 +14,12 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoAccountCollectionResolver;
 use AlohaSocial\Core\Domain\Atproto\AtprotoInteractionRecord as AtprotoInteractionState;
 use AlohaSocial\Core\Domain\Atproto\AtprotoInteractionTargetPolicy;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPostProjection;
-use AlohaSocial\Core\Domain\Atproto\AtprotoPublisher;
-use AlohaSocial\Core\Domain\Atproto\AtprotoPublishFailedException;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublication;
+use AlohaSocial\Core\Domain\Atproto\AtprotoPublishFailedException;
+use AlohaSocial\Core\Domain\Atproto\AtprotoPublisher;
 use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoAccountResolver;
-use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoPublicationRepository;
 use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoInteractionRepository;
+use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoPublicationRepository;
 use AlohaSocial\Core\Domain\Federation\Block;
 use AlohaSocial\Core\Domain\Federation\InMemoryBlockRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryPostRepository;
@@ -29,14 +29,15 @@ use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
 use AlohaSocial\Core\Platform\Config\ArrayConfig;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
+use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoPublisher;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoRecordResolver;
-use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
 use AlohaSocial\Core\Service\Atproto\AtprotoAccountNotConnectedException;
 use AlohaSocial\Core\Service\Atproto\AtprotoInteractionRejectedException;
 use AlohaSocial\Core\Service\Atproto\AtprotoInteractionService;
 use AlohaSocial\Core\Service\Atproto\AtprotoNotConfiguredException;
 use AlohaSocial\Core\Service\Atproto\AtprotoPublishDisabledException;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Support\Time;
 use AlohaSocial\Core\Tests\Support\FakeHttpClient;
 use PHPUnit\Framework\TestCase;
@@ -110,14 +111,14 @@ final class AtprotoInteractionServiceTest extends TestCase
 			public function resolve(string $localUserId): ?AtprotoAccount { return $this->first; }
 			public function resolveAll(string $localUserId): array { return [$this->first, $this->second]; }
 		};
-		$publisher = new XrpcAtprotoPublisher($this->http);
+		$publisher = new XrpcAtprotoPublisher($this->http, null, new FederationTargetGuard());
 		$service = new AtprotoInteractionService(
 			new ArrayConfig(['social' => ['atproto.publish' => 'true']]),
 			$this->posts,
 			$this->publications,
 			$resolver,
 			$publisher,
-			new XrpcAtprotoRecordResolver($this->http),
+			new XrpcAtprotoRecordResolver($this->http, new FederationTargetGuard()),
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
 			$publisher,
 			$this->blocks,
@@ -260,7 +261,7 @@ final class AtprotoInteractionServiceTest extends TestCase
 			Time::parse('2026-11-11T10:00:00Z'),
 			'https://bob-pds.example',
 		));
-		$publisher = new XrpcAtprotoPublisher($this->http);
+		$publisher = new XrpcAtprotoPublisher($this->http, null, new FederationTargetGuard());
 		$service = new AtprotoInteractionService(
 			new ArrayConfig(['social' => ['atproto.publish' => 'true']]),
 			$this->posts,
@@ -270,7 +271,7 @@ final class AtprotoInteractionServiceTest extends TestCase
 				'bob' => new AtprotoAccount('did:plc:bob', 'bob.test', 'https://bob-pds.example', 'bob-token'),
 			]),
 			$publisher,
-			new XrpcAtprotoRecordResolver($this->http),
+			new XrpcAtprotoRecordResolver($this->http, new FederationTargetGuard()),
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
 			$publisher,
 			$this->blocks,
@@ -440,7 +441,7 @@ final class AtprotoInteractionServiceTest extends TestCase
 	public function testMissingBlockPolicyRefusesToPublishAnInteraction(): void
 	{
 		$this->publishedPost();
-		$publisher = new XrpcAtprotoPublisher($this->http);
+		$publisher = new XrpcAtprotoPublisher($this->http, null, new FederationTargetGuard());
 		$service = new AtprotoInteractionService(
 			new ArrayConfig(['social' => ['atproto.publish' => 'true']]),
 			$this->posts,
@@ -449,7 +450,7 @@ final class AtprotoInteractionServiceTest extends TestCase
 				'alice' => new AtprotoAccount('did:plc:alice', 'alice.test', 'https://pds.example', 'token'),
 			]),
 			$publisher,
-			new XrpcAtprotoRecordResolver($this->http),
+			new XrpcAtprotoRecordResolver($this->http, new FederationTargetGuard()),
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
 			$publisher,
 		);
@@ -489,10 +490,10 @@ final class AtprotoInteractionServiceTest extends TestCase
 			$this->posts,
 			$this->publications,
 			new InMemoryAtprotoAccountResolver([]),
-			new XrpcAtprotoPublisher($this->http),
-			new XrpcAtprotoRecordResolver($this->http),
+			new XrpcAtprotoPublisher($this->http, null, new FederationTargetGuard()),
+			new XrpcAtprotoRecordResolver($this->http, new FederationTargetGuard()),
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
-			new XrpcAtprotoPublisher($this->http),
+			new XrpcAtprotoPublisher($this->http, null, new FederationTargetGuard()),
 			$this->blocks,
 			$this->activities(),
 			$this->interactionRecords,
@@ -528,7 +529,7 @@ final class AtprotoInteractionServiceTest extends TestCase
 				'alice' => new AtprotoAccount('did:plc:alice', 'alice.test', 'https://pds.example', 'token'),
 			]),
 			$publisher,
-			new XrpcAtprotoRecordResolver($this->http),
+			new XrpcAtprotoRecordResolver($this->http, new FederationTargetGuard()),
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
 			null,
 			$this->blocks,
@@ -547,7 +548,7 @@ final class AtprotoInteractionServiceTest extends TestCase
 
 	private function service(bool $enabled): AtprotoInteractionService
 	{
-		$publisher = new XrpcAtprotoPublisher($this->http);
+		$publisher = new XrpcAtprotoPublisher($this->http, null, new FederationTargetGuard());
 
 		return new AtprotoInteractionService(
 			new ArrayConfig(['social' => ['atproto.publish' => $enabled ? 'true' : 'false']]),
@@ -557,7 +558,7 @@ final class AtprotoInteractionServiceTest extends TestCase
 				'alice' => new AtprotoAccount('did:plc:alice', 'alice.test', 'https://pds.example', 'token'),
 			]),
 			$publisher,
-			new XrpcAtprotoRecordResolver($this->http),
+			new XrpcAtprotoRecordResolver($this->http, new FederationTargetGuard()),
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
 			$publisher,
 			$this->blocks,
@@ -568,7 +569,7 @@ final class AtprotoInteractionServiceTest extends TestCase
 
 	private function remoteService(bool $allow): AtprotoInteractionService
 	{
-		$publisher = new XrpcAtprotoPublisher($this->http);
+		$publisher = new XrpcAtprotoPublisher($this->http, null, new FederationTargetGuard());
 		return new AtprotoInteractionService(
 			new ArrayConfig(['social' => ['atproto.publish' => 'true']]),
 			$this->posts,
@@ -599,7 +600,7 @@ final class AtprotoInteractionServiceTest extends TestCase
 			public function resolve(string $localUserId): ?AtprotoAccount { return $this->accounts[0] ?? null; }
 			public function resolveAll(string $localUserId): array { return $this->accounts; }
 		};
-		$publisher = new XrpcAtprotoPublisher($this->http);
+		$publisher = new XrpcAtprotoPublisher($this->http, null, new FederationTargetGuard());
 
 		return new AtprotoInteractionService(
 			new ArrayConfig(['social' => ['atproto.publish' => 'true']]),

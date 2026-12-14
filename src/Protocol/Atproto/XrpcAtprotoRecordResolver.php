@@ -9,8 +9,11 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Protocol\Atproto;
 
+use AlohaSocial\Core\Platform\Http\BoundedHttpClient;
 use AlohaSocial\Core\Platform\Http\HttpClient;
 use AlohaSocial\Core\Platform\Http\HttpClientException;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
+use AlohaSocial\Core\Service\Federation\RemoteFetchException;
 use InvalidArgumentException;
 use JsonException;
 
@@ -33,8 +36,11 @@ final class XrpcAtprotoRecordResolver implements AtprotoRecordResolver
 
 	public const TIMEOUT_SECONDS = 10;
 
+	public const MAX_RESPONSE_BYTES = 1_048_576;
+
 	public function __construct(
 		private readonly HttpClient $http,
+		private readonly ?FederationTargetGuard $targetGuard = null,
 	) {
 	}
 
@@ -42,13 +48,31 @@ final class XrpcAtprotoRecordResolver implements AtprotoRecordResolver
 	{
 		$url = rtrim($pdsUrl, '/') . self::ENDPOINT . '?uri=' . rawurlencode($uri);
 
+		// Peer PDS URLs come from DID documents: fetch over a bounded
+		// client pinned to guard-validated addresses, and fail closed
+		// (null, per this resolver's contract) without either.
+		if (!$this->http instanceof BoundedHttpClient || $this->targetGuard === null) {
+			return null;
+		}
+
 		try {
-			$response = $this->http->request(
+			$addresses = $this->targetGuard->addressesFor($url);
+		} catch (RemoteFetchException) {
+			return null;
+		}
+		if ($addresses === [] && $this->targetGuard->hasResolver()) {
+			return null;
+		}
+
+		try {
+			$response = $this->http->requestBounded(
 				'GET',
 				$url,
 				['Accept' => 'application/json'],
 				'',
 				self::TIMEOUT_SECONDS,
+				self::MAX_RESPONSE_BYTES,
+				$addresses,
 			);
 		} catch (HttpClientException) {
 			return null;

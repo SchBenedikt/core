@@ -285,6 +285,7 @@ use AlohaSocial\Core\Service\Atproto\AtprotoTimelineService;
 use AlohaSocial\Core\Service\Atproto\AtprotoSearchService;
 use AlohaSocial\Core\Service\Atproto\PdsMigrationService;
 use AlohaSocial\Core\Service\Federation\ActorProfileUpdateService;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Service\Federation\InboxService;
 use AlohaSocial\Core\Service\Search\SearchService;
 use AlohaSocial\Core\Service\Federation\RemoteBackfillScheduler;
@@ -549,7 +550,7 @@ final readonly class Application
 		$remoteThreadRepository ??= new InMemoryRemoteThreadRepository();
 		$atprotoPublications ??= new InMemoryAtprotoPublicationRepository();
 		$atprotoInteractionRepository ??= new InMemoryAtprotoInteractionRepository();
-		$atprotoPublisher ??= $httpClient === null ? null : new XrpcAtprotoPublisher($httpClient, $atprotoDpop);
+		$atprotoPublisher ??= $httpClient === null ? null : new XrpcAtprotoPublisher($httpClient, $atprotoDpop, new FederationTargetGuard($hostResolver));
 		$blockRepository ??= new InMemoryBlockRepository();
 		$attachmentRepository ??= new InMemoryAttachmentRepository($posts, $remotePostRepository);
 		$posts->setAttachmentRepository($attachmentRepository);
@@ -1055,7 +1056,7 @@ final readonly class Application
 				atprotoBlobs: $atprotoBlobs,
 				atprotoVerifier: $atprotoVerifier,
 				atprotoAccounts: $atprotoAccounts,
-				atprotoPublisher: $atprotoPublisher ?? new XrpcAtprotoPublisher($httpClient, $atprotoDpop),
+				atprotoPublisher: $atprotoPublisher ?? new XrpcAtprotoPublisher($httpClient, $atprotoDpop, new FederationTargetGuard($hostResolver)),
 				atprotoRemoteTargetPolicy: $atprotoRemoteTargetPolicy,
 				atprotoDpop: $atprotoDpop,
 			),

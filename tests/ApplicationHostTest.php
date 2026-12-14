@@ -1739,6 +1739,7 @@ final class ApplicationHostTest extends TestCase
 			clock: $this->clock,
 			hostResolver: new TestHostResolver([
 				'remote.example' => ['93.184.216.34'],
+				'pds.example' => ['93.184.216.34'],
 				'localhost' => ['127.0.0.1'],
 			]),
 			remoteActors: RemoteActors::fetcher(RemoteActors::actor(self::BOB, self::BOB_INBOX)),

@@ -17,6 +17,7 @@ use AlohaSocial\Core\Platform\Http\HttpResponse;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoPostRecord;
 use AlohaSocial\Core\Protocol\Atproto\Es256DpopProofProvider;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoPublisher;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Support\Time;
 use AlohaSocial\Core\Tests\Support\FakeHttpClient;
 use PHPUnit\Framework\TestCase;
@@ -33,7 +34,7 @@ final class XrpcAtprotoPublisherTest extends TestCase
 			'cid' => 'bafyrei',
 		], JSON_THROW_ON_ERROR)));
 
-		$published = (new XrpcAtprotoPublisher($http))->publishRecord(
+		$published = (new XrpcAtprotoPublisher($http, null, new FederationTargetGuard()))->publishRecord(
 			$this->account(),
 			'234567abcdefg',
 			AtprotoPostRecord::fromPost($this->post()),
@@ -63,7 +64,7 @@ final class XrpcAtprotoPublisherTest extends TestCase
 	{
 		$http = new FakeHttpClient();
 		$http->queueResponse(new HttpResponse(400, [], '{"error":"InvalidSwap"}'));
-		$publisher = new XrpcAtprotoPublisher($http);
+		$publisher = new XrpcAtprotoPublisher($http, null, new FederationTargetGuard());
 
 		try {
 			$publisher->publishRecord(
@@ -87,7 +88,7 @@ final class XrpcAtprotoPublisherTest extends TestCase
 		$http = new FakeHttpClient();
 		$http->queueResponse(new HttpResponse(404, [], '{"error":"RecordNotFound"}'));
 
-		(new XrpcAtprotoPublisher($http))->delete($this->account(), '234567abcdefg');
+		(new XrpcAtprotoPublisher($http, null, new FederationTargetGuard()))->delete($this->account(), '234567abcdefg');
 
 		self::assertCount(1, $http->requests);
 		$request = $http->requests[0];
@@ -108,7 +109,7 @@ final class XrpcAtprotoPublisherTest extends TestCase
 		$http->queueResponse(new HttpResponse(401, [], '{"error":"InvalidToken","message":"secret"}'));
 
 		try {
-			(new XrpcAtprotoPublisher($http))->delete($this->account(), '234567abcdefg');
+			(new XrpcAtprotoPublisher($http, null, new FederationTargetGuard()))->delete($this->account(), '234567abcdefg');
 			self::fail('The deleter should have failed.');
 		} catch (AtprotoPublishFailedException $exception) {
 			self::assertSame(401, $exception->status);
@@ -121,7 +122,7 @@ final class XrpcAtprotoPublisherTest extends TestCase
 	{
 		$http = new FakeHttpClient();
 		$http->queueResponse(new HttpResponse(401, [], '{"error":"InvalidToken","message":"secret"}'));
-		$publisher = new XrpcAtprotoPublisher($http);
+		$publisher = new XrpcAtprotoPublisher($http, null, new FederationTargetGuard());
 
 		try {
 			$publisher->publish($this->account(), '234567abcdefg', AtprotoPostRecord::fromPost($this->post()));
@@ -137,7 +138,7 @@ final class XrpcAtprotoPublisherTest extends TestCase
 	{
 		$http = new FakeHttpClient();
 		$http->queueTransportFailure(new HttpClientException('offline'));
-		$publisher = new XrpcAtprotoPublisher($http);
+		$publisher = new XrpcAtprotoPublisher($http, null, new FederationTargetGuard());
 
 		try {
 			$publisher->publish($this->account(), '234567abcdefg', AtprotoPostRecord::fromPost($this->post()));
@@ -151,7 +152,7 @@ final class XrpcAtprotoPublisherTest extends TestCase
 	{
 		$http = new FakeHttpClient();
 		$http->queueResponse(new HttpResponse(200, [], '{"uri":42}'));
-		$publisher = new XrpcAtprotoPublisher($http);
+		$publisher = new XrpcAtprotoPublisher($http, null, new FederationTargetGuard());
 
 		try {
 			$publisher->publish($this->account(), '234567abcdefg', AtprotoPostRecord::fromPost($this->post()));
@@ -172,7 +173,7 @@ final class XrpcAtprotoPublisherTest extends TestCase
 			$http->queueResponse(new HttpResponse(200, [], json_encode(['uri' => $uri, 'cid' => 'bafy-record'], JSON_THROW_ON_ERROR)));
 
 			try {
-				(new XrpcAtprotoPublisher($http))->publish(
+				(new XrpcAtprotoPublisher($http, null, new FederationTargetGuard()))->publish(
 					$this->account(),
 					'234567abcdefg',
 					AtprotoPostRecord::fromPost($this->post()),
@@ -193,7 +194,7 @@ final class XrpcAtprotoPublisherTest extends TestCase
 			'uri' => 'at://did:plc:alice/app.bsky.feed.like/rkey1',
 			'cid' => 'bafy-like',
 		], JSON_THROW_ON_ERROR)));
-		$publisher = new XrpcAtprotoPublisher($http);
+		$publisher = new XrpcAtprotoPublisher($http, null, new FederationTargetGuard());
 
 		$publisher->publish($this->account(), 'rkey1', [
 			'$type' => 'app.bsky.feed.like',
@@ -217,7 +218,7 @@ final class XrpcAtprotoPublisherTest extends TestCase
 		$http->queueResponse(new HttpResponse(200, [], json_encode(['uri' => self::URI], JSON_THROW_ON_ERROR)));
 
 		$this->expectException(AtprotoPublishFailedException::class);
-		(new XrpcAtprotoPublisher($http))->publishRecord(
+		(new XrpcAtprotoPublisher($http, null, new FederationTargetGuard()))->publishRecord(
 			$this->account(),
 			'234567abcdefg',
 			AtprotoPostRecord::fromPost($this->post()),
@@ -227,7 +228,7 @@ final class XrpcAtprotoPublisherTest extends TestCase
 	public function testAnInvalidCollectionIsRejectedBeforeTheRequest(): void
 	{
 		$http = new FakeHttpClient();
-		$publisher = new XrpcAtprotoPublisher($http);
+		$publisher = new XrpcAtprotoPublisher($http, null, new FederationTargetGuard());
 
 		$this->expectException(\InvalidArgumentException::class);
 
@@ -243,7 +244,7 @@ final class XrpcAtprotoPublisherTest extends TestCase
 		$http = new FakeHttpClient();
 		$http->queueResponse(new HttpResponse(200, [], json_encode(['uri' => self::URI, 'cid' => 'bafy-record'], JSON_THROW_ON_ERROR)));
 
-		$uri = (new XrpcAtprotoPublisher($http, $this->dpop()))->publish(
+		$uri = (new XrpcAtprotoPublisher($http, $this->dpop(), new FederationTargetGuard()))->publish(
 			$this->account(),
 			'234567abcdefg',
 			AtprotoPostRecord::fromPost($this->post()),
@@ -275,7 +276,7 @@ final class XrpcAtprotoPublisherTest extends TestCase
 			$accountKey,
 		);
 
-		(new XrpcAtprotoPublisher($http, $hostKey))->publish(
+		(new XrpcAtprotoPublisher($http, $hostKey, new FederationTargetGuard()))->publish(
 			$account,
 			'234567abcdefg',
 			AtprotoPostRecord::fromPost($this->post()),
@@ -292,7 +293,7 @@ final class XrpcAtprotoPublisherTest extends TestCase
 		$http->queueResponse(new HttpResponse(400, ['dpop-nonce' => 'nonce-1'], '{"error":"use_dpop_nonce"}'));
 		$http->queueResponse(new HttpResponse(200, [], json_encode(['uri' => self::URI, 'cid' => 'bafy-record'], JSON_THROW_ON_ERROR)));
 
-		$uri = (new XrpcAtprotoPublisher($http, $this->dpop()))->publish(
+		$uri = (new XrpcAtprotoPublisher($http, $this->dpop(), new FederationTargetGuard()))->publish(
 			$this->account(),
 			'234567abcdefg',
 			AtprotoPostRecord::fromPost($this->post()),
@@ -309,7 +310,7 @@ final class XrpcAtprotoPublisherTest extends TestCase
 		$http = new FakeHttpClient();
 		$http->queueResponse(new HttpResponse(400, ['dpop-nonce' => 'nonce-1'], '{"error":"use_dpop_nonce"}'));
 		$http->queueResponse(new HttpResponse(400, ['dpop-nonce' => 'nonce-2'], '{"error":"use_dpop_nonce"}'));
-		$publisher = new XrpcAtprotoPublisher($http, $this->dpop());
+		$publisher = new XrpcAtprotoPublisher($http, $this->dpop(), new FederationTargetGuard());
 
 		try {
 			$publisher->publish($this->account(), '234567abcdefg', AtprotoPostRecord::fromPost($this->post()));
@@ -326,7 +327,7 @@ final class XrpcAtprotoPublisherTest extends TestCase
 	{
 		$http = new FakeHttpClient();
 		$http->queueResponse(new HttpResponse(401, [], '{"error":"use_dpop_nonce"}'));
-		$publisher = new XrpcAtprotoPublisher($http, $this->dpop());
+		$publisher = new XrpcAtprotoPublisher($http, $this->dpop(), new FederationTargetGuard());
 
 		try {
 			$publisher->publish($this->account(), '234567abcdefg', AtprotoPostRecord::fromPost($this->post()));
@@ -343,7 +344,7 @@ final class XrpcAtprotoPublisherTest extends TestCase
 		$http = new FakeHttpClient();
 		$http->queueResponse(new HttpResponse(404, [], '{"error":"RecordNotFound"}'));
 
-		(new XrpcAtprotoPublisher($http, $this->dpop()))->delete($this->account(), '234567abcdefg');
+		(new XrpcAtprotoPublisher($http, $this->dpop(), new FederationTargetGuard()))->delete($this->account(), '234567abcdefg');
 
 		self::assertCount(1, $http->requests);
 		$request = $http->requests[0];

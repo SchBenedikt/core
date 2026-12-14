@@ -10,9 +10,12 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Protocol\Atproto;
 
 use AlohaSocial\Core\Domain\Atproto\AtprotoAccount;
+use AlohaSocial\Core\Platform\Http\BoundedHttpClient;
 use AlohaSocial\Core\Platform\Http\HttpClient;
 use AlohaSocial\Core\Platform\Http\HttpClientException;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
+use AlohaSocial\Core\Service\Federation\RemoteFetchException;
 use JsonException;
 
 use function is_array;
@@ -35,9 +38,12 @@ final class AtprotoPdsRequest
 {
 	public const TIMEOUT_SECONDS = 20;
 
+	public const MAX_RESPONSE_BYTES = 4_194_304;
+
 	public function __construct(
 		private readonly HttpClient $http,
 		private readonly ?DpopResourceProofProvider $dpop = null,
+		private readonly ?FederationTargetGuard $targetGuard = null,
 	) {
 	}
 
@@ -53,15 +59,33 @@ final class AtprotoPdsRequest
 		string $body = '',
 		array $headers = [],
 	): HttpResponse {
+		// The PDS URL is account-connected but still peer-controlled: pin to
+		// guard-validated addresses over a bounded client with a hard body
+		// cap, and fail closed as a transport failure without either.
+		if (!$this->http instanceof BoundedHttpClient || $this->targetGuard === null) {
+			throw new HttpClientException('The PDS transport is not configured for guarded requests.');
+		}
+
+		try {
+			$addresses = $this->targetGuard->addressesFor($url);
+		} catch (RemoteFetchException $exception) {
+			throw new HttpClientException('The PDS destination is not allowed.', 0, $exception);
+		}
+		if ($addresses === [] && $this->targetGuard->hasResolver()) {
+			throw new HttpClientException('The PDS destination could not be pinned safely.');
+		}
+
 		$dpop = $account->dpop ?? $this->dpop;
 		$nonce = null;
 		for ($attempt = 0; $attempt < 2; $attempt++) {
-			$response = $this->http->request(
+			$response = $this->http->requestBounded(
 				$method,
 				$url,
 				$this->headers($method, $url, $account, $dpop, $headers, $nonce),
 				$body,
 				self::TIMEOUT_SECONDS,
+				self::MAX_RESPONSE_BYTES,
+				$addresses,
 			);
 
 			if ($dpop === null || $attempt === 1) {

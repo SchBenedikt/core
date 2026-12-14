@@ -13,9 +13,12 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoOAuthSession;
 use AlohaSocial\Core\Domain\Atproto\AtprotoSessionRefreshException;
 use AlohaSocial\Core\Domain\Atproto\AtprotoSessionRefresher;
 use AlohaSocial\Core\Platform\Clock\Clock;
+use AlohaSocial\Core\Platform\Http\BoundedHttpClient;
 use AlohaSocial\Core\Platform\Http\HttpClient;
 use AlohaSocial\Core\Platform\Http\HttpClientException;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
+use AlohaSocial\Core\Service\Federation\RemoteFetchException;
 use JsonException;
 
 use function array_is_list;
@@ -42,10 +45,13 @@ final class XrpcAtprotoSessionRefresher implements AtprotoSessionRefresher
 {
 	public const TIMEOUT_SECONDS = 20;
 
+	public const MAX_RESPONSE_BYTES = 131_072;
+
 	public function __construct(
 		private readonly HttpClient $http,
 		private readonly DpopProofProvider $dpop,
 		private readonly Clock $clock,
+		private readonly ?FederationTargetGuard $targetGuard = null,
 	) {
 	}
 
@@ -57,10 +63,26 @@ final class XrpcAtprotoSessionRefresher implements AtprotoSessionRefresher
 			'client_id' => $session->clientId,
 		], '', '&', PHP_QUERY_RFC3986);
 
+		// The token endpoint comes from peer-supplied server metadata: pin the
+		// POST to guard-validated addresses over a bounded client, and fail
+		// closed when either is missing — mirroring XrpcAtprotoOAuthClient.
+		if (!$this->http instanceof BoundedHttpClient || $this->targetGuard === null) {
+			throw AtprotoSessionRefreshException::transportFailure();
+		}
+
+		try {
+			$addresses = $this->targetGuard->addressesFor($session->tokenEndpoint);
+		} catch (RemoteFetchException) {
+			throw AtprotoSessionRefreshException::invalidResponse('the authorization server destination is not allowed.');
+		}
+		if ($addresses === [] && $this->targetGuard->hasResolver()) {
+			throw AtprotoSessionRefreshException::invalidResponse('the authorization server destination could not be pinned safely.');
+		}
+
 		$nonce = null;
 		for ($attempt = 0; $attempt < 2; $attempt++) {
 			try {
-				$response = $this->http->request(
+				$response = $this->http->requestBounded(
 					'POST',
 					$session->tokenEndpoint,
 					[
@@ -70,6 +92,8 @@ final class XrpcAtprotoSessionRefresher implements AtprotoSessionRefresher
 					],
 					$body,
 					self::TIMEOUT_SECONDS,
+					self::MAX_RESPONSE_BYTES,
+					$addresses,
 				);
 			} catch (HttpClientException) {
 				throw AtprotoSessionRefreshException::transportFailure();

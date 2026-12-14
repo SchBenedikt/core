@@ -29,6 +29,7 @@ use AlohaSocial\Core\Service\Atproto\AtprotoAccountNotConnectedException;
 use AlohaSocial\Core\Service\Atproto\AtprotoDeleteHandler;
 use AlohaSocial\Core\Service\Atproto\AtprotoPublishHandler;
 use AlohaSocial\Core\Service\Atproto\AtprotoPublishService;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Service\InstanceInfo;
 use AlohaSocial\Core\Support\RandomIdGenerator;
 use AlohaSocial\Core\Support\Time;
@@ -200,7 +201,7 @@ final class AtprotoJobHandlersTest extends TestCase
 
     private function service(InMemoryAtprotoAccountResolver $accounts): AtprotoPublishService
     {
-        $publisher = new XrpcAtprotoPublisher($this->http);
+        $publisher = new XrpcAtprotoPublisher($this->http, null, new FederationTargetGuard());
 
         return new AtprotoPublishService(
             new ArrayConfig([InstanceInfo::CONFIG_APP => [

@@ -13,6 +13,7 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoAccount;
 use AlohaSocial\Core\Platform\Http\HttpClient;
 use AlohaSocial\Core\Platform\Http\HttpClientException;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use JsonException;
 
 use function in_array;
@@ -45,8 +46,9 @@ final class XrpcAtprotoSearchReader implements AtprotoSearchReader
 	public function __construct(
 		HttpClient $http,
 		?DpopResourceProofProvider $dpop = null,
+		?FederationTargetGuard $targetGuard = null,
 	) {
-		$this->requests = new AtprotoPdsRequest($http, $dpop);
+		$this->requests = new AtprotoPdsRequest($http, $dpop, $targetGuard);
 	}
 
 	public function searchPosts(

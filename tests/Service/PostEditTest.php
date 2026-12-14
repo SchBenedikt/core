@@ -9,14 +9,14 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Tests\Service;
 
-use AlohaSocial\Core\Domain\Federation\EmptyInboxResolver;
-use AlohaSocial\Core\Domain\Federation\InboxResolver;
-use AlohaSocial\Core\Domain\Media\Attachment;
-use AlohaSocial\Core\Domain\Media\InMemoryAttachmentRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoAccount;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublication;
 use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoAccountResolver;
 use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoPublicationRepository;
+use AlohaSocial\Core\Domain\Federation\EmptyInboxResolver;
+use AlohaSocial\Core\Domain\Federation\InboxResolver;
+use AlohaSocial\Core\Domain\Media\Attachment;
+use AlohaSocial\Core\Domain\Media\InMemoryAttachmentRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryPostRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryPostRevisionRepository;
 use AlohaSocial\Core\Domain\Post\PostAccessDeniedException;
@@ -33,6 +33,7 @@ use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoPublisher;
 use AlohaSocial\Core\Service\Atproto\AtprotoPublishService;
 use AlohaSocial\Core\Service\CreatePost;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Service\PostService;
 use AlohaSocial\Core\Service\ReplyPolicyService;
 use AlohaSocial\Core\Service\UpdatePost;
@@ -487,7 +488,7 @@ final class PostEditTest extends TestCase
 
 	private function atprotoService(): AtprotoPublishService
 	{
-		$publisher = new XrpcAtprotoPublisher(new FakeHttpClient());
+		$publisher = new XrpcAtprotoPublisher(new FakeHttpClient(), null, new FederationTargetGuard());
 
 		return new AtprotoPublishService(
 			$this->config,
