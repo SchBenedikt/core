@@ -12,6 +12,7 @@ namespace AlohaSocial\Core\Tests\Support;
 use AlohaSocial\Core\Jobs\Job;
 use AlohaSocial\Core\Jobs\JobQueue;
 use AlohaSocial\Core\Jobs\JobSubject;
+use AlohaSocial\Core\Jobs\LeaseRenewableJobQueue;
 use DateTimeImmutable;
 use RuntimeException;
 use Throwable;
@@ -26,7 +27,7 @@ use Throwable;
  * which is how a replayed sequence measures how many pushes one operation
  * makes before choosing where to break it.
  */
-final class FlakyJobQueue implements JobQueue
+final class FlakyJobQueue implements LeaseRenewableJobQueue
 {
 	private int $pushes = 0;
 
@@ -80,6 +81,18 @@ final class FlakyJobQueue implements JobQueue
 	public function reserve(int $limit, DateTimeImmutable $now): array
 	{
 		return $this->inner->reserve($limit, $now);
+	}
+
+	public function renew(Job $job, DateTimeImmutable $now): ?Job
+	{
+		// The capability survives decoration only when the wrapped queue
+		// actually has it; a queue without renewable leases has no lease
+		// to renew, which the worker treats as a lost lease.
+		if (!$this->inner instanceof LeaseRenewableJobQueue) {
+			return null;
+		}
+
+		return $this->inner->renew($job, $now);
 	}
 
 	public function complete(Job $job): void

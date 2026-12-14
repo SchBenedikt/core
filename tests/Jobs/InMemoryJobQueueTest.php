@@ -117,6 +117,36 @@ final class InMemoryJobQueueTest extends TestCase
 		self::assertSame([], $this->queue->reserve(10, $this->clock->now()));
 	}
 
+	public function testReserveStampsReservedAtAndRenewExtendsOnlyTheCurrentCopy(): void
+	{
+		$this->queue->push('a', ['n' => 1]);
+		$reserved = $this->queue->reserve(10, $this->clock->now());
+		self::assertCount(1, $reserved);
+		self::assertNotNull($reserved[0]->reservedAt);
+		self::assertSame(Time::format($this->clock->now()), Time::format($reserved[0]->reservedAt));
+
+		$this->clock->advance(200);
+		$renewed = $this->queue->renew($reserved[0], $this->clock->now());
+		self::assertNotNull($renewed);
+		self::assertSame(['n' => 1], $renewed->payload);
+		self::assertNotNull($renewed->reservedAt);
+		self::assertSame(Time::format($this->clock->now()), Time::format($renewed->reservedAt));
+
+		$this->clock->advance(10);
+		self::assertNull($this->queue->renew($reserved[0], $this->clock->now()));
+
+		$this->queue->complete($renewed);
+		self::assertSame([], $this->queue->reserve(10, $this->clock->now()));
+	}
+
+	public function testRenewAnUnreservedJobReturnsNull(): void
+	{
+		$job = $this->queue->push('a', []);
+
+		self::assertNull($job->reservedAt);
+		self::assertNull($this->queue->renew($job, $this->clock->now()));
+	}
+
 	public function testFailReschedulesWithBackoff(): void
 	{
 		$this->queue->push('a', []);

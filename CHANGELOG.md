@@ -86,6 +86,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Job leases are now renewable and fenced: a queue may implement the new
+  `LeaseRenewableJobQueue` capability, and `JobWorker` renews a batch
+  waiter's reservation (after `RENEW_AFTER_SECONDS`) before handling it, so
+  a long-running earlier job no longer lets waiting jobs be reclaimed after
+  the reservation TTL and handled twice. A worker that lost its lease
+  abandons the job without handling, completing, failing or dead-lettering
+  it, and `PdoJobQueue::complete()`/`deadLetter()` only act on the
+  reservation instant the caller carries, so a stale worker can no longer
+  delete or dead-letter another worker's reservation. Queues without the
+  capability behave exactly as before.
 - Remote document fetches now enforce their timeout as a total budget across
   every redirect hop instead of a fresh per-request allowance: `RemoteFetcher`
   computes one deadline from a monotonic clock before the first request, each
