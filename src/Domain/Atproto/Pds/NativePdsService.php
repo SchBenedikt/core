@@ -44,6 +44,9 @@ final class NativePdsService
 {
 	private const MAX_RECORDS = 10_000;
 
+	/** Blocks fetched per page while streaming a CAR export. */
+	private const EXPORT_PAGE_SIZE = 200;
+
 	private const MAX_WRITES = 200;
 
 	private const MAX_BLOB_BYTES = 5_242_880;
@@ -478,10 +481,6 @@ final class NativePdsService
 	public function moveOutSnapshot(string $localUserId): array
 	{
 		$identity = $this->requireIdentityForUser($localUserId);
-		$blobBytes = 0;
-		foreach ($this->repository->blobs($identity->did) as $blob) {
-			$blobBytes += $blob->size;
-		}
 
 		return [
 			'did' => $identity->did,
@@ -490,7 +489,9 @@ final class NativePdsService
 			'rev' => $identity->headRev,
 			'recordCount' => $this->repository->countRecords($identity->did),
 			'blobCount' => $this->repository->countBlobs($identity->did),
-			'blobBytes' => $blobBytes,
+			// SUM(size) in the repository: summing hydrated blobs here
+			// loaded the whole blob table to answer one integer.
+			'blobBytes' => $this->repository->totalBlobBytes($identity->did),
 		];
 	}
 
@@ -733,9 +734,8 @@ final class NativePdsService
 			throw PdsError::repoNotFound('The repository has no commits.');
 		}
 
-		$blocks = $this->repository->blocks($identity->did);
 		$headCid = $identity->head->toString();
-		$commitBytes = $blocks[$headCid] ?? null;
+		$commitBytes = $this->repository->block($identity->did, $headCid);
 		if ($commitBytes === null) {
 			throw PdsError::internal('The repository head block is missing.');
 		}
@@ -748,7 +748,13 @@ final class NativePdsService
 			throw PdsError::internal('The repository head commit belongs to another DID.');
 		}
 
-		$mst = new Mst($commit->data, $blocks);
+		// The proof path visits only the nodes on the way to the record,
+		// so blocks load through the repository one at a time instead of
+		// materializing the whole block table for one proof.
+		$mst = Mst::withBlockLoader(
+			$commit->data,
+			fn (string $cid): ?string => $this->repository->block($identity->did, $cid),
+		);
 		$path = $mst->proofPath($collection . '/' . $rkey);
 		if ($path === [] || $mst->lookup($collection . '/' . $rkey)?->toString() !== $record->cid->toString()) {
 			throw PdsError::internal('The repository record is missing from its MST proof path.');
@@ -756,7 +762,7 @@ final class NativePdsService
 		$proof = [$headCid => $commitBytes] + $path;
 		$proof[$record->cid->toString()] = $record->cbor;
 
-		return (new Car($identity->head, $proof))->encode();
+		return $this->carString($identity->head, $proof);
 	}
 
 	/** @return array{did: string, active: true, rev?: string} */
@@ -845,71 +851,114 @@ final class NativePdsService
 		if ($identity->head === null) {
 			throw PdsError::repoNotFound('The repository has no commits.');
 		}
-
-		$blocks = $this->repository->blocks($identity->did);
-		$headKey = $identity->head->toString();
-		if (!isset($blocks[$headKey])) {
+		if ($this->repository->block($identity->did, $identity->head->toString()) === null) {
 			throw PdsError::internal('The repository head block is missing.');
 		}
 
+		$diffCids = null;
 		if ($since !== null && $since !== '') {
-			$diff = $this->repoSince($identity, $since, $blocks);
-			if ($diff !== null) {
-				return (new Car($identity->head, $diff))->encode();
-			}
+			$diffCids = $this->repoSince($identity, $since);
 		}
 
-		return (new Car($identity->head, $blocks))->encode();
+		return $this->carString($identity->head, $this->exportBlocks($identity->did, $diffCids));
 	}
 
 	/**
-	 * Blocks reachable from the current head but not from an earlier commit.
+	 * Blocks to emit for a CAR export, fetched one page (or one diff CID)
+	 * at a time: the archive streams through Car::writeTo, so exporting
+	 * a large repository holds one page plus the archive string instead
+	 * of the whole block table. A diff export emits exactly the CIDs
+	 * repoSince selected, in selection order.
+	 *
+	 * @param list<string>|null $onlyCids
+	 *
+	 * @return iterable<string, string>
+	 */
+	private function exportBlocks(string $did, ?array $onlyCids): iterable
+	{
+		if ($onlyCids !== null) {
+			foreach ($onlyCids as $cid) {
+				yield $cid => $this->repository->block($did, $cid)
+					?? throw PdsError::internal('A repository block is missing.');
+			}
+
+			return;
+		}
+
+		$cursor = null;
+		while (true) {
+			$page = $this->repository->blocksPage($did, self::EXPORT_PAGE_SIZE, $cursor);
+			if ($page === []) {
+				return;
+			}
+			foreach ($page as $cid => $bytes) {
+				$cursor = $cid;
+				yield $cid => $bytes;
+			}
+			if (count($page) < self::EXPORT_PAGE_SIZE) {
+				return;
+			}
+		}
+	}
+
+	/**
+	 * Collect a streamed CAR into the string the XRPC handlers return.
+	 * Peak memory is the archive plus one block at a time.
+	 *
+	 * @param iterable<string, string> $blocks
+	 */
+	private function carString(Cid $root, iterable $blocks): string
+	{
+		$chunks = [];
+		Car::writeTo($root, $blocks, static function (string $chunk) use (&$chunks): void {
+			$chunks[] = $chunk;
+		});
+
+		return implode('', $chunks);
+	}
+
+	/**
+	 * CIDs reachable from the current head but not from an earlier commit,
+	 * or null when the export must fall back to a complete CAR.
 	 *
 	 * An unknown or non-ancestor rev falls back to a complete export instead of
 	 * producing a CAR a client cannot apply. The current commit is always the
-	 * root, even when it was requested through `since`.
+	 * root, even when it was requested through `since`. Only CID strings are
+	 * collected here: the ancestor walk loads one commit at a time and the
+	 * tree walks load MST nodes only, so a sync request costs one lazy
+	 * chain walk instead of the whole block table plus commit history.
+	 * Block bytes for the diff are fetched later by exportBlocks.
 	 *
-	 * @param array<string, string> $blocks
-	 *
-	 * @return array<string, string>|null
+	 * @return list<string>|null
 	 */
-	private function repoSince(PdsIdentity $identity, string $since, array $blocks): ?array
+	private function repoSince(PdsIdentity $identity, string $since): ?array
 	{
-		$commits = [];
-		$byRev = [];
-		foreach ($this->repository->commits($identity->did) as $commit) {
-			$commits[$commit->cid->toString()] = $commit;
-			$byRev[$commit->rev] = $commit;
-		}
-
-		$old = $byRev[$since] ?? null;
+		$old = $this->repository->commitByRev($identity->did, $since);
 		if ($old === null) {
 			return null;
 		}
 
-		$current = $identity->head === null ? null : ($commits[$identity->head->toString()] ?? null);
-		if ($current === null || !$this->isAncestor($old, $current, $commits)) {
+		$current = $identity->head === null
+			? null
+			: $this->repository->commitByCid($identity->did, $identity->head->toString());
+		if ($current === null || !$this->isAncestor($identity->did, $old, $current)) {
 			return null;
 		}
 
-		$currentBlocks = $this->reachableBlocks($current->dataCid, $blocks);
-		$oldBlocks = $this->reachableBlocks($old->dataCid, $blocks);
-		$currentBlocks[$current->cid->toString()] = $blocks[$current->cid->toString()];
-
+		$load = fn (string $cid): ?string => $this->repository->block($identity->did, $cid);
+		$oldBlocks = $this->reachableCids($old->dataCid, $load);
 		$diff = [];
-		foreach ($currentBlocks as $cid => $bytes) {
+		foreach (array_keys($this->reachableCids($current->dataCid, $load)) as $cid) {
 			if (!isset($oldBlocks[$cid])) {
-				$diff[$cid] = $bytes;
+				$diff[] = $cid;
 			}
 		}
+		$diff[] = $current->cid->toString();
 
 		return $diff;
 	}
 
-	/**
-	 * @param array<string, PdsCommit> $commits
-	 */
-	private function isAncestor(PdsCommit $old, PdsCommit $current, array $commits): bool
+	private function isAncestor(string $did, PdsCommit $old, PdsCommit $current): bool
 	{
 		$cursor = $current;
 		$seen = [];
@@ -923,7 +972,7 @@ final class NativePdsService
 				return false;
 			}
 			$seen[$key] = true;
-			$next = $commits[$cursor->previousCid->toString()] ?? null;
+			$next = $this->repository->commitByCid($did, $cursor->previousCid->toString());
 			if ($next === null) {
 				return false;
 			}
@@ -932,11 +981,17 @@ final class NativePdsService
 	}
 
 	/**
-	 * @param array<string, string> $blocks
+	 * Every CID reachable from an MST root: tree nodes and record values.
+	 * Node bytes load through $load as the walk reaches them; record
+	 * block bytes are never fetched here (only their CIDs are collected),
+	 * which is what keeps a diff walk proportional to the tree shape
+	 * instead of the repository size.
 	 *
-	 * @return array<string, string>
+	 * @param callable(string): ?string $load
+	 *
+	 * @return array<string, true>
 	 */
-	private function reachableBlocks(Cid $dataRoot, array $blocks): array
+	private function reachableCids(Cid $dataRoot, callable $load): array
 	{
 		$selected = [];
 		$stack = [$dataRoot];
@@ -947,19 +1002,15 @@ final class NativePdsService
 				continue;
 			}
 
-			$bytes = $blocks[$key] ?? null;
-			if ($bytes === null) {
-				throw PdsError::internal('A repository block is missing.');
-			}
-			$selected[$key] = $bytes;
+			$bytes = $load($key) ?? throw PdsError::internal('A repository block is missing.');
+			$selected[$key] = true;
 
 			$node = MstNode::decode($cid, $bytes);
 			if ($node->left !== null) {
 				$stack[] = $node->left;
 			}
 			foreach ($node->entries as $entry) {
-				$selected[$entry->value->toString()] = $blocks[$entry->value->toString()]
-					?? throw PdsError::internal('A record block is missing.');
+				$selected[$entry->value->toString()] = true;
 				if ($entry->right !== null) {
 					$stack[] = $entry->right;
 				}
@@ -979,28 +1030,38 @@ final class NativePdsService
 			throw PdsError::invalid('cids is required.');
 		}
 
-		$blocks = $this->repository->blocks($identity->did);
 		$root = $identity->head;
-		if ($root === null || !isset($blocks[$root->toString()])) {
+		$headBytes = $root === null ? null : $this->repository->block($identity->did, $root->toString());
+		if ($root === null || $headBytes === null) {
 			throw PdsError::repoNotFound('The repository has no commit.');
 		}
 
-		$selected = [$root->toString() => $blocks[$root->toString()]];
-		try {
-			foreach ($cids as $value) {
-				$cid = Cid::fromString(trim($value));
-				$key = $cid->toString();
-				if (!isset($blocks[$key])) {
-					throw PdsError::invalid('A requested block is not in this repository.');
+		// Only the requested blocks load (plus the head the CAR roots
+		// at): fetching the whole block table to pick a handful out
+		// made the cost proportional to the repository, not the request.
+		$selected = function () use ($identity, $root, $headBytes, $cids): iterable {
+			yield $root->toString() => $headBytes;
+			$seen = [$root->toString() => true];
+			try {
+				foreach ($cids as $value) {
+					$cid = Cid::fromString(trim($value));
+					$key = $cid->toString();
+					if (isset($seen[$key])) {
+						continue;
+					}
+					$seen[$key] = true;
+					$bytes = $this->repository->block($identity->did, $key);
+					if ($bytes === null) {
+						throw PdsError::invalid('A requested block is not in this repository.');
+					}
+					yield $key => $bytes;
 				}
-
-				$selected[$key] = $blocks[$key];
+			} catch (InvalidArgumentException $e) {
+				throw PdsError::invalid($e->getMessage());
 			}
-		} catch (InvalidArgumentException $e) {
-			throw PdsError::invalid($e->getMessage());
-		}
+		};
 
-		return (new Car($root, $selected))->encode();
+		return $this->carString($root, $selected());
 	}
 
 	/**
@@ -1161,21 +1222,19 @@ final class NativePdsService
 	{
 		$identity = $this->identityForRepo($repo);
 		$limit = max(1, min(100, $limit));
+		// One bounded page from the repository (limit+1 rows prove a
+		// successor exists); loading every blob to answer one page made
+		// the cost proportional to the whole blob table.
+		$fetched = $this->repository->blobsPage($identity->did, $limit + 1, $cursor);
+		$hasMore = count($fetched) > $limit;
 		$blobs = [];
-		foreach ($this->repository->blobs($identity->did) as $blob) {
-			if ($cursor !== null && $cursor !== '' && strcmp($blob->cid, $cursor) <= 0) {
-				continue;
-			}
-
+		foreach (array_slice($fetched, 0, $limit) as $blob) {
 			$blobs[] = [
 				'cid' => $blob->cid,
 				'mimeType' => $blob->mimeType,
 				'size' => $blob->size,
 			];
 		}
-
-		$hasMore = count($blobs) > $limit;
-		$blobs = array_slice($blobs, 0, $limit);
 		$result = ['blobs' => $blobs];
 		if ($hasMore && $blobs !== []) {
 			$result['cursor'] = $blobs[array_key_last($blobs)]['cid'];
@@ -1205,18 +1264,31 @@ final class NativePdsService
 
 		$limit = max(1, min(1000, $limit));
 		$references = [];
-		foreach ($this->repository->records($identity->did) as $record) {
-			try {
-				$value = DagCbor::decode($record->cbor);
-			} catch (InvalidArgumentException) {
-				throw PdsError::internal('A repository record is not valid DAG-CBOR.');
-			}
+		// Page through the collections instead of loading every record:
+		// the reference map below is output-sized, record bodies are
+		// decoded one page at a time and never retained.
+		foreach ($this->repository->collections($identity->did) as $collection) {
+			$recordCursor = null;
+			while (true) {
+				$page = $this->repository->recordsPage($identity->did, $collection, 500, $recordCursor, false);
+				foreach ($page as $record) {
+					try {
+						$value = DagCbor::decode($record->cbor);
+					} catch (InvalidArgumentException) {
+						throw PdsError::internal('A repository record is not valid DAG-CBOR.');
+					}
 
-			if (!is_array($value)) {
-				throw PdsError::internal('A repository record is not a DAG-CBOR object.');
-			}
+					if (!is_array($value)) {
+						throw PdsError::internal('A repository record is not a DAG-CBOR object.');
+					}
 
-			$this->collectBlobReferences($value, $record->uri(), $references);
+					$this->collectBlobReferences($value, $record->uri(), $references);
+				}
+				if (count($page) < 500) {
+					break;
+				}
+				$recordCursor = $page[array_key_last($page)]->rkey;
+			}
 		}
 
 		foreach ($references as $cid => $recordUris) {

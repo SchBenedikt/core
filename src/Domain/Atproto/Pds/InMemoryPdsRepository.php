@@ -257,6 +257,20 @@ final class InMemoryPdsRepository implements PdsRepository
 		return $this->blobs[$did] ?? [];
 	}
 
+	public function blobsPage(string $did, int $limit, ?string $cursor): array
+	{
+		$blobs = [];
+		foreach ($this->blobs[$did] ?? [] as $blob) {
+			if ($cursor !== null && $cursor !== '' && strcmp($blob->cid, $cursor) <= 0) {
+				continue;
+			}
+			$blobs[] = $blob;
+		}
+		usort($blobs, static fn (PdsBlob $left, PdsBlob $right): int => strcmp($left->cid, $right->cid));
+
+		return array_slice($blobs, 0, max(1, $limit));
+	}
+
 	public function countBlobs(string $did): int
 	{
 		return count($this->blobs[$did] ?? []);
@@ -287,9 +301,54 @@ final class InMemoryPdsRepository implements PdsRepository
 		return $this->commits[$did] ?? [];
 	}
 
+	public function commitByCid(string $did, string $cid): ?PdsCommit
+	{
+		foreach ($this->commits[$did] ?? [] as $commit) {
+			if ($commit->cid->toString() === $cid) {
+				return $commit;
+			}
+		}
+
+		return null;
+	}
+
+	public function commitByRev(string $did, string $rev): ?PdsCommit
+	{
+		foreach ($this->commits[$did] ?? [] as $commit) {
+			if ($commit->rev === $rev) {
+				return $commit;
+			}
+		}
+
+		return null;
+	}
+
 	public function blocks(string $did): array
 	{
 		return $this->blocks[$did] ?? [];
+	}
+
+	public function block(string $did, string $cid): ?string
+	{
+		return $this->blocks[$did][$cid] ?? null;
+	}
+
+	public function blocksPage(string $did, int $limit, ?string $cursor): array
+	{
+		$cids = [];
+		foreach (array_keys($this->blocks[$did] ?? []) as $cid) {
+			if ($cursor !== null && $cursor !== '' && strcmp($cid, $cursor) <= 0) {
+				continue;
+			}
+			$cids[] = $cid;
+		}
+		sort($cids, SORT_STRING);
+		$page = [];
+		foreach (array_slice($cids, 0, max(1, $limit)) as $cid) {
+			$page[$cid] = $this->blocks[$did][$cid];
+		}
+
+		return $page;
 	}
 
 	public function plcOperations(string $did): array

@@ -69,4 +69,49 @@ final class CarTest extends TestCase
 		$root = Cid::fromString('bafyreibuqr2ixxw7e422tsctkbqctr2m44wtuuprnnhuqpezxop4g52d7q');
 		new Car($root, []);
 	}
+
+	public function testWriteToStreamsTheSameArchiveAsEncodeFromAGenerator(): void
+	{
+		$car = Car::decode(hex2bin(self::CAR_HEX));
+		$blocks = function () use ($car): iterable {
+			foreach ($car->blocks as $cid => $bytes) {
+				yield $cid => $bytes;
+			}
+		};
+
+		$chunks = [];
+		Car::writeTo($car->root, $blocks(), static function (string $chunk) use (&$chunks): void {
+			$chunks[] = $chunk;
+		});
+
+		// Header first, then one chunk per block, byte-identical to encode.
+		self::assertSame(self::CAR_HEX, bin2hex(implode('', $chunks)));
+		self::assertSame(count($car->blocks) + 1, count($chunks));
+	}
+
+	public function testWriteToRefusesADuplicateCidFromAnIterator(): void
+	{
+		$car = Car::decode(hex2bin(self::CAR_HEX));
+		$rootKey = $car->root->toString();
+		$blocks = function () use ($car, $rootKey): iterable {
+			yield $rootKey => $car->blocks[$rootKey];
+			yield $rootKey => $car->blocks[$rootKey];
+		};
+
+		$this->expectException(InvalidArgumentException::class);
+
+		Car::writeTo($car->root, $blocks(), static function (string $chunk): void {
+		});
+	}
+
+	public function testWriteToRefusesABlockWhoseBytesDoNotMatchItsCid(): void
+	{
+		$car = Car::decode(hex2bin(self::CAR_HEX));
+		$rootKey = $car->root->toString();
+
+		$this->expectException(UnexpectedValueException::class);
+
+		Car::writeTo($car->root, [$rootKey => 'tampered'], static function (string $chunk): void {
+		});
+	}
 }

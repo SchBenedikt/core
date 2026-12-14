@@ -104,24 +104,50 @@ final readonly class Car
 
 	public function encode(): string
 	{
-		$header = DagCbor::encode(['roots' => [$this->root], 'version' => 1]);
-		$car = Varint::encode(strlen($header)) . $header;
+		$car = '';
+		self::writeTo($this->root, $this->blocks, static function (string $chunk) use (&$car): void {
+			$car .= $chunk;
+		});
 
-		foreach ($this->blocks as $key => $block) {
-			$cid = Cid::fromString($key);
-			$data = $block;
-			if (strlen($data) > self::MAX_BLOCK_BYTES) {
+		return $car;
+	}
+
+	/**
+	 * Stream a CAR archive chunk by chunk without materializing it (or
+	 * the whole block set) as one string: the header is emitted first,
+	 * then each block as the iterable yields it. Every block keeps the
+	 * size cap and CID digest verification {@see encode()} applies, and
+	 * a repeated CID is refused (a map cannot repeat one, an iterator
+	 * can). Callers that must return one string collect the chunks —
+	 * peak memory is then the archive plus one block instead of the
+	 * archive plus the full block map.
+	 *
+	 * @param iterable<string, string> $blocks CID string to block bytes
+	 * @param callable(string): void $emit
+	 */
+	public static function writeTo(Cid $root, iterable $blocks, callable $emit): void
+	{
+		$header = DagCbor::encode(['roots' => [$root], 'version' => 1]);
+		$emit(Varint::encode(strlen($header)) . $header);
+
+		$seen = [];
+		foreach ($blocks as $key => $block) {
+			$cid = Cid::fromString((string) $key);
+			if (isset($seen[$key])) {
+				throw new InvalidArgumentException('A CAR archive contains a duplicate block.');
+			}
+			$seen[$key] = true;
+
+			if (strlen($block) > self::MAX_BLOCK_BYTES) {
 				throw new InvalidArgumentException('A CAR block exceeds the maximum size.');
 			}
 
-			if (!Cid::forData($data)->equals($cid)) {
+			if (!Cid::forData($block)->equals($cid)) {
 				throw new UnexpectedValueException('A CAR block does not match its CID.');
 			}
 
-			$payload = $cid->bytes() . $data;
-			$car .= Varint::encode(strlen($payload)) . $payload;
+			$payload = $cid->bytes() . $block;
+			$emit(Varint::encode(strlen($payload)) . $payload);
 		}
-
-		return $car;
 	}
 }

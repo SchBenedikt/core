@@ -308,6 +308,25 @@ final class PdoPdsRepository implements PdsRepository
 		return $blobs;
 	}
 
+	public function blobsPage(string $did, int $limit, ?string $cursor): array
+	{
+		$limit = max(1, $limit);
+		$sql = 'SELECT * FROM ' . PdsSchema::BLOB_TABLE . ' WHERE did = ?';
+		$parameters = [$did];
+		if ($cursor !== null && $cursor !== '') {
+			$sql .= ' AND cid > ?';
+			$parameters[] = $cursor;
+		}
+		// Clamped int interpolated, mirroring recordsPage(): several
+		// drivers reject bound LIMIT parameters.
+		$sql .= ' ORDER BY cid ASC LIMIT ' . $limit;
+
+		return array_map(
+			fn (array $row): PdsBlob => $this->hydrateBlob($row),
+			$this->database->fetchAll($sql, $parameters),
+		);
+	}
+
 	public function blob(string $did, string $cid): ?PdsBlob
 	{
 		$row = $this->database->fetchOne(
@@ -357,6 +376,26 @@ final class PdoPdsRepository implements PdsRepository
 		return array_map(fn (array $row): PdsCommit => $this->hydrateCommit($row), $rows);
 	}
 
+	public function commitByCid(string $did, string $cid): ?PdsCommit
+	{
+		$row = $this->database->fetchOne(
+			'SELECT * FROM ' . PdsSchema::COMMIT_TABLE . ' WHERE did = ? AND cid = ?',
+			[$did, $cid],
+		);
+
+		return $row === null ? null : $this->hydrateCommit($row);
+	}
+
+	public function commitByRev(string $did, string $rev): ?PdsCommit
+	{
+		$row = $this->database->fetchOne(
+			'SELECT * FROM ' . PdsSchema::COMMIT_TABLE . ' WHERE did = ? AND rev = ?',
+			[$did, $rev],
+		);
+
+		return $row === null ? null : $this->hydrateCommit($row);
+	}
+
 	public function blocks(string $did): array
 	{
 		$rows = $this->database->fetchAll(
@@ -370,6 +409,37 @@ final class PdoPdsRepository implements PdsRepository
 		}
 
 		return $blocks;
+	}
+
+	public function block(string $did, string $cid): ?string
+	{
+		$row = $this->database->fetchOne(
+			'SELECT block_cbor FROM ' . PdsSchema::BLOCK_TABLE . ' WHERE did = ? AND cid = ?',
+			[$did, $cid],
+		);
+
+		return $row === null ? null : (base64_decode((string) $row['block_cbor'], true) ?: '');
+	}
+
+	public function blocksPage(string $did, int $limit, ?string $cursor): array
+	{
+		$limit = max(1, $limit);
+		$sql = 'SELECT cid, block_cbor FROM ' . PdsSchema::BLOCK_TABLE . ' WHERE did = ?';
+		$parameters = [$did];
+		if ($cursor !== null && $cursor !== '') {
+			$sql .= ' AND cid > ?';
+			$parameters[] = $cursor;
+		}
+		// Clamped int interpolated, mirroring recordsPage(): several
+		// drivers reject bound LIMIT parameters.
+		$sql .= ' ORDER BY cid ASC LIMIT ' . $limit;
+
+		$page = [];
+		foreach ($this->database->fetchAll($sql, $parameters) as $row) {
+			$page[(string) $row['cid']] = base64_decode((string) $row['block_cbor'], true) ?: '';
+		}
+
+		return $page;
 	}
 
 	public function plcOperations(string $did): array
