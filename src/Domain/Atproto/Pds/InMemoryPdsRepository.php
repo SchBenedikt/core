@@ -333,24 +333,6 @@ final class InMemoryPdsRepository implements PdsRepository
 		return $this->blocks[$did][$cid] ?? null;
 	}
 
-	public function blocksPage(string $did, int $limit, ?string $cursor): array
-	{
-		$cids = [];
-		foreach (array_keys($this->blocks[$did] ?? []) as $cid) {
-			if ($cursor !== null && $cursor !== '' && strcmp($cid, $cursor) <= 0) {
-				continue;
-			}
-			$cids[] = $cid;
-		}
-		sort($cids, SORT_STRING);
-		$page = [];
-		foreach (array_slice($cids, 0, max(1, $limit)) as $cid) {
-			$page[$cid] = $this->blocks[$did][$cid];
-		}
-
-		return $page;
-	}
-
 	public function plcOperations(string $did): array
 	{
 		return $this->operations[$did] ?? [];

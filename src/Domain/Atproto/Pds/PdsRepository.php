@@ -167,26 +167,17 @@ interface PdsRepository
 
 	/**
 	 * Every block of the repository, keyed by CID. Reserved for tests and
-	 * import verification: CAR export pages through {@see blocksPage()}
-	 * and fetches single blocks through {@see block()} so exporting a
-	 * large repository never holds every block in memory at once.
+	 * import verification: CAR export walks the tree reachable from the
+	 * pinned head commit and fetches single blocks through
+	 * {@see block()}, so exporting a large repository never holds every
+	 * block in memory at once — and concurrent writes cannot leak
+	 * blocks into a pinned snapshot.
 	 *
 	 * @return array<string, string> CID string to block bytes
 	 */
 	public function blocks(string $did): array;
 
 	public function block(string $did, string $cid): ?string;
-
-	/**
-	 * One page of blocks as a CID-to-bytes map in CID order, without
-	 * loading the rest of the repository. The cursor continues strictly
-	 * after the last CID of the previous page. Callers stream the page
-	 * out (CAR export) and fetch the next one, so peak memory stays at
-	 * one page plus the emitted archive instead of the whole repository.
-	 *
-	 * @return array<string, string> CID string to block bytes
-	 */
-	public function blocksPage(string $did, int $limit, ?string $cursor): array;
 
 	/**
 	 * @return list<PdsPlcOperation>

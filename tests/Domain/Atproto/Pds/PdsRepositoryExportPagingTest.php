@@ -19,7 +19,10 @@ use AlohaSocial\Core\Domain\Atproto\Pds\PdoPdsRepository;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
 use AlohaSocial\Core\Platform\Config\ArrayConfig;
 use AlohaSocial\Core\Platform\Db\PdoConnection;
+use AlohaSocial\Core\Protocol\Atproto\Repository\Car;
 use AlohaSocial\Core\Protocol\Atproto\Repository\Cid;
+use AlohaSocial\Core\Protocol\Atproto\Repository\Mst;
+use AlohaSocial\Core\Protocol\Atproto\Repository\RepoCommit;
 use AlohaSocial\Core\Security\OpenSslSecretBox;
 use DateTimeImmutable;
 use InvalidArgumentException;
@@ -28,10 +31,11 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The export-facing reads the CAR paths page through: single blocks,
- * block pages, commit lookups by CID/rev and blob pages. Both
- * implementations must agree — the paged reads exist so a getRepo or
- * listBlobs request never materializes the whole repository.
+ * The export-facing reads the CAR paths use: single blocks, commit
+ * lookups by CID/rev and blob pages, plus snapshot pinning of exports.
+ * Both implementations must agree — these reads exist so a getRepo or
+ * listBlobs request never materializes the whole repository, and a
+ * pinned export never observes a concurrent write.
  */
 final class PdsRepositoryExportPagingTest extends TestCase
 {
@@ -50,38 +54,60 @@ final class PdsRepositoryExportPagingTest extends TestCase
 	}
 
 	#[DataProvider('repositories')]
-	public function testBlocksPageWalksEveryBlockExactlyOnce(PdsRepository $repository): void
+	public function testFullExportIsPinnedAgainstConcurrentWrites(PdsRepository $repository): void
 	{
 		[$service, $did] = $this->world($repository);
 		$this->createPost($service, 'one', 'first');
 		$this->createPost($service, 'two', 'second');
-		$this->createPost($service, 'three', 'third');
 
-		$expected = array_keys($repository->blocks($did));
-		sort($expected, SORT_STRING);
-		self::assertNotEmpty($expected);
+		$pinnedHead = $service->getLatestCommit($did)['cid'];
+		$keysAtPin = array_keys($repository->records($did));
+		sort($keysAtPin, SORT_STRING);
 
-		$walked = [];
-		$cursor = null;
-		$pages = 0;
-		while (true) {
-			$page = $repository->blocksPage($did, 2, $cursor);
-			if ($page === []) {
-				break;
-			}
-			++$pages;
-			self::assertLessThanOrEqual(2, count($page));
-			foreach ($page as $cid => $bytes) {
-				$walked[] = $cid;
-				self::assertSame($bytes, $repository->block($did, $cid));
-				$cursor = $cid;
+		// Start the export, consume only the header, then write while
+		// the stream is suspended mid-flight.
+		$collected = '';
+		$concurrentCid = '';
+		foreach ($service->getRepoChunks($did) as $chunk) {
+			$collected .= $chunk;
+			if ($concurrentCid === '') {
+				$concurrentCid = $this->createPost($service, 'three', 'concurrent');
 			}
 		}
 
-		self::assertSame($expected, $walked, 'pages cover every block once, in CID order');
-		self::assertGreaterThan(1, $pages, 'the walk really paged');
+		$car = Car::decode($collected);
+		self::assertSame($pinnedHead, $car->root->toString(), 'the CAR roots at the pinned head');
+		self::assertArrayNotHasKey($concurrentCid, $car->blocks, 'the concurrent record block must not leak into the snapshot');
+		$commit = RepoCommit::decode($car->blocks[$car->root->toString()]);
+		$mstKeys = array_keys((new Mst($commit->data, $car->blocks))->all());
+		sort($mstKeys, SORT_STRING);
+		self::assertSame($keysAtPin, $mstKeys, 'the snapshot tree is exactly the pinned record set');
 		self::assertNull($repository->block($did, Cid::forData('not stored')->toString()));
-		self::assertNull($repository->block('did:plc:other', $expected[0]));
+	}
+
+	#[DataProvider('repositories')]
+	public function testDiffExportIsPinnedAgainstConcurrentWrites(PdsRepository $repository): void
+	{
+		[$service, $did] = $this->world($repository);
+		$this->createPost($service, 'one', 'first');
+		$revAtOne = $service->getLatestCommit($did)['rev'];
+		$twoCid = $this->createPost($service, 'two', 'second');
+
+		$pinnedHead = $service->getLatestCommit($did)['cid'];
+
+		$collected = '';
+		$concurrentCid = '';
+		foreach ($service->getRepoChunks($did, $revAtOne) as $chunk) {
+			$collected .= $chunk;
+			if ($concurrentCid === '') {
+				$concurrentCid = $this->createPost($service, 'three', 'concurrent');
+			}
+		}
+
+		$car = Car::decode($collected);
+		self::assertSame($pinnedHead, $car->root->toString());
+		self::assertArrayHasKey($twoCid, $car->blocks, 'the diff carries the pre-pin change');
+		self::assertArrayNotHasKey($concurrentCid, $car->blocks, 'the concurrent record block must not leak into the diff');
 	}
 
 	#[DataProvider('repositories')]
@@ -196,9 +222,9 @@ final class PdsRepositoryExportPagingTest extends TestCase
 		return [$service, (string) $service->createIdentity('alice')['did']];
 	}
 
-	private function createPost(NativePdsService $service, string $rkey, string $text): void
+	private function createPost(NativePdsService $service, string $rkey, string $text): string
 	{
-		$service->createRecord('alice', [
+		$result = $service->createRecord('alice', [
 			'collection' => 'app.bsky.feed.post',
 			'rkey' => $rkey,
 			'record' => [
@@ -207,5 +233,7 @@ final class PdsRepositoryExportPagingTest extends TestCase
 				'createdAt' => '2026-11-29T00:00:00Z',
 			],
 		]);
+
+		return (string) $result['cid'];
 	}
 }
