@@ -158,6 +158,16 @@ All notable changes to this project are documented here. The format follows
   context, engagement, reblog/favourite/bookmark, CRUD) and `MastodonSearch`
   (with bounded remote-URL resolution through `MastodonStatuses`). Bodies
   are verbatim; the facade delegates and keeps its public constants.
+- Native PDS writes update the MST incrementally instead of rebuilding
+  it from a full record load per commit: `Mst::updated()` applies
+  insert/update/delete changes as persistent treap split/merge over the
+  previous head (only touched-path blocks load and are created, orphan
+  intermediates pruned), yielding roots byte-identical to a full
+  `MstBuilder` build (property-checked). `commit()` takes a change map;
+  `writeRecord`/`deleteRecord`/`applyWrites`/`uploadBlob` no longer load
+  every record — reply checks and rkey generation resolve on demand
+  (batch overlay for `applyWrites`), record limits use `countRecords()`.
+  Firehose commit CARs now carry only the new blocks.
 - Native PDS CAR export streams instead of materializing the whole
   repository: `getRepo` pages blocks through the new
   `PdsRepository::blocksPage()`/`block()` reads and emits them via the new
