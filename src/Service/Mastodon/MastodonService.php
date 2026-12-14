@@ -2572,9 +2572,26 @@ final class MastodonService
 		array $excludeTypes = [],
 		?string $accountId = null,
 	): array {
+		$notifications = $this->fetchNotifications($userId, $limit, $maxId, $sinceId, $minId, $types, $excludeTypes, $accountId);
+		// Local target posts load in one bounded read for the whole page
+		// instead of one find per notification; remote targets keep their
+		// per-item resolution (visibility + interactions are per-post).
+		$postIds = [];
+		foreach ($notifications as $notification) {
+			if ($notification->postId !== null && $notification->postId !== '') {
+				$postIds[$notification->postId] = true;
+			}
+		}
+		$localById = $postIds === [] ? [] : $this->posts->findMany(array_keys($postIds));
+
 		return array_map(
-			fn (Notification $notification): array => $this->presentNotification($notification, $userId),
-			$this->fetchNotifications($userId, $limit, $maxId, $sinceId, $minId, $types, $excludeTypes, $accountId),
+			fn (Notification $notification): array => $this->presentNotification(
+				$notification,
+				$userId,
+				$localById[$notification->postId ?? ''] ?? null,
+				true,
+			),
+			$notifications,
 		);
 	}
 
@@ -2925,11 +2942,11 @@ final class MastodonService
 	}
 
 	/** @return array<string, mixed> */
-	private function presentNotification(Notification $notification, string $userId): array
+	private function presentNotification(Notification $notification, string $userId, ?Post $localStatus = null, bool $localResolved = false): array
 	{
 		return $this->presenter->notification(
 			$notification,
-			$this->notificationStatus($notification, $userId),
+			$this->notificationStatus($notification, $userId, $localStatus, $localResolved),
 		);
 	}
 
@@ -2939,11 +2956,11 @@ final class MastodonService
 	 *
 	 * @return Post|array<string, mixed>|null
 	 */
-	private function notificationStatus(Notification $notification, string $userId): Post|array|null
+	private function notificationStatus(Notification $notification, string $userId, ?Post $localStatus = null, bool $localResolved = false): Post|array|null
 	{
-		$status = $notification->postId === null
-			? null
-			: $this->posts->find($notification->postId);
+		$status = $localResolved
+			? $localStatus
+			: ($notification->postId === null ? null : $this->posts->find($notification->postId));
 		if ($status?->isDeleted() === true) {
 			$status = null;
 		}
