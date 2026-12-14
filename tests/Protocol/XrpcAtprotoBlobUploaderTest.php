@@ -17,6 +17,7 @@ use AlohaSocial\Core\Protocol\Atproto\AtprotoBlobException;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoMedia;
 use AlohaSocial\Core\Protocol\Atproto\Es256DpopProofProvider;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoBlobUploader;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Support\Time;
 use AlohaSocial\Core\Tests\Support\FakeHttpClient;
 use PHPUnit\Framework\TestCase;
@@ -35,7 +36,7 @@ final class XrpcAtprotoBlobUploaderTest extends TestCase
 			'size' => 5,
 		]));
 
-		$blob = (new XrpcAtprotoBlobUploader($http))->upload(
+		$blob = (new XrpcAtprotoBlobUploader($http, null, new FederationTargetGuard()))->upload(
 			$this->account(),
 			new AtprotoMedia('image/png', 'bytes'),
 		);
@@ -65,7 +66,7 @@ final class XrpcAtprotoBlobUploaderTest extends TestCase
 			'ref' => ['$link' => self::BLOB_CID],
 		]));
 
-		$blob = (new XrpcAtprotoBlobUploader($http))->upload(
+		$blob = (new XrpcAtprotoBlobUploader($http, null, new FederationTargetGuard()))->upload(
 			$this->account(),
 			new AtprotoMedia('image/webp', '1234567'),
 		);
@@ -84,7 +85,7 @@ final class XrpcAtprotoBlobUploaderTest extends TestCase
 		]));
 
 		try {
-			(new XrpcAtprotoBlobUploader($http))->upload(
+			(new XrpcAtprotoBlobUploader($http, null, new FederationTargetGuard()))->upload(
 				$this->account(),
 				new AtprotoMedia('image/png', 'bytes'),
 			);
@@ -104,7 +105,7 @@ final class XrpcAtprotoBlobUploaderTest extends TestCase
 		]));
 
 		try {
-			(new XrpcAtprotoBlobUploader($http))->upload(
+			(new XrpcAtprotoBlobUploader($http, null, new FederationTargetGuard()))->upload(
 				$this->account(),
 				new AtprotoMedia('image/png', 'bytes'),
 			);
@@ -123,7 +124,7 @@ final class XrpcAtprotoBlobUploaderTest extends TestCase
 			'size' => 4,
 		]));
 
-		(new XrpcAtprotoBlobUploader($http, $this->dpop()))->upload(
+		(new XrpcAtprotoBlobUploader($http, $this->dpop(), new FederationTargetGuard()))->upload(
 			$this->account(),
 			new AtprotoMedia('video/mp4', 'data'),
 		);
@@ -140,7 +141,7 @@ final class XrpcAtprotoBlobUploaderTest extends TestCase
 		$http->queueResponse(new HttpResponse(413, [], '{"error":"BlobTooLarge","message":"secret"}'));
 
 		try {
-			(new XrpcAtprotoBlobUploader($http))->upload($this->account(), new AtprotoMedia('image/png', 'x'));
+			(new XrpcAtprotoBlobUploader($http, null, new FederationTargetGuard()))->upload($this->account(), new AtprotoMedia('image/png', 'x'));
 			self::fail('The uploader should have failed.');
 		} catch (AtprotoBlobException $exception) {
 			self::assertSame(AtprotoBlobException::UPLOAD_FAILED, $exception->reason);
@@ -156,7 +157,7 @@ final class XrpcAtprotoBlobUploaderTest extends TestCase
 		$http->queueResponse(new HttpResponse(503, [], '{"error":"ServiceUnavailable"}'));
 
 		try {
-			(new XrpcAtprotoBlobUploader($http))->upload($this->account(), new AtprotoMedia('image/png', 'x'));
+			(new XrpcAtprotoBlobUploader($http, null, new FederationTargetGuard()))->upload($this->account(), new AtprotoMedia('image/png', 'x'));
 			self::fail('A temporary PDS outage should fail this attempt.');
 		} catch (AtprotoBlobException $exception) {
 			self::assertSame(AtprotoBlobException::UPLOAD_FAILED, $exception->reason);
@@ -173,7 +174,7 @@ final class XrpcAtprotoBlobUploaderTest extends TestCase
 		$this->expectException(AtprotoBlobException::class);
 
 		try {
-			(new XrpcAtprotoBlobUploader($http))->upload($this->account(), new AtprotoMedia('image/png', 'x'));
+			(new XrpcAtprotoBlobUploader($http, null, new FederationTargetGuard()))->upload($this->account(), new AtprotoMedia('image/png', 'x'));
 		} catch (AtprotoBlobException $exception) {
 			self::assertSame(AtprotoBlobException::UPLOAD_FAILED, $exception->reason);
 			self::assertTrue($exception->retryable);
@@ -191,7 +192,7 @@ final class XrpcAtprotoBlobUploaderTest extends TestCase
 		$this->expectException(AtprotoBlobException::class);
 
 		try {
-			(new XrpcAtprotoBlobUploader($http))->upload($this->account(), new AtprotoMedia('image/png', 'x'));
+			(new XrpcAtprotoBlobUploader($http, null, new FederationTargetGuard()))->upload($this->account(), new AtprotoMedia('image/png', 'x'));
 		} catch (AtprotoBlobException $exception) {
 			self::assertSame(AtprotoBlobException::MISSING, $exception->reason);
 

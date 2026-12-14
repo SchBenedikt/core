@@ -25,6 +25,7 @@ use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoRecordResolver;
 use AlohaSocial\Core\Service\Atproto\AtprotoFollowException;
 use AlohaSocial\Core\Service\Atproto\AtprotoFollowService;
 use AlohaSocial\Core\Service\Atproto\AtprotoPublishDisabledException;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Support\Time;
 use AlohaSocial\Core\Tests\Support\FakeHttpClient;
 use PHPUnit\Framework\TestCase;
@@ -173,7 +174,7 @@ final class AtprotoFollowServiceTest extends TestCase
 		string $accountDid = self::ACCOUNT_DID,
 		bool $enabled = true,
 	): AtprotoFollowService {
-		$publisher = new XrpcAtprotoPublisher($this->http);
+		$publisher = new XrpcAtprotoPublisher($this->http, null, new FederationTargetGuard());
 		return new AtprotoFollowService(
 			new ArrayConfig(['social' => ['atproto.publish' => $enabled ? 'true' : 'false']]),
 			$follows,
@@ -182,7 +183,7 @@ final class AtprotoFollowServiceTest extends TestCase
 			]),
 			$publisher,
 			$publisher,
-			new XrpcAtprotoRecordResolver($this->http),
+			new XrpcAtprotoRecordResolver($this->http, new FederationTargetGuard()),
 			new FrozenClock(Time::parse('2026-11-20T10:00:00Z')),
 		);
 	}

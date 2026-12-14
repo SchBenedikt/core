@@ -12,12 +12,15 @@ namespace AlohaSocial\Core\Tests\Protocol;
 use AlohaSocial\Core\Domain\Atproto\AtprotoOAuthSession;
 use AlohaSocial\Core\Domain\Atproto\AtprotoSessionRefreshException;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
+use AlohaSocial\Core\Platform\Http\HttpClient;
 use AlohaSocial\Core\Platform\Http\HttpClientException;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoSessionRefresher;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Support\Time;
 use AlohaSocial\Core\Tests\Support\FakeHttpClient;
 use AlohaSocial\Core\Tests\Support\RecordingDpopProofProvider;
+use AlohaSocial\Core\Tests\Support\TestHostResolver;
 use PHPUnit\Framework\TestCase;
 
 final class XrpcAtprotoSessionRefresherTest extends TestCase
@@ -40,7 +43,7 @@ final class XrpcAtprotoSessionRefresherTest extends TestCase
 			$http,
 			$dpop,
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
-		);
+		new FederationTargetGuard());
 
 		$session = $refresher->refresh($this->session());
 
@@ -81,7 +84,7 @@ final class XrpcAtprotoSessionRefresherTest extends TestCase
 			$http,
 			$dpop,
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
-		);
+		new FederationTargetGuard());
 
 		$session = $refresher->refresh($this->session());
 
@@ -100,7 +103,7 @@ final class XrpcAtprotoSessionRefresherTest extends TestCase
 			$http,
 			new RecordingDpopProofProvider(),
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
-		);
+		new FederationTargetGuard());
 
 		try {
 			$refresher->refresh($this->session());
@@ -121,7 +124,7 @@ final class XrpcAtprotoSessionRefresherTest extends TestCase
 			$http,
 			new RecordingDpopProofProvider(),
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
-		);
+		new FederationTargetGuard());
 
 		try {
 			$refresher->refresh($this->session());
@@ -140,7 +143,7 @@ final class XrpcAtprotoSessionRefresherTest extends TestCase
 			$http,
 			new RecordingDpopProofProvider(),
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
-		);
+		new FederationTargetGuard());
 
 		try {
 			$refresher->refresh($this->session());
@@ -159,7 +162,7 @@ final class XrpcAtprotoSessionRefresherTest extends TestCase
 			$http,
 			new RecordingDpopProofProvider(),
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
-		);
+		new FederationTargetGuard());
 
 		try {
 			$refresher->refresh($this->session());
@@ -183,7 +186,7 @@ final class XrpcAtprotoSessionRefresherTest extends TestCase
 			$http,
 			new RecordingDpopProofProvider(),
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
-		);
+		new FederationTargetGuard());
 
 		try {
 			$refresher->refresh($this->session());
@@ -208,7 +211,7 @@ final class XrpcAtprotoSessionRefresherTest extends TestCase
 			$http,
 			new RecordingDpopProofProvider(),
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
-		);
+		new FederationTargetGuard());
 
 		try {
 			$refresher->refresh($this->session());
@@ -226,7 +229,7 @@ final class XrpcAtprotoSessionRefresherTest extends TestCase
 			$http,
 			new RecordingDpopProofProvider(),
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
-		);
+		new FederationTargetGuard());
 
 		try {
 			$refresher->refresh($this->session());
@@ -252,7 +255,7 @@ final class XrpcAtprotoSessionRefresherTest extends TestCase
 			$http,
 			new RecordingDpopProofProvider(),
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
-		);
+		new FederationTargetGuard());
 
 		try {
 			$refresher->refresh($this->session());
@@ -278,7 +281,7 @@ final class XrpcAtprotoSessionRefresherTest extends TestCase
 			$http,
 			new RecordingDpopProofProvider(),
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
-		);
+		new FederationTargetGuard());
 
 		try {
 			$refresher->refresh($this->session());
@@ -296,7 +299,7 @@ final class XrpcAtprotoSessionRefresherTest extends TestCase
 			$http,
 			new RecordingDpopProofProvider(),
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
-		);
+		new FederationTargetGuard());
 
 		try {
 			$refresher->refresh($this->session());
@@ -330,5 +333,72 @@ final class XrpcAtprotoSessionRefresherTest extends TestCase
 			'atproto',
 			Time::parse('2026-11-11T10:01:00Z'),
 		);
+	}
+
+	public function testRefreshWithoutGuardFailsClosedBeforeAnyRequest(): void
+	{
+		$http = new FakeHttpClient();
+		$refresher = new XrpcAtprotoSessionRefresher(
+			$http,
+			new RecordingDpopProofProvider(),
+			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
+		);
+
+		try {
+			$refresher->refresh($this->session());
+			self::fail('Expected the unguarded refresh to fail closed.');
+		} catch (AtprotoSessionRefreshException $exception) {
+			self::assertSame('transport_error', $exception->errorCode);
+		}
+		self::assertSame([], $http->requests);
+	}
+
+	public function testRefreshWithUnboundedClientFailsClosed(): void
+	{
+		$http = new class implements HttpClient {
+			public function request(string $method, string $url, array $headers = [], string $body = '', int $timeoutSeconds = 10): HttpResponse
+			{
+				throw new HttpClientException('unbounded fake must not be called');
+			}
+		};
+		$refresher = new XrpcAtprotoSessionRefresher(
+			$http,
+			new RecordingDpopProofProvider(),
+			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
+			new FederationTargetGuard(),
+		);
+
+		try {
+			$refresher->refresh($this->session());
+			self::fail('Expected the unbounded-client refresh to fail closed.');
+		} catch (AtprotoSessionRefreshException $exception) {
+			self::assertSame('transport_error', $exception->errorCode);
+		}
+	}
+
+	public function testRefreshPinsTheTokenRequestToGuardValidatedAddresses(): void
+	{
+		$http = new FakeHttpClient();
+		$http->queueResponse(new HttpResponse(200, ['dpop-nonce' => 'nonce-1'], json_encode([
+			'access_token' => 'new-access',
+			'refresh_token' => 'new-refresh',
+			'token_type' => 'DPoP',
+			'scope' => 'atproto',
+			'sub' => 'did:plc:alice',
+			'expires_in' => 300,
+		], JSON_THROW_ON_ERROR)));
+		$guard = new FederationTargetGuard(new TestHostResolver(['auth.example' => ['93.184.216.34']]));
+		$refresher = new XrpcAtprotoSessionRefresher(
+			$http,
+			new RecordingDpopProofProvider(),
+			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
+			$guard,
+		);
+
+		$refresher->refresh($this->session());
+
+		self::assertCount(1, $http->requests);
+		self::assertSame(['93.184.216.34'], $http->requests[0]['resolved_ips']);
+		self::assertSame(XrpcAtprotoSessionRefresher::MAX_RESPONSE_BYTES, $http->requests[0]['max_bytes']);
 	}
 }

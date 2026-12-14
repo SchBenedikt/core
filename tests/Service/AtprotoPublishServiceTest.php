@@ -24,23 +24,24 @@ use AlohaSocial\Core\Jobs\InMemoryJobQueue;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
 use AlohaSocial\Core\Platform\Config\ArrayConfig;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
+use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoBlobException;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoEmbed;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoEmbedException;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoFacets;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoIdentityResolver;
+use AlohaSocial\Core\Protocol\Atproto\AtprotoMedia;
+use AlohaSocial\Core\Protocol\Atproto\AtprotoQuoteBuilder;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoRecord;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoRecordResolver;
-use AlohaSocial\Core\Protocol\Atproto\AtprotoMedia;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoReplyBuilder;
-use AlohaSocial\Core\Protocol\Atproto\AtprotoQuoteBuilder;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoBlobUploader;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoPublisher;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoRecordResolver;
-use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
-use AlohaSocial\Core\Service\Atproto\AtprotoPublishDisabledException;
 use AlohaSocial\Core\Service\Atproto\AtprotoPostRejectedException;
+use AlohaSocial\Core\Service\Atproto\AtprotoPublishDisabledException;
 use AlohaSocial\Core\Service\Atproto\AtprotoPublishService;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Service\InstanceInfo;
 use AlohaSocial\Core\Support\RandomIdGenerator;
 use AlohaSocial\Core\Support\Time;
@@ -68,7 +69,7 @@ final class AtprotoPublishServiceTest extends TestCase
 		$this->http = new FakeHttpClient();
 		$this->queue = new InMemoryJobQueue($clock, new RandomIdGenerator());
 		$this->publications = new InMemoryAtprotoPublicationRepository();
-		$publisher = new XrpcAtprotoPublisher($this->http);
+		$publisher = new XrpcAtprotoPublisher($this->http, null, new FederationTargetGuard());
 
 		$this->service = new AtprotoPublishService(
 			new ArrayConfig([InstanceInfo::CONFIG_APP => ['atproto.publish' => 'true']]),
@@ -161,10 +162,10 @@ final class AtprotoPublishServiceTest extends TestCase
 			new InMemoryAtprotoAccountResolver([
 				'alice' => new AtprotoAccount('did:plc:alice', 'alice.test', 'https://pds.example', 'token'),
 			]),
-			new XrpcAtprotoPublisher($this->http),
+			new XrpcAtprotoPublisher($this->http, null, new FederationTargetGuard()),
 			$this->queue,
 			$clock,
-			new XrpcAtprotoPublisher($this->http),
+			new XrpcAtprotoPublisher($this->http, null, new FederationTargetGuard()),
 		);
 		$this->http->queueResponse(new HttpResponse(200, [], '{}'));
 		$this->http->queueResponse(new HttpResponse(200, [], '{}'));
@@ -201,10 +202,10 @@ final class AtprotoPublishServiceTest extends TestCase
 			new InMemoryAtprotoAccountResolver([
 				'alice' => new AtprotoAccount('did:plc:alice', 'alice.test', 'https://pds.example', 'token'),
 			]),
-			new XrpcAtprotoPublisher($this->http),
+			new XrpcAtprotoPublisher($this->http, null, new FederationTargetGuard()),
 			$this->queue,
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
-			new XrpcAtprotoPublisher($this->http),
+			new XrpcAtprotoPublisher($this->http, null, new FederationTargetGuard()),
 		);
 
 		$service->scheduleDelete($post);
@@ -931,13 +932,13 @@ final class AtprotoPublishServiceTest extends TestCase
 			$accounts ?? new InMemoryAtprotoAccountResolver([
 				'alice' => new AtprotoAccount('did:plc:alice', 'alice.test', 'https://pds.example', 'token'),
 			]),
-			new XrpcAtprotoPublisher($this->http),
+			new XrpcAtprotoPublisher($this->http, null, new FederationTargetGuard()),
 			$this->queue,
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
 			null,
 			new AtprotoFacets($identities),
 			new AtprotoReplyBuilder($this->recordResolver()),
-			new AtprotoEmbed(new XrpcAtprotoBlobUploader($this->http)),
+			new AtprotoEmbed(new XrpcAtprotoBlobUploader($this->http, null, new FederationTargetGuard())),
 			null,
 			$quoteRecords === null ? null : new AtprotoQuoteBuilder($quoteRecords),
 			new ActivityFactory($config),
@@ -946,7 +947,7 @@ final class AtprotoPublishServiceTest extends TestCase
 
 	private function recordResolver(): AtprotoRecordResolver
 	{
-		return new XrpcAtprotoRecordResolver($this->http);
+		return new XrpcAtprotoRecordResolver($this->http, new FederationTargetGuard());
 	}
 
 	/**

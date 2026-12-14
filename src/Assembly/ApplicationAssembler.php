@@ -844,10 +844,10 @@ final class ApplicationAssembler
 			$clock,
 			$atprotoPublisher instanceof AtprotoDeleter ? $atprotoPublisher : null,
 			$httpClient instanceof BoundedHttpClient ? new AtprotoFacets(new XrpcAtprotoIdentityResolver($httpClient, $targetGuard)) : null,
-			$httpClient === null ? null : new AtprotoReplyBuilder(new XrpcAtprotoRecordResolver($httpClient)),
-			$httpClient === null ? null : new AtprotoEmbed(new XrpcAtprotoBlobUploader($httpClient, $atprotoDpop)),
+			$httpClient === null ? null : new AtprotoReplyBuilder(new XrpcAtprotoRecordResolver($httpClient, $targetGuard)),
+			$httpClient === null ? null : new AtprotoEmbed(new XrpcAtprotoBlobUploader($httpClient, $atprotoDpop, $targetGuard)),
 			$mediaService,
-			$httpClient === null ? null : new AtprotoQuoteBuilder(new XrpcAtprotoRecordResolver($httpClient)),
+			$httpClient === null ? null : new AtprotoQuoteBuilder(new XrpcAtprotoRecordResolver($httpClient, $targetGuard)),
 			$activities,
 		);
 		$atprotoFollowService = new AtprotoFollowService(
@@ -856,7 +856,7 @@ final class ApplicationAssembler
 			$atprotoAccounts,
 			$atprotoPublisher,
 			$atprotoPublisher instanceof AtprotoDeleter ? $atprotoPublisher : null,
-			$httpClient === null ? null : new XrpcAtprotoRecordResolver($httpClient),
+			$httpClient === null ? null : new XrpcAtprotoRecordResolver($httpClient, $targetGuard),
 			$clock,
 		);
 		// Likes and reposts mirror only posts this instance published; the
@@ -867,7 +867,7 @@ final class ApplicationAssembler
 			$atprotoPublications,
 			$atprotoAccounts,
 			$atprotoPublisher,
-			$httpClient === null ? null : new XrpcAtprotoRecordResolver($httpClient),
+			$httpClient === null ? null : new XrpcAtprotoRecordResolver($httpClient, $targetGuard),
 			$clock,
 			$atprotoPublisher instanceof AtprotoDeleter ? $atprotoPublisher : null,
 			$blockRepository,
@@ -882,12 +882,12 @@ final class ApplicationAssembler
 			$atprotoAccounts,
 			$atprotoPublisher,
 			$atprotoPublisher instanceof AtprotoDeleter ? $atprotoPublisher : null,
-			$httpClient === null ? null : new XrpcAtprotoBlobUploader($httpClient, $atprotoDpop),
+			$httpClient === null ? null : new XrpcAtprotoBlobUploader($httpClient, $atprotoDpop, $targetGuard),
 			$clock,
 		);
 		$atprotoTimeline = $httpClient === null
 			? null
-			: new XrpcAtprotoTimelineReader($httpClient, $atprotoDpop);
+			: new XrpcAtprotoTimelineReader($httpClient, $atprotoDpop, $targetGuard);
 		$atprotoLabelerService = $atprotoAccounts === null
 			? null
 			: new AtprotoLabelerService(
@@ -899,7 +899,7 @@ final class ApplicationAssembler
 			? null
 			: new AtprotoFeedService(
 				$atprotoAccounts,
-				new XrpcAtprotoFeedReader($httpClient, $atprotoDpop),
+				new XrpcAtprotoFeedReader($httpClient, $atprotoDpop, $targetGuard),
 				$atprotoFeedSubscriptions ?? new InMemoryAtprotoFeedSubscriptionRepository(),
 				$atprotoModeration,
 				$clock,
@@ -922,7 +922,7 @@ final class ApplicationAssembler
 		// using `atprotoSearchReader` directly.
 		$atprotoSearchReader = $httpClient === null
 			? null
-			: new XrpcAtprotoSearchReader($httpClient, $atprotoDpop);
+			: new XrpcAtprotoSearchReader($httpClient, $atprotoDpop, $targetGuard);
 		$atprotoSearch = $atprotoSearchReader === null
 			? null
 			: new AtprotoSearchService(

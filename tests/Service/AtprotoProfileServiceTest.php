@@ -26,6 +26,7 @@ use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoPublisher;
 use AlohaSocial\Core\Service\Atproto\AtprotoProfileRejectedException;
 use AlohaSocial\Core\Service\Atproto\AtprotoProfileService;
 use AlohaSocial\Core\Service\Atproto\AtprotoPublishDisabledException;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Support\Time;
 use AlohaSocial\Core\Tests\Support\FakeHttpClient;
 use PHPUnit\Framework\TestCase;
@@ -214,7 +215,7 @@ final class AtprotoProfileServiceTest extends TestCase
 			]),
 			$publisher,
 			$publisher,
-			new XrpcAtprotoBlobUploader(new FakeHttpClient()),
+			new XrpcAtprotoBlobUploader(new FakeHttpClient(), null, new FederationTargetGuard()),
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
 		);
 
@@ -246,9 +247,9 @@ final class AtprotoProfileServiceTest extends TestCase
 		$service = new AtprotoProfileService(
 			new ArrayConfig(['social' => ['atproto.publish' => 'false']]),
 			new InMemoryAtprotoAccountResolver([]),
-			new XrpcAtprotoPublisher($http),
-			new XrpcAtprotoPublisher($http),
-			new XrpcAtprotoBlobUploader($http),
+			new XrpcAtprotoPublisher($http, null, new FederationTargetGuard()),
+			new XrpcAtprotoPublisher($http, null, new FederationTargetGuard()),
+			new XrpcAtprotoBlobUploader($http, null, new FederationTargetGuard()),
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
 		);
 
@@ -259,7 +260,7 @@ final class AtprotoProfileServiceTest extends TestCase
 
 	private function service(FakeHttpClient $http): AtprotoProfileService
 	{
-		$publisher = new XrpcAtprotoPublisher($http);
+		$publisher = new XrpcAtprotoPublisher($http, null, new FederationTargetGuard());
 
 		return new AtprotoProfileService(
 			new ArrayConfig(['social' => ['atproto.publish' => 'true']]),
@@ -268,7 +269,7 @@ final class AtprotoProfileServiceTest extends TestCase
 			]),
 			$publisher,
 			$publisher,
-			new XrpcAtprotoBlobUploader($http),
+			new XrpcAtprotoBlobUploader($http, null, new FederationTargetGuard()),
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
 		);
 	}

@@ -12,6 +12,7 @@ namespace AlohaSocial\Core\Protocol\Atproto;
 use AlohaSocial\Core\Domain\Atproto\AtprotoAccount;
 use AlohaSocial\Core\Platform\Http\HttpClient;
 use AlohaSocial\Core\Platform\Http\HttpClientException;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use JsonException;
 
 use function is_array;
@@ -36,8 +37,9 @@ final class XrpcAtprotoBlobUploader implements AtprotoBlobUploader
 	public function __construct(
 		HttpClient $http,
 		?DpopResourceProofProvider $dpop = null,
+		?FederationTargetGuard $targetGuard = null,
 	) {
-		$this->requests = new AtprotoPdsRequest($http, $dpop);
+		$this->requests = new AtprotoPdsRequest($http, $dpop, $targetGuard);
 	}
 
 	public function upload(AtprotoAccount $account, AtprotoMedia $media): AtprotoBlob
