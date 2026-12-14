@@ -168,6 +168,10 @@ All notable changes to this project are documented here. The format follows
   every record — reply checks and rkey generation resolve on demand
   (batch overlay for `applyWrites`), record limits use `countRecords()`.
   Firehose commit CARs now carry only the new blocks.
+- The native PDS factories moved out of `ApplicationAssembler` into
+  `Assembly\PdsAssembly` (verbatim bodies, explicit ports); the
+  assembler remains the single sequential composition root behind the
+  typed port groups.
 - Jobs: cooperative lease heartbeat for long handlers
   (`HeartbeatJobHandler` + registry dispatch; the worker renews the
   reservation when due and abandons outcomes after a lost lease instead
