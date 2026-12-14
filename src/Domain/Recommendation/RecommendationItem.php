@@ -60,6 +60,9 @@ final readonly class RecommendationItem
 		];
 	}
 
+	/**
+	 * @param list<string> $reasons
+	 */
 	public function withScore(int $score, array $reasons): self
 	{
 		return new self($this->candidate, $score, $reasons, $this->algorithmVersion);

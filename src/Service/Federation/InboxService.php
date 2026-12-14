@@ -354,6 +354,9 @@ final class InboxService
 		);
 	}
 
+	/**
+	 * @param array<string, mixed> $activity
+	 */
 	private function handleCreate(RemoteActor $actor, array $activity): void
 	{
 		// A vote arrives as a Create(Note) aimed at one of our polls. It is
@@ -997,6 +1000,9 @@ final class InboxService
 		$this->storyService->receiveAdd($actor->actorId, $activity);
 	}
 
+	/**
+	 * @param array<string, mixed> $activity
+	 */
 	private function handleDelete(RemoteActor $actor, array $activity): void
 	{
 		$targetId = $this->remotePostFactory->targetId($activity['object'] ?? null, 'Delete');

@@ -23,6 +23,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteActorFetcher;
 use AlohaSocial\Core\Domain\Federation\RemotePostImporter;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Interaction\ReactionRepository;
+use AlohaSocial\Core\Domain\Notification\NotificationType;
 use AlohaSocial\Core\Domain\Post\BookmarkRepository;
 use AlohaSocial\Core\Domain\Post\BoostRepository;
 use AlohaSocial\Core\Domain\Post\FavouriteRepository;
@@ -585,12 +586,11 @@ final class MastodonService
 	}
 
 	/**
-	 * @param list<string> $mediaIds
+	 * @param list<string>                                   $mediaIds
+	 * @param array<string, mixed>|null                    $poll the raw Mastodon `poll` parameter
+	 * @param list<string>                                   $recipientIds
 	 *
 	 * @return array<string, mixed>
-	 */
-	/**
-	 * @param array<string, mixed>|null $poll the raw Mastodon `poll` parameter
 	 */
 	public function createStatus(
 		string $userId,
@@ -1066,6 +1066,10 @@ final class MastodonService
 	 * bucket, follows group together per bucket, everything else stays
 	 * ungrouped. Counts and sample accounts cover only the fetched page, so a
 	 * group spanning a page boundary reports a lower bound.
+	 *
+	 * @param list<string>                $types
+	 * @param list<string>                $excludeTypes
+	 * @param list<NotificationType|string> $groupedTypes
 	 *
 	 * @return array{accounts: array<int, array<string, mixed>>, partial_accounts: array<int, array<string, mixed>>, statuses: array<int, array<string, mixed>>, notification_groups: array<int, array<string, mixed>>}
 	 */

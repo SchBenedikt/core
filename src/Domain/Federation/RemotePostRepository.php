@@ -80,6 +80,7 @@ interface RemotePostRepository
 	 * is always replaced, so a revision without typed metadata clears it.
 	 *
 	 * @return bool whether a row was updated
+	 * @param list<string> $hashtags
 	 */
 	public function updatePostContent(
 		string $objectId,

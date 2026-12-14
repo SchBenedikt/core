@@ -99,6 +99,10 @@ final readonly class FeedPreference
 	/** @var list<string> normalized lowercase BCP 47 tags; empty means every language */
 	public array $languages;
 
+	/**
+	 * @param list<string> $languages
+	 * @param list<string> $sources
+	 */
 	public function __construct(
 		public string $userId,
 		bool $hideReplies,
@@ -136,6 +140,10 @@ final readonly class FeedPreference
 		return new self($userId, true, false, $now);
 	}
 
+	/**
+	 * @param list<string>|null $languages
+	 * @param list<string>|null $sources
+	 */
 	public function with(
 		bool $hideReplies,
 		bool $hideBoosts,

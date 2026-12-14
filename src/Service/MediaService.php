@@ -1307,6 +1307,7 @@ final class MediaService implements AttachmentPresenter
 
 	/**
 	 * @return array<string, Attachment> keyed by id, in the requested order
+	 * @param list<string> $ids
 	 */
 	private function forIds(array $ids): array
 	{

@@ -1230,6 +1230,8 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 
 	/**
 	 * @param array<string, mixed> $row
+	 * @param list<string>         $attachmentIds
+	 * @param list<string>         $recipientIds
 	 */
 	private function hydrate(
 		array $row,

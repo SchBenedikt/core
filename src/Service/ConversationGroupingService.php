@@ -357,6 +357,7 @@ final class ConversationGroupingService
 	/**
 	 * @param array<string, array{rootRef:string,verified:bool,context:?ConversationContext}> $chains by entry id
 	 * @param array<string, mixed>                                                                        $cache
+	 * @param list<TimelineEntry>                                                                         $members
 	 */
 	private function buildGroup(
 		string $rootRef,

@@ -107,6 +107,9 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		return $posts;
 	}
 
+	/**
+	 * @param list<string> $hashtags
+	 */
 	public function updatePostContent(
 		string $objectId,
 		string $actorId,
@@ -154,6 +157,7 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 	/**
 	 * Boost rows snapshot the announced revision; an edit of the original
 	 * must reach every live wrapper or timelines keep showing stale content.
+	 * @param list<string> $hashtags
 	 */
 	private function refreshBoostSnapshots(
 		string $objectId,
@@ -190,6 +194,9 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		}
 	}
 
+	/**
+	 * @param list<string> $hashtags
+	 */
 	private function rebuilt(
 		RemotePost $post,
 		string $content,

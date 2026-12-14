@@ -47,8 +47,8 @@ final readonly class AtprotoBlob
 
 	/**
 	 * @return array{
-	 *     $type: string,
-	 *     ref: array{$link: string},
+	 *     '$type': string,
+	 *     ref: array{'$link': string},
 	 *     mimeType: string,
 	 *     size: int
 	 * }

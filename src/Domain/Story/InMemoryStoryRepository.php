@@ -80,6 +80,9 @@ final class InMemoryStoryRepository implements StoryRepository
 		return null;
 	}
 
+	/**
+	 * @param list<string> $ownerIds
+	 */
 	public function activeForOwners(array $ownerIds, DateTimeImmutable $now, int $limit): array
 	{
 		$stories = array_values(array_filter(

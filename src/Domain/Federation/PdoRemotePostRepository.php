@@ -231,6 +231,9 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		return $posts;
 	}
 
+	/**
+	 * @param list<string> $hashtags
+	 */
 	public function updatePostContent(
 		string $objectId,
 		string $actorId,

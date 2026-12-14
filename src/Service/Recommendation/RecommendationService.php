@@ -405,6 +405,7 @@ final class RecommendationService
 	 * @param list<RecommendationItem> $items
 	 *
 	 * @return list<RecommendationItem>
+	 * @param array<string, RecommendationFeedback> $feedback
 	 */
 	private function presentable(
 		string $userId,

@@ -317,12 +317,11 @@ final class MastodonStatuses
 	}
 
 	/**
-	 * @param list<string> $mediaIds
+	 * @param list<string>                                   $mediaIds
+	 * @param array<string, mixed>|null                    $poll the raw Mastodon `poll` parameter
+	 * @param list<string>                                   $recipientIds
 	 *
 	 * @return array<string, mixed>
-	 */
-	/**
-	 * @param array<string, mixed>|null $poll the raw Mastodon `poll` parameter
 	 */
 	public function createStatus(
 		string $userId,

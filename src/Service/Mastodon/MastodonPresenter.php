@@ -148,6 +148,7 @@ final class MastodonPresenter
 
 	/**
 	 * @return array<string, mixed>
+	 * @param Post|array<string, mixed>|null $status
 	 */
 	public function notification(Notification $notification, Post|array|null $status = null): array
 	{
@@ -1311,6 +1312,9 @@ final class MastodonPresenter
 		return $entries;
 	}
 
+	/**
+	 * @return array<string, mixed>
+	 */
 	public function instance(): array
 	{
 		$description = $this->instance->describe();

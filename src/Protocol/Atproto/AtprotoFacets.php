@@ -184,6 +184,7 @@ final class AtprotoFacets
 
 	/**
 	 * @param list<array{start: int, end: int, value: string}> $taken
+	 * @param array{start: int, end: int, value: string}       $span
 	 */
 	private function overlaps(array $span, array $taken): bool
 	{

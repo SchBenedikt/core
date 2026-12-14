@@ -52,6 +52,7 @@ final class MastodonScope
 
 	/**
 	 * @param list<string> $granted
+	 * @param list<string> $required
 	 */
 	public static function allowsAll(array $granted, array $required): bool
 	{

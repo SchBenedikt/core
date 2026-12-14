@@ -149,6 +149,9 @@ final class UpdateScheduledPostHandler implements Handler
 		return Response::json(['scheduled_post' => $scheduled->toArray()]);
 	}
 
+	/**
+	 * @param array<string, mixed> $body
+	 */
 	private function nullableString(array $body, string $field, ?string $fallback): ?string
 	{
 		if (!array_key_exists($field, $body)) {

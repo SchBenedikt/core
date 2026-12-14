@@ -258,6 +258,9 @@ final class LocalRelationshipService
 		return array_values($ids);
 	}
 
+	/**
+	 * @return list<string>
+	 */
 	public function localFollowingUserIds(string $userId): array
 	{
 		// A local read model may still serve an account that left the host's

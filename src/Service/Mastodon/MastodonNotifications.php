@@ -108,6 +108,9 @@ final class MastodonNotifications
 	 * group spanning a page boundary reports a lower bound.
 	 *
 	 * @return array{accounts: array<int, array<string, mixed>>, partial_accounts: array<int, array<string, mixed>>, statuses: array<int, array<string, mixed>>, notification_groups: array<int, array<string, mixed>>}
+	 * @param list<string> $excludeTypes
+	 * @param list<NotificationType|string> $groupedTypes
+	 * @param list<string> $types
 	 */
 	public function groupedNotifications(
 		string $userId,
@@ -239,6 +242,8 @@ final class MastodonNotifications
 
 	/**
 	 * @return array<int, Notification>
+	 * @param list<string> $excludeTypes
+	 * @param list<string> $types
 	 */
 	private function fetchNotifications(
 		string $userId,
@@ -293,6 +298,9 @@ final class MastodonNotifications
 		}
 	}
 
+	/**
+	 * @param list<NotificationType|string> $groupableTypes
+	 */
 	private function notificationGroupKey(Notification $notification, array $groupableTypes = []): string
 	{
 		$type = $notification->type;
