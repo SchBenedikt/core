@@ -525,9 +525,9 @@ final readonly class Application
 		]);
 		$blobStore ??= new InMemoryBlobStore();
 		$pds = PdsConfig::enabled($config)
-			? Assembly\ApplicationAssembler::assemblePds($config, $clock, $pdsRepository ?? new InMemoryPdsRepository(), $pdsSecrets, $blobStore, $pdsDirectory)
+			? Assembly\PdsAssembly::assemblePds($config, $clock, $pdsRepository ?? new InMemoryPdsRepository(), $pdsSecrets, $blobStore, $pdsDirectory)
 			: null;
-		$pdsMigrations = Assembly\ApplicationAssembler::assemblePdsMigrations(
+		$pdsMigrations = Assembly\PdsAssembly::assemblePdsMigrations(
 			$config,
 			$clock,
 			$pds,
@@ -889,9 +889,9 @@ final readonly class Application
 	): self {
 		$clock ??= new SystemClock();
 		$pds = PdsConfig::enabled($config)
-			? Assembly\ApplicationAssembler::assemblePds($config, $clock, $pdsRepository ?? new PdoPdsRepository($database), $pdsSecrets, $blobStore, $pdsDirectory)
+			? Assembly\PdsAssembly::assemblePds($config, $clock, $pdsRepository ?? new PdoPdsRepository($database), $pdsSecrets, $blobStore, $pdsDirectory)
 			: null;
-		$pdsMigrations = Assembly\ApplicationAssembler::assemblePdsMigrations(
+		$pdsMigrations = Assembly\PdsAssembly::assemblePdsMigrations(
 			$config,
 			$clock,
 			$pds,

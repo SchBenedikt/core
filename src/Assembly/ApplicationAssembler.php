@@ -274,12 +274,7 @@ use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoFollowRepository;
 use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoLabelerRepository;
 use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoPendingEventRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublisher;
-use AlohaSocial\Core\Domain\Atproto\Pds\NativePdsService;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsConfig;
-use AlohaSocial\Core\Domain\Atproto\Pds\PdsDirectory;
-use AlohaSocial\Core\Domain\Atproto\Pds\PdsMigrationRepository;
-use AlohaSocial\Core\Domain\Atproto\Pds\PdsPlcReader;
-use AlohaSocial\Core\Domain\Atproto\Pds\PdsRepository;
 use AlohaSocial\Core\Domain\Federation\AcceptAllFollows;
 use AlohaSocial\Core\Domain\Federation\EmptyInboxResolver;
 use AlohaSocial\Core\Domain\Federation\InMemoryInboundBlockRepository;
@@ -362,13 +357,8 @@ use AlohaSocial\Core\Jobs\CompositeJobLifecycleObserver;
 use AlohaSocial\Core\Jobs\JobHandlerRegistry;
 use AlohaSocial\Core\Jobs\JobType;
 use AlohaSocial\Core\Jobs\JobWorker;
-use AlohaSocial\Core\Platform\Clock\Clock;
-use AlohaSocial\Core\Platform\Config\Config;
 use AlohaSocial\Core\Platform\Http\BoundedHttpClient;
-use AlohaSocial\Core\Platform\Http\HttpClient;
 use AlohaSocial\Core\Platform\Network\DnsHostResolver;
-use AlohaSocial\Core\Platform\Network\HostResolver;
-use AlohaSocial\Core\Platform\Storage\BlobStore;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
 use AlohaSocial\Core\Protocol\ActivityPub\GuardedActorResolver;
 use AlohaSocial\Core\Protocol\ActivityPub\HttpActorInboxResolver;
@@ -404,7 +394,6 @@ use AlohaSocial\Core\Service\Atproto\AtprotoSyncHandler;
 use AlohaSocial\Core\Service\Atproto\AtprotoSyncService;
 use AlohaSocial\Core\Service\Atproto\AtprotoTimelineService;
 use AlohaSocial\Core\Service\Atproto\AtprotoSearchService;
-use AlohaSocial\Core\Service\Atproto\PdsMigrationService;
 use AlohaSocial\Core\Service\Federation\ActorDocumentService;
 use AlohaSocial\Core\Service\Federation\ActorOutboxService;
 use AlohaSocial\Core\Service\Federation\ActorProfileUpdateService;
@@ -512,8 +501,6 @@ use AlohaSocial\Core\Service\TimelinePageBudget;
 use AlohaSocial\Core\Service\TimelineService;
 use AlohaSocial\Core\Service\Team\TeamService;
 use AlohaSocial\Core\Service\Translation\TranslationService;
-use AlohaSocial\Core\Security\OpenSslSecretBox;
-use AlohaSocial\Core\Security\SecretBox;
 use InvalidArgumentException;
 use Psr\Log\NullLogger;
 
@@ -2107,49 +2094,4 @@ final class ApplicationAssembler
 		return Capability::fromAvailability($accounts !== null && $publisher !== null);
 	}
 
-	public static function assemblePdsMigrations(
-		Config $config,
-		Clock $clock,
-		?NativePdsService $pds,
-		PdsMigrationRepository $migrations,
-		?PdsPlcReader $plc,
-		?HttpClient $http,
-		?BlobStore $blobs,
-		?HostResolver $hostResolver = null,
-	): ?PdsMigrationService {
-		return $pds === null
-			? null
-			: new PdsMigrationService(
-				$config,
-				$clock,
-				$pds,
-				$migrations,
-				$http,
-				$plc,
-				$blobs,
-				new FederationTargetGuard($hostResolver ?? new DnsHostResolver()),
-			);
-	}
-
-	public static function assemblePds(
-		Config $config,
-		Clock $clock,
-		PdsRepository $repository,
-		?SecretBox $secrets,
-		?BlobStore $blobs = null,
-		?PdsDirectory $directory = null,
-	): NativePdsService {
-		if ($secrets === null) {
-			$key = PdsConfig::secretBoxKey($config);
-			if ($key === null) {
-				throw new InvalidArgumentException(
-					'atproto.pds.secret_box_key is required when the native PDS is enabled.',
-				);
-			}
-
-			$secrets = OpenSslSecretBox::fromBase64Key($key);
-		}
-
-		return new NativePdsService($config, $repository, $secrets, $clock, $blobs, $directory);
-	}
 }
