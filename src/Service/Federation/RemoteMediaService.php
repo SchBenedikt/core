@@ -19,12 +19,17 @@ use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Media\MediaKind;
 use AlohaSocial\Core\Jobs\JobQueue;
 use AlohaSocial\Core\Jobs\JobType;
+use AlohaSocial\Core\Platform\Clock\MonotonicClock;
+use AlohaSocial\Core\Platform\Clock\SystemMonotonicClock;
 use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\ValidationException;
 use Psr\Log\LoggerInterface;
 
 use function array_filter;
 use function array_key_exists;
+use function ceil;
+use function max;
+use function min;
 use function array_unique;
 use function array_values;
 use function count;
@@ -55,6 +60,18 @@ final class RemoteMediaService
 {
 	public const MAX_ATTACHMENTS = 10;
 
+	/**
+	 * Total wall budget for one post's import pass, across all candidates.
+	 * Each fetch is additionally bounded by the fetcher timeout and (since
+	 * the fetcher deadline fix) the redirects inside it; without a summed
+	 * budget ten slow attachments could occupy a worker well past the job
+	 * reservation TTL. Exhaustion skips the remaining candidates with the
+	 * stable `remote_media_timeout` reason; already-linked media still
+	 * links, and the retryable failure requeues the job, whose retry gets
+	 * a fresh budget (linked candidates reuse their local copies).
+	 */
+	public const POST_IMPORT_BUDGET_SECONDS = 30;
+
 	private const MAX_INSPECTED_ATTACHMENTS = 64;
 
 	/**
@@ -70,6 +87,8 @@ final class RemoteMediaService
 		'remote_media_http_error',
 	];
 
+	private readonly MonotonicClock $monotonicClock;
+
 	public function __construct(
 		private readonly RemoteMediaFetcher $fetcher,
 		private readonly MediaService $media,
@@ -77,7 +96,9 @@ final class RemoteMediaService
 		private readonly LoggerInterface $logger,
 		private readonly JobQueue $queue,
 		private readonly ?RemoteEmojiRepository $emojis = null,
+		?MonotonicClock $monotonicClock = null,
 	) {
+		$this->monotonicClock = $monotonicClock ?? new SystemMonotonicClock();
 	}
 
 	/**
@@ -360,6 +381,8 @@ final class RemoteMediaService
 		}
 		$created = [];
 		$retryable = null;
+		$deadline = $this->monotonicClock->monotonicSeconds() + self::POST_IMPORT_BUDGET_SECONDS;
+		$budgetExhausted = false;
 
 		foreach ($candidates as $candidate) {
 			try {
@@ -378,7 +401,23 @@ final class RemoteMediaService
 					continue;
 				}
 
-				$result = $this->fetcher->fetch($candidate->url, $candidate->kind);
+				if ($budgetExhausted) {
+					$this->skip($post, $candidate->url, 'remote_media_timeout', 'The per-post remote media import budget was exhausted.');
+					$retryable ??= new RemoteMediaException('remote_media_timeout', 'The per-post remote media import budget was exhausted.');
+
+					continue;
+				}
+
+				$remaining = (int) ceil($deadline - $this->monotonicClock->monotonicSeconds());
+				if ($remaining < 1) {
+					$budgetExhausted = true;
+					$this->skip($post, $candidate->url, 'remote_media_timeout', 'The per-post remote media import budget was exhausted.');
+					$retryable ??= new RemoteMediaException('remote_media_timeout', 'The per-post remote media import budget was exhausted.');
+
+					continue;
+				}
+
+				$result = $this->fetcher->fetch($candidate->url, $candidate->kind, timeoutSeconds: $remaining);
 				$attachment = $this->media->upload(
 					$post->actorId,
 					$result->body,

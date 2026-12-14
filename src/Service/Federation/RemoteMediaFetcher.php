@@ -80,8 +80,12 @@ final class RemoteMediaFetcher
 	/**
 	 * @param MediaKind|null $kind the advertised kind, which selects the byte
 	 *                             bound; null keeps the image bound
-	 * @param string|null $etag          a stored `ETag` for a conditional fetch
-	 * @param string|null $lastModified  a stored `Last-Modified` validator
+	 * @param string|null    $etag          a stored `ETag` for a conditional fetch
+	 * @param string|null    $lastModified  a stored `Last-Modified` validator
+	 * @param int|null       $timeoutSeconds optional caller-imposed deadline cap in
+	 *                                       seconds (clamped to the configured ceiling);
+	 *                                       the import budget uses it so a multi-attachment
+	 *                                       post cannot outlive its job reservation
 	 *
 	 * @throws RemoteMediaException with a stable reason
 	 */
@@ -90,6 +94,7 @@ final class RemoteMediaFetcher
 		?MediaKind $kind = null,
 		?string $etag = null,
 		?string $lastModified = null,
+		?int $timeoutSeconds = null,
 	): RemoteMediaResult {
 		if (!$this->enabled()) {
 			throw new RemoteMediaException(
@@ -98,11 +103,16 @@ final class RemoteMediaFetcher
 			);
 		}
 
+		$timeout = $this->timeoutSeconds();
+		if ($timeoutSeconds !== null) {
+			$timeout = max(1, min($timeout, $timeoutSeconds));
+		}
+
 		try {
 			$result = $this->fetcher->fetch(
 				$url,
 				self::ACCEPT,
-				$this->timeoutSeconds(),
+				$timeout,
 				$this->maxBytes($kind ?? MediaKind::Image),
 				$this->maxRedirects(),
 				$etag,

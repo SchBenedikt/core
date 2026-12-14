@@ -121,6 +121,11 @@ All notable changes to this project are documented here. The format follows
   PLC and migration endpoints are pinned to validated public addresses with
   body caps enforced while streaming. Hosts constructing the OAuth/PLC
   clients must pass a `FederationTargetGuard` (appended optional parameter).
+- Remote media import now has a per-post time budget (30s across all
+  candidates): each fetch is capped at the remaining budget, exhaustion
+  skips the rest with `remote_media_timeout` after linking what succeeded,
+  and the retryable failure requeues the job with a fresh budget instead
+  of one slow peer occupying a worker through ten full fetch timeouts.
 - Inbox post-persist steps are atomic with the post again: a remote reply's
   parent notification and pending early Update, and a boost's reblog
   notification, now run inside the persist closure/transaction instead of
