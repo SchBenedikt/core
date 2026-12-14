@@ -307,6 +307,9 @@ final class InboxTest extends TestCase
 	{
 		$app = Application::inMemory(
 			clock: $this->clock,
+			hostResolver: new \AlohaSocial\Core\Tests\Support\TestHostResolver([
+				'remote.example' => ['93.184.216.34'],
+			]),
 			httpClient: $this->http,
 			signingKey: self::$localKey,
 			actorResolver: new InMemoryActorResolver([
@@ -552,6 +555,9 @@ final class InboxTest extends TestCase
 	{
 		return Application::inMemory(
 			clock: $this->clock,
+			hostResolver: new \AlohaSocial\Core\Tests\Support\TestHostResolver([
+				'remote.example' => ['93.184.216.34'],
+			]),
 			config: new ArrayConfig([InstanceInfo::CONFIG_APP => [
 				'instance.url' => 'https://localhost:8080',
 				'mastodon.api' => 'true',

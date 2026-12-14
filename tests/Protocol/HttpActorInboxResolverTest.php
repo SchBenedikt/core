@@ -27,18 +27,33 @@ final class HttpActorInboxResolverTest extends TestCase
 		$http = new FakeHttpClient();
 		$http->queueResponse($this->document());
 
-		$inbox = (new HttpActorInboxResolver($http))->inboxFor(self::ACTOR);
+		$inbox = (new HttpActorInboxResolver($http, self::guard()))->inboxFor(self::ACTOR);
 
 		self::assertSame(self::INBOX, $inbox);
 		self::assertSame('GET', $http->requests[0]['method']);
 		self::assertSame(self::ACTOR, $http->requests[0]['url']);
+		self::assertSame(['93.184.216.34'], $http->requests[0]['resolved_ips']);
+		self::assertSame(1_048_576, $http->requests[0]['max_bytes']);
+	}
+
+	public function testAResolverlessGuardFetchesBoundedButUnpinned(): void
+	{
+		$http = new FakeHttpClient();
+		$http->queueResponse($this->document());
+		$resolver = new HttpActorInboxResolver($http, new FederationTargetGuard());
+
+		// No resolver configured: the fixture opt-out. The fetch still
+		// runs bounded (body cap recorded), just without pinned addresses.
+		self::assertSame(self::INBOX, $resolver->inboxFor(self::ACTOR));
+		self::assertSame([], $http->requests[0]['resolved_ips']);
+		self::assertSame(1_048_576, $http->requests[0]['max_bytes']);
 	}
 
 	public function testANonHttpActorIsRefusedWithoutARequest(): void
 	{
 		$http = new FakeHttpClient();
 
-		self::assertNull((new HttpActorInboxResolver($http))->inboxFor('bob'));
+		self::assertNull((new HttpActorInboxResolver($http, self::guard()))->inboxFor('bob'));
 		self::assertSame([], $http->requests);
 	}
 
@@ -64,12 +79,19 @@ final class HttpActorInboxResolverTest extends TestCase
 		$http->queueResponse($this->document(['id' => 'https://remote.example/users/alice']));
 		$http->queueResponse($this->document(['inbox' => 'javascript:alert(1)']));
 
-		$resolver = new HttpActorInboxResolver($http);
+		$resolver = new HttpActorInboxResolver($http, self::guard());
 
 		self::assertNull($resolver->inboxFor(self::ACTOR));
 		self::assertNull($resolver->inboxFor(self::ACTOR));
 		self::assertNull($resolver->inboxFor(self::ACTOR));
 		self::assertNull($resolver->inboxFor(self::ACTOR));
+	}
+
+	private static function guard(): FederationTargetGuard
+	{
+		return new FederationTargetGuard(new TestHostResolver([
+			'remote.example' => ['93.184.216.34'],
+		]));
 	}
 
 	/**

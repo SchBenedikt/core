@@ -50,6 +50,22 @@ final class FederationTargetGuard
 	}
 
 	/**
+	 * Whether this guard can resolve hostnames at all.
+	 *
+	 * A guard without a resolver can only validate literal-IP destinations;
+	 * hostname checks yield no addresses. Consumers that require pinning
+	 * treat that combination as an explicit opt-out of pinning (fixture and
+	 * loopback assemblies), while an empty result WITH a resolver means the
+	 * name genuinely resolved to nothing usable and must fail closed.
+	 * `Application::forHost()` always configures a resolver, so production
+	 * assemblies never take the opt-out path.
+	 */
+	public function hasResolver(): bool
+	{
+		return $this->resolver !== null;
+	}
+
+	/**
 	 * @return list<string> validated addresses for connection pinning; empty
 	 *                      when no resolver was configured
 	 *

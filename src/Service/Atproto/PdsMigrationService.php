@@ -21,9 +21,14 @@ use AlohaSocial\Core\Domain\Atproto\Pds\PdsMigrationState;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsPlcReader;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Config\Config;
+use AlohaSocial\Core\Platform\Http\BoundedHttpClient;
 use AlohaSocial\Core\Platform\Http\HttpClient;
+use AlohaSocial\Core\Platform\Http\HttpClientException;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
+use AlohaSocial\Core\Platform\Http\ResponseLimitExceededException;
 use AlohaSocial\Core\Platform\Storage\BlobStore;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
+use AlohaSocial\Core\Service\Federation\RemoteFetchException;
 use AlohaSocial\Core\Protocol\Atproto\Repository\Cid;
 use AlohaSocial\Core\Support\Time;
 use InvalidArgumentException;
@@ -97,6 +102,7 @@ final class PdsMigrationService
 		private readonly ?HttpClient $http = null,
 		private readonly ?PdsPlcReader $plc = null,
 		private readonly ?BlobStore $blobs = null,
+		private readonly ?FederationTargetGuard $targetGuard = null,
 	) {
 	}
 
@@ -814,12 +820,34 @@ final class PdsMigrationService
 			throw PdsMigrationException::unavailable('No outbound HTTP transport is configured.');
 		}
 
-		$response = $http->request('GET', $url, ['Accept' => '*/*'], '', 30);
+		// The peer URL is checkpoint-/user-supplied and the body can be tens
+		// of megabytes: pin to guard-validated addresses and enforce the cap
+		// while streaming (requestBounded), never after buffering it whole.
+		// Without a bounded client or a guard the transfer refuses to run.
+		if (!$http instanceof BoundedHttpClient || $this->targetGuard === null) {
+			throw PdsMigrationException::unavailable('No guarded outbound HTTP transport is configured.');
+		}
+
+		try {
+			$addresses = $this->targetGuard->addressesFor($url);
+		} catch (RemoteFetchException) {
+			throw PdsMigrationException::upstream('The peer PDS destination is not allowed.');
+		}
+
+		if ($addresses === []) {
+			throw PdsMigrationException::upstream('The peer PDS destination could not be pinned safely.');
+		}
+
+		try {
+			$response = $http->requestBounded('GET', $url, ['Accept' => '*/*'], '', 30, $maxBytes, $addresses);
+		} catch (ResponseLimitExceededException) {
+			throw PdsMigrationException::upstream('The peer PDS response exceeds the migration size limit.');
+		} catch (HttpClientException) {
+			throw PdsMigrationException::upstream('The peer PDS could not be fetched.');
+		}
+
 		if (!$response->isSuccessful()) {
 			throw PdsMigrationException::upstream('The peer PDS answered HTTP ' . $response->status . '.');
-		}
-		if (strlen($response->body) > $maxBytes) {
-			throw PdsMigrationException::upstream('The peer PDS response exceeds the migration size limit.');
 		}
 
 		return $response;

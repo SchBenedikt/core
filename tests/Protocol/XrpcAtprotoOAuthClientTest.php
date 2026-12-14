@@ -16,8 +16,10 @@ use AlohaSocial\Core\Platform\Clock\FrozenClock;
 use AlohaSocial\Core\Platform\Http\HttpClientException;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
 use AlohaSocial\Core\Protocol\Atproto\XrpcAtprotoOAuthClient;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Support\Time;
 use AlohaSocial\Core\Tests\Support\FakeHttpClient;
+use AlohaSocial\Core\Tests\Support\TestHostResolver;
 use AlohaSocial\Core\Tests\Support\RecordingDpopProofProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -247,6 +249,48 @@ final class XrpcAtprotoOAuthClientTest extends TestCase
 		}
 	}
 
+	public function testAClientWithoutAGuardRefusesToPost(): void
+	{
+		$http = new FakeHttpClient();
+		$dpop = new RecordingDpopProofProvider('key-thumbprint');
+		$client = new XrpcAtprotoOAuthClient(
+			$http,
+			$dpop,
+			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
+			self::CLIENT_ID,
+			self::REDIRECT_URI,
+		);
+
+		try {
+			$client->begin($this->server(), self::DID, self::PDS);
+			self::fail('An unguarded client posted to a peer-supplied endpoint.');
+		} catch (AtprotoOAuthException $exception) {
+			self::assertSame('oauth_client_not_configured', $exception->errorCode);
+			self::assertSame([], $http->requests);
+		}
+	}
+
+	public function testAPrivateAuthorizationServerIsRefusedWithoutARequest(): void
+	{
+		$http = new FakeHttpClient();
+		$dpop = new RecordingDpopProofProvider('key-thumbprint');
+		$server = new AtprotoOAuthServer(
+			'https://127.0.0.1',
+			'https://127.0.0.1/oauth/authorize',
+			'https://127.0.0.1/oauth/token',
+			'https://127.0.0.1/oauth/par',
+			'https://127.0.0.1/oauth/revoke',
+		);
+
+		try {
+			$this->client($http, $dpop)->begin($server, self::DID, self::PDS);
+			self::fail('A loopback authorization endpoint was posted to.');
+		} catch (AtprotoOAuthException $exception) {
+			self::assertSame('invalid_response', $exception->errorCode);
+			self::assertSame([], $http->requests);
+		}
+	}
+
 	private function client(FakeHttpClient $http, RecordingDpopProofProvider $dpop): XrpcAtprotoOAuthClient
 	{
 		return new XrpcAtprotoOAuthClient(
@@ -255,6 +299,8 @@ final class XrpcAtprotoOAuthClientTest extends TestCase
 			new FrozenClock(Time::parse('2026-11-11T10:00:00Z')),
 			self::CLIENT_ID,
 			self::REDIRECT_URI,
+			'atproto',
+			new FederationTargetGuard(new TestHostResolver(['auth.example' => ['93.184.216.34']])),
 		);
 	}
 

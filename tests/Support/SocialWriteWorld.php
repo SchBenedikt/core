@@ -92,6 +92,7 @@ use AlohaSocial\Core\Protocol\ActivityPub\RsaKeyPair;
 use AlohaSocial\Core\Service\BoostService;
 use AlohaSocial\Core\Service\CreatePost;
 use AlohaSocial\Core\Service\Federation\FederationDeliveryHandler;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Service\FollowingBlockedException;
 use AlohaSocial\Core\Service\FollowingService;
 use AlohaSocial\Core\Service\FollowerService;
@@ -314,7 +315,7 @@ final class SocialWriteWorld
 
 		$flakyQueue = new FlakyJobQueue($queue);
 		$notificationService = new NotificationService($notifications, $clock);
-		$delivery = new FederationDeliveryHandler(new FakeHttpClient(), RsaKeyPair::generate(), $clock);
+		$delivery = new FederationDeliveryHandler(new FakeHttpClient(), RsaKeyPair::generate(), $clock, new FederationTargetGuard(new TestHostResolver(['remote.example' => ['93.184.216.34']])));
 
 		$followingService = new FollowingService(
 			following: $following,
