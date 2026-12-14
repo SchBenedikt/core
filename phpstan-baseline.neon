@@ -1846,12 +1846,6 @@ parameters:
 			path: src/Service/Mastodon/MastodonLists.php
 
 		-
-			message: '#^Method AlohaSocial\\Core\\Service\\Mastodon\\MastodonSearch\:\:search\(\) should return array\{accounts\: list\<array\<string, mixed\>\>, statuses\: list\<array\<string, mixed\>\>, hashtags\: list\<never\>\} but returns array\{accounts\: list\<array\<string, mixed\>\>, statuses\: list\<array\<string, mixed\>\>, hashtags\: list\<array\{name\: string, url\: non\-falsy\-string, history\: array\{\}\}\>\}\.$#'
-			identifier: return.type
-			count: 1
-			path: src/Service/Mastodon/MastodonSearch.php
-
-		-
 			message: '#^Negated boolean expression is always true\.$#'
 			identifier: booleanNot.alwaysTrue
 			count: 1
