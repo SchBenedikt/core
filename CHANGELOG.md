@@ -94,6 +94,11 @@ All notable changes to this project are documented here. The format follows
   bypassed by a peer-supplied outbox URL. Hosts whose HTTP client is not
   bounded get no backfill instead of an unchecked fetch. This changes the
   `RemoteOutboxBackfill` constructor signature.
+- The Mastodon timeline projections (home, account statuses, lists) resolve
+  their page's local posts, remote rows and boost targets through bounded
+  batch reads (`findMany`/`findByActivityIds`/`findPostsByObjectIds`) instead
+  of one `find()` per entry and one per boost, keeping the same visibility
+  rules and ordering.
 - Notification filtering loads each page's posts in one bounded read instead
   of one `find()` per notification: the filtered unread count (badge and
   list header) previously issued roughly three post-table queries per unread

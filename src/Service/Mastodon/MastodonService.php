@@ -396,14 +396,35 @@ final class MastodonService
 		}
 
 		// Classify the page first so every cached remote object is projected in
-		// one batched hydration pass; local rows keep their per-item path.
+		// one batched hydration pass. Local and remote rows are pre-loaded in
+		// bounded batches too: a page otherwise cost one find per entry plus
+		// one per remote boost's target object.
 		$jobs = [];
 		$remoteToProject = [];
+		$entryIds = array_map(static fn (TimelineEntry $entry): string => $entry->id, $entries);
+		$remoteById = $this->remotePosts->findByActivityIds($entryIds);
+		$localIds = $entryIds;
+		foreach ($entries as $boostEntry) {
+			if ($boostEntry->isBoost()) {
+				$localIds[] = $boostEntry->objectId;
+			}
+		}
+		$localById = $this->posts->findMany($localIds);
+		$remoteBoostObjectIds = [];
+		foreach ($remoteById as $remoteRow) {
+			if ($remoteRow->isBoost()) {
+				$remoteBoostObjectIds[] = $remoteRow->objectId;
+			}
+		}
+		$remoteBoostObjects = $remoteBoostObjectIds === []
+			? []
+			: $this->remotePosts->findPostsByObjectIds($remoteBoostObjectIds);
+
 		foreach ($entries as $entry) {
 			if ($entry->isBoost()) {
 				$boost = $this->boosts?->find($entry->id);
 				if ($boost !== null) {
-					$post = $this->posts->find($entry->objectId);
+					$post = $localById[$entry->objectId] ?? null;
 					if ($post !== null && !$post->isDeleted()) {
 						$jobs[] = ['boost' => [$boost, $post]];
 					}
@@ -411,19 +432,19 @@ final class MastodonService
 				}
 			}
 
-			$localPost = $this->posts->find($entry->id);
+			$localPost = $localById[$entry->id] ?? null;
 			if ($localPost !== null && !$localPost->isDeleted()) {
 				$jobs[] = ['local' => $localPost];
 				continue;
 			}
 
-			$remote = $this->remotePosts->findByActivityId($entry->id);
+			$remote = $remoteById[$entry->id] ?? null;
 			if ($remote === null || $remote->deletedAt !== null) {
 				continue;
 			}
 
 			if ($remote->isBoost()) {
-				$object = $this->remotePosts->findPostByObjectId($remote->objectId);
+				$object = $remoteBoostObjects[$remote->objectId] ?? null;
 				if ($object === null || $object->deletedAt !== null) {
 					continue;
 				}
@@ -668,15 +689,29 @@ final class MastodonService
 			? []
 			: array_fill_keys($this->mutes?->actorIds($viewerId) ?? [], true);
 
-		$jobs = [];
-		$toProject = [];
+		// Two passes so every boost target resolves in one bounded read
+		// instead of one findPostByObjectId per boost row in the scan.
+		$visible = [];
+		$boostObjectIds = [];
 		foreach ($rows as $remote) {
 			if (!$this->remoteTimelineEntryVisible($remote, $viewerId, $muted)) {
 				continue;
 			}
 
+			$visible[] = $remote;
 			if ($remote->isBoost()) {
-				$object = $this->remotePosts->findPostByObjectId($remote->objectId);
+				$boostObjectIds[] = $remote->objectId;
+			}
+		}
+		$boostObjects = $boostObjectIds === []
+			? []
+			: $this->remotePosts->findPostsByObjectIds($boostObjectIds);
+
+		$jobs = [];
+		$toProject = [];
+		foreach ($visible as $remote) {
+			if ($remote->isBoost()) {
+				$object = $boostObjects[$remote->objectId] ?? null;
 				if ($object === null || $object->deletedAt !== null
 					|| !$this->remoteTimelineEntryVisible($object, $viewerId, $muted)
 				) {
@@ -4641,34 +4676,54 @@ final class MastodonService
 	private function listStatuses(array $entries, string $viewerId): array
 	{
 		// Classify the page first so every cached remote object is projected
-		// in one batched hydration pass; local rows keep their per-item path.
+		// in one batched hydration pass. Local and remote rows are pre-loaded
+		// in bounded batches too (see homeTimeline() for the rationale).
 		$jobs = [];
 		$remoteToProject = [];
+		$entryIds = array_map(static fn (TimelineEntry $entry): string => $entry->id, $entries);
+		$remoteById = $this->remotePosts?->findByActivityIds($entryIds) ?? [];
+		$localIds = $entryIds;
+		foreach ($entries as $boostEntry) {
+			if ($boostEntry->isBoost()) {
+				$localIds[] = $boostEntry->objectId;
+			}
+		}
+		$localById = $this->posts->findMany($localIds);
+		$remoteBoostObjectIds = [];
+		foreach ($remoteById as $remoteRow) {
+			if ($remoteRow->isBoost()) {
+				$remoteBoostObjectIds[] = $remoteRow->objectId;
+			}
+		}
+		$remoteBoostObjects = $remoteBoostObjectIds === [] || $this->remotePosts === null
+			? []
+			: $this->remotePosts->findPostsByObjectIds($remoteBoostObjectIds);
+
 		foreach ($entries as $entry) {
 			if ($entry->isBoost()) {
 				$boost = $this->boosts?->find($entry->id);
 				if ($boost !== null) {
-					$post = $this->posts->find($entry->objectId);
+					$post = $localById[$entry->objectId] ?? null;
 					if ($post !== null && !$post->isDeleted()) {
 						$jobs[] = ['boost' => [$boost, $post]];
 					}
 					continue;
 				}
 			} else {
-				$localPost = $this->posts->find($entry->id);
+				$localPost = $localById[$entry->id] ?? null;
 				if ($localPost !== null && !$localPost->isDeleted()) {
 					$jobs[] = ['local' => $localPost];
 					continue;
 				}
 			}
 
-			$remote = $this->remotePosts?->findByActivityId($entry->id);
+			$remote = $remoteById[$entry->id] ?? null;
 			if ($remote === null || $remote->deletedAt !== null) {
 				continue;
 			}
 
 			if ($remote->isBoost()) {
-				$object = $this->remotePosts?->findPostByObjectId($remote->objectId);
+				$object = $remoteBoostObjects[$remote->objectId] ?? null;
 				if ($object === null || $object->deletedAt !== null) {
 					continue;
 				}
