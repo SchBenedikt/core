@@ -26,7 +26,6 @@ use AlohaSocial\Core\Service\PostService;
 use AlohaSocial\Core\Service\ValidationException;
 use AlohaSocial\Core\Support\IdGenerator;
 use AlohaSocial\Core\Support\Time;
-use DateTimeImmutable;
 
 use function array_slice;
 use function count;

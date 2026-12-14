@@ -10,7 +10,6 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Protocol\Atproto;
 
 use AlohaSocial\Core\Domain\Atproto\AtprotoIdentifiers;
-use InvalidArgumentException;
 
 use function array_is_list;
 use function count;

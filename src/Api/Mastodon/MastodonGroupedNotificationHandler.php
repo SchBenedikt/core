@@ -12,7 +12,6 @@ namespace AlohaSocial\Core\Api\Mastodon;
 use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
-use AlohaSocial\Core\Service\Mastodon\MastodonService;
 
 /**
  * `GET {mastodon.v2.prefix}/notifications/{group_key}`

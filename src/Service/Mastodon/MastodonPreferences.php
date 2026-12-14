@@ -10,7 +10,6 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Service\Mastodon;
 
 use AlohaSocial\Core\Domain\Post\Visibility;
-use AlohaSocial\Core\Domain\Preference\UserPreference;
 use AlohaSocial\Core\Service\UserPreferenceService;
 
 use function array_key_exists;

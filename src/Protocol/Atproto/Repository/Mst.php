@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Protocol\Atproto\Repository;
 
-use InvalidArgumentException;
 use UnexpectedValueException;
 
 /**

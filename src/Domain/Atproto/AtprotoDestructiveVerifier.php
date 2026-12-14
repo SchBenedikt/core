@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Domain\Atproto;
 
-use DateTimeImmutable;
 
 /**
  * The authoritative re-check port for queued destructive hints.

@@ -19,10 +19,8 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoLabelVerdict;
 use AlohaSocial\Core\Domain\Atproto\AtprotoModerationPolicy;
 use AlohaSocial\Core\Domain\Atproto\AtprotoViewerLabelPolicy;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoActorSearchPage;
-use AlohaSocial\Core\Protocol\Atproto\AtprotoActorSearchResult;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoSearchException;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoSearchReader;
-use AlohaSocial\Core\Protocol\Atproto\AtprotoTimelineItem;
 use AlohaSocial\Core\Protocol\Atproto\AtprotoTimelinePage;
 
 /**

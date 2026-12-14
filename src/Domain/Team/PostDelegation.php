@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Domain\Team;
 
-use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use InvalidArgumentException;
 

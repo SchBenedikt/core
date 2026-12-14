@@ -12,7 +12,6 @@ namespace AlohaSocial\Core\Domain\Account;
 use AlohaSocial\Core\Platform\Db\Connection;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Support\Time;
-use DateTimeImmutable;
 use PDOException;
 use Throwable;
 

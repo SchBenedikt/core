@@ -10,7 +10,6 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Api;
 
 use AlohaSocial\Core\Domain\Media\Attachment;
-use AlohaSocial\Core\Domain\Media\MediaRendition;
 use AlohaSocial\Core\Http\ByteRange;
 use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;

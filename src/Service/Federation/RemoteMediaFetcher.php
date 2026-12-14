@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Service\Federation;
 
-use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Media\MediaKind;
 use AlohaSocial\Core\Platform\Clock\MonotonicClock;
 use AlohaSocial\Core\Platform\Config\Config;

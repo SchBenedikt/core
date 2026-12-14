@@ -10,7 +10,6 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Service\Recommendation;
 
 use AlohaSocial\Core\Domain\Recommendation\RecommendationAlgorithm;
-use AlohaSocial\Core\Domain\Recommendation\RecommendationCandidate;
 use AlohaSocial\Core\Domain\Recommendation\RecommendationFeedback;
 use AlohaSocial\Core\Domain\Recommendation\RecommendationFeedbackKind;
 use AlohaSocial\Core\Domain\Recommendation\RecommendationItem;

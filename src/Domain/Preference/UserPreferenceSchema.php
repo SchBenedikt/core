@@ -10,12 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Domain\Preference;
 
 use AlohaSocial\Core\Platform\Db\Connection;
-use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Platform\Db\SchemaUpgrade;
-use AlohaSocial\Core\Domain\Post\Visibility;
-use AlohaSocial\Core\Support\Time;
-use PDOException;
-use Throwable;
 
 /**
  * Owner-scoped account preferences: one row per reader.

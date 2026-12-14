@@ -11,7 +11,6 @@ namespace AlohaSocial\Core\Api\Mastodon;
 
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
-use stdClass;
 
 /**
  * `DELETE {mastodon.prefix}/media/{id}`
