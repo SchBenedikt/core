@@ -163,3 +163,14 @@ jobs:
           php vendor/bin/phpunit tests/Service/SocialWriteInvariantsTest.php
           php vendor/bin/phpunit tests/Domain/InteractionDeliveryRepositoryTest.php
           php vendor/bin/phpunit tests/Domain/PostDeliveryRepositoryTest.php
+
+  reuse:
+    name: REUSE compliance
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Lint REUSE compliance
+        uses: fsfe/reuse-action@676e2d560c9a403aa252096d99fcab3e1132b0f5 # v6.0.0

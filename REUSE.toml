@@ -25,6 +25,8 @@ path = [
 	"ui/README.md",
 	".github/**",
 	"tools/lint.sh",
+	"tests/Fixtures/**",
+	"ANALYSIS-2026-12-14.md",
 	"tools/attribution-baseline.txt",
 ]
 SPDX-FileCopyrightText = "2026 Aloha Social contributors"
