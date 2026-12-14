@@ -1856,13 +1856,13 @@ parameters:
 			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
 			identifier: function.alreadyNarrowedType
 			count: 1
-			path: src/Service/Mastodon/MastodonService.php
+			path: src/Service/Mastodon/MastodonPolls.php
 
 		-
 			message: '#^Match arm comparison between AlohaSocial\\Core\\Domain\\Timeline\\ListRepliesPolicy\:\:Followed and AlohaSocial\\Core\\Domain\\Timeline\\ListRepliesPolicy\:\:Followed is always true\.$#'
 			identifier: match.alwaysTrue
 			count: 2
-			path: src/Service/Mastodon/MastodonService.php
+			path: src/Service/Mastodon/MastodonLists.php
 
 		-
 			message: '#^Method AlohaSocial\\Core\\Service\\Mastodon\\MastodonService\:\:search\(\) should return array\{accounts\: list\<array\<string, mixed\>\>, statuses\: list\<array\<string, mixed\>\>, hashtags\: list\<never\>\} but returns array\{accounts\: list\<array\<string, mixed\>\>, statuses\: list\<array\<string, mixed\>\>, hashtags\: list\<array\{name\: string, url\: non\-falsy\-string, history\: array\{\}\}\>\}\.$#'
@@ -1910,7 +1910,7 @@ parameters:
 			message: '#^Using nullsafe property access "\?\-\>comment" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
 			identifier: nullsafe.neverNull
 			count: 1
-			path: src/Service/Mastodon/MastodonService.php
+			path: src/Service/Mastodon/MastodonSocialGraph.php
 
 		-
 			message: '#^Using nullsafe property access "\?\-\>displayName" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
@@ -1939,8 +1939,8 @@ parameters:
 		-
 			message: '#^Using nullsafe property access "\?\-\>languages" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
 			identifier: nullsafe.neverNull
-			count: 4
-			path: src/Service/Mastodon/MastodonService.php
+			count: 1
+			path: src/Service/Mastodon/MastodonLists.php
 
 		-
 			message: '#^Using nullsafe property access "\?\-\>locked" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
@@ -1952,7 +1952,7 @@ parameters:
 			message: '#^Using nullsafe property access "\?\-\>notifications" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
 			identifier: nullsafe.neverNull
 			count: 1
-			path: src/Service/Mastodon/MastodonService.php
+			path: src/Service/Mastodon/MastodonSocialGraph.php
 
 		-
 			message: '#^Using nullsafe property access "\?\-\>replyMode" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
@@ -1963,8 +1963,8 @@ parameters:
 		-
 			message: '#^Using nullsafe property access "\?\-\>sources" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
 			identifier: nullsafe.neverNull
-			count: 4
-			path: src/Service/Mastodon/MastodonService.php
+			count: 1
+			path: src/Service/Mastodon/MastodonLists.php
 
 		-
 			message: '#^Using nullsafe property access "\?\-\>summary" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
@@ -2127,3 +2127,15 @@ parameters:
 			identifier: arrayValues.list
 			count: 1
 			path: src/Service/TimelineService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>sources" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 3
+			path: src/Service/Mastodon/MastodonService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>languages" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 3
+			path: src/Service/Mastodon/MastodonService.php
