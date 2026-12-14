@@ -1,0 +1,166 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Aloha Social contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+use AlohaSocial\Core\Domain\Atproto\Pds\InMemoryPdsRepository;
+use AlohaSocial\Core\Domain\Atproto\Pds\NativePdsService;
+use AlohaSocial\Core\Platform\Clock\SystemClock;
+use AlohaSocial\Core\Platform\Config\ArrayConfig;
+use AlohaSocial\Core\Security\OpenSslSecretBox;
+
+require dirname(__DIR__) . '/vendor/autoload.php';
+
+/**
+ * Reproducible native-PDS sync benchmark: seeds one repository record at
+ * a time through the production write path (incremental MST commits),
+ * then times full and diff CAR exports at two history distances.
+ *
+ * Selection time (call) and streaming time (consume) are reported
+ * separately: diff selection is the budgeted part (ancestor walk + tree
+ * walks), streaming is proportional to archive size by construction.
+ * Timings are warm in-memory numbers for trend watching, not SLOs.
+ *
+ * Usage:
+ *   php bin/benchmark-pds-sync [--records=N] [--distance=N] [--json=PATH]
+ */
+
+$options = [
+	'records' => 2000,
+	'distance' => 10,
+	'json' => null,
+];
+$values = [
+	'records' => 'records',
+	'distance' => 'distance',
+	'json' => 'json',
+];
+
+foreach (array_slice($argv, 1) as $argument) {
+	if (preg_match('/^--([a-z-]+)(?:=(.*))?$/', $argument, $match) !== 1) {
+		fwrite(STDERR, "unknown argument: {$argument}\n");
+		exit(2);
+	}
+	if (!isset($values[$match[1]])) {
+		fwrite(STDERR, "unknown option: --{$match[1]}\n");
+		exit(2);
+	}
+	$name = $values[$match[1]];
+	$value = $match[2] ?? null;
+	if ($value === null) {
+		fwrite(STDERR, "--{$match[1]} needs a value\n");
+		exit(2);
+	}
+	$options[$name] = is_int($options[$name]) ? (int) $value : $value;
+}
+$options['records'] = max(1, $options['records']);
+$options['distance'] = max(0, min($options['records'], $options['distance']));
+
+$service = new NativePdsService(
+	new ArrayConfig(['social' => [
+		'atproto.pds.enabled' => 'true',
+		'atproto.pds.public_url' => 'https://pds.example',
+		'atproto.pds.handle_domain' => 'pds.example',
+	]]),
+	new InMemoryPdsRepository(),
+	OpenSslSecretBox::fromBase64Key(OpenSslSecretBox::generateKey()),
+	new SystemClock(),
+);
+$did = (string) $service->createIdentity('alice')['did'];
+
+$started = microtime(true);
+$genesisRev = null;
+$recentRev = null;
+for ($index = 0; $index < $options['records']; ++$index) {
+	$service->createRecord('alice', [
+		'collection' => 'app.bsky.feed.post',
+		'rkey' => 'k' . str_pad((string) $index, 8, '0', STR_PAD_LEFT),
+		'record' => [
+			'$type' => 'app.bsky.feed.post',
+			'text' => 'benchmark record ' . $index,
+			'createdAt' => '2026-11-29T00:00:00Z',
+		],
+	]);
+	if ($index === 0) {
+		$genesisRev = $service->getLatestCommit($did)['rev'];
+	}
+	if ($index === $options['records'] - 1 - $options['distance']) {
+		$recentRev = $service->getLatestCommit($did)['rev'];
+	}
+}
+$seedSeconds = microtime(true) - $started;
+
+/** @return array{selectMs: float, totalMs: float, chunks: int, bytes: int} */
+$measureExport = static function (?string $since) use ($service, $did): array {
+	$startedAt = microtime(true);
+	$chunks = $service->getRepoChunks($did, $since);
+	$selectMs = (microtime(true) - $startedAt) * 1000;
+
+	$count = 0;
+	$bytes = 0;
+	foreach ($chunks as $chunk) {
+		++$count;
+		$bytes += strlen($chunk);
+	}
+
+	return [
+		'selectMs' => round($selectMs, 2),
+		'totalMs' => round((microtime(true) - $startedAt) * 1000, 2),
+		'chunks' => $count,
+		'bytes' => $bytes,
+	];
+};
+
+$peakBefore = memory_get_peak_usage();
+$full = $measureExport(null);
+$diffGenesis = $measureExport($genesisRev);
+$diffRecent = $measureExport($recentRev);
+$peakDelta = max(0, memory_get_peak_usage() - $peakBefore);
+
+$report = [
+	'records' => $options['records'],
+	'distance' => $options['distance'],
+	'seedSeconds' => round($seedSeconds, 3),
+	'full' => $full,
+	'diffFromGenesis' => $diffGenesis,
+	'diffRecent' => $diffRecent,
+	'peakDeltaBytes' => $peakDelta,
+];
+
+printf(
+	"records=%d seed=%.2fs full: select=%.1fms total=%.1fms chunks=%d bytes=%d\n",
+	$options['records'],
+	$seedSeconds,
+	$full['selectMs'],
+	$full['totalMs'],
+	$full['chunks'],
+	$full['bytes'],
+);
+printf(
+	"diff(genesis): select=%.1fms total=%.1fms chunks=%d bytes=%d\n",
+	$diffGenesis['selectMs'],
+	$diffGenesis['totalMs'],
+	$diffGenesis['chunks'],
+	$diffGenesis['bytes'],
+);
+printf(
+	"diff(recent-%d): select=%.1fms total=%.1fms chunks=%d bytes=%d\n",
+	$options['distance'],
+	$diffRecent['selectMs'],
+	$diffRecent['totalMs'],
+	$diffRecent['chunks'],
+	$diffRecent['bytes'],
+);
+printf("peak delta during exports: %d bytes\n", $peakDelta);
+
+if (is_string($options['json'])) {
+	file_put_contents(
+		$options['json'],
+		json_encode($report, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . "\n",
+	);
+}

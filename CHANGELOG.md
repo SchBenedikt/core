@@ -168,6 +168,12 @@ All notable changes to this project are documented here. The format follows
   every record — reply checks and rkey generation resolve on demand
   (batch overlay for `applyWrites`), record limits use `countRecords()`.
   Firehose commit CARs now carry only the new blocks.
+- Native PDS sync diffs are budgeted: `getRepo?since=` selection now
+  stops at configurable limits (ancestor steps, retained old-tree CIDs,
+  block loads, wall-clock deadline — `atproto.sync.diff_*`, see the
+  configuration reference) and degrades to a full export instead of
+  running unbounded against long histories. `bin/benchmark-pds-sync`
+  measures selection vs streaming cost at genesis/recent distances.
 - Native PDS CAR exports are snapshot-consistent: `getRepo` pins the
   head commit at call time and a full export streams only the blocks
   reachable from that commit's MST root (plus the commit block), so

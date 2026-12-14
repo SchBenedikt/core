@@ -49,6 +49,10 @@ the database — the core does not care.
 | `social` | `atproto.pds.public_url` | when enabled | Absolute http(s) URL written into DID documents and PLC operations as the PDS service endpoint; a missing or malformed value fails the first identity operation |
 | `social` | `atproto.pds.handle_domain` | no | Domain appended to a deterministic handle when `createDid` omits `handle`, for example `pds.example`; without it a request must supply a handle |
 | `social` | `atproto.pds.secret_box_key` | when enabled and no `SecretBox` is supplied | Base64-encoded 32-byte AES-256-GCM key used to seal PDS private signing and rotation keys at rest. Never commit or log it; prefer the host's secret store and pass `PdsRepository`/`SecretBox` explicitly |
+| `social` | `atproto.sync.diff_ancestor_steps` | no | Commit-chain steps a `getRepo?since=` diff selection may walk before falling back to a full export; defaults to `8192` |
+| `social` | `atproto.sync.diff_old_cids` | no | Reachable CIDs retained from the `since` tree during diff selection before falling back to a full export; defaults to `250000` |
+| `social` | `atproto.sync.diff_block_loads` | no | Block loads allowed across both diff tree walks before falling back to a full export; defaults to `100000` |
+| `social` | `atproto.sync.diff_deadline_ms` | no | Wall-clock budget in milliseconds for diff selection; `0` disables diffs (always a full export); defaults to `5000` |
 | `social` | `mastodon.api` | no | Enables the Mastodon-compatible routes; defaults to `false`. When off, every route under the prefix answers `404 mastodon_api_disabled` before auth/scope checks |
 | `social` | `mastodon.prefix` | no | Path prefix for the compatibility routes; defaults to `/api/mastodon/v1`. Must not be `/api/v1`, a child of it, `/healthz`, `/inbox`, `/@` or `/.well-known`; a bad prefix fails at boot |
 | `social` | `recommendations.enabled` | no | Enables the authenticated For You feed, preferences, feedback, signal, export and reset routes; defaults to `false` and every route answers `503 recommendations_disabled` while off. Behavioral signals are a separate per-reader opt-in and stay off by default |

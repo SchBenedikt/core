@@ -985,7 +985,7 @@ final class NativePdsService
 	 *
 	 * @param callable(string): ?string $load
 	 *
-	 * @return iterable<array{cid: string, bytes: ?string}>
+	 * @return iterable<array{cid: string, bytes: ?string, node: bool}>
 	 */
 	private function walkTree(Cid $dataRoot, callable $load, bool $loadRecords): iterable
 	{
@@ -1001,7 +1001,7 @@ final class NativePdsService
 
 			$bytes = $load($key) ?? throw PdsError::internal('A repository block is missing.');
 			$node = MstNode::decode($cid, $bytes);
-			yield ['cid' => $key, 'bytes' => $bytes];
+			yield ['cid' => $key, 'bytes' => $bytes, 'node' => true];
 
 			if ($node->left !== null) {
 				$stack[] = $node->left;
@@ -1015,6 +1015,7 @@ final class NativePdsService
 						'bytes' => $loadRecords
 							? ($load($valueKey) ?? throw PdsError::internal('A record block is missing.'))
 							: null,
+						'node' => false,
 					];
 				}
 				if ($entry->right !== null) {
@@ -1054,29 +1055,59 @@ final class NativePdsService
 	 * history. Memory is the old tree's CID set plus the diff list — the
 	 * current tree is streamed past the set, not materialized as a second
 	 * map. Block bytes for the diff are fetched later by exportBlocks.
+	 * Selection is budgeted (see syncDiffBudgets): exceeding the ancestor,
+	 * CID-set, block-load or deadline budget returns null here too, so a
+	 * sync request against a long history degrades to a full export
+	 * instead of running unbounded.
 	 *
 	 * @return list<string>|null
 	 */
 	private function repoSince(PdsIdentity $identity, PdsCommit $current, string $since): ?array
 	{
+		$budgets = $this->syncDiffBudgets();
+		$startedAt = $this->clock->now();
+		$deadline = $startedAt->modify('+' . $budgets['deadlineMs'] . ' milliseconds');
+		$expired = fn (): bool => $budgets['deadlineMs'] <= 0 || $this->clock->now() > $deadline;
+		if ($expired()) {
+			return null;
+		}
+
 		$old = $this->repository->commitByRev($identity->did, $since);
 		if ($old === null) {
 			return null;
 		}
 
-		if (!$this->isAncestor($identity->did, $old, $current)) {
+		if (!$this->isAncestor($identity->did, $old, $current, $budgets['ancestorSteps'], $expired)) {
 			return null;
 		}
 
 		$load = fn (string $cid): ?string => $this->repository->block($identity->did, $cid);
+		// In CID-only mode each load is exactly one yielded tree node, so
+		// the load budget counts node entries as they stream past.
+		$loads = 0;
 		$oldBlocks = [];
 		foreach ($this->walkTree($old->dataCid, $load, false) as $entry) {
+			$loads += $entry['node'] ? 1 : 0;
 			$oldBlocks[$entry['cid']] = true;
+			if (count($oldBlocks) > $budgets['oldCids']
+				|| $loads > $budgets['blockLoads']
+				|| $budgets['deadlineMs'] <= 0
+				|| $this->clock->now() > $deadline
+			) {
+				return null;
+			}
 		}
 		$diff = [];
 		foreach ($this->walkTree($current->dataCid, $load, false) as $entry) {
+			$loads += $entry['node'] ? 1 : 0;
 			if (!isset($oldBlocks[$entry['cid']])) {
 				$diff[] = $entry['cid'];
+			}
+			if ($loads > $budgets['blockLoads']
+				|| $budgets['deadlineMs'] <= 0
+				|| $this->clock->now() > $deadline
+			) {
+				return null;
 			}
 		}
 		$diff[] = $current->cid->toString();
@@ -1084,10 +1115,41 @@ final class NativePdsService
 		return $diff;
 	}
 
-	private function isAncestor(string $did, PdsCommit $old, PdsCommit $current): bool
+	/**
+	 * Budgets for diff selection (config keys under `atproto.sync.diff_*`
+	 * in the `social` app). A diff is an optimization over the full
+	 * export, never a correctness requirement, so exceeding any budget
+	 * degrades to the full CAR instead of running unbounded against a
+	 * long-history repository during a sync request — the fallback is
+	 * the same null path an unknown or non-ancestor rev already takes.
+	 *
+	 * - `ancestor_steps`: commit-chain steps the ancestor walk may take
+	 *   (one indexed commit lookup per step).
+	 * - `old_cids`: reachable CIDs retained from the `since` tree.
+	 * - `block_loads`: block loads across both tree walks.
+	 * - `deadline_ms`: wall-clock budget for the whole selection;
+	 *   0 falls back immediately.
+	 *
+	 * @return array{ancestorSteps: int, oldCids: int, blockLoads: int, deadlineMs: int}
+	 */
+	private function syncDiffBudgets(): array
+	{
+		return [
+			'ancestorSteps' => max(0, $this->config->getInt('social', 'atproto.sync.diff_ancestor_steps', 8192)),
+			'oldCids' => max(0, $this->config->getInt('social', 'atproto.sync.diff_old_cids', 250_000)),
+			'blockLoads' => max(0, $this->config->getInt('social', 'atproto.sync.diff_block_loads', 100_000)),
+			'deadlineMs' => max(0, $this->config->getInt('social', 'atproto.sync.diff_deadline_ms', 5000)),
+		];
+	}
+
+	/**
+	 * @param callable(): bool $expired deadline check for the selection in progress
+	 */
+	private function isAncestor(string $did, PdsCommit $old, PdsCommit $current, int $maxSteps, callable $expired): bool
 	{
 		$cursor = $current;
 		$seen = [];
+		$steps = 0;
 		while (true) {
 			if ($cursor->cid->equals($old->cid)) {
 				return true;
@@ -1098,6 +1160,9 @@ final class NativePdsService
 				return false;
 			}
 			$seen[$key] = true;
+			if (++$steps > $maxSteps || $expired()) {
+				return false;
+			}
 			$next = $this->repository->commitByCid($did, $cursor->previousCid->toString());
 			if ($next === null) {
 				return false;

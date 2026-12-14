@@ -205,14 +205,92 @@ final class PdsRepositoryExportPagingTest extends TestCase
 		}
 	}
 
+	#[DataProvider('repositories')]
+	public function testDiffWithinBudgetsOmitsUnchangedRecords(PdsRepository $repository): void
+	{
+		[$service, $did] = $this->world($repository);
+		$oneCid = $this->createPost($service, 'one', 'first');
+		$revAtOne = $service->getLatestCommit($did)['rev'];
+		$twoCid = $this->createPost($service, 'two', 'second');
+
+		$car = $this->decodeChunks($service->getRepoChunks($did, $revAtOne));
+
+		self::assertArrayHasKey($twoCid, $car->blocks);
+		self::assertArrayNotHasKey($oneCid, $car->blocks, 'unchanged record blocks stay out of a diff');
+	}
+
+	#[DataProvider('repositories')]
+	public function testDiffFallsBackToFullExportWhenAncestorBudgetExceeded(PdsRepository $repository): void
+	{
+		[$service, $did] = $this->world($repository, ['atproto.sync.diff_ancestor_steps' => '2']);
+		$oneCid = $this->createPost($service, 'one', 'first');
+		$revAtOne = $service->getLatestCommit($did)['rev'];
+		for ($index = 0; $index < 5; ++$index) {
+			$this->createPost($service, 'later-' . $index, 'later ' . $index);
+		}
+
+		$car = $this->decodeChunks($service->getRepoChunks($did, $revAtOne));
+
+		self::assertSame($service->getLatestCommit($did)['cid'], $car->root->toString());
+		self::assertArrayHasKey($oneCid, $car->blocks, 'budget fallback exports the full repository');
+	}
+
+	#[DataProvider('repositories')]
+	public function testDiffFallsBackWhenDeadlineBudgetIsZero(PdsRepository $repository): void
+	{
+		[$service, $did] = $this->world($repository, ['atproto.sync.diff_deadline_ms' => '0']);
+		$oneCid = $this->createPost($service, 'one', 'first');
+		$revAtOne = $service->getLatestCommit($did)['rev'];
+		$this->createPost($service, 'two', 'second');
+
+		$car = $this->decodeChunks($service->getRepoChunks($did, $revAtOne));
+
+		self::assertArrayHasKey($oneCid, $car->blocks, 'zero deadline budget falls back to a full export');
+	}
+
+	#[DataProvider('repositories')]
+	public function testDiffFallsBackWhenOldCidBudgetExceeded(PdsRepository $repository): void
+	{
+		[$service, $did] = $this->world($repository, ['atproto.sync.diff_old_cids' => '1']);
+		$oneCid = $this->createPost($service, 'one', 'first');
+		$this->createPost($service, 'two', 'second');
+		$revAtTwo = $service->getLatestCommit($did)['rev'];
+		$this->createPost($service, 'three', 'third');
+
+		$car = $this->decodeChunks($service->getRepoChunks($did, $revAtTwo));
+
+		self::assertArrayHasKey($oneCid, $car->blocks, 'old-CID budget fallback exports the full repository');
+	}
+
+	#[DataProvider('repositories')]
+	public function testDiffFallsBackWhenBlockLoadBudgetExceeded(PdsRepository $repository): void
+	{
+		[$service, $did] = $this->world($repository, ['atproto.sync.diff_block_loads' => '2']);
+		$oneCid = $this->createPost($service, 'one', 'first');
+		$revAtOne = $service->getLatestCommit($did)['rev'];
+		$this->createPost($service, 'two', 'second');
+		$this->createPost($service, 'three', 'third');
+
+		$car = $this->decodeChunks($service->getRepoChunks($did, $revAtOne));
+
+		self::assertArrayHasKey($oneCid, $car->blocks, 'block-load budget fallback exports the full repository');
+	}
+
+	/** @param iterable<string> $chunks */
+	private function decodeChunks(iterable $chunks): Car
+	{
+		return Car::decode(implode('', iterator_to_array($chunks, false)));
+	}
+
 	/** @return array{NativePdsService, string} */
-	private function world(PdsRepository $repository): array
+	private function world(PdsRepository $repository, array $syncConfig = []): array
 	{
 		$service = new NativePdsService(
 			new ArrayConfig(['social' => [
 				'atproto.pds.enabled' => 'true',
 				'atproto.pds.public_url' => 'https://pds.example',
 				'atproto.pds.handle_domain' => 'pds.example',
+				...$syncConfig,
 			]]),
 			$repository,
 			OpenSslSecretBox::fromBase64Key(OpenSslSecretBox::generateKey()),
