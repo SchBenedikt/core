@@ -48,35 +48,48 @@ final class PdsXrpcHandler implements Handler
 			throw PdsError::notEnabled();
 		}
 
-		return match ($request->path) {
-			'/xrpc/com.atproto.identity.createDid' => $this->createDid($request, $pds),
-			'/xrpc/com.atproto.identity.resolveDid' => $this->resolveDid($request, $pds),
-			'/xrpc/com.atproto.identity.resolveHandle' => $this->resolveHandle($request, $pds),
-			'/xrpc/com.atproto.identity.resolveIdentity' => Response::json($pds->resolveIdentity($this->requiredQuery($request, 'identifier'))),
-			'/xrpc/com.atproto.identity.rotateKeys' => $this->rotateKeys($request, $pds),
-			'/xrpc/com.atproto.identity.submitPlcOperation' => Response::json($pds->submitPlcOperation($this->userId($request))),
-			'/xrpc/com.atproto.repo.createRecord' => $this->createRecord($request, $pds),
-			'/xrpc/com.atproto.repo.putRecord' => $this->putRecord($request, $pds),
-			'/xrpc/com.atproto.repo.deleteRecord' => $this->deleteRecord($request, $pds),
-			'/xrpc/com.atproto.repo.applyWrites' => $this->applyWrites($request, $pds),
-			'/xrpc/com.atproto.repo.getRecord' => $this->getRecord($request, $pds),
-			'/xrpc/com.atproto.repo.listRecords' => $this->listRecords($request, $pds),
-			'/xrpc/com.atproto.repo.listMissingBlobs' => $this->listMissingBlobs($request, $pds),
-			'/xrpc/com.atproto.repo.describeRepo' => $this->describeRepo($request, $pds),
-			'/xrpc/com.atproto.repo.uploadBlob' => $this->uploadBlob($request, $pds),
-			'/xrpc/com.atproto.repo.importRepo' => $this->importRepo($request, $pds),
-			'/xrpc/com.atproto.server.describeServer' => Response::json($pds->describeServer()),
-			'/xrpc/com.atproto.sync.getRepo' => $this->getRepo($request, $pds),
-			'/xrpc/com.atproto.sync.getBlocks' => $this->getBlocks($request, $pds),
-			'/xrpc/com.atproto.sync.subscribeRepos' => throw new XrpcException(426, 'UpgradeRequired', 'Use the WebSocket firehose listener for subscribeRepos.'),
-			'/xrpc/com.atproto.sync.getLatestCommit' => $this->getLatestCommit($request, $pds),
-			'/xrpc/com.atproto.sync.getRepoStatus' => Response::json($pds->getRepoStatus($this->requiredQuery($request, 'did'))),
-			'/xrpc/com.atproto.sync.getRecord' => $this->getSyncRecord($request, $pds),
-			'/xrpc/com.atproto.sync.listRepos' => $this->listRepos($request, $pds),
-			'/xrpc/com.atproto.sync.getBlob' => $this->getBlob($request, $pds),
-			'/xrpc/com.atproto.sync.listBlobs' => $this->listBlobs($request, $pds),
+		return match ($request->routeName() ?? $this->derivedRouteName($request->path)) {
+			'xrpc.identity.createDid' => $this->createDid($request, $pds),
+			'xrpc.identity.resolveDid' => $this->resolveDid($request, $pds),
+			'xrpc.identity.resolveHandle' => $this->resolveHandle($request, $pds),
+			'xrpc.identity.resolveIdentity' => Response::json($pds->resolveIdentity($this->requiredQuery($request, 'identifier'))),
+			'xrpc.identity.rotateKeys' => $this->rotateKeys($request, $pds),
+			'xrpc.identity.submitPlcOperation' => Response::json($pds->submitPlcOperation($this->userId($request))),
+			'xrpc.repo.createRecord' => $this->createRecord($request, $pds),
+			'xrpc.repo.putRecord' => $this->putRecord($request, $pds),
+			'xrpc.repo.deleteRecord' => $this->deleteRecord($request, $pds),
+			'xrpc.repo.applyWrites' => $this->applyWrites($request, $pds),
+			'xrpc.repo.getRecord' => $this->getRecord($request, $pds),
+			'xrpc.repo.listRecords' => $this->listRecords($request, $pds),
+			'xrpc.repo.listMissingBlobs' => $this->listMissingBlobs($request, $pds),
+			'xrpc.repo.describeRepo' => $this->describeRepo($request, $pds),
+			'xrpc.repo.uploadBlob' => $this->uploadBlob($request, $pds),
+			'xrpc.repo.importRepo' => $this->importRepo($request, $pds),
+			'xrpc.server.describeServer' => Response::json($pds->describeServer()),
+			'xrpc.sync.getRepo' => $this->getRepo($request, $pds),
+			'xrpc.sync.getBlocks' => $this->getBlocks($request, $pds),
+			'xrpc.sync.subscribeRepos' => throw new XrpcException(426, 'UpgradeRequired', 'Use the WebSocket firehose listener for subscribeRepos.'),
+			'xrpc.sync.getLatestCommit' => $this->getLatestCommit($request, $pds),
+			'xrpc.sync.getRepoStatus' => Response::json($pds->getRepoStatus($this->requiredQuery($request, 'did'))),
+			'xrpc.sync.getRecord' => $this->getSyncRecord($request, $pds),
+			'xrpc.sync.listRepos' => $this->listRepos($request, $pds),
+			'xrpc.sync.getBlob' => $this->getBlob($request, $pds),
+			'xrpc.sync.listBlobs' => $this->listBlobs($request, $pds),
 			default => throw new XrpcException(404, 'NotFound', 'Unknown XRPC method.'),
 		};
+	}
+
+	/**
+	 * Direct handler invocations (no kernel-bound route) derive the
+	 * contract name mechanically from the XRPC path; the bound route
+	 * name always wins when present, so contract path changes cannot
+	 * strand a method behind a handler-side 404.
+	 */
+	private function derivedRouteName(string $path): ?string
+	{
+		$prefix = '/xrpc/com.atproto.';
+
+		return str_starts_with($path, $prefix) ? 'xrpc.' . substr($path, strlen($prefix)) : null;
 	}
 
 	private function createDid(Request $request, NativePdsService $pds): Response

@@ -34,13 +34,12 @@ use function is_string;
  *
  * Every route acts as the signed-in user's linked AT identity; `account_did`
  * selects a specific linked identity on a multi-identity account.
+ *
+ * Dispatch is by bound route name (see Request::routeName()); paths and
+ * methods live only in the contract, never re-declared here.
  */
 final class AtprotoLabelerHandler implements Handler
 {
-	private const LABELERS = '/api/v1/atproto/labelers';
-
-	private const PREFERENCES = '/api/v1/atproto/label-preferences';
-
 	public function __construct(
 		private readonly ?AtprotoLabelerService $labelers,
 	) {
@@ -59,13 +58,13 @@ final class AtprotoLabelerHandler implements Handler
 		}
 
 		try {
-			return match (true) {
-				$request->method === 'GET' && $request->path === self::LABELERS => $this->list($service, $userId, $request),
-				$request->method === 'POST' && $request->path === self::LABELERS => $this->subscribe($service, $userId, $request),
-				$request->method === 'DELETE' && $request->path === self::LABELERS => $this->unsubscribe($service, $userId, $request),
-				$request->method === 'GET' && $request->path === self::PREFERENCES => $this->preferences($service, $userId, $request),
-				$request->method === 'PUT' && $request->path === self::PREFERENCES => $this->setPreference($service, $userId, $request),
-				$request->method === 'DELETE' && $request->path === self::PREFERENCES => $this->removePreference($service, $userId, $request),
+			return match ($request->routeName()) {
+				'atproto.labelers.list' => $this->list($service, $userId, $request),
+				'atproto.labelers.subscribe' => $this->subscribe($service, $userId, $request),
+				'atproto.labelers.unsubscribe' => $this->unsubscribe($service, $userId, $request),
+				'atproto.labelPreferences.list' => $this->preferences($service, $userId, $request),
+				'atproto.labelPreferences.set' => $this->setPreference($service, $userId, $request),
+				'atproto.labelPreferences.remove' => $this->removePreference($service, $userId, $request),
 				default => throw HttpException::notFound('Unknown route.'),
 			};
 		} catch (AtprotoAccountNotConnectedException $exception) {

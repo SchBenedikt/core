@@ -39,17 +39,12 @@ use function is_string;
  *
  * Every route acts as the signed-in user's linked AT identity; `account_did`
  * selects a specific linked identity on a multi-identity account.
+ *
+ * Dispatch is by bound route name (see Request::routeName()); paths and
+ * methods live only in the contract, never re-declared here.
  */
 final class AtprotoFeedHandler implements Handler
 {
-	private const FEEDS = '/api/v1/atproto/feeds';
-
-	private const SUGGESTED = '/api/v1/atproto/feeds/suggested';
-
-	private const TIMELINE = '/api/v1/atproto/feeds/timeline';
-
-	private const GENERATORS = '/api/v1/atproto/feed-generators';
-
 	public function __construct(
 		private readonly ?AtprotoFeedService $feeds,
 	) {
@@ -68,13 +63,13 @@ final class AtprotoFeedHandler implements Handler
 		}
 
 		try {
-			return match (true) {
-				$request->method === 'GET' && $request->path === self::FEEDS => $this->list($service, $userId, $request),
-				$request->method === 'POST' && $request->path === self::FEEDS => $this->subscribe($service, $userId, $request),
-				$request->method === 'DELETE' && $request->path === self::FEEDS => $this->unsubscribe($service, $userId, $request),
-				$request->method === 'GET' && $request->path === self::SUGGESTED => $this->suggested($service, $userId, $request),
-				$request->method === 'GET' && $request->path === self::TIMELINE => $this->timeline($service, $userId, $request),
-				$request->method === 'GET' && $request->path === self::GENERATORS => $this->generator($service, $userId, $request),
+			return match ($request->routeName()) {
+				'atproto.feeds.list' => $this->list($service, $userId, $request),
+				'atproto.feeds.subscribe' => $this->subscribe($service, $userId, $request),
+				'atproto.feeds.unsubscribe' => $this->unsubscribe($service, $userId, $request),
+				'atproto.feeds.suggested' => $this->suggested($service, $userId, $request),
+				'atproto.feeds.timeline' => $this->timeline($service, $userId, $request),
+				'atproto.feedGenerators.get' => $this->generator($service, $userId, $request),
 				default => throw HttpException::notFound('Unknown route.'),
 			};
 		} catch (AtprotoNotConfiguredException $exception) {

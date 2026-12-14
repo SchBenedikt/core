@@ -18,14 +18,13 @@ use AlohaSocial\Core\Service\InvalidCursorException;
 use AlohaSocial\Core\Service\PostEngagementService;
 use AlohaSocial\Core\Service\TimelineService;
 
-use function in_array;
 use function is_string;
 
 /**
  * `GET /api/v1/posts/{id}/likes|boosts|quotes?limit=&before=&before_id=`
  *
  * One handler serves the three per-post engagement collections of a local
- * post; the last path segment selects the collection. The post must be
+ * post; the bound route name selects the collection. The post must be
  * visible to the reader — a hidden or restricted post answers 404 like the
  * detail route — and every member is checked again inside the service, so
  * the collection never confirms what the reader could not open.
@@ -65,9 +64,14 @@ final class PostEngagementHandler implements Handler
 
 	private function collection(Request $request): string
 	{
-		$segment = basename($request->path);
-
-		return in_array($segment, ['likes', 'boosts', 'quotes'], true) ? $segment : 'quotes';
+		// The bound route name selects the collection; an unbound or
+		// unknown name is a 404 instead of silently serving quotes.
+		return match ($request->routeName()) {
+			'posts.likes' => 'likes',
+			'posts.boosts' => 'boosts',
+			'posts.quotes' => 'quotes',
+			default => throw HttpException::notFound('Unknown route.'),
+		};
 	}
 
 	private function cursorParam(Request $request, string $name): ?string

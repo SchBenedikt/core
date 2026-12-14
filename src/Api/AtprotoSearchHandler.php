@@ -41,8 +41,6 @@ use function is_string;
  */
 final class AtprotoSearchHandler implements Handler
 {
-	private const SEARCH = '/api/v1/atproto/search';
-
 	private const TYPE_POSTS = 'posts';
 
 	private const TYPE_ACTORS = 'actors';
@@ -64,7 +62,7 @@ final class AtprotoSearchHandler implements Handler
 			throw new HttpException(503, 'atproto_not_configured', 'AT Protocol search is not configured on this host.');
 		}
 
-		if (!($request->method === 'GET' && $request->path === self::SEARCH)) {
+		if ($request->routeName() !== 'atproto.search') {
 			throw HttpException::notFound('Unknown route.');
 		}
 
