@@ -24,6 +24,11 @@ use AlohaSocial\Core\Domain\Federation\Mute;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostImporter;
+use AlohaSocial\Core\Domain\Notification\InMemoryNotificationRepository;
+use AlohaSocial\Core\Domain\Notification\NotificationRecordStatus;
+use AlohaSocial\Core\Domain\Notification\NotificationRepository;
+use AlohaSocial\Core\Domain\Notification\NotificationType;
+use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
 use AlohaSocial\Core\Domain\Post\Visibility;
@@ -38,6 +43,7 @@ use AlohaSocial\Core\Protocol\ActivityPub\RsaKeyPair;
 use AlohaSocial\Core\Support\Time;
 use AlohaSocial\Core\Tests\Support\FakeHttpClient;
 use AlohaSocial\Core\Tests\Support\InMemoryActorResolver;
+use DateTimeImmutable;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -1165,6 +1171,52 @@ final class InboundTimelineTest extends TestCase
 		self::assertSame('first version', $post->content);
 	}
 
+	/**
+	 * The first delivery of a reply commits the post (in-memory assembly has
+	 * no rollback), then the parent notification insert fails once. The
+	 * pending early Update must not be stranded: the peer retry re-delivers
+	 * the same signed Create, hits the retransmission branch, and heals
+	 * both the notification and the pending update exactly once.
+	 */
+	public function testAReplyWhoseNotificationFailsIsHealedOnRetry(): void
+	{
+		$notifications = new FlakyOnceNotificationRepository(new InMemoryNotificationRepository());
+		$remotePosts = new InMemoryRemotePostRepository();
+		$app = $this->app(remotePosts: $remotePosts, notifications: $notifications);
+		$localNoteId = $this->localPost($app, 'public');
+
+		self::assertSame(202, $this->deliver($app, $this->update(
+			'https://remote.example/activities/update-early',
+			self::NOTE_2,
+			'already edited',
+			'2026-11-11T10:05:00Z',
+		))->status);
+
+		$create = $this->create(
+			'https://remote.example/activities/create-1',
+			self::NOTE_2,
+			'original text',
+			'2026-11-11T10:01:00Z',
+		);
+		$create['object']['inReplyTo'] = $localNoteId;
+
+		$first = $this->deliver($app, $create);
+		self::assertSame(500, $first->status, $first->body);
+
+		// The post is stored, but the pending update was not applied yet
+		// (the notification step failed before it in the persist closure).
+		self::assertSame('original text', $remotePosts->findPostByObjectId(self::NOTE_2)?->content);
+		self::assertSame([], $notifications->listFor('alice', 10));
+
+		$retry = $this->deliver($app, $create);
+		self::assertSame(202, $retry->status, $retry->body);
+
+		self::assertSame('already edited', $remotePosts->findPostByObjectId(self::NOTE_2)?->content);
+		$stored = $notifications->listFor('alice', 10);
+		self::assertCount(1, $stored);
+		self::assertSame(NotificationType::Mention, $stored[0]->type);
+	}
+
 	public function testAnUpdateThatArrivesBeforeItsCreateIsAppliedWhenThePostArrives(): void
 	{
 		$app = $this->app();
@@ -2139,6 +2191,7 @@ final class InboundTimelineTest extends TestCase
 		?InMemoryHiddenDomainRepository $hiddenDomains = null,
 		?InMemoryRemotePostRepository $remotePosts = null,
 		?RemotePostImporter $remotePostImporter = null,
+	?NotificationRepository $notifications = null,
 	): Application {
 		return Application::inMemory(
 			clock: $this->clock,
@@ -2167,6 +2220,7 @@ final class InboundTimelineTest extends TestCase
 			eventBroker: $events,
 			remotePostRepository: $remotePosts,
 			remotePostImporter: $remotePostImporter,
+			notificationRepository: $notifications,
 		);
 	}
 
@@ -2375,5 +2429,88 @@ final class InboundTimelineTest extends TestCase
 			self::BOB_INBOX,
 			Time::parse('2026-11-11T09:00:00Z'),
 		));
+	}
+}
+
+final class FlakyOnceNotificationRepository implements NotificationRepository
+{
+	public function __construct(
+		private readonly InMemoryNotificationRepository $inner,
+		private int $failuresLeft = 1,
+	) {
+	}
+
+	public function insert(\AlohaSocial\Core\Domain\Notification\Notification $notification): void
+	{
+		if ($this->failuresLeft > 0) {
+			--$this->failuresLeft;
+			// A plain RuntimeException, not DatabaseException: the service
+			// deliberately swallows storage exceptions (the primary write
+			// must survive), so only a non-storage failure propagates —
+			// which is exactly the failure the heal path exists for.
+			throw new \RuntimeException('injected notification failure');
+		}
+
+		$this->inner->insert($notification);
+	}
+
+	public function find(string $id): ?\AlohaSocial\Core\Domain\Notification\Notification
+	{
+		return $this->inner->find($id);
+	}
+
+	public function listFor(
+		string $recipientId,
+		int $limit,
+		?DateTimeImmutable $before = null,
+		?string $beforeId = null,
+		?DateTimeImmutable $after = null,
+		?string $afterId = null,
+		array $types = [],
+		array $excludeTypes = [],
+		bool $includeRead = false,
+		array $excludeActorIds = [],
+		?string $accountId = null,
+	): array {
+		return $this->inner->listFor($recipientId, $limit, $before, $beforeId, $after, $afterId, $types, $excludeTypes, $includeRead, $excludeActorIds, $accountId);
+	}
+
+	public function markRead(string $id, string $recipientId, DateTimeImmutable $readAt): bool
+	{
+		return $this->inner->markRead($id, $recipientId, $readAt);
+	}
+
+	public function markAllRead(string $recipientId, DateTimeImmutable $readAt): int
+	{
+		return $this->inner->markAllRead($recipientId, $readAt);
+	}
+
+	public function countReadBefore(DateTimeImmutable $before): int
+	{
+		return $this->inner->countReadBefore($before);
+	}
+
+	public function deleteReadBefore(DateTimeImmutable $before, int $limit): int
+	{
+		return $this->inner->deleteReadBefore($before, $limit);
+	}
+
+	public function countUnread(
+		string $recipientId,
+		?string $accountId = null,
+		array $types = [],
+		array $excludeTypes = [],
+		array $excludeActorIds = [],
+	): int {
+		return $this->inner->countUnread($recipientId, $accountId, $types, $excludeTypes, $excludeActorIds);
+	}
+
+	public function markStatusForActor(
+		string $recipientId,
+		string $actorId,
+		NotificationRecordStatus $from,
+		NotificationRecordStatus $to,
+	): int {
+		return $this->inner->markStatusForActor($recipientId, $actorId, $from, $to);
 	}
 }
