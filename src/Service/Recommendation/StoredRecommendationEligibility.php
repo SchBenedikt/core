@@ -15,7 +15,6 @@ use AlohaSocial\Core\Domain\Federation\MuteRepository;
 use AlohaSocial\Core\Domain\Moderation\ModerationPolicy;
 use AlohaSocial\Core\Domain\Moderation\StoredModerationPolicy;
 use AlohaSocial\Core\Domain\Post\Visibility;
-use AlohaSocial\Core\Domain\Recommendation\RecommendationCandidate;
 use AlohaSocial\Core\Domain\Recommendation\RecommendationEligibility;
 use AlohaSocial\Core\Domain\Recommendation\RecommendationPreference;
 use AlohaSocial\Core\Platform\Clock\Clock;

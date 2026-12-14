@@ -25,7 +25,6 @@ use AlohaSocial\Core\Domain\Notification\NotificationSenderStatus;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Service\ValidationException;
 use AlohaSocial\Core\Support\Time;
-use DateTimeImmutable;
 
 use function is_array;
 use function is_string;

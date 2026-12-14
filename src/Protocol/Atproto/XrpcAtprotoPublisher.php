@@ -13,7 +13,6 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoAccount;
 use AlohaSocial\Core\Domain\Atproto\AtprotoIdentifiers;
 use AlohaSocial\Core\Domain\Atproto\AtprotoDeleter;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublishFailedException;
-use AlohaSocial\Core\Domain\Atproto\AtprotoPublisher;
 use AlohaSocial\Core\Domain\Atproto\AtprotoRecordPublisher;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublishedRecord;
 use AlohaSocial\Core\Platform\Http\HttpClient;

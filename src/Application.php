@@ -423,7 +423,6 @@ use AlohaSocial\Core\Domain\Notification\NotificationSenderRepository;
 use AlohaSocial\Core\Domain\Notification\NotificationThreadResolver;
 use AlohaSocial\Core\Domain\Notification\NotificationTypePolicy;
 use AlohaSocial\Core\Domain\Notification\NullNotificationEventSink;
-use AlohaSocial\Core\Domain\Notification\NullNotificationRelationships;
 use AlohaSocial\Core\Domain\Notification\PdoConversationMuteRepository;
 use AlohaSocial\Core\Domain\Notification\PdoNotificationPolicyRepository;
 use AlohaSocial\Core\Domain\Notification\PdoNotificationSenderRepository;

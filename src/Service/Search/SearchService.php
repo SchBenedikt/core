@@ -12,7 +12,6 @@ namespace AlohaSocial\Core\Service\Search;
 use AlohaSocial\Core\Domain\Federation\HiddenDomainRepository;
 use AlohaSocial\Core\Domain\Moderation\ModerationPolicy;
 use AlohaSocial\Core\Domain\Moderation\StoredModerationPolicy;
-use AlohaSocial\Core\Domain\Search\InvalidSearchCursorException;
 use AlohaSocial\Core\Domain\Search\RemoteActorSearch;
 use AlohaSocial\Core\Domain\Search\RemoteHandle;
 use AlohaSocial\Core\Domain\Search\RemoteSearchException;

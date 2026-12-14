@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Domain\Atproto\Pds;
 
-use InvalidArgumentException;
 
 /**
  * Base58btc without checksum, used inside did:key and Multikey values.

@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Domain\Account;
 
-use DateTimeImmutable;
 
 /**
  * Account notes in memory.
