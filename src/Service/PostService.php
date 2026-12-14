@@ -452,7 +452,12 @@ final class PostService
 		));
 	}
 
-	private function isVisibleTo(Post $post, ?string $viewerId): bool
+	/**
+	 * Whether this viewer may read an already-hydrated post. The single-row
+	 * form of {@see visiblePosts()}; engagement walks that already hold the
+	 * row use it instead of refetching through getVisible().
+	 */
+	public function isVisibleTo(Post $post, ?string $viewerId): bool
 	{
 		if ($post->isDeleted()) {
 			return false;

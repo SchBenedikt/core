@@ -1670,23 +1670,26 @@ final class MastodonService
 			$sinceId ?? $minId,
 		);
 
-		$posts = [];
-		foreach ($bookmarks->forUser(
+		$bookmarkRows = $bookmarks->forUser(
 			$userId,
 			$this->clamp($limit),
 			$before,
 			$beforePostId,
 			$after,
 			$afterPostId,
-		) as $bookmark) {
-			try {
-				$post = $this->postService->getVisible($bookmark->postId, $userId);
-			} catch (PostNotFoundException) {
-				continue;
+		);
+		$byId = $this->posts->findMany(array_map(
+			static fn (Bookmark $bookmark): string => $bookmark->postId,
+			$bookmarkRows,
+		));
+		$candidates = [];
+		foreach ($bookmarkRows as $bookmark) {
+			$post = $byId[$bookmark->postId] ?? null;
+			if ($post !== null) {
+				$candidates[] = $post;
 			}
-
-			$posts[] = $post;
 		}
+		$posts = $this->postService->visiblePosts($candidates, $userId);
 
 		return $this->presenter->statuses($posts, $userId);
 	}

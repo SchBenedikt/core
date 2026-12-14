@@ -429,13 +429,7 @@ final class PostEngagementService
 	{
 		$walk = $this->walk($sources, $cursor, $limit, function (array $row) use ($viewerId): bool {
 			if (isset($row['post'])) {
-				try {
-					$this->posts->getVisible($row['post']->id, $viewerId);
-				} catch (PostNotFoundException) {
-					return false;
-				}
-
-				return true;
+				return $this->posts->isVisibleTo($row['post'], $viewerId);
 			}
 
 			$remote = $row['remote'] ?? null;
