@@ -19,7 +19,6 @@ use AlohaSocial\Core\Protocol\ActivityPub\OrderedCollection;
 use AlohaSocial\Core\Service\Federation\PostEngagementCollectionService;
 use AlohaSocial\Core\Service\InvalidCursorException;
 
-use function in_array;
 use function is_string;
 use function trim;
 
@@ -87,9 +86,14 @@ final class PostEngagementCollectionsHandler implements Handler
 
 	private function kind(Request $request): string
 	{
-		$segment = basename($request->path);
-
-		return in_array($segment, ['replies', 'likes', 'shares'], true) ? $segment : 'replies';
+		// The bound route name selects the kind; an unbound or unknown
+		// name is a 404 instead of silently serving replies.
+		return match ($request->routeName()) {
+			'actors.post.replies' => 'replies',
+			'actors.post.likes' => 'likes',
+			'actors.post.shares' => 'shares',
+			default => throw HttpException::notFound('Unknown route.'),
+		};
 	}
 
 	private function cursorParam(Request $request, string $name): ?string

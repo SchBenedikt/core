@@ -17,7 +17,6 @@ use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Service\Notification\NotificationRequestNotFoundException;
 use AlohaSocial\Core\Service\NotificationService;
 
-use function str_ends_with;
 
 /**
  * `POST /notifications/requests/{id}/accept`
@@ -47,21 +46,24 @@ final class NotificationRequestActionHandler implements Handler
 		}
 
 		try {
-			if ($request->method === 'DELETE') {
-				$this->notifications->revokeSender($userId, $id);
-
-				return Response::json(['revoked' => true]);
-			}
-
-			if (str_ends_with($request->path, '/accept')) {
-				return Response::json($this->notifications->acceptSender($userId, $id));
-			}
-
-			return Response::json($this->notifications->dismissSender($userId, $id));
+			// Dispatch is by bound route name; an unbound or unknown name
+			// is a 404 instead of silently treating it as a dismissal.
+			return match ($request->routeName()) {
+				'notifications.requests.revoke' => $this->revoke($userId, $id),
+				'notifications.requests.accept' => Response::json($this->notifications->acceptSender($userId, $id)),
+				'notifications.requests.dismiss' => Response::json($this->notifications->dismissSender($userId, $id)),
+				default => throw HttpException::notFound('Notification request not found.'),
+			};
 		} catch (NotificationRequestNotFoundException) {
 			throw HttpException::notFound('Notification request not found.');
 		} catch (DatabaseException) {
 			throw new HttpException(503, 'notifications_unavailable', 'Notification storage is not available.');
 		}
+	}
+	private function revoke(string $userId, string $id): Response
+	{
+		$this->notifications->revokeSender($userId, $id);
+
+		return Response::json(['revoked' => true]);
 	}
 }

@@ -128,6 +128,20 @@ final readonly class Request
 		return $this->attributes[$name] ?? $default;
 	}
 
+	/**
+	 * The matched route's contract name, when the kernel bound one.
+	 *
+	 * Multi-route handlers dispatch on this instead of re-declaring
+	 * paths and methods, so a path change in the contract can never
+	 * strand a registered route behind a handler-side 404.
+	 */
+	public function routeName(): ?string
+	{
+		$route = $this->attributes['route'] ?? null;
+
+		return $route instanceof Route ? $route->name : null;
+	}
+
 	public function withAttribute(string $name, mixed $value): self
 	{
 		$attributes = $this->attributes;

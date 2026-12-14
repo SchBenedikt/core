@@ -19,13 +19,8 @@ use AlohaSocial\Core\Platform\Http\HttpClientException;
 use AlohaSocial\Core\Service\Atproto\PdsMigrationException;
 use AlohaSocial\Core\Service\Atproto\PdsMigrationService;
 
-use function count;
-use function explode;
 use function is_array;
 use function is_string;
-use function str_starts_with;
-use function strlen;
-use function substr;
 
 /**
  * The authenticated account-migration routes:
@@ -46,8 +41,6 @@ use function substr;
  */
 final class AtprotoMigrationHandler implements Handler
 {
-	private const BASE = '/api/v1/atproto/migrations';
-
 	public function __construct(
 		private readonly ?PdsMigrationService $migrations,
 	) {
@@ -78,66 +71,83 @@ final class AtprotoMigrationHandler implements Handler
 
 	private function dispatch(PdsMigrationService $service, string $userId, Request $request): Response
 	{
-		$path = $request->path;
-		$method = $request->method;
+		// Dispatch is by bound route name; the {id} segment arrives as a
+		// bound request attribute from the matched contract route.
+		$id = (string) $request->attribute('id', '');
 
-		if ($path === self::BASE) {
-			if ($method !== 'GET') {
-				throw HttpException::notFound('Unknown route.');
-			}
-
-			return Response::json(['migrations' => $service->list($userId)]);
-		}
-
-		if ($path === self::BASE . '/move-in' || $path === self::BASE . '/move-out') {
-			if ($method !== 'POST') {
-				throw HttpException::notFound('Unknown route.');
-			}
-
-			$body = $this->body($request);
-			$migration = $path === self::BASE . '/move-in'
-				? $service->beginMoveIn($userId, $body)
-				: $service->beginMoveOut($userId, $body);
-
-			return Response::json(['migration' => $migration->toArray()], 201);
-		}
-
-		$prefix = self::BASE . '/';
-		if (!str_starts_with($path, $prefix)) {
-			throw HttpException::notFound('Unknown route.');
-		}
-
-		$segments = explode('/', substr($path, strlen($prefix)));
-		if (count($segments) > 2 || $segments[0] === '') {
-			throw HttpException::notFound('Unknown route.');
-		}
-
-		$id = $segments[0];
-		$action = $segments[1] ?? '';
-
-		return match (true) {
-			$action === '' && $method === 'GET' => Response::json([
-				'migration' => $service->show($userId, $id)->toArray(),
-			]),
-			$action === 'confirm' && $method === 'POST' => Response::json([
-				'migration' => $this->run($service->confirm($userId, $id)),
-			]),
-			$action === 'plc-operation' && $method === 'POST' => $this->plcOperation($service, $userId, $id, $request),
-			$action === 'resume' && $method === 'POST' => Response::json([
-				'migration' => $this->run($service->advance($userId, $id)),
-			]),
-			$action === 'cancel' && $method === 'POST' => Response::json([
-				'migration' => $this->run($service->cancel($userId, $id)),
-			]),
-			$action === 'complete' && $method === 'POST' => Response::json([
-				'migration' => $this->run($service->complete($userId, $id, $this->body($request))),
-			]),
+		return match ($request->routeName()) {
+			'atproto.migrations.list' => Response::json(['migrations' => $service->list($userId)]),
+			'atproto.migrations.moveIn' => $this->begin($service, $userId, $request, true),
+			'atproto.migrations.moveOut' => $this->begin($service, $userId, $request, false),
+			'atproto.migrations.show' => $this->show($service, $userId, $id),
+			'atproto.migrations.confirm' => $this->confirm($service, $userId, $id),
+			'atproto.migrations.plcOperation' => $this->plcOperation($service, $userId, $id, $request),
+			'atproto.migrations.resume' => $this->resume($service, $userId, $id),
+			'atproto.migrations.cancel' => $this->cancel($service, $userId, $id),
+			'atproto.migrations.complete' => $this->complete($service, $userId, $id, $request),
 			default => throw HttpException::notFound('Unknown route.'),
 		};
 	}
 
+	private function begin(PdsMigrationService $service, string $userId, Request $request, bool $moveIn): Response
+	{
+		$body = $this->body($request);
+		$migration = $moveIn ? $service->beginMoveIn($userId, $body) : $service->beginMoveOut($userId, $body);
+
+		return Response::json(['migration' => $migration->toArray()], 201);
+	}
+
+	private function show(PdsMigrationService $service, string $userId, string $id): Response
+	{
+		if ($id === '') {
+			throw HttpException::notFound('Unknown route.');
+		}
+
+		return Response::json(['migration' => $service->show($userId, $id)->toArray()]);
+	}
+
+	private function confirm(PdsMigrationService $service, string $userId, string $id): Response
+	{
+		if ($id === '') {
+			throw HttpException::notFound('Unknown route.');
+		}
+
+		return Response::json(['migration' => $this->run($service->confirm($userId, $id))]);
+	}
+
+	private function complete(PdsMigrationService $service, string $userId, string $id, Request $request): Response
+	{
+		if ($id === '') {
+			throw HttpException::notFound('Unknown route.');
+		}
+
+		return Response::json(['migration' => $this->run($service->complete($userId, $id, $this->body($request)))]);
+	}
+
+	private function resume(PdsMigrationService $service, string $userId, string $id): Response
+	{
+		if ($id === '') {
+			throw HttpException::notFound('Unknown route.');
+		}
+
+		return Response::json(['migration' => $this->run($service->advance($userId, $id))]);
+	}
+
+	private function cancel(PdsMigrationService $service, string $userId, string $id): Response
+	{
+		if ($id === '') {
+			throw HttpException::notFound('Unknown route.');
+		}
+
+		return Response::json(['migration' => $this->run($service->cancel($userId, $id))]);
+	}
+
 	private function plcOperation(PdsMigrationService $service, string $userId, string $id, Request $request): Response
 	{
+		if ($id === '') {
+			throw HttpException::notFound('Unknown route.');
+		}
+
 		$body = $this->body($request);
 		$operation = $body['operation'] ?? null;
 		if (!is_string($operation) || $operation === '') {

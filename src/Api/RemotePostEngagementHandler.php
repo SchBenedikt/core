@@ -18,8 +18,6 @@ use AlohaSocial\Core\Service\InvalidCursorException;
 use AlohaSocial\Core\Service\PostEngagementService;
 use AlohaSocial\Core\Service\TimelineService;
 
-use function basename;
-use function in_array;
 use function is_string;
 
 /**
@@ -66,9 +64,14 @@ final class RemotePostEngagementHandler implements Handler
 
 	private function collection(Request $request): string
 	{
-		$segment = basename($request->path);
-
-		return in_array($segment, ['likes', 'boosts', 'quotes'], true) ? $segment : 'quotes';
+		// The bound route name selects the collection; an unbound or
+		// unknown name is a 404 instead of silently serving quotes.
+		return match ($request->routeName()) {
+			'remote-posts.likes' => 'likes',
+			'remote-posts.boosts' => 'boosts',
+			'remote-posts.quotes' => 'quotes',
+			default => throw HttpException::notFound('Unknown route.'),
+		};
 	}
 
 	private function cursorParam(Request $request, string $name): ?string

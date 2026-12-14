@@ -37,10 +37,18 @@ final class NotificationPolicyHandler implements Handler
 			throw HttpException::unauthorized();
 		}
 
-		if ($request->method === 'GET') {
-			return Response::json(['policy' => $this->notifications->policyFor($userId)]);
-		}
+		// Dispatch is by bound route name: only the two contract routes
+		// reach this handler, so an unbound or renamed route is a 404
+		// instead of silently treating every non-GET method as a PATCH.
+		return match ($request->routeName()) {
+			'notifications.policy' => Response::json(['policy' => $this->notifications->policyFor($userId)]),
+			'notifications.policy.update' => $this->update($request, $userId),
+			default => throw HttpException::notFound('Unknown route.'),
+		};
+	}
 
+	private function update(Request $request, string $userId): Response
+	{
 		try {
 			$policy = $this->notifications->updatePolicy($userId, $request->json());
 		} catch (ValidationException $exception) {
