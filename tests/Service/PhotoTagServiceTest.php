@@ -52,6 +52,8 @@ final class PhotoTagServiceTest extends TestCase
 
 	private ?NotificationService $notifications = null;
 
+	private InMemoryJobQueue $queue;
+
 	protected function setUp(): void
 	{
 		$this->clock = new FrozenClock(Time::parse('2026-11-11T10:00:00Z'));
@@ -267,14 +269,35 @@ final class PhotoTagServiceTest extends TestCase
 		self::assertCount(0, $this->notifications->listFor('alice', 10));
 	}
 
+	public function testTaggingResendsAnUpdateToRemoteMentionInboxes(): void
+	{
+		$this->mentionResolver = new class implements MentionResolver {
+			public function resolve(string $handle): ?MentionTarget
+			{
+				return $handle === 'carol@remote.example'
+					? new MentionTarget('carol@remote.example', 'https://remote.example/users/carol', 'https://remote.example/users/carol/inbox')
+					: null;
+			}
+		};
+		$postId = $this->photoPost('alice', 'post-1');
+		$this->service()->setTags($postId, 'alice', ['carol@remote.example']);
+
+		$jobs = $this->queue->reserve(10, $this->clock->now());
+		self::assertCount(1, $jobs);
+		self::assertSame('federation.deliver', $jobs[0]->type);
+		self::assertSame('https://remote.example/users/carol/inbox', $jobs[0]->payload['inbox']);
+		self::assertSame('Update', $jobs[0]->payload['activity']['type']);
+	}
+
 	private function service(): PhotoTagService
 	{
 		$ids = new SequenceIdGenerator('id-');
 		$activities = new ActivityFactory($this->config);
+		$this->queue = new InMemoryJobQueue($this->clock, new SequenceIdGenerator('job-'));
 		$postService = new PostService(
 			$this->posts,
 			$this->attachments,
-			new InMemoryJobQueue($this->clock, new SequenceIdGenerator('job-')),
+			$this->queue,
 			new EmptyInboxResolver(),
 			$activities,
 			$this->clock,

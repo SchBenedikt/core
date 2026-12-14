@@ -9,9 +9,9 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Service;
 
-use AlohaSocial\Core\Jobs\InvalidJobPayloadException;
 use AlohaSocial\Core\Jobs\Job;
 use AlohaSocial\Core\Jobs\JobHandler;
+use AlohaSocial\Core\Service\Federation\InvalidJobPayloadException;
 
 use function is_string;
 

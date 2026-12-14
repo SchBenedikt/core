@@ -28,6 +28,7 @@ use AlohaSocial\Core\Service\Federation\RemoteOutboxBackfillJobHandler;
 use AlohaSocial\Core\Service\Federation\RemotePostFactory;
 use AlohaSocial\Core\Support\Time;
 use AlohaSocial\Core\Tests\Support\FakeHttpClient;
+use AlohaSocial\Core\Tests\Support\TestHostResolver;
 use AlohaSocial\Core\Tests\Support\SequenceIdGenerator;
 use DateTimeImmutable;
 use PHPUnit\Framework\TestCase;
@@ -78,6 +79,10 @@ final class RemoteOutboxBackfillJobTest extends TestCase
 
 		$backfill = new RemoteOutboxBackfill(
 			$this->http,
+			new TestHostResolver([
+				'remote.example' => ['93.184.216.34'],
+				'other.example' => ['93.184.216.35'],
+			]),
 			$this->posts,
 			new RemotePostFactory($this->clock),
 			$this->following,
@@ -294,6 +299,10 @@ final class RemoteOutboxBackfillJobTest extends TestCase
 		$scheduler = new RemoteBackfillScheduler(
 			new RemoteOutboxBackfill(
 				$this->http,
+				new TestHostResolver([
+					'remote.example' => ['93.184.216.34'],
+					'other.example' => ['93.184.216.35'],
+				]),
 				$this->posts,
 				new RemotePostFactory($this->clock),
 				$this->following,

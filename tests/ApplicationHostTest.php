@@ -49,6 +49,10 @@ use AlohaSocial\Core\Domain\Search\SearchIndexSchema;
 use AlohaSocial\Core\Domain\Notification\NotificationSchema;
 use AlohaSocial\Core\Domain\Notification\NotificationType;
 use AlohaSocial\Core\Domain\Notification\PdoNotificationRepository;
+use AlohaSocial\Core\Domain\Filter\FilterRuleRepository;
+use AlohaSocial\Core\Domain\Filter\InMemoryFilterRuleRepository;
+use AlohaSocial\Core\Domain\Scheduling\InMemoryScheduledPostRepository;
+use AlohaSocial\Core\Domain\Scheduling\ScheduledPostRepository;
 use AlohaSocial\Core\Domain\Timeline\AccountListSchema;
 
 use AlohaSocial\Core\Domain\Timeline\FollowedHashtagSchema;
@@ -1709,6 +1713,8 @@ final class ApplicationHostTest extends TestCase
 		?JobQueue $queue = null,
 		?InboxResolver $inboxResolver = null,
 		?AtprotoInteractionTargetPolicy $atprotoRemoteTargetPolicy = null,
+		?ScheduledPostRepository $scheduledPostRepository = null,
+		?FilterRuleRepository $filterRuleRepository = null,
 	): Application {
 		return Application::forHost(
 			config: new ArrayConfig([
@@ -1736,7 +1742,92 @@ final class ApplicationHostTest extends TestCase
 				'localhost' => ['127.0.0.1'],
 			]),
 			remoteActors: RemoteActors::fetcher(RemoteActors::actor(self::BOB, self::BOB_INBOX)),
+			scheduledPostRepository: $scheduledPostRepository,
+			filterRuleRepository: $filterRuleRepository,
 		);
+	}
+
+	/**
+	 * A host that injects its own scheduled-post and filter repositories into
+	 * `forHost()` must see its writes land there, not in a silently
+	 * substituted PDO repository. `forHost()` used to reference both
+	 * variables without declaring them as parameters.
+	 */
+	/**
+	 * `forHost()` must declare every assembly injection point a host needs in
+	 * production; a parameter that exists only on `inMemory()`/`assemble()`
+	 * cannot be supplied by the host that runs the core.
+	 */
+	public function testForHostDeclaresTheAssemblyInjectionParameters(): void
+	{
+		$names = [];
+		foreach ((new \ReflectionMethod(Application::class, 'forHost'))->getParameters() as $parameter) {
+			$names[] = $parameter->getName();
+		}
+
+		foreach ([
+			'scheduledPostRepository',
+			'filterRuleRepository',
+			'remotePollRepository',
+			'remotePollVoteRepository',
+			'quoteGrantRepository',
+			'replyGrantRepository',
+			'mediaProbe',
+			'mediaTranscoder',
+			'recommendationRepository',
+			'recommendationCandidates',
+			'recommendationSnapshots',
+			'recommendationService',
+			'storyService',
+			'pinRepository',
+			'mediaCollectionRepository',
+			'pinService',
+			'mediaCollectionService',
+			'accountDataRepository',
+		] as $name) {
+			self::assertContains($name, $names, $name);
+		}
+	}
+
+	public function testForHostHonoursInjectedScheduledAndFilterRepositories(): void
+	{
+		$database = $this->database();
+		$http = new FakeHttpClient();
+		$scheduled = new InMemoryScheduledPostRepository();
+		$filters = new InMemoryFilterRuleRepository();
+		$app = $this->host(
+			$database,
+			$http,
+			scheduledPostRepository: $scheduled,
+			filterRuleRepository: $filters,
+		);
+
+		$created = $app->handle(new Request(
+			'POST',
+			'/api/v1/filters',
+			body: json_encode([
+				'name' => 'Spoilers',
+				'action' => 'hide',
+				'contexts' => ['home'],
+				'keywords' => [['text' => 'spoiler']],
+			], JSON_THROW_ON_ERROR),
+			headers: ['Content-Type' => 'application/json'],
+			userId: 'alice',
+		));
+		self::assertSame(201, $created->status, $created->body);
+		self::assertSame(1, $filters->countForUser('alice'));
+
+		$at = Time::format($this->clock->now()->modify('+600 seconds'));
+		$response = $app->handle(new Request(
+			'POST',
+			'/api/v1/scheduled-posts',
+			body: json_encode(['content' => 'Later', 'scheduled_at' => $at], JSON_THROW_ON_ERROR),
+			headers: ['Content-Type' => 'application/json'],
+			userId: 'alice',
+		));
+		self::assertSame(201, $response->status, $response->body);
+		$id = $response->decodedBody()['scheduled_post']['id'];
+		self::assertNotNull($scheduled->find($id));
 	}
 
 	/**

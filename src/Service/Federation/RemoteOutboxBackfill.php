@@ -20,8 +20,8 @@ use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Clock\SystemClock;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
-use AlohaSocial\Core\Platform\Http\HttpClient;
-use AlohaSocial\Core\Platform\Http\HttpClientException;
+use AlohaSocial\Core\Platform\Http\BoundedHttpClient;
+use AlohaSocial\Core\Platform\Network\HostResolver;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityStreams;
 use InvalidArgumentException;
 use JsonException;
@@ -65,6 +65,14 @@ use function trim;
  * answer with the exact id that was requested, and a failed reference is
  * isolated to its entry. A `Create` whose `object` is a URI reference is
  * resolved the same way before the shared factory rules run.
+ *
+ * Every fetch goes through {@see RemoteFetcher} over a
+ * {@see BoundedHttpClient}: the destination is validated (public addresses
+ * only) and pinned before connecting, and the body is capped while reading.
+ * The constructor therefore requires the bounded client and a host resolver;
+ * a host that cannot provide both gets no backfill instead of an unbounded,
+ * unchecked fetch against a peer-supplied outbox URL. Redirects are not
+ * followed, preserving the same-origin rule for pagination.
  */
 final class RemoteOutboxBackfill
 {
@@ -79,6 +87,19 @@ final class RemoteOutboxBackfill
 
 	/** Reference fetches are cheap lookups, not page reads. */
 	private const REFERENCE_TIMEOUT_SECONDS = 3;
+
+	/** Page fetches keep the HTTP client's previous default timeout. */
+	private const PAGE_TIMEOUT_SECONDS = 10;
+
+	/**
+	 * A collection page can carry embedded activities, so it gets more room
+	 * than a single actor document; the cap still bounds memory while the
+	 * peer-controlled body streams in.
+	 */
+	private const MAX_PAGE_BYTES = 5_242_880;
+
+	/** One referenced activity or object, like one actor document. */
+	private const MAX_REFERENCE_BYTES = 1_048_576;
 
 	/**
 	 * Fields that mark an `orderedItems` entry or a `Create`/`Update` object
@@ -105,8 +126,11 @@ final class RemoteOutboxBackfill
 	/** The verified followers collection URL for {@see $followersActor}. */
 	private ?string $followersUrl = null;
 
+	private readonly RemoteFetcher $documents;
+
 	public function __construct(
-		private readonly HttpClient $http,
+		BoundedHttpClient $http,
+		HostResolver $resolver,
 		private readonly RemotePostRepository $remotePosts,
 		private readonly RemotePostFactory $posts,
 		private readonly FollowingRepository $following,
@@ -122,6 +146,8 @@ final class RemoteOutboxBackfill
 		if ($referencesPerPage < 1) {
 			throw new InvalidArgumentException('The per-page reference budget must be at least one.');
 		}
+
+		$this->documents = new RemoteFetcher($http, $resolver);
 	}
 
 	/**
@@ -564,23 +590,19 @@ final class RemoteOutboxBackfill
 		}
 
 		try {
-			$response = $this->http->request(
-				'GET',
+			$result = $this->documents->fetch(
 				$absolute,
-				['Accept' => self::ACCEPT],
-				'',
+				self::ACCEPT,
 				self::REFERENCE_TIMEOUT_SECONDS,
+				self::MAX_REFERENCE_BYTES,
+				0,
 			);
-		} catch (HttpClientException) {
-			return null;
-		}
-
-		if (!$response->isSuccessful()) {
+		} catch (RemoteFetchException) {
 			return null;
 		}
 
 		try {
-			$document = json_decode($response->body, true, 512, JSON_THROW_ON_ERROR);
+			$document = json_decode($result->body, true, 512, JSON_THROW_ON_ERROR);
 		} catch (JsonException) {
 			return null;
 		}
@@ -1018,20 +1040,19 @@ final class RemoteOutboxBackfill
 	private function fetchPage(string $url): array
 	{
 		try {
-			$response = $this->http->request('GET', $url, ['Accept' => self::ACCEPT]);
-		} catch (HttpClientException) {
+			$result = $this->documents->fetch(
+				$url,
+				self::ACCEPT,
+				self::PAGE_TIMEOUT_SECONDS,
+				self::MAX_PAGE_BYTES,
+				0,
+			);
+		} catch (RemoteFetchException) {
 			throw new RemoteBackfillException('fetch_failed', 'The outbox could not be fetched.');
 		}
 
-		if (!$response->isSuccessful()) {
-			throw new RemoteBackfillException(
-				'fetch_failed',
-				'The outbox answered with HTTP ' . $response->status . '.',
-			);
-		}
-
 		try {
-			$document = json_decode($response->body, true, 512, JSON_THROW_ON_ERROR);
+			$document = json_decode($result->body, true, 512, JSON_THROW_ON_ERROR);
 		} catch (JsonException) {
 			throw new RemoteBackfillException('invalid_document', 'The outbox is not valid JSON.');
 		}

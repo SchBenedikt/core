@@ -1521,9 +1521,6 @@ final class NativePdsService
 		];
 	}
 
-	/**
-	 * @return array<string, mixed>
-	 */
 	private function validatedCollection(mixed $collection): string
 	{
 		if (!is_string($collection) || preg_match('/^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)+$/', $collection) !== 1) {

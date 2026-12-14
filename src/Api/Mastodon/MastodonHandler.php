@@ -38,7 +38,7 @@ abstract class MastodonHandler implements Handler
 	}
 
 	/**
-	 * @param callable(): array<string, mixed> $work
+	 * @param callable(): mixed $work
 	 */
 	protected function respond(callable $work): Response
 	{

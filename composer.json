@@ -20,6 +20,7 @@
 	},
 	"require-dev": {
 		"ext-pdo_sqlite": "*",
+		"phpstan/phpstan": "^2.4",
 		"phpunit/phpunit": "^11.5"
 	},
 	"autoload": {
@@ -44,8 +45,10 @@
 			"/SECURITY.md",
 			"/composer.lock",
 			"/docs",
-			"/intial",
 			"/phpunit.xml",
+			"/phpstan.neon",
+			"/phpstan-baseline.neon",
+			"/.phpstan-cache",
 			"/tests",
 			"/tools",
 			"/ui",
@@ -54,6 +57,7 @@
 	},
 	"scripts": {
 		"test": "@php vendor/bin/phpunit",
+		"analyse": "@php -d memory_limit=1G vendor/bin/phpstan analyse --no-progress",
 		"lint": "bash tools/lint.sh",
 		"check:boundary": "@php tools/check-core-boundary.php",
 		"check:attribution": "@php tools/check-attribution.php",
@@ -71,6 +75,7 @@
 			"@check:attribution",
 			"@check:links",
 			"@parity:check",
+			"@analyse",
 			"@test"
 		]
 	},

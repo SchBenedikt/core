@@ -86,6 +86,44 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Outbox backfill now fetches through the same bounded, SSRF-guarded client
+  as remote media and actor documents: `RemoteOutboxBackfill` requires a
+  `BoundedHttpClient` plus a `HostResolver`, validates and pins every
+  destination, caps page (5 MiB) and reference (1 MiB) bodies while reading,
+  and does not follow redirects, so the same-origin pagination rule cannot be
+  bypassed by a peer-supplied outbox URL. Hosts whose HTTP client is not
+  bounded get no backfill instead of an unchecked fetch. This changes the
+  `RemoteOutboxBackfill` constructor signature.
+- Notification filtering loads each page's posts in one bounded read instead
+  of one `find()` per notification: the filtered unread count (badge and
+  list header) previously issued roughly three post-table queries per unread
+  row on every poll, which is now a constant few per page with identical
+  counts and filtering.
+- Tagging a remote account in a photo post again resends the post as a signed
+  `Update` to that account's inbox: the resend passed its mention targets
+  where the delivery operation belongs, so the queue call failed and only a
+  log line noticed. Local tagging was unaffected.
+- The `most-likes` thread sort on `GET /api/v1/posts/{id}/replies` no longer
+  errors: the favourites-counts callback was a static closure referencing
+  `$this`, which the previous tests never invoked because no case selected
+  that sort through the handler.
+- `FeaturedTag::toArray()` carries the tag name again: it read an undefined
+  variable and serialized `tag: null`, while the Mastodon projection (which
+  reads the fields directly) stayed correct.
+- The AT Protocol publisher and deleter ports resolve their default
+  collection again: the interfaces named `AtprotoPostRecord` without
+  importing it, so reflecting or calling the default failed with a
+  class-not-found error in the `Domain\Atproto` namespace.
+- `Application::forHost()` now accepts the full injection surface of the
+  assembly — scheduled-post, filter, remote-poll, quote/reply-grant,
+  recommendation (including its snapshot cache and service), story, pin,
+  media-collection and account-data repositories, plus media probe/transcoder
+  and the story/pin/media-collection services. It previously referenced the
+  scheduled-post and filter variables without declaring them as parameters
+  (the null coalescing hid the undefined variables) and hard-wired the rest
+  to PDO, so a host could inject them into `inMemory()` but never into the
+  production `forHost()`. The new parameters are optional and appended, so
+  existing calls are unaffected.
 - Outbound federation delivery now classifies the peer's answer instead of
   retrying everything: transport errors, 408/425/429 and 5xx retry with
   jittered backoff, a `Retry-After` header is honoured as a floor (capped at
@@ -121,6 +159,21 @@ All notable changes to this project are documented here. The format follows
   status stream events no longer name followers who hid the author's
   domain as recipients. Anonymous reads are unchanged — a hide is a
   per-reader display rule, never an authorization change. Part of #185.
+- Two job handlers and the poll-vote activity builder no longer fail with a
+  class-not-found error on their refusal paths: `AccountMoveHandler` and
+  `RemotePollCloseHandler` imported a non-existent
+  `Jobs\InvalidJobPayloadException` instead of the terminal
+  `Service\Federation\InvalidJobPayloadException`, and `ActivityFactory`
+  threw an unqualified `InvalidArgumentException` for an unknown poll option.
+- `GifCatalog` now declares the `put()`/`remove()` writes its `GifService`
+  already issued (both shipped implementations always had them); the port's
+  documentation claimed the core never writes through it, which the admin
+  add/remove surface contradicts. External implementers of the port must add
+  the two write methods.
+- The core gate now runs PHPStan (level 5, `composer analyse`, part of
+  `composer check`) with a generated baseline for the pre-existing findings.
+  Undefined variables, unresolved classes and argument mismatches — the
+  shape of the fixes above — now fail the gate instead of shipping.
 
 ## [0.8.0] - 2026-11-24
 

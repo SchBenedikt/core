@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Service\Federation;
 
-use AlohaSocial\Core\Jobs\InvalidJobPayloadException;
 use AlohaSocial\Core\Jobs\Job;
 use AlohaSocial\Core\Jobs\JobHandler;
 use AlohaSocial\Core\Platform\Clock\Clock;

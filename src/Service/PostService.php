@@ -1791,6 +1791,7 @@ final class PostService
 		$this->enqueueDelivery(
 			$post,
 			fn (bool $asVideo): array => $this->activities->updateNote($post, $at, $asVideo, $discriminator),
+			'update',
 			$targets,
 		);
 	}

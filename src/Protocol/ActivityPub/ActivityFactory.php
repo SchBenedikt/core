@@ -25,6 +25,7 @@ use AlohaSocial\Core\Platform\Config\Config;
 use AlohaSocial\Core\Service\EmojiService;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
+use InvalidArgumentException;
 
 use function array_unique;
 use function array_values;

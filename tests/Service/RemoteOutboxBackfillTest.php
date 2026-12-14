@@ -24,6 +24,7 @@ use AlohaSocial\Core\Service\Federation\RemoteOutboxBackfill;
 use AlohaSocial\Core\Service\Federation\RemotePostFactory;
 use AlohaSocial\Core\Support\Time;
 use AlohaSocial\Core\Tests\Support\FakeHttpClient;
+use AlohaSocial\Core\Tests\Support\TestHostResolver;
 use PHPUnit\Framework\TestCase;
 
 final class RemoteOutboxBackfillTest extends TestCase
@@ -56,6 +57,10 @@ final class RemoteOutboxBackfillTest extends TestCase
 		$clock = new FrozenClock(Time::parse('2026-11-11T12:00:00Z'));
 		$this->backfill = new RemoteOutboxBackfill(
 			$this->http,
+			new TestHostResolver([
+				'remote.example' => ['93.184.216.34'],
+				'other.example' => ['93.184.216.35'],
+			]),
 			$this->posts,
 			new RemotePostFactory($clock),
 			$this->following,
@@ -104,6 +109,10 @@ final class RemoteOutboxBackfillTest extends TestCase
 	{
 		$service = new RemoteOutboxBackfill(
 			$this->http,
+			new TestHostResolver([
+				'remote.example' => ['93.184.216.34'],
+				'other.example' => ['93.184.216.35'],
+			]),
 			$this->posts,
 			new RemotePostFactory(new FrozenClock(Time::parse('2026-11-11T12:00:00Z'))),
 			new InMemoryFollowingRepository(),
@@ -119,10 +128,38 @@ final class RemoteOutboxBackfillTest extends TestCase
 		self::assertSame([], $this->http->requests);
 	}
 
+	public function testAnOutboxOnALinkLocalAddressIsRefusedBeforeAnyFetch(): void
+	{
+		// The outbox URL is peer-supplied: a followed actor whose host
+		// resolves into a private or link-local range must never be fetched,
+		// bounded or not. The guard refuses before the client sees a request.
+		$evilActor = 'https://169.254.169.254/users/bob';
+		$this->following->insert(new FollowedActor(
+			'f2',
+			'alice',
+			$evilActor,
+			'https://169.254.169.254/users/bob/inbox',
+			Time::parse('2026-11-11T09:00:00Z'),
+		));
+
+		try {
+			$this->backfill->backfill($evilActor, $evilActor . '/outbox');
+			self::fail('A link-local outbox was accepted.');
+		} catch (RemoteBackfillException $exception) {
+			self::assertSame('fetch_failed', $exception->reason);
+		}
+
+		self::assertSame([], $this->http->requests);
+	}
+
 	public function testABlockedActorIsRefusedBeforeAnyFetch(): void
 	{
 		$service = new RemoteOutboxBackfill(
 			$this->http,
+			new TestHostResolver([
+				'remote.example' => ['93.184.216.34'],
+				'other.example' => ['93.184.216.35'],
+			]),
 			$this->posts,
 			new RemotePostFactory(new FrozenClock(Time::parse('2026-11-11T12:00:00Z'))),
 			$this->following,
@@ -197,6 +234,10 @@ final class RemoteOutboxBackfillTest extends TestCase
 		);
 		$service = new RemoteOutboxBackfill(
 			$this->http,
+			new TestHostResolver([
+				'remote.example' => ['93.184.216.34'],
+				'other.example' => ['93.184.216.35'],
+			]),
 			$this->posts,
 			new RemotePostFactory($clock),
 			$this->following,
@@ -484,6 +525,10 @@ final class RemoteOutboxBackfillTest extends TestCase
 
 		$service = new RemoteOutboxBackfill(
 			$this->http,
+			new TestHostResolver([
+				'remote.example' => ['93.184.216.34'],
+				'other.example' => ['93.184.216.35'],
+			]),
 			$this->posts,
 			new RemotePostFactory(new FrozenClock(Time::parse('2026-11-11T12:00:00Z'))),
 			$this->following,

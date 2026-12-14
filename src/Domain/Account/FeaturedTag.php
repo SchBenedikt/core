@@ -60,7 +60,7 @@ final readonly class FeaturedTag
 	public function toArray(): array
 	{
 		return [
-			'tag' => $tag,
+			'tag' => $this->tag,
 			'featured_at' => Time::format($this->featuredAt),
 		];
 	}

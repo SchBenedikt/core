@@ -12,6 +12,8 @@ namespace AlohaSocial\Core\Tests\Protocol;
 use AlohaSocial\Core\Domain\Emoji\CustomEmoji;
 use AlohaSocial\Core\Domain\Emoji\InMemoryEmojiCatalog;
 use AlohaSocial\Core\Domain\Federation\Block;
+use AlohaSocial\Core\Domain\Federation\RemotePoll;
+use AlohaSocial\Core\Domain\Federation\RemotePollOption;
 use AlohaSocial\Core\Domain\Media\AttachmentPresenter;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\Visibility;
@@ -20,6 +22,7 @@ use AlohaSocial\Core\Platform\Config\ArrayConfig;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
 use AlohaSocial\Core\Service\EmojiService;
 use AlohaSocial\Core\Support\Time;
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -367,6 +370,25 @@ final class ActivityFactoryTest extends TestCase
 		$object = $factory->createNote($post, true)['object'];
 
 		self::assertSame('A cat', $object['name']);
+	}
+
+	public function testAPollVoteForAnUnknownOptionIsRefused(): void
+	{
+		$poll = new RemotePoll(
+			objectId: 'https://remote.example/questions/1',
+			actorId: 'https://remote.example/users/bob',
+			activityId: 'https://remote.example/activities/1',
+			title: 'Pick one',
+			options: [new RemotePollOption('Yes'), new RemotePollOption('No')],
+			multiple: false,
+			endsAt: null,
+			closedAt: null,
+			votersCount: 0,
+			updatedAt: Time::parse('2026-11-11T10:00:00Z'),
+		);
+
+		$this->expectException(InvalidArgumentException::class);
+		$this->factory->pollVote('alice', $poll, 9, Time::parse('2026-11-11T10:00:00Z'));
 	}
 
 	public function testRefusesWithoutAnInstanceUrl(): void

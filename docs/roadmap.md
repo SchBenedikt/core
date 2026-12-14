@@ -1,6 +1,6 @@
 # Roadmap
 
-Status of the core, not a promise about dates. Last reviewed: 2026-11-25.
+Status of the core, not a promise about dates. Last reviewed: 2026-12-14.
 
 This is the canonical status document. The guides explain how a part works;
 this page says what exists, what is next and which repository owns it. If a
@@ -57,13 +57,13 @@ the host that serves it. See
    disabled by default where documented; no host-specific branch appears in
    `src/`.
 
-## Where we are (2026-11-25)
+## Where we are (2026-12-14)
 
 | Measure | Value |
 | --- | --- |
-| HTTP contract | 384 routes, 89 of them under the Mastodon prefix |
-| Persistence | 58 schema classes, in-memory and PDO adapters behind shared contract tests |
-| Tests | 243 PHP test files (3122 tests, 56712 assertions, 13 deprecations) and 11 UI test files (81 tests) |
+| HTTP contract | 384 routes, 94 of them under the Mastodon prefix |
+| Persistence | 70 schema classes, in-memory and PDO adapters behind shared contract tests |
+| Tests | 409 PHP test files (3627 tests, 61597 assertions) and 11 UI test files (87 tests) |
 | Versions | core `0.8.0` / UI `0.8.0` / HostBridge contract `1` / HTTP `v1`; the `0.8.x` pair is enforced by tests ([matrix](guides/host-integration.md#compatibility)) |
 | Release | `0.8.0` is the source release candidate, not tagged yet; the signed-tag GitHub workflow will publish the Composer archive, npm tarball and checksums ([artifacts](operations/release.md)) |
 | Local feature slice | complete for the scope described below |
@@ -191,7 +191,7 @@ owner or an accepted follower, and the authenticated media route applies the
   UI, credential storage, PDS selection and the event transport stay with the host. See
   [AT Protocol publishing](guides/atproto.md) and
   [two protocols, one model](guides/dual-protocol.md).
-- **Mastodon compatibility** — 83 local routes behind a configurable,
+- **Mastodon compatibility** — 94 local routes behind a configurable,
   disabled-by-default prefix: instance metadata/statistics, public and list
   timelines, status read/create/delete, reblogs, context, polls, favourites,
   bookmarks, mutes, lists, notifications, local search, media management,

@@ -22,9 +22,11 @@ final class MastodonUnfeatureTagHandler extends MastodonHandler
 {
 	public function handle(Request $request): Response
 	{
-		return $this->respondEmptyObject(fn (): mixed => $this->mastodon->unfeatureTag(
-			(string) $request->userId,
-			(string) $request->attribute('id', ''),
-		));
+		return $this->respondEmptyObject(function () use ($request): void {
+			$this->mastodon->unfeatureTag(
+				(string) $request->userId,
+				(string) $request->attribute('id', ''),
+			);
+		});
 	}
 }

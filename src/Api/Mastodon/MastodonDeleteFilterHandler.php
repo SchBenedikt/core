@@ -19,9 +19,11 @@ final class MastodonDeleteFilterHandler extends MastodonFilterHandler
 {
 	public function handle(Request $request): Response
 	{
-		return $this->respondEmpty(fn (): mixed => $this->filters->delete(
-			(string) $request->userId,
-			(string) $request->attribute('id', ''),
-		));
+		return $this->respondEmpty(function () use ($request): void {
+			$this->filters->delete(
+				(string) $request->userId,
+				(string) $request->attribute('id', ''),
+			);
+		});
 	}
 }

@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Tests\Api;
 
 use AlohaSocial\Core\Application;
+use AlohaSocial\Core\Domain\Account\FeaturedTag;
 use AlohaSocial\Core\Domain\Federation\InMemoryActorDirectory;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Http\Request;
@@ -148,6 +149,15 @@ final class MastodonFeaturedTagsTest extends TestCase
 	{
 		$anonymous = $this->app->handle(new Request('GET', self::PREFIX . '/featured_tags'));
 		self::assertSame(401, $anonymous->status);
+	}
+
+	public function testFeaturedTagValueObjectSerializesToArray(): void
+	{
+		$featured = new FeaturedTag('alice', 'devops', $this->clock->now());
+		self::assertSame([
+			'tag' => 'devops',
+			'featured_at' => '2026-11-14T10:00:00Z',
+		], $featured->toArray());
 	}
 
 	/**

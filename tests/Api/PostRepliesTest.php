@@ -204,6 +204,13 @@ final class PostRepliesTest extends TestCase
 			['first reply', 'second reply', 'third reply'],
 			array_column($hotness->decodedBody()['replies'], 'content'),
 		);
+
+		// most-likes needs the favourites counts callback; with no likes
+		// recorded it falls back to the same order instead of erroring.
+		$this->patchPreferences('alice', ['thread_sort' => 'most-likes']);
+		$mostLikes = $this->replies('alice', $parentId);
+		self::assertSame(200, $mostLikes->status);
+		self::assertCount(3, $mostLikes->decodedBody()['replies']);
 	}
 
 	public function testASortedThreadPagesByOffsetCursor(): void
