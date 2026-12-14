@@ -14,9 +14,12 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoOAuthException;
 use AlohaSocial\Core\Domain\Atproto\AtprotoOAuthServer;
 use AlohaSocial\Core\Domain\Atproto\AtprotoOAuthSession;
 use AlohaSocial\Core\Platform\Clock\Clock;
+use AlohaSocial\Core\Platform\Http\BoundedHttpClient;
 use AlohaSocial\Core\Platform\Http\HttpClient;
 use AlohaSocial\Core\Platform\Http\HttpClientException;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
+use AlohaSocial\Core\Service\Federation\RemoteFetchException;
 use InvalidArgumentException;
 use JsonException;
 
@@ -53,6 +56,9 @@ final class XrpcAtprotoOAuthClient
 {
 	public const TIMEOUT_SECONDS = 20;
 
+	/** Token/PAR responses are small JSON documents; bound them like metadata. */
+	private const MAX_RESPONSE_BYTES = 131_072;
+
 	private const STATE_BYTES = 32;
 
 	private const VERIFIER_BYTES = 32;
@@ -70,6 +76,7 @@ final class XrpcAtprotoOAuthClient
 		string $clientId,
 		string $redirectUri,
 		string $scope = 'atproto',
+		private readonly ?FederationTargetGuard $targetGuard = null,
 	) {
 		if (!$this->isClientId($clientId)) {
 			throw new InvalidArgumentException('The AT Protocol OAuth client id must be an absolute http(s) URL.');
@@ -324,8 +331,28 @@ final class XrpcAtprotoOAuthClient
 	 */
 	private function postForm(string $url, array $form, ?string $nonce): HttpResponse
 	{
+		// Endpoints come from peer-supplied server metadata: a malicious PDS
+		// can point the token endpoint at a private address. The POST is
+		// pinned to guard-validated addresses over a bounded client, and a
+		// client wired without either fails closed as not configured —
+		// mirroring AtprotoOAuthMetadataResolver. The guard is appended as an
+		// optional parameter so existing host constructions keep compiling.
+		if (!$this->http instanceof BoundedHttpClient || $this->targetGuard === null) {
+			throw AtprotoOAuthException::configuration('bounded HTTP client and target guard are required.');
+		}
+
 		try {
-			return $this->http->request(
+			$addresses = $this->targetGuard->addressesFor($url);
+		} catch (RemoteFetchException) {
+			throw AtprotoOAuthException::invalidResponse('the authorization server destination is not allowed.');
+		}
+
+		if ($addresses === []) {
+			throw AtprotoOAuthException::invalidResponse('the authorization server destination could not be pinned safely.');
+		}
+
+		try {
+			return $this->http->requestBounded(
 				'POST',
 				$url,
 				[
@@ -335,6 +362,8 @@ final class XrpcAtprotoOAuthClient
 				],
 				http_build_query($form, '', '&', PHP_QUERY_RFC3986),
 				self::TIMEOUT_SECONDS,
+				self::MAX_RESPONSE_BYTES,
+				$addresses,
 			);
 		} catch (HttpClientException) {
 			throw AtprotoOAuthException::transportFailure();

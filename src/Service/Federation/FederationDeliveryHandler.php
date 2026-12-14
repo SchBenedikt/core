@@ -14,7 +14,6 @@ use AlohaSocial\Core\Jobs\Job;
 use AlohaSocial\Core\Jobs\JobHandler;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Http\BoundedHttpClient;
-use AlohaSocial\Core\Platform\Http\HttpClient;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
 use AlohaSocial\Core\Protocol\ActivityPub\HttpSignature;
 use AlohaSocial\Core\Protocol\ActivityPub\RsaKeyPair;
@@ -55,10 +54,10 @@ use function trim;
 final class FederationDeliveryHandler implements JobHandler
 {
 	public function __construct(
-		private readonly HttpClient $http,
+		private readonly BoundedHttpClient $http,
 		private readonly RsaKeyPair $signingKey,
 		private readonly Clock $clock,
-		private readonly ?FederationTargetGuard $targetGuard = null,
+		private readonly FederationTargetGuard $targetGuard,
 		private readonly ?OutboundInteractionGuard $interactionGuard = null,
 		private readonly ?OutboundInteractionGuard $postGuard = null,
 		private readonly ?OutboundPolicyGuard $policyGuard = null,
@@ -144,9 +143,18 @@ final class FederationDeliveryHandler implements JobHandler
 			throw new InvalidJobPayloadException('Not an absolute http(s) inbox URL: ' . $inbox);
 		}
 
-		// Validate before signing or opening a connection. With a resolver this
-		// also supplies the addresses a bounded client can pin the request to.
-		$addresses = $this->targetGuard?->addressesFor($inbox) ?? [];
+		// Validate before signing or opening a connection. The guard supplies
+		// the addresses the bounded client pins to. With a resolver configured
+		// but no usable address, the inbox is unpinnable and the job is
+		// terminal — never a reason to ship unchecked. A guard deliberately
+		// built without a resolver (fixture/loopback assemblies) validated
+		// the literal destination above and opts out of pinning; the body
+		// cap still applies, and production `forHost()` always configures a
+		// resolver, so it never takes that path.
+		$addresses = $this->targetGuard->addressesFor($inbox);
+		if ($addresses === [] && $this->targetGuard->hasResolver()) {
+			throw new InvalidJobPayloadException('A federation delivery needs a resolver-backed target guard.');
+		}
 
 		$hostHeader = $host;
 		if (isset($parts['port'])) {
@@ -171,9 +179,7 @@ final class FederationDeliveryHandler implements JobHandler
 		);
 		$headers['Content-Type'] = 'application/activity+json';
 
-		$response = $this->http instanceof BoundedHttpClient && $addresses !== []
-			? $this->http->requestBounded('POST', $inbox, $headers, $body, 20, 65_536, $addresses)
-			: $this->http->request('POST', $inbox, $headers, $body, 20);
+		$response = $this->http->requestBounded('POST', $inbox, $headers, $body, 20, 65_536, $addresses);
 
 		if ($response->isSuccessful()) {
 			return;

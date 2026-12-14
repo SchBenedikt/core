@@ -94,6 +94,33 @@ All notable changes to this project are documented here. The format follows
   bypassed by a peer-supplied outbox URL. Hosts whose HTTP client is not
   bounded get no backfill instead of an unchecked fetch. This changes the
   `RemoteOutboxBackfill` constructor signature.
+- Outbound fetches that previously fell back to the unbounded HTTP client no
+  longer do: `HttpActorInboxResolver`, `XrpcAtprotoIdentityResolver` and
+  `FederationDeliveryHandler` now require a `BoundedHttpClient` plus the
+  federation target guard (constructors are type-strict; an unpinnable inbox
+  is a terminal payload error instead of an unchecked send), and
+  `XrpcAtprotoOAuthClient`, `PlcDirectoryClient` and `PdsMigrationService`
+  fail closed at runtime when wired without a guard — peer-supplied OAuth,
+  PLC and migration endpoints are pinned to validated public addresses with
+  body caps enforced while streaming. Hosts constructing the OAuth/PLC
+  clients must pass a `FederationTargetGuard` (appended optional parameter).
+- Outbound fetches that previously fell back to the unbounded HTTP client no
+  longer do: `HttpActorInboxResolver`, `XrpcAtprotoIdentityResolver` and
+  `FederationDeliveryHandler` now require a `BoundedHttpClient` plus the
+  federation target guard (constructors are type-strict; an unpinnable inbox
+  is a terminal payload error instead of an unchecked send), and
+  `XrpcAtprotoOAuthClient`, `PlcDirectoryClient` and `PdsMigrationService`
+  fail closed at runtime when wired without a guard — peer-supplied OAuth,
+  PLC and migration endpoints are pinned to validated public addresses with
+  body caps enforced while streaming. Hosts constructing the OAuth/PLC
+  clients must pass a `FederationTargetGuard` (appended optional parameter).
+- Inbox post-persist steps are atomic with the post again: a remote reply's
+  parent notification and pending early Update, and a boost's reblog
+  notification, now run inside the persist closure/transaction instead of
+  after it, so a failure there rolls back with the post (transactional
+  hosts) instead of stranding side effects a retry could never reach. On
+  re-delivery of an already stored Create/Announce those steps heal
+  idempotently (deterministic notification ids, one-shot pending take).
 - The `discovery` capability now reflects whether a host actually supplied a
   `DiscoverableAccountSource`: assemblies that only substitute the empty
   in-memory source report `discovery` as not configured instead of enabled

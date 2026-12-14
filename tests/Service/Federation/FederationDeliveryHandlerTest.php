@@ -56,6 +56,28 @@ final class FederationDeliveryHandlerTest extends TestCase
 		);
 	}
 
+	public function testAnUnpinnableTargetIsTerminalWithoutARequest(): void
+	{
+		// A resolver-backed guard that yields no usable address leaves
+		// nothing to pin: the guard refuses the destination
+		// (RemoteFetchException) before any request, instead of falling
+		// back to an unchecked, unbounded send.
+		$handler = new FederationDeliveryHandler(
+			$this->http,
+			RsaKeyPair::generate(),
+			new FrozenClock(Time::parse('2026-11-13T12:00:00Z')),
+			new FederationTargetGuard(new TestHostResolver(['remote.example' => []])),
+		);
+
+		try {
+			$handler->deliver(self::INBOX, ['type' => 'Follow'], self::KEY_ID);
+			self::fail('An unpinnable inbox was delivered.');
+		} catch (\AlohaSocial\Core\Service\Federation\RemoteFetchException $exception) {
+			self::assertSame('dns_failed', $exception->reason);
+			self::assertSame([], $this->http->requests);
+		}
+	}
+
 	public function testAPublicTargetIsSignedAndSent(): void
 	{
 		$this->handler->deliver(self::INBOX, ['type' => 'Follow'], self::KEY_ID);

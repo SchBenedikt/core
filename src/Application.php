@@ -956,6 +956,7 @@ final readonly class Application
 			$pdsPlcReader ?? ($pdsDirectory instanceof PdsPlcReader ? $pdsDirectory : null),
 			$httpClient,
 			$blobStore,
+			$hostResolver,
 		);
 		$logger ??= new NullLogger();
 		$activityLog ??= new InMemoryActivityLog();
@@ -1311,6 +1312,7 @@ final readonly class Application
 			$pdsPlcReader ?? ($pdsDirectory instanceof PdsPlcReader ? $pdsDirectory : null),
 			$httpClient,
 			$blobStore,
+			$hostResolver,
 		);
 		$logger ??= new NullLogger();
 		$ids = new RandomIdGenerator();
@@ -1782,7 +1784,9 @@ final readonly class Application
 			);
 		$remotePostFactory = new RemotePostFactory($clock);
 		$targetGuard = new FederationTargetGuard($hostResolver, $moderationPolicy);
-		$actorInboxResolver ??= $httpClient === null ? null : new HttpActorInboxResolver($httpClient, $targetGuard);
+		$actorInboxResolver ??= $httpClient instanceof BoundedHttpClient
+			? new HttpActorInboxResolver($httpClient, $targetGuard)
+			: null;
 		if ($actorResolver !== null) {
 			// Even a host-provided resolver must not be asked to fetch a
 			// private actor URL on behalf of an inbound signature. Local
@@ -1806,7 +1810,7 @@ final readonly class Application
 			$queue,
 			$clock,
 			$atprotoPublisher instanceof AtprotoDeleter ? $atprotoPublisher : null,
-			$httpClient === null ? null : new AtprotoFacets(new XrpcAtprotoIdentityResolver($httpClient)),
+			$httpClient instanceof BoundedHttpClient ? new AtprotoFacets(new XrpcAtprotoIdentityResolver($httpClient, $targetGuard)) : null,
 			$httpClient === null ? null : new AtprotoReplyBuilder(new XrpcAtprotoRecordResolver($httpClient)),
 			$httpClient === null ? null : new AtprotoEmbed(new XrpcAtprotoBlobUploader($httpClient, $atprotoDpop)),
 			$mediaService,
@@ -1972,7 +1976,7 @@ final readonly class Application
 			quotePolicy: $quotePolicy,
 			moderation: $moderationPolicy,
 		);
-		$federationDelivery = ($httpClient !== null && $signingKey !== null)
+		$federationDelivery = ($httpClient instanceof BoundedHttpClient && $signingKey !== null)
 			? new FederationDeliveryHandler(
 				$httpClient,
 				$signingKey,
@@ -3065,10 +3069,20 @@ final readonly class Application
 		?PdsPlcReader $plc,
 		?HttpClient $http,
 		?BlobStore $blobs,
+		?HostResolver $hostResolver = null,
 	): ?PdsMigrationService {
 		return $pds === null
 			? null
-			: new PdsMigrationService($config, $clock, $pds, $migrations, $http, $plc, $blobs);
+			: new PdsMigrationService(
+				$config,
+				$clock,
+				$pds,
+				$migrations,
+				$http,
+				$plc,
+				$blobs,
+				new FederationTargetGuard($hostResolver ?? new DnsHostResolver()),
+			);
 	}
 
 	private static function assemblePds(

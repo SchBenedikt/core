@@ -22,6 +22,7 @@ use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
 use AlohaSocial\Core\Platform\Config\ArrayConfig;
+use AlohaSocial\Core\Platform\Http\BoundedHttpClient;
 use AlohaSocial\Core\Platform\Http\HttpClient;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
 use AlohaSocial\Core\Protocol\ActivityPub\HttpSignature;
@@ -150,7 +151,7 @@ final class OutboundFederationFixtureTest extends TestCase
 		// The sender's transport records every signed delivery instead of
 		// opening a socket; the queue still runs the production send path.
 		$recorded = &$this->recorded;
-		$http = new class($recorded) implements HttpClient {
+		$http = new class($recorded) implements BoundedHttpClient {
 			/** @param list<array{url: string, body: string}> $recorded */
 			public function __construct(private array &$recorded)
 			{
@@ -166,6 +167,18 @@ final class OutboundFederationFixtureTest extends TestCase
 				$this->recorded[] = ['url' => $url, 'body' => $body];
 
 				return new HttpResponse(202, [], '{"status":"accepted"}');
+			}
+
+			public function requestBounded(
+				string $method,
+				string $url,
+				array $headers = [],
+				string $body = '',
+				int $timeoutSeconds = 10,
+				int $maxBytes = 1_048_576,
+				array $resolvedIps = [],
+			): HttpResponse {
+				return $this->request($method, $url, $headers, $body, $timeoutSeconds);
 			}
 		};
 

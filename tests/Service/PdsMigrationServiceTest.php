@@ -28,8 +28,10 @@ use AlohaSocial\Core\Protocol\Atproto\Repository\DagCbor;
 use AlohaSocial\Core\Security\OpenSslSecretBox;
 use AlohaSocial\Core\Service\Atproto\PdsMigrationException;
 use AlohaSocial\Core\Service\Atproto\PdsMigrationService;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Support\Time;
 use AlohaSocial\Core\Tests\Support\FakeHttpClient;
+use AlohaSocial\Core\Tests\Support\TestHostResolver;
 use AlohaSocial\Core\Tests\Support\FakePdsDirectory;
 use AlohaSocial\Core\Tests\Support\FakePdsPlcReader;
 use PHPUnit\Framework\TestCase;
@@ -119,6 +121,7 @@ final class PdsMigrationServiceTest extends TestCase
 			$this->http,
 			$this->plc,
 			$this->blobs,
+			new FederationTargetGuard(new TestHostResolver(['source.example' => ['93.184.216.34']])),
 		);
 	}
 

@@ -19,7 +19,9 @@ use AlohaSocial\Core\Platform\Config\ArrayConfig;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
 use AlohaSocial\Core\Protocol\Atproto\PlcDirectoryClient;
 use AlohaSocial\Core\Security\OpenSslSecretBox;
+use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Tests\Support\FakeHttpClient;
+use AlohaSocial\Core\Tests\Support\TestHostResolver;
 use DateTimeImmutable;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -54,7 +56,7 @@ final class PdsDirectoryTest extends TestCase
 	public function testTheHttpDirectoryClientPostsTheSignedJsonOperation(): void
 	{
 		$http = new FakeHttpClient();
-		$directory = new PlcDirectoryClient($http, 'https://plc.example/');
+		$directory = new PlcDirectoryClient($http, 'https://plc.example/', 10, self::plcGuard());
 		$service = $this->service($directory);
 
 		$identity = $service->createIdentity('alice');
@@ -71,6 +73,26 @@ final class PdsDirectoryTest extends TestCase
 		self::assertIsString($body['sig'] ?? null);
 		self::assertStringNotContainsString('+', $body['sig']);
 		self::assertStringNotContainsString('/', $body['sig']);
+	}
+
+	public function testAnUnguardedDirectoryClientFailsClosed(): void
+	{
+		$http = new FakeHttpClient();
+		$service = $this->service(new PlcDirectoryClient($http, 'https://plc.example'));
+
+		try {
+			$service->createIdentity('alice');
+			self::fail('An unguarded PLC client submitted an operation.');
+		} catch (PdsError $error) {
+			self::assertSame(502, $error->status);
+			self::assertSame('UpstreamFailure', $error->error);
+			self::assertSame([], $http->requests);
+		}
+	}
+
+	private static function plcGuard(): FederationTargetGuard
+	{
+		return new FederationTargetGuard(new TestHostResolver(['plc.example' => ['93.184.216.34']]));
 	}
 
 	public function testRetryingWithoutAConfiguredDirectoryIsExplicitlyUnavailable(): void
@@ -91,7 +113,7 @@ final class PdsDirectoryTest extends TestCase
 	{
 		$http = new FakeHttpClient();
 		$http->queueResponse(new HttpResponse(409, [], 'operation conflict'));
-		$service = $this->service(new PlcDirectoryClient($http, 'https://plc.example'));
+		$service = $this->service(new PlcDirectoryClient($http, 'https://plc.example', 10, self::plcGuard()));
 
 		try {
 			$service->createIdentity('alice');

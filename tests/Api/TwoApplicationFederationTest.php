@@ -21,6 +21,7 @@ use AlohaSocial\Core\Domain\Interaction\InMemoryReactionRepository;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
 use AlohaSocial\Core\Platform\Config\ArrayConfig;
+use AlohaSocial\Core\Platform\Http\BoundedHttpClient;
 use AlohaSocial\Core\Platform\Http\HttpClient;
 use AlohaSocial\Core\Platform\Http\HttpClientException;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
@@ -111,7 +112,7 @@ final class TwoApplicationFederationTest extends TestCase
 		// The transport seam: a signed POST to a peer host is handed to that
 		// peer's real inbox route; anything else is a transport failure.
 		$this->peers = new ArrayObject();
-		$this->http = new class($this->peers) implements HttpClient {
+		$this->http = new class($this->peers) implements BoundedHttpClient {
 			public function __construct(private readonly ArrayObject $peers)
 			{
 			}
@@ -138,6 +139,18 @@ final class TwoApplicationFederationTest extends TestCase
 				));
 
 				return new HttpResponse($response->status, [], $response->body);
+			}
+
+			public function requestBounded(
+				string $method,
+				string $url,
+				array $headers = [],
+				string $body = '',
+				int $timeoutSeconds = 10,
+				int $maxBytes = 1_048_576,
+				array $resolvedIps = [],
+			): HttpResponse {
+				return $this->request($method, $url, $headers, $body, $timeoutSeconds);
 			}
 		};
 

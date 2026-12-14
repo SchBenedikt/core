@@ -12,7 +12,6 @@ namespace AlohaSocial\Core\Protocol\ActivityPub;
 use AlohaSocial\Core\Domain\Federation\ActorInboxResolver;
 use AlohaSocial\Core\Domain\Federation\RemoteActor;
 use AlohaSocial\Core\Platform\Http\BoundedHttpClient;
-use AlohaSocial\Core\Platform\Http\HttpClient;
 use AlohaSocial\Core\Platform\Http\HttpClientException;
 use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Service\Federation\RemoteFetchException;
@@ -32,9 +31,16 @@ use function is_string;
  */
 final class HttpActorInboxResolver implements ActorInboxResolver
 {
+	/**
+	 * Both dependencies are required: the fetch is pinned to guard-validated
+	 * addresses over a bounded client. There is no unbounded fallback — a
+	 * resolver-less guard yields no addresses for a hostname, and guessing
+	 * would reopen the SSRF/rebinding window the guard exists to close.
+	 * Callers that cannot provide both must not construct this resolver.
+	 */
 	public function __construct(
-		private readonly HttpClient $http,
-		private readonly ?FederationTargetGuard $targetGuard = null,
+		private readonly BoundedHttpClient $http,
+		private readonly FederationTargetGuard $targetGuard,
 	) {
 	}
 
@@ -46,29 +52,29 @@ final class HttpActorInboxResolver implements ActorInboxResolver
 		}
 
 		try {
-			$addresses = $this->targetGuard?->addressesFor($actorId) ?? [];
+			$addresses = $this->targetGuard->addressesFor($actorId);
 		} catch (RemoteFetchException) {
 			return null;
 		}
 
+		// With a resolver configured, no usable address means no fetch (see
+		// FederationTargetGuard::hasResolver()). Without one, the guard has
+		// still vetted literal destinations and the bounded fetch proceeds
+		// unpinned — the fixture/loopback opt-out.
+		if ($addresses === [] && $this->targetGuard->hasResolver()) {
+			return null;
+		}
+
 		try {
-			$response = $this->http instanceof BoundedHttpClient && $addresses !== []
-				? $this->http->requestBounded(
-					'GET',
-					$actorId,
-					['Accept' => HttpActorResolver::ACCEPT],
-					'',
-					10,
-					1_048_576,
-					$addresses,
-				)
-				: $this->http->request(
-					'GET',
-					$actorId,
-					['Accept' => HttpActorResolver::ACCEPT],
-					'',
-					10,
-				);
+			$response = $this->http->requestBounded(
+				'GET',
+				$actorId,
+				['Accept' => HttpActorResolver::ACCEPT],
+				'',
+				10,
+				1_048_576,
+				$addresses,
+			);
 		} catch (HttpClientException) {
 			return null;
 		}
