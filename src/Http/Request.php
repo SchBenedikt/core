@@ -79,40 +79,9 @@ final readonly class Request
 		$this->userId = $userId;
 	}
 
-	/**
-	 * The request as PHP exposes it.
-	 *
-	 * The host is responsible for authenticating the caller and passing the
-	 * user id; this method only reads what the SAPI provides.
-	 */
-	public static function fromGlobals(): self
-	{
-		$uri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
-		$queryString = (string) (parse_url($uri, PHP_URL_QUERY) ?? '');
-
-		$query = [];
-		if ($queryString !== '') {
-			parse_str($queryString, $query);
-		}
-
-		$headers = function_exists('getallheaders') ? getallheaders() : [];
-		if (!is_array($headers) || $headers === []) {
-			$headers = self::headersFromServer($_SERVER);
-		}
-
-		$body = file_get_contents('php://input');
-
-		return new self(
-			(string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'),
-			(string) (parse_url($uri, PHP_URL_PATH) ?? '/'),
-			$query,
-			$headers,
-			$body === false ? '' : $body,
-			[],
-			isset($_SERVER['REMOTE_ADDR']) ? (string) $_SERVER['REMOTE_ADDR'] : null,
-			null,
-		);
-	}
+	// There is deliberately no fromGlobals() factory: reading SAPI globals
+	// ($_SERVER, php://input) is the host's job, and the core must stay
+	// host-neutral. Hosts build the Request with the authenticated user id.
 
 	public function header(string $name): ?string
 	{
@@ -327,27 +296,4 @@ final readonly class Request
 		return $normalized;
 	}
 
-	/**
-	 * @param array<string, mixed> $server
-	 *
-	 * @return array<string, string>
-	 */
-	private static function headersFromServer(array $server): array
-	{
-		$headers = [];
-		foreach ($server as $name => $value) {
-			if (!str_starts_with((string) $name, 'HTTP_') || !is_string($value)) {
-				continue;
-			}
-
-			$header = str_replace(' ', '-', ucwords(strtolower(str_replace('_', ' ', substr((string) $name, 5)))));
-			$headers[$header] = $value;
-		}
-
-		if (isset($server['CONTENT_TYPE']) && is_string($server['CONTENT_TYPE'])) {
-			$headers['Content-Type'] = $server['CONTENT_TYPE'];
-		}
-
-		return $headers;
-	}
 }

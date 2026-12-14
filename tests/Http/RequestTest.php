@@ -147,20 +147,4 @@ final class RequestTest extends TestCase
 		self::assertSame('alice', $authenticated->userId);
 	}
 
-	public function testBuildsFromGlobals(): void
-	{
-		$_SERVER['REQUEST_METHOD'] = 'get';
-		$_SERVER['REQUEST_URI'] = '/healthz?limit=5';
-		$_SERVER['HTTP_X_TEST'] = 'yes';
-		$_SERVER['REMOTE_ADDR'] = '203.0.113.9';
-
-		$request = Request::fromGlobals();
-
-		self::assertSame('GET', $request->method);
-		self::assertSame('/healthz', $request->path);
-		self::assertSame('5', $request->queryParam('limit'));
-		self::assertSame('yes', $request->header('x-test'));
-		self::assertSame('203.0.113.9', $request->remoteAddress);
-		self::assertSame('', $request->body);
-	}
 }
