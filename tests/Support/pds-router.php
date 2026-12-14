@@ -59,7 +59,42 @@ $app = Application::inMemory(
 	debug: true,
 );
 
-$request = Request::fromGlobals();
+// The globals reader lives in the test router, not the core Request class:
+// reading $_SERVER/php://input is host business (see Request.php).
+$request = (static function (): Request {
+	$uri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
+	$queryString = (string) (parse_url($uri, PHP_URL_QUERY) ?? '');
+	$query = [];
+	if ($queryString !== '') {
+		parse_str($queryString, $query);
+	}
+
+	$headers = function_exists('getallheaders') ? getallheaders() : [];
+	if (!is_array($headers) || $headers === []) {
+		foreach ($_SERVER as $name => $value) {
+			if (!str_starts_with((string) $name, 'HTTP_') || !is_string($value)) {
+				continue;
+			}
+			$header = str_replace(' ', '-', ucwords(strtolower(str_replace('_', ' ', substr((string) $name, 5)))));
+			$headers[$header] = $value;
+		}
+		if (isset($_SERVER['CONTENT_TYPE']) && is_string($_SERVER['CONTENT_TYPE'])) {
+			$headers['Content-Type'] = $_SERVER['CONTENT_TYPE'];
+		}
+	}
+
+	$body = file_get_contents('php://input');
+
+	return new Request(
+		(string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'),
+		(string) (parse_url($uri, PHP_URL_PATH) ?? '/'),
+		$query,
+		$headers,
+		$body === false ? '' : $body,
+		[],
+		isset($_SERVER['REMOTE_ADDR']) ? (string) $_SERVER['REMOTE_ADDR'] : null,
+	);
+})();
 $user = $request->header('x-pds-test-user');
 if ($user !== null && $user !== '') {
 	$request = $request->withUserId($user);
