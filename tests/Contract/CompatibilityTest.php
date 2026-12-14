@@ -77,7 +77,7 @@ final class CompatibilityTest extends TestCase
 
 		$releaseWorkflow = $this->read('.github/workflows/release.yml');
 		self::assertStringContainsString('Require an annotated tag verified by GitHub', $releaseWorkflow);
-		self::assertStringContainsString('uses: actions/attest@v4', $releaseWorkflow);
+		self::assertStringContainsString('uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4', $releaseWorkflow);
 		self::assertStringContainsString('gh release create', $releaseWorkflow);
 	}
 
