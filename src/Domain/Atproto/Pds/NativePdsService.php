@@ -136,6 +136,10 @@ final class NativePdsService
 		$identity = $identity->withHead($commit->cid(), $rev, 1, $createdAt);
 
 		$this->repository->createIdentity($identity, $signing, $rotation, $operation, $storedCommit, $blocks);
+		// A brand-new repository has no records, so its blob-reference
+		// index starts ready; live commits maintain it from here. (The
+		// lazy backfill exists for repositories created before the index.)
+		$this->repository->markBlobReferenceIndexReady($did);
 		$this->publishOperation($operation);
 
 		return $this->identityView($identity);
@@ -1399,6 +1403,11 @@ final class NativePdsService
 	 * present at this PDS. This is used by an account-move client after it has
 	 * imported the repository CAR and before it uploads the referenced blobs.
 	 *
+	 * References come from the maintained blob-reference index (one grouped
+	 * page per batch, in CID order) instead of a full record rescan per
+	 * call: the index is updated inside every commit, and repositories
+	 * created before it existed are backfilled once on first use.
+	 *
 	 * @return array{blobs: list<array{cid: string, recordUri: string}>, cursor?: string}
 	 */
 	public function listMissingBlobs(
@@ -1414,54 +1423,29 @@ final class NativePdsService
 		}
 
 		$limit = max(1, min(1000, $limit));
-		$references = [];
-		// Page through the collections instead of loading every record:
-		// the reference map below is output-sized, record bodies are
-		// decoded one page at a time and never retained.
-		foreach ($this->repository->collections($identity->did) as $collection) {
-			$recordCursor = null;
-			while (true) {
-				$page = $this->repository->recordsPage($identity->did, $collection, 500, $recordCursor, false);
-				foreach ($page as $record) {
-					try {
-						$value = DagCbor::decode($record->cbor);
-					} catch (InvalidArgumentException) {
-						throw PdsError::internal('A repository record is not valid DAG-CBOR.');
-					}
+		$this->ensureBlobReferenceIndex($identity);
 
-					if (!is_array($value)) {
-						throw PdsError::internal('A repository record is not a DAG-CBOR object.');
-					}
-
-					$this->collectBlobReferences($value, $record->uri(), $references);
+		$missing = [];
+		$scanCursor = $cursor;
+		while (count($missing) <= $limit) {
+			$page = $this->repository->blobReferencePage($identity->did, 500, $scanCursor);
+			if ($page === []) {
+				break;
+			}
+			foreach ($page as $reference) {
+				$scanCursor = $reference->cid;
+				$blob = $this->repository->blob($identity->did, $reference->cid);
+				$store = $this->blobs;
+				if ($blob !== null && $store !== null && $store->exists($this->blobPath($identity->did, $reference->cid))) {
+					continue;
 				}
-				if (count($page) < 500) {
+
+				$missing[] = ['cid' => $reference->cid, 'recordUri' => $reference->recordUri];
+				if (count($missing) > $limit) {
 					break;
 				}
-				$recordCursor = $page[array_key_last($page)]->rkey;
 			}
-		}
-
-		foreach ($references as $cid => $recordUris) {
-			$uris = array_keys($recordUris);
-			sort($uris, SORT_STRING);
-			$references[$cid] = $uris[0];
-		}
-		ksort($references, SORT_STRING);
-		$missing = [];
-		foreach ($references as $cid => $recordUri) {
-			if ($cursor !== null && $cursor !== '' && strcmp($cid, $cursor) <= 0) {
-				continue;
-			}
-
-			$blob = $this->repository->blob($identity->did, $cid);
-			$store = $this->blobs;
-			if ($blob !== null && $store !== null && $store->exists($this->blobPath($identity->did, $cid))) {
-				continue;
-			}
-
-			$missing[] = ['cid' => $cid, 'recordUri' => $recordUri];
-			if (count($missing) > $limit) {
+			if (count($page) < 500) {
 				break;
 			}
 		}
@@ -1477,22 +1461,81 @@ final class NativePdsService
 	}
 
 	/**
-	 * @param array<string, mixed> $value
-	 * @param array<string, array<string, true>> $references CID to referencing record URIs
+	 * Build the blob-reference index for repositories created before it
+	 * existed (their records have no index rows). The scan is the old
+	 * listMissingBlobs full walk, run once: references are inserted only
+	 * while the stored record is still the scanned revision
+	 * (putBlobReferencesIfCurrent), so a racing write or delete cannot
+	 * resurrect stale references; live writes maintain the index
+	 * transactionally in applyCommit from then on.
 	 */
-	private function collectBlobReferences(array $value, string $recordUri, array &$references): void
+	private function ensureBlobReferenceIndex(PdsIdentity $identity): void
 	{
-		if (($value['$type'] ?? null) === 'blob' && ($value['ref'] ?? null) instanceof Cid) {
-			$references[$value['ref']->toString()][$recordUri] = true;
-
+		if ($this->repository->blobReferenceIndexReady($identity->did)) {
 			return;
 		}
 
-		foreach ($value as $child) {
-			if (is_array($child)) {
-				$this->collectBlobReferences($child, $recordUri, $references);
+		foreach ($this->repository->collections($identity->did) as $collection) {
+			$recordCursor = null;
+			while (true) {
+				$page = $this->repository->recordsPage($identity->did, $collection, 500, $recordCursor, false);
+				foreach ($page as $record) {
+					try {
+						$value = DagCbor::decode($record->cbor);
+					} catch (InvalidArgumentException) {
+						throw PdsError::internal('A repository record is not valid DAG-CBOR.');
+					}
+
+					if (!is_array($value)) {
+						throw PdsError::internal('A repository record is not a DAG-CBOR object.');
+					}
+
+					$cids = $this->blobReferencesOf($value);
+					if ($cids !== []) {
+						$this->repository->putBlobReferencesIfCurrent(
+							$identity->did,
+							$record->collection,
+							$record->rkey,
+							$record->cid->toString(),
+							$cids,
+						);
+					}
+				}
+				if (count($page) < 500) {
+					break;
+				}
+				$recordCursor = $page[array_key_last($page)]->rkey;
 			}
 		}
+
+		$this->repository->markBlobReferenceIndexReady($identity->did);
+}
+
+	/**
+	 * Blob CIDs referenced anywhere in a decoded record value: a `blob`
+	 * node contributes its ref and is not descended into (refs cannot
+	 * nest). Duplicates collapse — one index row per (record, CID).
+	 *
+	 * @param array<mixed> $value
+	 *
+	 * @return list<string>
+	 */
+	private function blobReferencesOf(array $value): array
+	{
+		if (($value['$type'] ?? null) === 'blob' && ($value['ref'] ?? null) instanceof Cid) {
+			return [$value['ref']->toString()];
+		}
+
+		$cids = [];
+		foreach ($value as $child) {
+			if (is_array($child)) {
+				foreach ($this->blobReferencesOf($child) as $cid) {
+					$cids[$cid] = true;
+				}
+			}
+		}
+
+		return array_keys($cids);
 	}
 
 	/**
@@ -1753,7 +1796,24 @@ final class NativePdsService
 			$blobs,
 			$timestamp,
 		);
-		$storedEvent = $this->repository->applyCommit($updated, $storedCommit, $blocks, $puts, $deletes, $event);
+		// Index the puts' blob references inside the same commit so
+		// listMissingBlobs never has to rescan every record again.
+		$blobReferences = [];
+		foreach ($puts as $record) {
+			$value = DagCbor::decode($record->cbor);
+			if (is_array($value)) {
+				$cids = $this->blobReferencesOf($value);
+				if ($cids !== []) {
+					$blobReferences[] = [
+						'collection' => $record->collection,
+						'rkey' => $record->rkey,
+						'recordCid' => $record->cid->toString(),
+						'cids' => $cids,
+					];
+				}
+			}
+		}
+		$storedEvent = $this->repository->applyCommit($updated, $storedCommit, $blocks, $puts, $deletes, $event, $blobReferences);
 
 		return [
 			'cid' => $commit->cid()->toString(),

@@ -98,6 +98,9 @@ interface PdsRepository
 	 * @param array<string, string> $blocks CID string to block bytes
 	 * @param list<PdsRecord> $puts
 	 * @param list<array{0: string, 1: string}> $deletes collection and record key
+	 * @param list<array{collection: string, rkey: string, recordCid: string, cids: list<string>}> $blobReferences
+	 *        blob references of the puts, indexed atomically with the commit;
+	 *        references of every touched key (puts and deletes) are replaced
 	 */
 	public function applyCommit(
 		PdsIdentity $identity,
@@ -106,7 +109,34 @@ interface PdsRepository
 		array $puts,
 		array $deletes,
 		?PdsEvent $event = null,
+		array $blobReferences = [],
 	): ?PdsEvent;
+
+	/**
+	 * One page of indexed blob references grouped by CID, in CID order,
+	 * each with its representative (smallest) record URI. The cursor
+	 * continues strictly after the last CID of the previous page.
+	 *
+	 * @return list<PdsBlobReference>
+	 */
+	public function blobReferencePage(string $did, int $limit, ?string $cursor): array;
+
+	/**
+	 * Whether the blob-reference index for this repository has been
+	 * backfilled from its records (see the service-side lazy backfill).
+	 */
+	public function blobReferenceIndexReady(string $did): bool;
+
+	public function markBlobReferenceIndexReady(string $did): void;
+
+	/**
+	 * Index blob references for one record only if the stored record is
+	 * still the scanned revision — the backfill guard that keeps a
+	 * racing write/delete from resurrecting stale references.
+	 *
+	 * @param list<string> $cids
+	 */
+	public function putBlobReferencesIfCurrent(string $did, string $collection, string $rkey, string $recordCid, array $cids): void;
 
 	public function appendEvent(PdsEvent $event): PdsEvent;
 

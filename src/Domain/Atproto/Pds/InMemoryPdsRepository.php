@@ -35,6 +35,12 @@ final class InMemoryPdsRepository implements PdsRepository
 	/** @var array<string, array<string, PdsBlob>> */
 	private array $blobs = [];
 
+	/** @var array<string, array<string, array<string, array{uri: string, recordCid: string}>>> did => cid => "collection/rkey" => reference */
+	private array $blobRefs = [];
+
+	/** @var array<string, array<string, string>> */
+	private array $meta = [];
+
 	/** @var list<PdsEvent> */
 	private array $events = [];
 
@@ -199,6 +205,7 @@ final class InMemoryPdsRepository implements PdsRepository
 		array $puts,
 		array $deletes,
 		?PdsEvent $event = null,
+		array $blobReferences = [],
 	): ?PdsEvent {
 		$this->identities[$identity->did] = $identity;
 		$this->commits[$identity->did][] = $commit;
@@ -208,13 +215,81 @@ final class InMemoryPdsRepository implements PdsRepository
 
 		foreach ($deletes as $delete) {
 			unset($this->records[$identity->did][$delete[0] . '/' . $delete[1]]);
+			$this->removeBlobReferencesForRecord($identity->did, $delete[0], $delete[1]);
 		}
 
 		foreach ($puts as $put) {
 			$this->records[$identity->did][$put->collection . '/' . $put->rkey] = $put;
+			$this->removeBlobReferencesForRecord($identity->did, $put->collection, $put->rkey);
+		}
+
+		foreach ($blobReferences as $reference) {
+			$uri = 'at://' . $identity->did . '/' . $reference['collection'] . '/' . $reference['rkey'];
+			foreach ($reference['cids'] as $cid) {
+				$this->blobRefs[$identity->did][$cid][$reference['collection'] . '/' . $reference['rkey']] = [
+					'uri' => $uri,
+					'recordCid' => $reference['recordCid'],
+				];
+			}
 		}
 
 		return $event === null ? null : $this->appendEvent($event);
+	}
+
+	public function blobReferencePage(string $did, int $limit, ?string $cursor): array
+	{
+		$byCid = [];
+		foreach ($this->blobRefs[$did] ?? [] as $cid => $records) {
+			if ($cursor !== null && $cursor !== '' && strcmp($cid, $cursor) <= 0) {
+				continue;
+			}
+			$uris = array_map(static fn (array $reference): string => $reference['uri'], $records);
+			sort($uris, SORT_STRING);
+			$byCid[$cid] = $uris[0];
+		}
+		ksort($byCid, SORT_STRING);
+
+		return array_map(
+			static fn (string $cid, string $uri): PdsBlobReference => new PdsBlobReference($cid, $uri),
+			array_keys(array_slice($byCid, 0, max(1, $limit), true)),
+			array_slice($byCid, 0, max(1, $limit), true),
+		);
+	}
+
+	public function blobReferenceIndexReady(string $did): bool
+	{
+		return ($this->meta[$did]['blob_refs_ready'] ?? null) === '1';
+	}
+
+	public function markBlobReferenceIndexReady(string $did): void
+	{
+		$this->meta[$did]['blob_refs_ready'] = '1';
+	}
+
+	public function putBlobReferencesIfCurrent(string $did, string $collection, string $rkey, string $recordCid, array $cids): void
+	{
+		$current = $this->records[$did][$collection . '/' . $rkey] ?? null;
+		if ($current === null || $current->cid->toString() !== $recordCid) {
+			return;
+		}
+		$uri = 'at://' . $did . '/' . $collection . '/' . $rkey;
+		foreach ($cids as $cid) {
+			$this->blobRefs[$did][$cid][$collection . '/' . $rkey] = [
+				'uri' => $uri,
+				'recordCid' => $recordCid,
+			];
+		}
+	}
+
+	private function removeBlobReferencesForRecord(string $did, string $collection, string $rkey): void
+	{
+		$key = $collection . '/' . $rkey;
+		foreach ($this->blobRefs[$did] ?? [] as $cid => $records) {
+			unset($this->blobRefs[$did][$cid][$key]);
+			if ($this->blobRefs[$did][$cid] === []) {
+				unset($this->blobRefs[$did][$cid]);
+			}
+		}
 	}
 
 	public function appendEvent(PdsEvent $event): PdsEvent

@@ -168,6 +168,14 @@ All notable changes to this project are documented here. The format follows
   every record — reply checks and rkey generation resolve on demand
   (batch overlay for `applyWrites`), record limits use `countRecords()`.
   Firehose commit CARs now carry only the new blocks.
+- Native PDS `listMissingBlobs` is served from a maintained
+  blob-reference index instead of rescanning and decoding every record
+  per call: `applyCommit` replaces a touched record's references inside
+  the same transaction (new `social_pds_blob_ref` table, additive schema
+  upgrade), new identities start indexed, and pre-existing repositories
+  are backfilled once on first use (guarded by the scanned record CID so
+  racing writes cannot resurrect stale references). The endpoint pages
+  the index in CID order and probes blob presence per candidate.
 - Native PDS sync diffs are budgeted: `getRepo?since=` selection now
   stops at configurable limits (ancestor steps, retained old-tree CIDs,
   block loads, wall-clock deadline — `atproto.sync.diff_*`, see the
