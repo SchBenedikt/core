@@ -548,12 +548,10 @@ final class NativePdsService
 		}
 
 		$now = $this->clock->now();
-		$records = $this->repository->records($identity->did);
-		unset($records[$collection . '/' . $rkey]);
 
 		$commit = $this->commit(
 			$identity,
-			$records,
+			[$collection . '/' . $rkey => null],
 			[],
 			[[$collection, $rkey]],
 			$now,
@@ -588,13 +586,19 @@ final class NativePdsService
 		if ($swapCommit !== null && (!is_string($swapCommit) || $identity->head->toString() !== $swapCommit)) {
 			throw PdsError::invalidSwap();
 		}
-		$records = $this->repository->records($identity->did);
+		// Batch overlay over the stored state: touched keys resolve from
+		// here (null = deleted in this batch) so the loop never loads
+		// the whole repository just to stage a handful of writes.
+		$batch = [];
+		$changes = [];
 		$puts = [];
 		$deletes = [];
 		$ops = [];
 		$results = [];
 		$seen = [];
 		$replyWrites = [];
+		$created = 0;
+		$deleted = 0;
 
 		foreach ($writes as $write) {
 			if (!is_array($write) || array_is_list($write)) {
@@ -609,7 +613,13 @@ final class NativePdsService
 			$collection = $this->validatedCollection($write['collection'] ?? null);
 			$rkey = $this->validatedRkey($write['rkey'] ?? null, $action !== 'create');
 			if ($rkey === null) {
-				$rkey = $this->newRkey($identity->did, $collection, $now, $records);
+				$rkey = $this->newRkey(
+					$identity->did,
+					$collection,
+					$now,
+					fn (string $c, string $r): bool => isset($seen[$c . '/' . $r])
+						|| $this->repository->record($identity->did, $c, $r) !== null,
+				);
 			}
 
 			$key = $collection . '/' . $rkey;
@@ -618,7 +628,7 @@ final class NativePdsService
 			}
 			$seen[$key] = true;
 
-			$existing = $records[$key] ?? null;
+			$existing = $this->repository->record($identity->did, $collection, $rkey);
 			if ($action === 'create' && $existing !== null) {
 				throw PdsError::recordExists();
 			}
@@ -633,7 +643,9 @@ final class NativePdsService
 			}
 
 			if ($action === 'delete') {
-				unset($records[$key]);
+				$batch[$key] = null;
+				$changes[$key] = null;
+				++$deleted;
 				$deletes[] = [$collection, $rkey];
 				$ops[] = ['action' => 'delete', 'path' => $collection . '/' . $rkey];
 				$results[] = ['uri' => 'at://' . $identity->did . '/' . $collection . '/' . $rkey];
@@ -655,7 +667,11 @@ final class NativePdsService
 				$existing?->createdAt ?? $timestamp,
 				$timestamp,
 			);
-			$records[$key] = $stored;
+			$batch[$key] = $stored;
+			$changes[$key] = $cid;
+			if ($action === 'create') {
+				++$created;
+			}
 			$puts[] = $stored;
 			$ops[] = [
 				'action' => $action,
@@ -672,22 +688,30 @@ final class NativePdsService
 		// Reply invariants are checked against the batch's final state, so a
 		// reply may target a record created or retargeted earlier in the same
 		// atomic write — and a cycle inside the batch is still refused.
+		$findRecord = function (string $c, string $r) use ($identity, $batch): ?PdsRecord {
+			$batchKey = $c . '/' . $r;
+			if (array_key_exists($batchKey, $batch)) {
+				return $batch[$batchKey];
+			}
+
+			return $this->repository->record($identity->did, $c, $r);
+		};
 		foreach ($replyWrites as $key => $value) {
 			$separator = strpos($key, '/');
 			$this->assertReplyInvariants(
 				$identity->did,
-				$records,
+				$findRecord,
 				substr($key, 0, $separator),
 				substr($key, $separator + 1),
 				$value,
 			);
 		}
 
-		if (count($records) > self::MAX_RECORDS) {
+		if ($this->repository->countRecords($identity->did) + $created - $deleted > self::MAX_RECORDS) {
 			throw PdsError::invalid('The repository has reached the local record limit.');
 		}
 
-		$commit = $this->commit($identity, $records, $puts, $deletes, $now, $ops);
+		$commit = $this->commit($identity, $changes, $puts, $deletes, $now, $ops);
 
 		return [
 			'commit' => $commit,
@@ -1173,7 +1197,7 @@ final class NativePdsService
 
 		$commit = $this->commit(
 			$identity,
-			$this->repository->records($identity->did),
+			[],
 			[],
 			[],
 			$this->clock->now(),
@@ -1417,11 +1441,21 @@ final class NativePdsService
 
 			$value = DagCbor::decode($stored->cbor);
 			if (is_array($value)) {
-				$this->assertReplyInvariants($identity->did, $records, $stored->collection, $stored->rkey, $value);
+				$this->assertReplyInvariants(
+					$identity->did,
+					static fn (string $c, string $r): ?PdsRecord => $records[$c . '/' . $r] ?? null,
+					$stored->collection,
+					$stored->rkey,
+					$value,
+				);
 			}
 		}
 
-		$commit = $this->commit($identity, $records, $puts, [], $now, $ops);
+		$changes = [];
+		foreach ($puts as $put) {
+			$changes[$put->collection . '/' . $put->rkey] = $put->cid;
+		}
+		$commit = $this->commit($identity, $changes, $puts, [], $now, $ops);
 
 		return [
 			'commit' => $commit,
@@ -1457,8 +1491,7 @@ final class NativePdsService
 			throw PdsError::invalidSwap();
 		}
 
-		$records = $this->repository->records($identity->did);
-		if ($existing === null && count($records) >= self::MAX_RECORDS) {
+		if ($existing === null && $this->repository->countRecords($identity->did) >= self::MAX_RECORDS) {
 			throw PdsError::invalid('The repository has reached the local record limit.');
 		}
 
@@ -1466,7 +1499,13 @@ final class NativePdsService
 		// the commit: retargeting or removing it must not create a cycle, a
 		// dangling parent or a root that is not the chain's top.
 		if ($collection === AtprotoPostRecord::COLLECTION) {
-			$this->assertReplyInvariants($identity->did, $records, $collection, $rkey, $recordInput);
+			$this->assertReplyInvariants(
+				$identity->did,
+				fn (string $c, string $r): ?PdsRecord => $this->repository->record($identity->did, $c, $r),
+				$collection,
+				$rkey,
+				$recordInput,
+			);
 		}
 
 		$cbor = DagCbor::encode($recordInput);
@@ -1481,10 +1520,9 @@ final class NativePdsService
 			$timestamp,
 		);
 
-		$records[$collection . '/' . $rkey] = $record;
 		$commit = $this->commit(
 			$identity,
-			$records,
+			[$collection . '/' . $rkey => $cid],
 			[$record],
 			[],
 			$now,
@@ -1504,27 +1542,48 @@ final class NativePdsService
 	}
 
 	/**
-	 * @param array<string, PdsRecord> $records
-	 * @param list<PdsRecord> $puts
+	 * @param array<string, ?Cid>              $changes MST key to new record CID, or null to delete
+	 * @param list<PdsRecord>                  $puts
 	 * @param list<array{0: string, 1: string}> $deletes
 	 *
 	 * @return array{cid: string, rev: string}
 	 */
 	private function commit(
 		PdsIdentity $identity,
-		array $records,
+		array $changes,
 		array $puts,
 		array $deletes,
 		DateTimeImmutable $now,
 		array $ops = [],
 		array $blobs = [],
 	): array {
-		$values = [];
-		foreach ($records as $key => $stored) {
-			$values[$key] = $stored->cid;
+		// The tree updates incrementally from the current head: only
+		// nodes on the touched paths load and are re-created, instead of
+		// rebuilding the whole MST (and loading every record) for every
+		// commit. A headless identity only occurs before genesis, which
+		// createIdentity builds itself; the builder fallback keeps this
+		// method total for direct internal callers.
+		if ($identity->head === null) {
+			$values = [];
+			foreach ($changes as $changeKey => $changeValue) {
+				if ($changeValue !== null) {
+					$values[$changeKey] = $changeValue;
+				}
+			}
+			$mst = (new MstBuilder())->build($values);
+		} else {
+			$did = $identity->did;
+			// The MST root is the previous commit's data CID, not the
+			// commit CID the identity head points at.
+			$previous = $this->repository->commitByCid($did, $identity->head->toString());
+			if ($previous === null) {
+				throw PdsError::internal('The repository head commit is missing.');
+			}
+			$mst = Mst::withBlockLoader(
+				$previous->dataCid,
+				fn (string $cid): ?string => $this->repository->block($did, $cid),
+			)->updated($changes);
 		}
-
-		$mst = (new MstBuilder())->build($values);
 		$signing = $this->key($identity, $identity->signingKeyId);
 		$seq = $identity->seq + 1;
 		$rev = $this->nextRev($identity->headRev, $now);
@@ -1596,13 +1655,14 @@ final class NativePdsService
 	 * this repository, so the walk stops there and the declared root stands —
 	 * the same boundary the XRPC publish path draws.
 	 *
-	 * @param array<string, PdsRecord> $records repository state, including every
-	 *        write of the current batch
-	 * @param array<string, mixed>     $value   the candidate record body
+	 * @param callable(string, string): ?PdsRecord $findRecord repository
+	 *        state lookup (the batch overlay for applyWrites, so staged
+	 *        writes count as present and staged deletes as absent)
+	 * @param array<string, mixed>                  $value      the candidate record body
 	 */
 	private function assertReplyInvariants(
 		string $did,
-		array $records,
+		callable $findRecord,
 		string $collection,
 		string $rkey,
 		array $value,
@@ -1651,7 +1711,7 @@ final class NativePdsService
 				throw PdsError::invalid('A reply ancestor must be a feed post record.');
 			}
 
-			$stored = $records[$parts['collection'] . '/' . $parts['rkey']] ?? null;
+			$stored = $findRecord($parts['collection'], $parts['rkey']);
 			if ($stored === null) {
 				throw PdsError::invalid('The reply parent does not exist in this repository.');
 			}
@@ -1919,14 +1979,18 @@ final class NativePdsService
 	/**
 	 * @param array<string, PdsRecord>|null $records
 	 */
-	private function newRkey(string $did, string $collection, DateTimeImmutable $now, ?array $records = null): string
+	/**
+	 * @param null|callable(string, string): bool $exists extra existence
+	 *        check beyond the stored repository (batch-staged keys)
+	 */
+	private function newRkey(string $did, string $collection, DateTimeImmutable $now, ?callable $exists = null): string
 	{
 		for ($attempt = 0; $attempt < 8; ++$attempt) {
 			$candidate = Tid::forRecord($now, $did . '|' . $collection . '|' . bin2hex(random_bytes(8)));
-			$exists = $records !== null
-				? isset($records[$collection . '/' . $candidate])
+			$taken = $exists !== null
+				? $exists($collection, $candidate)
 				: $this->repository->record($did, $collection, $candidate) !== null;
-			if (!$exists) {
+			if (!$taken) {
 				return $candidate;
 			}
 		}

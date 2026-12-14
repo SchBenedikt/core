@@ -198,6 +198,80 @@ final class MstTest extends TestCase
 		)->lookup('app.bsky.feed.post/0');
 	}
 
+	public function testUpdatedMatchesAFullRebuildAcrossRandomOperationSequences(): void
+	{
+		// Property anchor for the incremental writer: after every single
+		// insert/update/delete, the updated tree must be byte-identical
+		// (same root CID) to a full MstBuilder rebuild of the same key
+		// set — anything less would silently fork the repository shape
+		// peers expect from the reference implementation.
+		mt_srand(20261214);
+		$collections = ['app.bsky.feed.post', 'app.bsky.graph.follow', 'app.bsky.feed.like'];
+		$keys = [];
+		for ($index = 0; $index < 60; ++$index) {
+			$keys[] = $collections[$index % 3] . '/key' . $index;
+		}
+
+		$values = [];
+		$built = (new MstBuilder())->build([]);
+		$allBlocks = $built['blocks'];
+		$root = $built['root'];
+		$version = 0;
+		for ($step = 0; $step < 300; ++$step) {
+			$key = $keys[mt_rand(0, count($keys) - 1)];
+			$delete = $values !== [] && mt_rand(0, 3) === 0;
+			++$version;
+			$change = $delete ? null : Cid::forData('value-' . $version);
+			if ($delete) {
+				unset($values[$key]);
+			} else {
+				$values[$key] = $change;
+			}
+
+			$expected = (new MstBuilder())->build($values);
+			$result = Mst::withBlockLoader($root, static fn (string $cid): ?string => $allBlocks[$cid] ?? null)
+				->updated([$key => $change]);
+
+			self::assertTrue(
+				$result['root']->equals($expected['root']),
+				"step $step ({$key}) diverged from the full rebuild",
+			);
+			foreach ($result['blocks'] as $cid => $bytes) {
+				self::assertSame($bytes, $expected['blocks'][$cid] ?? null, "step $step block $cid");
+				$allBlocks[$cid] = $bytes;
+			}
+			$root = $result['root'];
+		}
+	}
+
+	public function testUpdatedOnALargeTreeLoadsAndCreatesOnlyPathBlocks(): void
+	{
+		$values = [];
+		for ($index = 0; $index < 3000; ++$index) {
+			$values['app.bsky.feed.post/key' . $index] = Cid::forData('v' . $index);
+		}
+		$built = (new MstBuilder())->build($values);
+		self::assertGreaterThan(500, count($built['blocks']));
+
+		$loads = 0;
+		$loader = function (string $cid) use ($built, &$loads): ?string {
+			++$loads;
+
+			return $built['blocks'][$cid] ?? null;
+		};
+		$values['app.bsky.feed.post/key1500'] = Cid::forData('changed');
+		$expected = (new MstBuilder())->build($values);
+
+		$result = Mst::withBlockLoader($built['root'], $loader)
+			->updated(['app.bsky.feed.post/key1500' => Cid::forData('changed')]);
+
+		self::assertTrue($result['root']->equals($expected['root']));
+		// A full rebuild loads and re-encodes all 800+ blocks; a path
+		// update touches a handful (measured: 7 loads, 7 new blocks).
+		self::assertLessThan(100, $loads);
+		self::assertLessThan(100, count($result['blocks']));
+	}
+
 	public function testItRefusesAMixedLayerNode(): void
 	{
 		$this->expectException(InvalidArgumentException::class);
