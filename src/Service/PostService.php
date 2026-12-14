@@ -423,29 +423,59 @@ final class PostService
 	{
 		$post = $this->get($postId);
 
-		if ($post->visibility->isPubliclyVisible()) {
+		if ($this->isVisibleTo($post, $viewerId)) {
 			return $post;
 		}
 
+		throw new PostNotFoundException($postId);
+	}
+
+	/**
+	 * The visibility half of {@see getVisible()} for already-hydrated rows.
+	 *
+	 * List reads (replies, profile statuses, tagged posts) hydrates every
+	 * candidate in one repository pass and then used to refetch each row
+	 * through getVisible() just to re-check the audience — one extra find
+	 * per row. Filtering the hydrated objects keeps one decision in one
+	 * place without the refetches; a deleted row is invisible here exactly
+	 * as get() would have refused it.
+	 *
+	 * @param list<Post> $posts
+	 *
+	 * @return list<Post>
+	 */
+	public function visiblePosts(array $posts, ?string $viewerId): array
+	{
+		return array_values(array_filter(
+			$posts,
+			fn (Post $post): bool => $this->isVisibleTo($post, $viewerId),
+		));
+	}
+
+	private function isVisibleTo(Post $post, ?string $viewerId): bool
+	{
+		if ($post->isDeleted()) {
+			return false;
+		}
+
+		if ($post->visibility->isPubliclyVisible()) {
+			return true;
+		}
+
 		if ($viewerId !== null && $post->authorId === $viewerId) {
-			return $post;
+			return true;
 		}
 
 		if ($viewerId !== null
 			&& $post->visibility === Visibility::Direct
 			&& in_array($viewerId, $post->recipientIds, true)
 		) {
-			return $post;
+			return true;
 		}
 
-		if ($viewerId !== null
+		return $viewerId !== null
 			&& $post->visibility === Visibility::Followers
-			&& $this->relationships?->isLocalFollower($viewerId, $post->authorId) === true
-		) {
-			return $post;
-		}
-
-		throw new PostNotFoundException($postId);
+			&& $this->relationships?->isLocalFollower($viewerId, $post->authorId) === true;
 	}
 
 	/**
@@ -557,10 +587,8 @@ final class PostService
 				$consumed++;
 				$lastScanned = $reply;
 				$scanned++;
-				try {
-					$visible[] = $this->getVisible($reply->id, $viewerId);
-				} catch (PostNotFoundException) {
-					continue;
+				if ($this->isVisibleTo($reply, $viewerId)) {
+					$visible[] = $reply;
 				}
 
 				if (count($visible) >= $limit) {
@@ -638,10 +666,8 @@ final class PostService
 			foreach ($batch as $reply) {
 				$scanned++;
 				$cursor = new TimelineCursor($reply->publishedAt, $reply->id);
-				try {
-					$visible[] = $this->getVisible($reply->id, $viewerId);
-				} catch (PostNotFoundException) {
-					continue;
+				if ($this->isVisibleTo($reply, $viewerId)) {
+					$visible[] = $reply;
 				}
 			}
 

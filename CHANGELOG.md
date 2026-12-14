@@ -131,6 +131,11 @@ All notable changes to this project are documented here. The format follows
   PLC and migration endpoints are pinned to validated public addresses with
   body caps enforced while streaming. Hosts constructing the OAuth/PLC
   clients must pass a `FederationTargetGuard` (appended optional parameter).
+- Reply, profile-status and photo-tag reads no longer refetch every
+  hydrated row through `getVisible()` just to re-check its audience:
+  `PostService::visiblePosts()` applies the same visibility predicate to
+  the rows the repository already returned (photo tags batch-load theirs
+  with `findMany()` first).
 - Remote media import now has a per-post time budget (30s across all
   candidates): each fetch is capped at the remaining budget, exhaustion
   skips the rest with `remote_media_timeout` after linking what succeeded,

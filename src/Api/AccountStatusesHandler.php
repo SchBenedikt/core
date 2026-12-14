@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Api;
 
-use AlohaSocial\Core\Domain\Post\PostNotFoundException;
 use AlohaSocial\Core\Domain\Post\PostRepository;
 use AlohaSocial\Core\Domain\Post\TimelineCursor;
 use AlohaSocial\Core\Http\Handler;
@@ -64,22 +63,17 @@ final class AccountStatusesHandler implements Handler
 
 		$visible = [];
 		$lastReturned = null;
-		foreach ($rows as $post) {
-			try {
-				$visiblePost = $this->postService->getVisible($post->id, $request->userId);
-			} catch (PostNotFoundException) {
-				// The repository already limited the audience; this keeps the
-				// handler's answer identical to the single-post route.
-				continue;
-			}
-
+		// The repository already limited the audience; visiblePosts keeps
+		// the handler's answer identical to the single-post route without
+		// refetching every hydrated row through getVisible().
+		foreach ($this->postService->visiblePosts($rows, $request->userId) as $visiblePost) {
 			if ($hideAi && $this->aiContent?->isAiGenerated($visiblePost->content) === true) {
 				continue;
 			}
 
 			$visible[] = $visiblePost;
 			if (count($visible) <= $limit) {
-				$lastReturned = $post;
+				$lastReturned = $visiblePost;
 			}
 		}
 
