@@ -1230,7 +1230,7 @@ final class MastodonService
 	 * route; this method deliberately stays on the Mastodon ports so a host
 	 * without a search index keeps working.
 	 *
-	 * @return array{accounts: list<array<string, mixed>>, statuses: list<array<string, mixed>>, hashtags: list<never>}
+	 * @return array{accounts: list<array<string, mixed>>, statuses: list<array<string, mixed>>, hashtags: list<array{name: string, url: string, history: array{}}>}
 	 */
 	public function search(
 		string $userId,
