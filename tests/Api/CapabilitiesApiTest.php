@@ -47,7 +47,7 @@ final class CapabilitiesApiTest extends TestCase
 		self::assertIsArray($features);
 
 		// Always-on local services.
-		foreach (['posts', 'timelines', 'notifications', 'search', 'scheduled_posts', 'filters', 'pins', 'collections', 'boosts', 'reactions', 'emoji', 'discovery'] as $feature) {
+		foreach (['posts', 'timelines', 'notifications', 'search', 'scheduled_posts', 'filters', 'pins', 'collections', 'boosts', 'reactions', 'emoji'] as $feature) {
 			self::assertTrue($features[$feature]['enabled'], $feature . ' should be enabled.');
 			self::assertNull($features[$feature]['reason'], $feature . ' should not carry a reason.');
 		}
@@ -64,6 +64,7 @@ final class CapabilitiesApiTest extends TestCase
 
 		// Ports the in-memory assembly does not provide by default.
 		foreach ([
+			'discovery',
 			'remote_media',
 			'remote_threads',
 			'outbox_backfill',
