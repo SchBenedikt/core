@@ -488,8 +488,8 @@ final class NativePdsService
 			'handle' => $identity->handle,
 			'head' => $identity->head?->toString(),
 			'rev' => $identity->headRev,
-			'recordCount' => count($this->repository->records($identity->did)),
-			'blobCount' => count($this->repository->blobs($identity->did)),
+			'recordCount' => $this->repository->countRecords($identity->did),
+			'blobCount' => $this->repository->countBlobs($identity->did),
 			'blobBytes' => $blobBytes,
 		];
 	}
@@ -1302,7 +1302,7 @@ final class NativePdsService
 	public function importRepo(string $localUserId, string $carBytes): array
 	{
 		$identity = $this->requireIdentityForUser($localUserId);
-		if ($this->repository->records($identity->did) !== []) {
+		if ($this->repository->countRecords($identity->did) !== 0) {
 			throw PdsError::invalid('importRepo requires an empty repository.');
 		}
 

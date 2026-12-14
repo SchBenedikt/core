@@ -144,6 +144,16 @@ final class PdoPdsRepository implements PdsRepository
 		return $records;
 	}
 
+	public function countRecords(string $did): int
+	{
+		$value = $this->database->fetchValue(
+			'SELECT COUNT(*) FROM ' . PdsSchema::RECORD_TABLE . ' WHERE did = ?',
+			[$did],
+		);
+
+		return (int) ($value ?? 0);
+	}
+
 	public function record(string $did, string $collection, string $rkey): ?PdsRecord
 	{
 		$row = $this->database->fetchOne(
@@ -285,6 +295,16 @@ final class PdoPdsRepository implements PdsRepository
 			. ' (did, cid, mime_type, size, created_at) VALUES (?, ?, ?, ?, ?)',
 			[$blob->did, $blob->cid, $blob->mimeType, $blob->size, $blob->createdAt],
 		);
+	}
+
+	public function countBlobs(string $did): int
+	{
+		$value = $this->database->fetchValue(
+			'SELECT COUNT(*) FROM ' . PdsSchema::BLOB_TABLE . ' WHERE did = ?',
+			[$did],
+		);
+
+		return (int) ($value ?? 0);
 	}
 
 	public function totalBlobBytes(string $did): int
