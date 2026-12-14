@@ -573,6 +573,30 @@ final class ActivityFactory
 			$note['summary'] = $post->contentWarning;
 		}
 
+		if ($post->poll !== null) {
+			// A poll is a Question on the wire, not a Note with poll-shaped
+			// extras: peers only render voting UI (and accept vote replies
+			// against the options) for oneOf/anyOf. Counts ride in each
+			// option's replies collection, mirroring what our own inbox
+			// import reads back; endTime carries the expiry (the factory
+			// has no clock, so no `closed` marker is stamped here).
+			$note['type'] = 'Question';
+			$options = [];
+			foreach ($post->poll->options as $option) {
+				$options[] = [
+					'type' => 'Note',
+					'name' => $option->title,
+					'replies' => [
+						'type' => 'Collection',
+						'totalItems' => $option->votesCount,
+					],
+				];
+			}
+			$note[$post->poll->multiple ? 'anyOf' : 'oneOf'] = $options;
+			$note['endTime'] = Time::format($post->poll->expiresAt);
+			$note['votersCount'] = $post->poll->votersCount;
+		}
+
 		if ($post->language !== null) {
 			$note['contentMap'] = [$post->language => $post->content];
 		}
