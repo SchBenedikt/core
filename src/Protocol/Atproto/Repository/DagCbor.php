@@ -205,6 +205,9 @@ final class DagCbor
 		return $value;
 	}
 
+	/**
+	 * @return list<mixed>
+	 */
 	private static function readArray(string $bytes, int &$offset, int $length, int $depth): array
 	{
 		if ($length > self::MAX_CONTAINER_ITEMS) {
@@ -219,6 +222,9 @@ final class DagCbor
 		return $value;
 	}
 
+	/**
+	 * @return array<string, mixed>
+	 */
 	private static function readMap(string $bytes, int &$offset, int $length, int $depth): array
 	{
 		if ($length > self::MAX_CONTAINER_ITEMS) {

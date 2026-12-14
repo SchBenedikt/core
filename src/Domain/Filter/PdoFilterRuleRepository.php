@@ -127,6 +127,9 @@ final class PdoFilterRuleRepository implements FilterRuleRepository
 		];
 	}
 
+	/**
+	 * @param array<mixed> $value
+	 */
 	private function encode(array $value): string
 	{
 		try {

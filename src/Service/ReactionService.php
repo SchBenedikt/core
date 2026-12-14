@@ -952,6 +952,9 @@ final class ReactionService
 		return $domain !== null && in_array($domain, $hidden, true);
 	}
 
+	/**
+	 * @param array<string, mixed> $activity
+	 */
 	private function storeInbound(
 		RemoteActor $actor,
 		array $activity,

@@ -252,7 +252,11 @@ final class MastodonSupport
 		return $status;
 	}
 
-	/** @param array<string, mixed> $poll */
+	/**
+	 * @param array<string, mixed> $poll
+	 *
+	 * @return array<string, mixed>
+	 */
 	public function remoteMastodonPoll(array $poll): array
 	{
 		return [

@@ -1717,6 +1717,8 @@ final class NativePdsService
 	 * @param list<array{0: string, 1: string}> $deletes
 	 *
 	 * @return array{cid: string, rev: string}
+	 * @param list<string>                      $blobs
+	 * @param list<array<string, mixed>>        $ops
 	 */
 	private function commit(
 		PdsIdentity $identity,

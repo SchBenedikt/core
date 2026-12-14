@@ -437,6 +437,7 @@ final class AtprotoPublishService
 	 * @return array<string, mixed>
 	 *
 	 * @throws AtprotoPostRejectedException
+	 * @param list<AtprotoMedia> $media
 	 */
 	private function record(Post $post, AtprotoAccount $account, array $media = []): array
 	{

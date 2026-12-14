@@ -30,6 +30,7 @@ interface StoryRepository
 
 	/**
 	 * @return list<Story> active stories of the given owners, newest first
+	 * @param list<string> $ownerIds
 	 */
 	public function activeForOwners(array $ownerIds, DateTimeImmutable $now, int $limit): array;
 

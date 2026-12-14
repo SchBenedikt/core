@@ -69,6 +69,8 @@ interface AccountDataRepository extends AccountWriteGuard
 	/**
 	 * Stores the permanent result. The caller's report is the stored evidence
 	 * of what was removed.
+	 * @param list<string> $blobFailures
+	 * @param array<string, int> $counts
 	 */
 	public function finishDeletion(
 		string $userId,

@@ -479,6 +479,8 @@ final class ModerationService
 
 	/**
 	 * @param list<string> $evidence
+	 *
+	 * @return list<string>
 	 */
 	private function normalizeEvidence(array $evidence): array
 	{
@@ -503,6 +505,9 @@ final class ModerationService
 		return $normalized;
 	}
 
+	/**
+	 * @param list<string> $evidence
+	 */
 	private function store(
 		string $reporterId,
 		ReportTargetType $type,

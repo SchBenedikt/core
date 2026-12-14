@@ -86,6 +86,9 @@ final class PdoStoryRepository implements StoryRepository
 		return $row === null ? null : $this->hydrate($row);
 	}
 
+	/**
+	 * @param list<string> $ownerIds
+	 */
 	public function activeForOwners(array $ownerIds, DateTimeImmutable $now, int $limit): array
 	{
 		if ($ownerIds === []) {

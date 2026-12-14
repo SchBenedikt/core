@@ -208,6 +208,7 @@ final readonly class Request
 	 * @param array<string, mixed>|null  $query
 	 * @param array<string, string>|null $headers
 	 * @param array<string, mixed>|null  $attributes
+	 * @param list<string>|null          $scopes
 	 */
 	private function with(
 		?array $query = null,

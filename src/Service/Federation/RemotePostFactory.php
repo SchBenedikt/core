@@ -486,6 +486,8 @@ final class RemotePostFactory
 	 * A pending Update whose payload was too large to keep degrades to its
 	 * resolved text; like a revision with no `tag` field, the AP-derived tags
 	 * of the stored post are preserved and the body is re-scanned.
+	 *
+	 * @return list<string>
 	 */
 	public function revisionHashtags(RemotePost $base, string $content): array
 	{

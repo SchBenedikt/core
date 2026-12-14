@@ -74,6 +74,9 @@ class HttpException extends RuntimeException
 		);
 	}
 
+	/**
+	 * @param array<string, string> $fields
+	 */
 	public static function validationFailed(array $fields, string $message = 'The request is not valid.'): self
 	{
 		return new self(422, 'validation_failed', $message, [], $fields);

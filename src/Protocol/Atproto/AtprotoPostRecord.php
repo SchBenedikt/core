@@ -33,6 +33,7 @@ final class AtprotoPostRecord
 	 * @param list<array<string, mixed>> $facets
 	 *
 	 * @return array<string, mixed>
+	 * @param array<string, mixed>|null  $embed
 	 */
 	public static function fromPost(
 		Post $post,

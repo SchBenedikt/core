@@ -701,6 +701,10 @@ final class PdoAccountDataRepository implements AccountDataRepository
 		);
 	}
 
+	/**
+	 * @param list<string> $blobFailures
+	 * @param array<string, int> $counts
+	 */
 	public function finishDeletion(
 		string $userId,
 		array $counts,

@@ -191,6 +191,8 @@ final class StoryService
 
 	/**
 	 * @throws StoryNotFoundException
+	 *
+	 * @return array<string, mixed>
 	 */
 	public function show(string $viewerId, string $storyId): array
 	{

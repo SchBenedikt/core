@@ -670,6 +670,9 @@ final class PdoPdsRepository implements PdsRepository
 		);
 	}
 
+	/**
+	 * @param array<string, mixed> $row
+	 */
 	private function hydrateEvent(array $row): PdsEvent
 	{
 		$ops = json_decode((string) $row['ops_json'], true);
@@ -703,6 +706,9 @@ final class PdoPdsRepository implements PdsRepository
 		);
 	}
 
+	/**
+	 * @param array<string, mixed> $row
+	 */
 	private function hydrateIdentity(array $row): PdsIdentity
 	{
 		return new PdsIdentity(
@@ -719,6 +725,9 @@ final class PdoPdsRepository implements PdsRepository
 		);
 	}
 
+	/**
+	 * @param array<string, mixed> $row
+	 */
 	private function hydrateKey(array $row): PdsKey
 	{
 		return new PdsKey(
@@ -735,6 +744,9 @@ final class PdoPdsRepository implements PdsRepository
 		);
 	}
 
+	/**
+	 * @param array<string, mixed> $row
+	 */
 	private function hydrateRecord(array $row): PdsRecord
 	{
 		return new PdsRecord(
@@ -748,6 +760,9 @@ final class PdoPdsRepository implements PdsRepository
 		);
 	}
 
+	/**
+	 * @param array<string, mixed> $row
+	 */
 	private function hydrateBlob(array $row): PdsBlob
 	{
 		return new PdsBlob(
@@ -759,6 +774,9 @@ final class PdoPdsRepository implements PdsRepository
 		);
 	}
 
+	/**
+	 * @param array<string, mixed> $row
+	 */
 	private function hydrateCommit(array $row): PdsCommit
 	{
 		return new PdsCommit(

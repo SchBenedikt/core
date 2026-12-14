@@ -821,6 +821,7 @@ final class ParityInventory
 
 	/**
 	 * @throws JsonException
+	 * @param array<string, mixed> $capabilityFeatures
 	 */
 	public static function toJson(RouteManifest $manifest, array $capabilityFeatures): string
 	{
@@ -937,6 +938,7 @@ final class ParityInventory
 	 * @param list<Route> $routes
 	 *
 	 * @return array<string, mixed>
+	 * @param array<string, mixed> $capability
 	 */
 	private static function emitCapability(array $capability, array $routes): array
 	{
