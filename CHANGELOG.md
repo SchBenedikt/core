@@ -147,6 +147,12 @@ All notable changes to this project are documented here. The format follows
   facade keeps constructor wiring and one-line delegates; behaviour is
   unchanged (full gate green, PHPStan baseline entries repointed to follow
   the moved code).
+- The last `MastodonService` clusters move out: `MastodonAccounts` (local
+  and remote account reads, followers/following, account statuses, notes,
+  pins, endorsements, credential updates), `MastodonMedia` (upload/update/
+  delete of owned media) and `MastodonInstance` (instance info, custom
+  emojis, translation). The facade is now delegates, constants and
+  constructor wiring only; behaviour is unchanged.
 - The remaining `MastodonService` clusters move out too: `MastodonTimelines`
   (public/hashtag/home with reply visibility), `MastodonStatuses` (reads,
   context, engagement, reblog/favourite/bookmark, CRUD) and `MastodonSearch`
