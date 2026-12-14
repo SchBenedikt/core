@@ -292,16 +292,22 @@ final class PhotoTagService
 			array_pop($tags);
 		}
 
-		$posts = [];
 		$lastTag = null;
+		$candidatesById = $this->posts->findMany(array_map(
+			static fn (PhotoTag $tag): string => $tag->postId,
+			$tags,
+		));
+		$candidates = [];
 		foreach ($tags as $tag) {
 			$lastTag = $tag;
-			try {
-				$posts[] = $this->postService->getVisible($tag->postId, $viewerId);
-			} catch (PostNotFoundException) {
-				continue;
+			$post = $candidatesById[$tag->postId] ?? null;
+			if ($post !== null) {
+				$candidates[] = $post;
 			}
 		}
+		// Same audience check as every other read, without refetching each
+		// hydrated row through getVisible().
+		$posts = $this->postService->visiblePosts($candidates, $viewerId);
 
 		return ['posts' => $posts, 'last_tag' => $lastTag, 'has_more' => $hasMore];
 	}
