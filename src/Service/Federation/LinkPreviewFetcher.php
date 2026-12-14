@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Service\Federation;
 
+use AlohaSocial\Core\Platform\Clock\MonotonicClock;
 use AlohaSocial\Core\Platform\Config\Config;
 use AlohaSocial\Core\Platform\Http\BoundedHttpClient;
 use AlohaSocial\Core\Platform\Network\HostResolver;
@@ -56,8 +57,11 @@ final class LinkPreviewFetcher
 		BoundedHttpClient $http,
 		HostResolver $resolver,
 		private readonly Config $config,
+		?MonotonicClock $monotonicClock = null,
 	) {
-		$this->fetcher = new RemoteFetcher($http, $resolver);
+		$this->fetcher = $monotonicClock !== null
+			? new RemoteFetcher($http, $resolver, $monotonicClock)
+			: new RemoteFetcher($http, $resolver);
 	}
 
 	public function enabled(): bool

@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Service\Federation;
 
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Media\MediaKind;
+use AlohaSocial\Core\Platform\Clock\MonotonicClock;
 use AlohaSocial\Core\Platform\Config\Config;
 use AlohaSocial\Core\Platform\Http\BoundedHttpClient;
 use AlohaSocial\Core\Platform\Network\HostResolver;
@@ -64,8 +65,11 @@ final class RemoteMediaFetcher
 		BoundedHttpClient $http,
 		HostResolver $resolver,
 		private readonly Config $config,
+		?MonotonicClock $monotonicClock = null,
 	) {
-		$this->fetcher = new RemoteFetcher($http, $resolver);
+		$this->fetcher = $monotonicClock !== null
+			? new RemoteFetcher($http, $resolver, $monotonicClock)
+			: new RemoteFetcher($http, $resolver);
 	}
 
 	public function enabled(): bool
