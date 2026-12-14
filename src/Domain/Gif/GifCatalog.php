@@ -14,9 +14,9 @@ namespace AlohaSocial\Core\Domain\Gif;
  *
  * This is the host port behind the "admin management adapter": a host
  * persists and moderates its GIF library through its own administration
- * surface and answers the reads below. The core never writes through this
- * port; it only projects the catalog into picker shapes and serves the
- * bytes behind each slug.
+ * surface. The core reads it to project picker shapes and serve the bytes
+ * behind each slug, and its `GifService` writes through it for the admin
+ * add/remove surface, so an implementation must support both directions.
  *
  * Reads must return every catalog entry: there is no hidden state, because
  * an entry either is in the library or was removed, and removal is the only
@@ -35,4 +35,14 @@ interface GifCatalog
 	 * One entry by slug, or null when the catalog does not know it.
 	 */
 	public function find(string $slug): ?Gif;
+
+	/**
+	 * Stores one entry, replacing any entry with the same slug.
+	 */
+	public function put(Gif $gif): void;
+
+	/**
+	 * Removes the entry with this slug; an unknown slug is a no-op.
+	 */
+	public function remove(string $slug): void;
 }

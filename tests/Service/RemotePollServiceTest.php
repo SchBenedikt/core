@@ -330,6 +330,14 @@ final class RemotePollServiceTest extends TestCase
 		self::assertNotNull($this->polls->find('https://remote.example/questions/1')?->closedAt);
 	}
 
+	public function testTheCloseJobRefusesAMissingObjectId(): void
+	{
+		$handler = new \AlohaSocial\Core\Service\Federation\RemotePollCloseHandler($this->service, $this->clock);
+
+		$this->expectException(\AlohaSocial\Core\Service\Federation\InvalidJobPayloadException::class);
+		$handler->handle(new Job('close-2', JobType::POLL_CLOSE, [], $this->clock->now()));
+	}
+
 	public function testASignedVoteOnALocalPollIsRecordedNotImported(): void
 	{
 		$post = $this->localPoll('post-1');

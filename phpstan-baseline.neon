@@ -1,0 +1,2129 @@
+# SPDX-FileCopyrightText: 2026 Aloha Social contributors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+parameters:
+	ignoreErrors:
+		-
+			message: '#^Dead catch \- AlohaSocial\\Core\\Exceptions\\ConfigurationException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 1
+			path: src/Api/ActorHandler.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Api/AtprotoMigrationHandler.php
+
+		-
+			message: '#^Using nullsafe method call on non\-nullable type AlohaSocial\\Core\\Service\\MediaService\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 3
+			path: src/Api/CancelMediaProcessingHandler.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>value" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Api/CreatePostHandler.php
+
+		-
+			message: '#^Call to function is_string\(\) with non\-empty\-string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Api/FeedDisplayFilters.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>languages" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Api/FeedDisplayFilters.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>sources" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Api/FeedDisplayFilters.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>replyMode" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Api/FeedReplyMode.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>pageScanLimit" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Api/FollowedHashtagTimelineHandler.php
+
+		-
+			message: '#^Dead catch \- AlohaSocial\\Core\\Exceptions\\ConfigurationException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 1
+			path: src/Api/FollowersCollectionHandler.php
+
+		-
+			message: '#^Dead catch \- AlohaSocial\\Core\\Exceptions\\ConfigurationException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 1
+			path: src/Api/FollowingCollectionHandler.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>pageScanLimit" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Api/HashtagTimelineHandler.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Api/HideDomainHandler.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Api/HomeTimelineHandler.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>filterScanLimit" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Api/HomeTimelineHandler.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>homeScanLimit" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Api/HomeTimelineHandler.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>pageScanLimit" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Api/LinkTimelineHandler.php
+
+		-
+			message: '#^Offset 1 on array\{list\<string\>, list\<non\-falsy\-string\>\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: src/Api/Mastodon/MastodonCreateStatusHandler.php
+
+		-
+			message: '#^Dead catch \- AlohaSocial\\Core\\Service\\Mastodon\\MastodonRequestException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 1
+			path: src/Api/Mastodon/MastodonScheduledStatusesHandler.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with non\-empty\-array\<string, mixed\> will always evaluate to false\.$#'
+			identifier: function.impossibleType
+			count: 1
+			path: src/Api/Mastodon/MastodonUpdatePreferencesHandler.php
+
+		-
+			message: '#^Call to function is_array\(\) with list\<array\<string, mixed\>\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: src/Api/NotificationFilter.php
+
+		-
+			message: '#^Offset ''has_more'' on array\{notifications\: list\<array\<string, mixed\>\>, unread_count\: int, has_more\: bool, next_before\: string\|null, next_before_id\: string\|null, scanned\: int\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 2
+			path: src/Api/NotificationFilter.php
+
+		-
+			message: '#^Offset ''notifications'' on array\{notifications\: list\<array\<string, mixed\>\>, unread_count\: int, has_more\: bool, next_before\: string\|null, next_before_id\: string\|null, scanned\: int\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 2
+			path: src/Api/NotificationFilter.php
+
+		-
+			message: '#^Offset ''scanned'' on array\{notifications\: list\<array\<string, mixed\>\>, unread_count\: int, has_more\: bool, next_before\: string\|null, next_before_id\: string\|null, scanned\: int\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: src/Api/NotificationFilter.php
+
+		-
+			message: '#^Dead catch \- AlohaSocial\\Core\\Exceptions\\ConfigurationException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 1
+			path: src/Api/OutboxHandler.php
+
+		-
+			message: '#^Call to function is_array\(\) with non\-empty\-array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Api/PostFilterPresenter.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>pageScanLimit" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Api/PublicTimelineHandler.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>value" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Api/PublicTimelineHandler.php
+
+		-
+			message: '#^Dead catch \- AlohaSocial\\Core\\Exceptions\\ConfigurationException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 1
+			path: src/Api/RetryFollowHandler.php
+
+		-
+			message: '#^Dead catch \- AlohaSocial\\Core\\Platform\\Http\\HttpClientException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 1
+			path: src/Api/RetryFollowHandler.php
+
+		-
+			message: '#^Dead catch \- AlohaSocial\\Core\\Service\\Federation\\DeliveryFailedException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 1
+			path: src/Api/RetryFollowHandler.php
+
+		-
+			message: '#^Dead catch \- AlohaSocial\\Core\\Service\\Federation\\DeliveryRejectedException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 1
+			path: src/Api/RetryFollowHandler.php
+
+		-
+			message: '#^Dead catch \- AlohaSocial\\Core\\Service\\FollowingNotConfiguredException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 1
+			path: src/Api/RetryFollowHandler.php
+
+		-
+			message: '#^Using nullsafe method call on non\-nullable type AlohaSocial\\Core\\Service\\MediaService\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 3
+			path: src/Api/RetryMediaProcessingHandler.php
+
+		-
+			message: '#^Expression on left side of \?\? is not nullable\.$#'
+			identifier: nullCoalesce.expr
+			count: 1
+			path: src/Api/ShowMediaRenditionMediaHandler.php
+
+		-
+			message: '#^Using nullsafe method call on non\-nullable type AlohaSocial\\Core\\Service\\MediaService\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Api/ShowMediaRenditionMediaHandler.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between AlohaSocial\\Core\\Service\\FilterService and null will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: src/Api/ShowPostHandler.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with array\<string, mixed\> will always evaluate to false\.$#'
+			identifier: function.impossibleType
+			count: 1
+			path: src/Api/UpdateAiContentHandler.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Api/UpdateAiContentHandler.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with array\<string, mixed\> will always evaluate to false\.$#'
+			identifier: function.impossibleType
+			count: 1
+			path: src/Api/UpdateCountsHandler.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Api/UpdateCountsHandler.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with array\<string, mixed\> will always evaluate to false\.$#'
+			identifier: function.impossibleType
+			count: 1
+			path: src/Api/UpdateFeedPreferencesHandler.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with array\<string, mixed\> will always evaluate to false\.$#'
+			identifier: function.impossibleType
+			count: 1
+			path: src/Api/UpdatePreferencesHandler.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with array\<string, mixed\> will always evaluate to false\.$#'
+			identifier: function.impossibleType
+			count: 1
+			path: src/Api/UpdateRecommendationPreferencesHandler.php
+
+		-
+			message: '#^Dead catch \- AlohaSocial\\Core\\Service\\Recommendation\\RecommendationDisabledException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 1
+			path: src/Api/UpdateRecommendationPreferencesHandler.php
+
+		-
+			message: '#^Instanceof between AlohaSocial\\Core\\Domain\\Post\\InMemoryPostRepository and AlohaSocial\\Core\\Domain\\Post\\PollVoteCounter will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: src/Application.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between AlohaSocial\\Core\\Platform\\Storage\\BlobStore and null will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: src/Application.php
+
+		-
+			message: '#^Variable \$inboundBlocks on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.variable
+			count: 2
+			path: src/Application.php
+
+		-
+			message: '#^Offset ''redact'' on array\{export\: ''account_id \= \:user…''\|''actor_id \= \:actor''\|''attachment_id IN …''\|''author_id \= \:user''\|''collection_id IN …''\|''local_user_id \= …''\|''origin_actor_id \= …''\|''owner_id \= \:user''\|''post_id IN \(SELECT…''\|''recipient_id \= \:user''\|''recipient_id \= …''\|''reporter_id \= \:user''\|''subject_id \= \:user''\|''user_id \= \:user''\|''viewer_id \= \:user'', delete\: ''account_id \= \:user…''\|''actor_id \= \:actor''\|''attachment_id IN …''\|''author_id \= \:user''\|''author_id \= \:user…''\|''collection_id IN …''\|''local_user_id \= …''\|''origin_actor_id \= …''\|''owner_id \= \:user''\|''post_id IN \(SELECT…''\|''recipient_id \= \:user''\|''recipient_id \= …''\|''reporter_id \= \:user''\|''subject_id \= \:user…''\|''user_id \= \:user''\|''user_id \= \:user OR…''\|''viewer_id \= \:user…'', order\: ''attachment_id,…''\|''collection_id, post…''\|''event_id''\|''id''\|''list_id, account_id''\|''local_user_id,…''\|''object_id''\|''object_id, user_id''\|''owner_id, post_id''\|''post_id''\|''post_id, attachment…''\|''post_id, hashtag''\|''post_id, job_id''\|''post_id, position''\|''post_id, revision''\|''post_id, revision,…''\|''post_id, url''\|''post_id, user_id''\|''story_id, id''\|''story_id, user_id,…''\|''story_id, viewer_id''\|''user_id''\|''user_id, account…''\|''user_id, actor_id''\|''user_id, candidate…''\|''user_id,…''\|''user_id, domain''\|''user_id, endorsed…''\|''user_id, feed''\|''user_id, hashtag''\|''user_id, post_id''\|''user_id, target_id''\} in isset\(\) does not exist\.$#'
+			identifier: isset.offset
+			count: 1
+			path: src/Domain/Account/PdoAccountDataRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 2
+			path: src/Domain/Account/PdoAccountDataRepository.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between mixed and null will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: src/Domain/Account/PdoAccountDataRepository.php
+
+		-
+			message: '#^Dead catch \- PDOException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 4
+			path: src/Domain/Account/PdoAccountEndorsementRepository.php
+
+		-
+			message: '#^Dead catch \- PDOException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 2
+			path: src/Domain/Account/PdoAccountNoteRepository.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with list\<AlohaSocial\\Core\\Domain\\Atproto\\AtprotoLabel\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Atproto/AtprotoEvent.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Atproto/AtprotoEvent.php
+
+		-
+			message: '#^Instanceof between AlohaSocial\\Core\\Domain\\Atproto\\AtprotoLabel and AlohaSocial\\Core\\Domain\\Atproto\\AtprotoLabel will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: src/Domain/Atproto/AtprotoEvent.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with list\<AlohaSocial\\Core\\Domain\\Atproto\\AtprotoEvent\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Atproto/AtprotoEventPage.php
+
+		-
+			message: '#^Instanceof between AlohaSocial\\Core\\Domain\\Atproto\\AtprotoEvent and AlohaSocial\\Core\\Domain\\Atproto\\AtprotoEvent will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: src/Domain/Atproto/AtprotoEventPage.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with list\<AlohaSocial\\Core\\Domain\\Atproto\\AtprotoPostProjection\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Atproto/AtprotoFeedPage.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with list\<AlohaSocial\\Core\\Domain\\Atproto\\AtprotoLabel\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Atproto/AtprotoLabelVerdict.php
+
+		-
+			message: '#^Instanceof between AlohaSocial\\Core\\Domain\\Atproto\\AtprotoLabel and AlohaSocial\\Core\\Domain\\Atproto\\AtprotoLabel will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: src/Domain/Atproto/AtprotoLabelVerdict.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with list\<mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Atproto/AtprotoPostProjection.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with list\<AlohaSocial\\Core\\Domain\\Atproto\\AtprotoLabel\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Atproto/AtprotoRemoteRecord.php
+
+		-
+			message: '#^Instanceof between AlohaSocial\\Core\\Domain\\Atproto\\AtprotoLabel and AlohaSocial\\Core\\Domain\\Atproto\\AtprotoLabel will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: src/Domain/Atproto/AtprotoRemoteRecord.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<AlohaSocial\\Core\\Domain\\Atproto\\AtprotoPublication\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Atproto/InMemoryAtprotoPublicationRepository.php
+
+		-
+			message: '#^Dead catch \- PDOException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 4
+			path: src/Domain/Atproto/PdoAtprotoFeedSubscriptionRepository.php
+
+		-
+			message: '#^Dead catch \- PDOException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 8
+			path: src/Domain/Atproto/PdoAtprotoLabelerRepository.php
+
+		-
+			message: '#^Dead catch \- PDOException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 4
+			path: src/Domain/Atproto/PdoAtprotoPendingEventRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(array\{0\?\: non\-falsy\-string\}\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Atproto/Pds/NativePdsService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>createdAt" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 2
+			path: src/Domain/Atproto/Pds/NativePdsService.php
+
+		-
+			message: '#^Offset ''cid'' on array\{action\: string, path\: string, cid\: string\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: src/Domain/Atproto/Pds/PdsEvent.php
+
+		-
+			message: '#^Dead catch \- PDOException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 1
+			path: src/Domain/Conversation/PdoConversationMarkerRepository.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between null and null will always evaluate to true\.$#'
+			identifier: identical.alwaysTrue
+			count: 1
+			path: src/Domain/Conversation/PdoConversationMarkerRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Discovery/InMemoryDismissedSuggestionRepository.php
+
+		-
+			message: '#^Constant AlohaSocial\\Core\\Domain\\Discovery\\PdoDismissedSuggestionRepository\:\:COLUMNS is unused\.$#'
+			identifier: classConstant.unused
+			count: 1
+			path: src/Domain/Discovery/PdoDismissedSuggestionRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Discovery/PdoDismissedSuggestionRepository.php
+
+		-
+			message: '#^Dead catch \- PDOException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 1
+			path: src/Domain/Emoji/PdoEmojiCatalog.php
+
+		-
+			message: '#^Negated boolean expression is always true\.$#'
+			identifier: booleanNot.alwaysTrue
+			count: 1
+			path: src/Domain/Emoji/PdoEmojiCatalog.php
+
+		-
+			message: '#^Unreachable statement \- code above always terminates\.$#'
+			identifier: deadCode.unreachable
+			count: 1
+			path: src/Domain/Emoji/PdoEmojiCatalog.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>attempts" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Domain/Federation/InMemoryFollowingRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 2
+			path: src/Domain/Federation/InMemoryHiddenDomainRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Federation/InMemoryRemoteEmojiRepository.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Federation/InMemoryRemoteEngagementTotalsStore.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Federation/InMemoryRemotePostRepository.php
+
+		-
+			message: '#^Instanceof between AlohaSocial\\Core\\Domain\\Federation\\LocalActorProfileField and AlohaSocial\\Core\\Domain\\Federation\\LocalActorProfileField will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: src/Domain/Federation/LocalActorProfile.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<AlohaSocial\\Core\\Domain\\Federation\\HiddenDomain\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Federation/PdoHiddenDomainRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 2
+			path: src/Domain/Federation/PdoHiddenDomainRepository.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between null and null will always evaluate to true\.$#'
+			identifier: identical.alwaysTrue
+			count: 1
+			path: src/Domain/Federation/PdoRemoteBackfillCheckpointStore.php
+
+		-
+			message: '#^Unreachable statement \- code above always terminates\.$#'
+			identifier: deadCode.unreachable
+			count: 1
+			path: src/Domain/Federation/PdoRemoteBackfillCheckpointStore.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>itemOffset" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Domain/Federation/PdoRemoteBackfillCheckpointStore.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Federation/PdoRemoteEmojiRepository.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Federation/PdoRemoteEngagementTotalsStore.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 6
+			path: src/Domain/Federation/PdoRemotePostRepository.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between null and null will always evaluate to true\.$#'
+			identifier: identical.alwaysTrue
+			count: 1
+			path: src/Domain/Federation/PdoRemoteThreadRepository.php
+
+		-
+			message: '#^Unreachable statement \- code above always terminates\.$#'
+			identifier: deadCode.unreachable
+			count: 1
+			path: src/Domain/Federation/PdoRemoteThreadRepository.php
+
+		-
+			message: '#^Call to function is_int\(\) with int will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Federation/RemoteEngagementTotals.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with array\<string, string\> will always evaluate to false\.$#'
+			identifier: function.impossibleType
+			count: 1
+			path: src/Domain/Federation/RemoteMediaMetadata.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: src/Domain/Federation/RemoteMediaMetadata.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between \*NEVER\* and array\{\} will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: src/Domain/Federation/RemoteMediaMetadata.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\{shortcode\: string, url\: string\} will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: src/Domain/Federation/RemoteObjectMetadata.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: src/Domain/Federation/RemoteObjectMetadata.php
+
+		-
+			message: '#^Offset ''shortcode'' on array\{shortcode\: string, url\: string\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: src/Domain/Federation/RemoteObjectMetadata.php
+
+		-
+			message: '#^Offset ''url'' on array\{shortcode\: string, url\: string\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: src/Domain/Federation/RemoteObjectMetadata.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>name" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Domain/Federation/RemoteObjectMetadata.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with list\<AlohaSocial\\Core\\Domain\\Federation\\RemotePollOption\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Federation/RemotePoll.php
+
+		-
+			message: '#^Instanceof between AlohaSocial\\Core\\Domain\\Federation\\RemotePollOption and AlohaSocial\\Core\\Domain\\Federation\\RemotePollOption will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: src/Domain/Federation/RemotePoll.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with list\<int\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Federation/RemotePollVote.php
+
+		-
+			message: '#^Call to function is_int\(\) with int will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Federation/RemotePollVote.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with list\<string\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Federation/RemoteReplyPolicy.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Federation/RemoteReplyPolicy.php
+
+		-
+			message: '#^PHPDoc tag @return with type array\<string, list\<string\>\>\|null is not subtype of native type array\.$#'
+			identifier: return.phpDocType
+			count: 1
+			path: src/Domain/Federation/RemoteReplyPolicy.php
+
+		-
+			message: '#^Instanceof between AlohaSocial\\Core\\Domain\\Filter\\FilterContext and AlohaSocial\\Core\\Domain\\Filter\\FilterContext will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: src/Domain/Filter/FilterRule.php
+
+		-
+			message: '#^Instanceof between AlohaSocial\\Core\\Domain\\Filter\\FilterKeyword and AlohaSocial\\Core\\Domain\\Filter\\FilterKeyword will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: src/Domain/Filter/FilterRule.php
+
+		-
+			message: '#^Parameter \#1 \$array \(non\-empty\-list\<AlohaSocial\\Core\\Domain\\Filter\\FilterContext\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Filter/FilterRule.php
+
+		-
+			message: '#^Parameter \#1 \$array \(non\-empty\-list\<AlohaSocial\\Core\\Domain\\Filter\\FilterKeyword\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Filter/FilterRule.php
+
+		-
+			message: '#^Dead catch \- PDOException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 1
+			path: src/Domain/Gif/PdoGifCatalog.php
+
+		-
+			message: '#^Negated boolean expression is always true\.$#'
+			identifier: booleanNot.alwaysTrue
+			count: 1
+			path: src/Domain/Gif/PdoGifCatalog.php
+
+		-
+			message: '#^Unreachable statement \- code above always terminates\.$#'
+			identifier: deadCode.unreachable
+			count: 1
+			path: src/Domain/Gif/PdoGifCatalog.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 2
+			path: src/Domain/Interaction/InMemoryReactionRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 3
+			path: src/Domain/Interaction/PdoReactionRepository.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: src/Domain/LinkCard/InMemoryLinkCardRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/LinkCard/InMemoryLinkCardRepository.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: src/Domain/LinkCard/PdoLinkCardRepository.php
+
+		-
+			message: '#^Dead catch \- PDOException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 2
+			path: src/Domain/LinkCard/PdoLinkCardRepository.php
+
+		-
+			message: '#^Negated boolean expression is always true\.$#'
+			identifier: booleanNot.alwaysTrue
+			count: 1
+			path: src/Domain/LinkCard/PdoLinkCardRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/LinkCard/PdoLinkCardRepository.php
+
+		-
+			message: '#^Unreachable statement \- code above always terminates\.$#'
+			identifier: deadCode.unreachable
+			count: 1
+			path: src/Domain/LinkCard/PdoLinkCardRepository.php
+
+		-
+			message: '#^Comparison operation "\<" between 32000\|40000\|48000\|56000\|64000\|80000\|96000\|112000\|128000\|160000\|192000\|224000\|256000\|320000 and 1 is always false\.$#'
+			identifier: smaller.alwaysFalse
+			count: 1
+			path: src/Domain/Media/NativeMediaProbe.php
+
+		-
+			message: '#^Offset 0 on array\{0\: int\<0, max\>, 1\: int\<0, max\>, 2\: int, 3\: string, mime\: string, channels\?\: int, bits\?\: int\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: src/Domain/Media/NativeMediaProbe.php
+
+		-
+			message: '#^Offset 1 on array\{0\: int\<0, max\>, 1\: int\<0, max\>, 2\: int, 3\: string, mime\: string, channels\?\: int, bits\?\: int\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: src/Domain/Media/NativeMediaProbe.php
+
+		-
+			message: '#^Offset int\<1, 14\> on array\{0, 32, 40, 48, 56, 64, 80, 96, \.\.\.\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: src/Domain/Media/NativeMediaProbe.php
+
+		-
+			message: '#^Parameter \#1 \$array \(non\-empty\-list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Media/PdoAttachmentRepository.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Moderation/Report.php
+
+		-
+			message: '#^Instanceof between AlohaSocial\\Core\\Domain\\Notification\\NotificationPolicyAction and AlohaSocial\\Core\\Domain\\Notification\\NotificationPolicyAction will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: src/Domain/Notification/NotificationPolicy.php
+
+		-
+			message: '#^Dead catch \- PDOException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 1
+			path: src/Domain/Notification/PdoNotificationPolicyRepository.php
+
+		-
+			message: '#^Dead catch \- PDOException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 3
+			path: src/Domain/Notification/PdoNotificationRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(non\-empty\-list\<AlohaSocial\\Core\\Domain\\Notification\\NotificationType\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 2
+			path: src/Domain/Notification/PdoNotificationRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(non\-empty\-list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Notification/PdoNotificationRepository.php
+
+		-
+			message: '#^Dead catch \- PDOException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 2
+			path: src/Domain/Notification/PdoNotificationSenderRepository.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between lowercase\-string&non\-empty\-string and '''' will always evaluate to false\.$#'
+			identifier: identical.alwaysFalse
+			count: 1
+			path: src/Domain/Post/Hashtags.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Post/InMemoryBookmarkRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 3
+			path: src/Domain/Post/InMemoryBoostRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 2
+			path: src/Domain/Post/InMemoryFavouriteRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Post/InMemoryPollVoteRepository.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>createdAt" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Domain/Post/InMemoryPollVoteRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 2
+			path: src/Domain/Post/InMemoryPostRepository.php
+
+		-
+			message: '#^Right side of && is always true\.$#'
+			identifier: booleanAnd.rightAlwaysTrue
+			count: 4
+			path: src/Domain/Post/Links.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 2
+			path: src/Domain/Post/PdoBookmarkRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 3
+			path: src/Domain/Post/PdoBoostRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 3
+			path: src/Domain/Post/PdoFavouriteRepository.php
+
+		-
+			message: '#^Dead catch \- PDOException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 3
+			path: src/Domain/Post/PdoPollVoteRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(non\-empty\-list\<int\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Post/PdoPollVoteRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(non\-empty\-list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Post/PdoPollVoteRepository.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>createdAt" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Domain/Post/PdoPollVoteRepository.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Post/PdoPostRepository.php
+
+		-
+			message: '#^Dead catch \- PDOException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 2
+			path: src/Domain/Post/PdoPostRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Post/PdoPostRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(non\-empty\-list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 8
+			path: src/Domain/Post/PdoPostRepository.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with list\<AlohaSocial\\Core\\Domain\\Post\\PollOption\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Post/Poll.php
+
+		-
+			message: '#^Instanceof between AlohaSocial\\Core\\Domain\\Post\\PollOption and AlohaSocial\\Core\\Domain\\Post\\PollOption will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: src/Domain/Post/Poll.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with list\<int\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Post/PollVote.php
+
+		-
+			message: '#^Call to function is_int\(\) with int will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Post/PollVote.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with list\<string\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Post/Post.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 3
+			path: src/Domain/Post/Post.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 2
+			path: src/Domain/Post/Post.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between ''the accounts the…''\|''the author\\''s…''\|''the members of one…'' and '''' will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: src/Domain/Post/ReplyRule.php
+
+		-
+			message: '#^Dead catch \- PDOException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 3
+			path: src/Domain/Preference/PdoUserPreferenceRepository.php
+
+		-
+			message: '#^Call to function is_array\(\) with list\<string\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Recommendation/RecommendationCandidate.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Recommendation/RecommendationCandidate.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Recommendation/RecommendationCandidate.php
+
+		-
+			message: '#^Call to function is_array\(\) with list\<string\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Recommendation/RecommendationItem.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Recommendation/RecommendationItem.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Recommendation/RecommendationItem.php
+
+		-
+			message: '#^Call to function is_array\(\) with list\<AlohaSocial\\Core\\Domain\\Recommendation\\RecommendationItem\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Recommendation/RecommendationPage.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<AlohaSocial\\Core\\Domain\\Recommendation\\RecommendationItem\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Recommendation/RecommendationPage.php
+
+		-
+			message: '#^Call to function is_array\(\) with list\<string\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: src/Domain/Recommendation/RecommendationPreference.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: src/Domain/Recommendation/RecommendationPreference.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 2
+			path: src/Domain/Recommendation/RecommendationPreference.php
+
+		-
+			message: '#^Call to function is_array\(\) with list\<AlohaSocial\\Core\\Domain\\Recommendation\\RecommendationItem\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Recommendation/RecommendationSnapshot.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<AlohaSocial\\Core\\Domain\\Recommendation\\RecommendationItem\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Recommendation/RecommendationSnapshot.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Scheduling/PdoScheduledPostRepository.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with list\<AlohaSocial\\Core\\Domain\\Post\\PollOption\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Scheduling/ScheduledPoll.php
+
+		-
+			message: '#^Instanceof between AlohaSocial\\Core\\Domain\\Post\\PollOption and AlohaSocial\\Core\\Domain\\Post\\PollOption will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: src/Domain/Scheduling/ScheduledPoll.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Domain/Scheduling/ScheduledPost.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Scheduling/ScheduledPost.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between non\-empty\-list\<AlohaSocial\\Core\\Domain\\Search\\SearchRecord\> and array\{\} will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: src/Domain/Search/InMemorySearchIndex.php
+
+		-
+			message: '#^Dead catch \- PDOException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 3
+			path: src/Domain/Search/PdoSearchIndex.php
+
+		-
+			message: '#^Parameter \#1 \$array \(non\-empty\-list\<AlohaSocial\\Core\\Domain\\Search\\SearchKind\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Search/PdoSearchIndex.php
+
+		-
+			message: '#^Parameter \#1 \$array \(non\-empty\-list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Search/PdoSearchIndex.php
+
+		-
+			message: '#^Dead catch \- PDOException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 2
+			path: src/Domain/Search/PdoTrendRepository.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: src/Domain/Search/SearchRecord.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: src/Domain/Timeline/FeedPreference.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Timeline/PdoAccountListRepository.php
+
+		-
+			message: '#^Parameter \#1 \$array \(non\-empty\-list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Domain/Timeline/PdoAccountListRepository.php
+
+		-
+			message: '#^Dead catch \- PDOException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 1
+			path: src/Domain/Timeline/PdoFeedMarkerRepository.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between null and null will always evaluate to true\.$#'
+			identifier: identical.alwaysTrue
+			count: 1
+			path: src/Domain/Timeline/PdoFeedMarkerRepository.php
+
+		-
+			message: '#^Dead catch \- PDOException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 3
+			path: src/Domain/Timeline/PdoFeedPreferenceRepository.php
+
+		-
+			message: '#^Instanceof between AlohaSocial\\Core\\Http\\Handler and AlohaSocial\\Core\\Http\\Handler will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: src/Http/HandlerMap.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Http/MultipartFormData.php
+
+		-
+			message: '#^Call to function is_array\(\) with array will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Http/Request.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Http/Request.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Http/Route.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<non\-empty\-string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Http/Route.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between mixed and null will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: src/Jobs/PdoJobQueue.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Migration/CutoverValidator.php
+
+		-
+			message: '#^PHPDoc tag @param references unknown parameter\: \$row$#'
+			identifier: parameter.notFound
+			count: 1
+			path: src/Migration/CutoverValidator.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Platform/Config/ArrayConfig.php
+
+		-
+			message: '#^Negated boolean expression is always true\.$#'
+			identifier: booleanNot.alwaysTrue
+			count: 2
+			path: src/Platform/Db/SchemaUpgrade.php
+
+		-
+			message: '#^Offset ''mime'' on array\{0\: int\<0, max\>, 1\: int\<0, max\>, 2\: int, 3\: string, mime\: string, channels\?\: int, bits\?\: int\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: src/Platform/Image/GdImageProcessor.php
+
+		-
+			message: '#^Offset 0 on array\{0\: int\<0, max\>, 1\: int\<0, max\>, 2\: int, 3\: string, mime\: string, channels\?\: int, bits\?\: int\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: src/Platform/Image/GdImageProcessor.php
+
+		-
+			message: '#^Offset 1 on array\{0\: int\<0, max\>, 1\: int\<0, max\>, 2\: int, 3\: string, mime\: string, channels\?\: int, bits\?\: int\} in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: src/Platform/Image/GdImageProcessor.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Platform/Network/DnsHostResolver.php
+
+		-
+			message: '#^Offset ''mode'' on array\{timed_out\: bool, blocked\: bool, eof\: bool, unread_bytes\: int, stream_type\: string, wrapper_type\: string, wrapper_data\: mixed, mode\: string, \.\.\.\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: src/Platform/Storage/S3BlobStore.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with list\<string\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Platform/Storage/S3ObjectPage.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Platform/Storage/S3ObjectPage.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Protocol/ActivityPub/HttpActorResolver.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<mixed\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 2
+			path: src/Protocol/ActivityPub/OrderedCollection.php
+
+		-
+			message: '''
+				#^PHPDoc tag @return has invalid value \(array\{
+				    \$type\: string,
+				    ref\: array\{\$link\: string\},
+				    mimeType\: string,
+				    size\: int
+				\}\)\: Unexpected token "\$type", expected type at offset 31 on line 3$#
+			'''
+			identifier: phpDoc.parseError
+			count: 1
+			path: src/Protocol/Atproto/AtprotoBlob.php
+
+		-
+			message: '#^Offset 0 on non\-empty\-list\<string\> in isset\(\) always exists and is not nullable\.$#'
+			identifier: isset.offset
+			count: 1
+			path: src/Protocol/Atproto/AtprotoExternalLink.php
+
+		-
+			message: '#^Comparison operation "\<" between 0\|1 and 2 is always true\.$#'
+			identifier: smaller.alwaysTrue
+			count: 1
+			path: src/Protocol/Atproto/AtprotoPdsRequest.php
+
+		-
+			message: '#^Unreachable statement \- code above always terminates\.$#'
+			identifier: deadCode.unreachable
+			count: 1
+			path: src/Protocol/Atproto/AtprotoPdsRequest.php
+
+		-
+			message: '#^Instanceof between AlohaSocial\\Core\\Protocol\\Atproto\\AtprotoProfileLink and AlohaSocial\\Core\\Protocol\\Atproto\\AtprotoProfileLink will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: src/Protocol/Atproto/AtprotoProfile.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: src/Protocol/Atproto/AtprotoProfileRecord.php
+
+		-
+			message: '#^Offset ''cid'' on array\{uri\: string, cid\: string\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: src/Protocol/Atproto/AtprotoProfileRecord.php
+
+		-
+			message: '#^Offset ''uri'' on array\{uri\: string, cid\: string\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: src/Protocol/Atproto/AtprotoProfileRecord.php
+
+		-
+			message: '#^Comparison operation "\<" between int\<0, 9223372036854775807\> and 0 is always false\.$#'
+			identifier: smaller.alwaysFalse
+			count: 1
+			path: src/Protocol/Atproto/Repository/DagCbor.php
+
+		-
+			message: '#^Match arm comparison between 6 and 6 is always true\.$#'
+			identifier: match.alwaysTrue
+			count: 1
+			path: src/Protocol/Atproto/Repository/DagCbor.php
+
+		-
+			message: '#^Result of && is always false\.$#'
+			identifier: booleanAnd.alwaysFalse
+			count: 1
+			path: src/Protocol/Atproto/Repository/DagCbor.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Protocol/Atproto/Repository/MstBuilder.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Protocol/Atproto/Repository/MstNode.php
+
+		-
+			message: '#^Instanceof between AlohaSocial\\Core\\Protocol\\Atproto\\Repository\\Cid and AlohaSocial\\Core\\Protocol\\Atproto\\Repository\\Cid will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: src/Protocol/Atproto/Repository/MstNode.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between 0 and 0 will always evaluate to false\.$#'
+			identifier: notIdentical.alwaysFalse
+			count: 1
+			path: src/Protocol/Atproto/Repository/MstNode.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: src/Protocol/Atproto/XrpcAtprotoFeedReader.php
+
+		-
+			message: '#^Comparison operation "\<" between 0\|1 and 2 is always true\.$#'
+			identifier: smaller.alwaysTrue
+			count: 3
+			path: src/Protocol/Atproto/XrpcAtprotoOAuthClient.php
+
+		-
+			message: '#^Unreachable statement \- code above always terminates\.$#'
+			identifier: deadCode.unreachable
+			count: 3
+			path: src/Protocol/Atproto/XrpcAtprotoOAuthClient.php
+
+		-
+			message: '#^Call to function is_array\(\) with array\<string, mixed\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: src/Protocol/Atproto/XrpcAtprotoSearchReader.php
+
+		-
+			message: '#^Comparison operation "\<" between 0\|1 and 2 is always true\.$#'
+			identifier: smaller.alwaysTrue
+			count: 1
+			path: src/Protocol/Atproto/XrpcAtprotoSessionRefresher.php
+
+		-
+			message: '#^Unreachable statement \- code above always terminates\.$#'
+			identifier: deadCode.unreachable
+			count: 1
+			path: src/Protocol/Atproto/XrpcAtprotoSessionRefresher.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Service/AccountListService.php
+
+		-
+			message: '#^Parameter \#1 \$array \(non\-empty\-list\<non\-empty\-string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Service/AccountListService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>createdAt" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/AccountNoteService.php
+
+		-
+			message: '#^Call to function is_array\(\) with string\|null will always evaluate to false\.$#'
+			identifier: function.impossibleType
+			count: 1
+			path: src/Service/AiContentService.php
+
+		-
+			message: '#^Offset 2 on non\-empty\-list\<string\> on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: src/Service/Atproto/AtprotoInteractionService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>rkey" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Atproto/AtprotoInteractionService.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between AlohaSocial\\Core\\Protocol\\ActivityPub\\ActivityFactory and null will always evaluate to false\.$#'
+			identifier: identical.alwaysFalse
+			count: 1
+			path: src/Service/Atproto/AtprotoPublishService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>cid" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Atproto/AtprotoPublishService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>pdsUrl" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Atproto/AtprotoPublishService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>uri" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Atproto/AtprotoPublishService.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between AlohaSocial\\Core\\Domain\\Atproto\\AtprotoSyncResult and null will always evaluate to false\.$#'
+			identifier: identical.alwaysFalse
+			count: 1
+			path: src/Service/Atproto/AtprotoSyncService.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Service/Atproto/PdsMigrationService.php
+
+		-
+			message: '#^Offset ''cid'' on array\{cid\: string, recordUri\: string\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: src/Service/Atproto/PdsMigrationService.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Service/BoostService.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Service/Capabilities/CapabilityManifest.php
+
+		-
+			message: '#^Instanceof between AlohaSocial\\Core\\Service\\Capabilities\\Capability and AlohaSocial\\Core\\Service\\Capabilities\\Capability will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: src/Service/Capabilities/CapabilityManifest.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>enabled" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Capabilities/CapabilityManifest.php
+
+		-
+			message: '#^PHPDoc tag @param references unknown parameter\: \$cache$#'
+			identifier: parameter.notFound
+			count: 1
+			path: src/Service/ConversationGroupingService.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Service/ConversationGroupingService.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<AlohaSocial\\Core\\Domain\\Post\\Post\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Service/ConversationService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>displayName" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Federation/ActorDocumentService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>hideCollections" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Federation/ActorDocumentService.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Service/Federation/ActorProfileUpdateService.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Service/Federation/FederationTargetGuard.php
+
+		-
+			message: '#^Comparison operation "\>" between int\<1, 65535\> and 65535 is always false\.$#'
+			identifier: greater.alwaysFalse
+			count: 1
+			path: src/Service/Federation/FederationTargetGuard.php
+
+		-
+			message: '#^Negated boolean expression is always false\.$#'
+			identifier: booleanNot.alwaysFalse
+			count: 1
+			path: src/Service/Federation/FederationTargetGuard.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>locked" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Federation/InboxService.php
+
+		-
+			message: '#^Comparison operation "\>" between int\<1, 65535\> and 65535 is always false\.$#'
+			identifier: greater.alwaysFalse
+			count: 1
+			path: src/Service/Federation/RemoteFetcher.php
+
+		-
+			message: '#^Negated boolean expression is always false\.$#'
+			identifier: booleanNot.alwaysFalse
+			count: 1
+			path: src/Service/Federation/RemoteFetcher.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>itemOffset" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Federation/RemoteOutboxBackfill.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with list\<int\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Service/Federation/RemotePollService.php
+
+		-
+			message: '#^Call to function is_int\(\) with int will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Service/Federation/RemotePollService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>positions" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Federation/RemotePollService.php
+
+		-
+			message: '#^PHPDoc tag @param references unknown parameter\: \$activity$#'
+			identifier: parameter.notFound
+			count: 1
+			path: src/Service/Federation/RemotePostFactory.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between numeric\-string and '''' will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: src/Service/Federation/RemotePostFactory.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>content" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 3
+			path: src/Service/Federation/RemotePostFactory.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>contentWarning" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Federation/RemotePostFactory.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>emojis" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Federation/RemotePostFactory.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>hashtags" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Federation/RemotePostFactory.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>inReplyToId" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Federation/RemotePostFactory.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>metadata" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Federation/RemotePostFactory.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>objectAuthorId" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Federation/RemotePostFactory.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>objectType" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 2
+			path: src/Service/Federation/RemotePostFactory.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>quotedObjectId" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Federation/RemotePostFactory.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>replyPolicy" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Federation/RemotePostFactory.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>sources" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Federation/RemotePostFactory.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Service/FilterService.php
+
+		-
+			message: '#^Instanceof between AlohaSocial\\Core\\Domain\\Filter\\FilterContext and AlohaSocial\\Core\\Domain\\Filter\\FilterContext will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: src/Service/FilterService.php
+
+		-
+			message: '#^Instanceof between AlohaSocial\\Core\\Domain\\Filter\\FilterKeyword and AlohaSocial\\Core\\Domain\\Filter\\FilterKeyword will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: src/Service/FilterService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>options" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/FilterService.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between AlohaSocial\\Core\\Domain\\Notification\\Notification and null will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 2
+			path: src/Service/LocalAccountService.php
+
+		-
+			message: '#^Using nullsafe method call on non\-nullable type AlohaSocial\\Core\\Domain\\Federation\\BlockRepository\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/LocalRelationshipService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>comment" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/LocalRelationshipService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>notifications" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/LocalRelationshipService.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Service/Mastodon/MastodonApiConfig.php
+
+		-
+			message: '#^Result of && is always false\.$#'
+			identifier: booleanAnd.alwaysFalse
+			count: 1
+			path: src/Service/Mastodon/MastodonApiConfig.php
+
+		-
+			message: '#^Property AlohaSocial\\Core\\Domain\\Preference\\UserPreference\:\:\$postingSensitive \(bool\) on left side of \?\? is not nullable\.$#'
+			identifier: nullCoalesce.property
+			count: 1
+			path: src/Service/Mastodon/MastodonPreferences.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Service/Mastodon/MastodonPresenter.php
+
+		-
+			message: '#^PHPDoc tag @return with type array\<string, mixed\> is incompatible with native type string\|null\.$#'
+			identifier: return.phpDocType
+			count: 1
+			path: src/Service/Mastodon/MastodonPresenter.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>authorId" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Mastodon/MastodonPresenter.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>avatarUrl" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 2
+			path: src/Service/Mastodon/MastodonPresenter.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>displayName" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Mastodon/MastodonPresenter.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>emojis" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Mastodon/MastodonPresenter.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>fields" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Mastodon/MastodonPresenter.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>headerUrl" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 2
+			path: src/Service/Mastodon/MastodonPresenter.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>locked" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Mastodon/MastodonPresenter.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>positions" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Mastodon/MastodonPresenter.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>summary" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Mastodon/MastodonPresenter.php
+
+		-
+			message: '#^Using nullsafe property access on non\-nullable type AlohaSocial\\Core\\Domain\\Federation\\LocalActorProfile\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Mastodon/MastodonPresenter.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Service/Mastodon/MastodonService.php
+
+		-
+			message: '#^Match arm comparison between AlohaSocial\\Core\\Domain\\Timeline\\ListRepliesPolicy\:\:Followed and AlohaSocial\\Core\\Domain\\Timeline\\ListRepliesPolicy\:\:Followed is always true\.$#'
+			identifier: match.alwaysTrue
+			count: 2
+			path: src/Service/Mastodon/MastodonService.php
+
+		-
+			message: '#^Method AlohaSocial\\Core\\Service\\Mastodon\\MastodonService\:\:search\(\) should return array\{accounts\: list\<array\<string, mixed\>\>, statuses\: list\<array\<string, mixed\>\>, hashtags\: list\<never\>\} but returns array\{accounts\: list\<array\<string, mixed\>\>, statuses\: list\<array\<string, mixed\>\>, hashtags\: list\<array\{name\: string, url\: non\-falsy\-string, history\: array\{\}\}\>\}\.$#'
+			identifier: return.type
+			count: 1
+			path: src/Service/Mastodon/MastodonService.php
+
+		-
+			message: '#^Negated boolean expression is always true\.$#'
+			identifier: booleanNot.alwaysTrue
+			count: 1
+			path: src/Service/Mastodon/MastodonService.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between non\-empty\-string and '''' will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: src/Service/Mastodon/MastodonService.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between string and null will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: src/Service/Mastodon/MastodonService.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between 0 and 0 will always evaluate to true\.$#'
+			identifier: identical.alwaysTrue
+			count: 1
+			path: src/Service/Mastodon/MastodonService.php
+
+		-
+			message: '#^Using nullsafe method call on non\-nullable type AlohaSocial\\Core\\Domain\\Federation\\RemotePostRepository\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Mastodon/MastodonService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>attachmentUrls" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Mastodon/MastodonService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>comment" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Mastodon/MastodonService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>displayName" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Mastodon/MastodonService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>fields" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Mastodon/MastodonService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>hideBoosts" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Mastodon/MastodonService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>hideCollections" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Mastodon/MastodonService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>languages" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 4
+			path: src/Service/Mastodon/MastodonService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>locked" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Mastodon/MastodonService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>notifications" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Mastodon/MastodonService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>replyMode" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 2
+			path: src/Service/Mastodon/MastodonService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>sources" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 4
+			path: src/Service/Mastodon/MastodonService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>summary" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Mastodon/MastodonService.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<AlohaSocial\\Core\\Domain\\Post\\Post\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Service/MediaService.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Service/Moderation/ModerationService.php
+
+		-
+			message: '#^Parameter \#1 \$array \(array\{0\?\: non\-empty\-string\}\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Service/Moderation/ModerationService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>category" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Notification/NotificationPolicyService.php
+
+		-
+			message: '#^Using nullsafe method call on non\-nullable type AlohaSocial\\Core\\Service\\Notification\\NotificationPolicyService\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/NotificationService.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: src/Service/PhotoTagService.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between non\-falsy\-string and '''' will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: src/Service/PhotoTagService.php
+
+		-
+			message: '#^Call to function array_is_list\(\) with list\<string\> will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Service/PostService.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: src/Service/PostService.php
+
+		-
+			message: '#^Offset 1 on array\{0\: string, 1\: non\-falsy\-string, 2\?\: non\-falsy\-string\} on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: src/Service/PostService.php
+
+		-
+			message: '#^PHPDoc tag @param references unknown parameter\: \$errors$#'
+			identifier: parameter.notFound
+			count: 1
+			path: src/Service/PostService.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between AlohaSocial\\Core\\Domain\\Post\\Post and null will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: src/Service/PostService.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between non\-falsy\-string and '''' will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: src/Service/PostService.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between AlohaSocial\\Core\\Domain\\Federation\\RemotePost and null will always evaluate to false\.$#'
+			identifier: identical.alwaysFalse
+			count: 1
+			path: src/Service/PostService.php
+
+		-
+			message: '#^Using nullsafe property access on non\-nullable type AlohaSocial\\Core\\Domain\\Post\\Post\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/PostService.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 2
+			path: src/Service/ReactionService.php
+
+		-
+			message: '#^Strict comparison using \!\=\= between string and null will always evaluate to true\.$#'
+			identifier: notIdentical.alwaysTrue
+			count: 1
+			path: src/Service/ReactionService.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Service/Recommendation/LiveRecommendationCandidates.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<AlohaSocial\\Core\\Domain\\Recommendation\\RecommendationCandidate\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 2
+			path: src/Service/Recommendation/RecommendationService.php
+
+		-
+			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
+			identifier: function.alreadyNarrowedType
+			count: 1
+			path: src/Service/ReplyPolicyService.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Service/Search/SearchService.php
+
+		-
+			message: '#^Method AlohaSocial\\Core\\Service\\Search\\WebFingerRemoteActorSearch\:\:lookup\(\) never returns null so it can be removed from the return type\.$#'
+			identifier: return.unusedType
+			count: 1
+			path: src/Service/Search/WebFingerRemoteActorSearch.php
+
+		-
+			message: '#^Method AlohaSocial\\Core\\Service\\Story\\StoryService\:\:storyMediaUrl\(\) never returns null so it can be removed from the return type\.$#'
+			identifier: return.unusedType
+			count: 1
+			path: src/Service/Story/StoryService.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<AlohaSocial\\Core\\Domain\\Team\\TeamAuditEvent\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Service/Team/TeamService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>joinedAt" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: src/Service/Team/TeamService.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<AlohaSocial\\Core\\Domain\\Federation\\RemotePost\|AlohaSocial\\Core\\Domain\\Post\\Post\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: src/Service/TimelineService.php

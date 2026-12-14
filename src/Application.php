@@ -1277,6 +1277,24 @@ final readonly class Application
 		?MediaProcessor $mediaProcessor = null,
 		?MediaRenditionRepository $mediaRenditions = null,
 		?StoryRepository $storyRepository = null,
+		?ScheduledPostRepository $scheduledPostRepository = null,
+		?FilterRuleRepository $filterRuleRepository = null,
+		?RemotePollRepository $remotePollRepository = null,
+		?RemotePollVoteRepository $remotePollVoteRepository = null,
+		?QuoteGrantRepository $quoteGrantRepository = null,
+		?ReplyGrantRepository $replyGrantRepository = null,
+		?MediaProbe $mediaProbe = null,
+		?MediaTranscoder $mediaTranscoder = null,
+		?RecommendationRepository $recommendationRepository = null,
+		?RecommendationCandidateSource $recommendationCandidates = null,
+		?RecommendationSnapshotCache $recommendationSnapshots = null,
+		?RecommendationService $recommendationService = null,
+		?StoryService $storyService = null,
+		?PostPinRepository $pinRepository = null,
+		?MediaCollectionRepository $mediaCollectionRepository = null,
+		?PinService $pinService = null,
+		?MediaCollectionService $mediaCollectionService = null,
+		?AccountDataRepository $accountDataRepository = null,
 	): self {
 		$clock ??= new SystemClock();
 		$pds = PdsConfig::enabled($config)
@@ -1391,22 +1409,28 @@ final readonly class Application
 			atprotoLabelers: $atprotoLabelers ?? new PdoAtprotoLabelerRepository($database),
 			atprotoPendingEvents: $atprotoPendingEvents ?? new PdoAtprotoPendingEventRepository($database),
 			atprotoVerifier: $atprotoVerifier,
-			recommendationRepository: new PdoRecommendationRepository($database),
-			recommendationCandidates: new PdoRecommendationCandidateSource($database),
-			recommendationSnapshots: new InMemoryRecommendationSnapshotCache(),
+			recommendationRepository: $recommendationRepository ?? new PdoRecommendationRepository($database),
+			recommendationCandidates: $recommendationCandidates ?? new PdoRecommendationCandidateSource($database),
+			recommendationSnapshots: $recommendationSnapshots ?? new InMemoryRecommendationSnapshotCache(),
+			recommendationService: $recommendationService,
 			storyRepository: $storyRepository ?? new PdoStoryRepository($database),
-			pinRepository: new PdoPostPinRepository($database),
-			mediaCollectionRepository: new PdoMediaCollectionRepository($database),
+			storyService: $storyService,
+			pinRepository: $pinRepository ?? new PdoPostPinRepository($database),
+			pinService: $pinService,
+			mediaCollectionRepository: $mediaCollectionRepository ?? new PdoMediaCollectionRepository($database),
+			mediaCollectionService: $mediaCollectionService,
 			linkCardRepository: $linkCardRepository ?? new PdoLinkCardRepository($database),
 			emojiCatalog: $emojiCatalog ?? new PdoEmojiCatalog($database),
 			gifCatalog: $gifCatalog ?? new PdoGifCatalog($database),
 			remoteEmojiRepository: $remoteEmojiRepository ?? new PdoRemoteEmojiRepository($database),
 			scheduledPostRepository: $scheduledPostRepository ?? new PdoScheduledPostRepository($database),
 			filterRuleRepository: $filterRuleRepository ?? new PdoFilterRuleRepository($database),
-			remotePollRepository: new PdoRemotePollRepository($database),
-			remotePollVoteRepository: new PdoRemotePollVoteRepository($database),
-			quoteGrantRepository: new PdoQuoteGrantRepository($database),
-				replyGrantRepository: new PdoReplyGrantRepository($database),
+			remotePollRepository: $remotePollRepository ?? new PdoRemotePollRepository($database),
+			remotePollVoteRepository: $remotePollVoteRepository ?? new PdoRemotePollVoteRepository($database),
+			quoteGrantRepository: $quoteGrantRepository ?? new PdoQuoteGrantRepository($database),
+			replyGrantRepository: $replyGrantRepository ?? new PdoReplyGrantRepository($database),
+			mediaProbe: $mediaProbe,
+			mediaTranscoder: $mediaTranscoder,
 			mediaProcessor: $mediaProcessor,
 			mediaRenditions: $mediaRenditions ?? new PdoMediaRenditionRepository($database),
 			blobStore: $blobStore,
@@ -1434,7 +1458,7 @@ final readonly class Application
 			atprotoDpop: $atprotoDpop,
 			pds: $pds,
 			pdsMigrations: $pdsMigrations,
-			accountDataRepository: new PdoAccountDataRepository($database),
+			accountDataRepository: $accountDataRepository ?? new PdoAccountDataRepository($database),
 			inboundBlocks: $inboundBlocks,
 			translationProvider: $translationProvider,
 			postDeliveries: $postDeliveries,
@@ -2345,10 +2369,10 @@ final readonly class Application
 		// The backfill uses the same media importer as the inbox. This lets a
 		// later run repair historical posts whose media was disabled or failed
 		// without creating a second post row.
-		$backfill = $httpClient === null
-			? null
-			: new RemoteOutboxBackfill(
+		$backfill = $httpClient instanceof BoundedHttpClient
+			? new RemoteOutboxBackfill(
 				$httpClient,
+				$resolver,
 				$remotePosts,
 				$remotePostFactory,
 				$followingRepository,
@@ -2359,7 +2383,8 @@ final readonly class Application
 				clock: $clock,
 				actors: $remoteActors,
 				boostChains: new BoostChainResolver($remotePosts),
-			);
+			)
+			: null;
 
 		// The queued backfill resumes from a durable checkpoint per actor, so
 		// a host only has to call schedule() once and drain the job queue.

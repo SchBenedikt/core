@@ -9,7 +9,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 384 routes in total; 89 use the
+`/api/mastodon/v2`). There are 384 routes in total; 94 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version

@@ -54,9 +54,11 @@ final class DocumentationTest extends TestCase
 	{
 		$manifest = Routes::manifest();
 		$total = count($manifest->routes());
+		$v2Prefix = (string) preg_replace('#/v1$#', '/v2', MastodonApiConfig::DEFAULT_PREFIX);
 		$compat = count(array_filter(
 			$manifest->routes(),
-			static fn (Route $route): bool => str_starts_with($route->path, MastodonApiConfig::DEFAULT_PREFIX . '/'),
+			static fn (Route $route): bool => str_starts_with($route->path, MastodonApiConfig::DEFAULT_PREFIX . '/')
+				|| str_starts_with($route->path, $v2Prefix . '/'),
 		));
 
 		self::assertStringContainsString(

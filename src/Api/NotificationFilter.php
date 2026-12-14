@@ -12,10 +12,12 @@ namespace AlohaSocial\Core\Api;
 use AlohaSocial\Core\Domain\Filter\FilterAction;
 use AlohaSocial\Core\Domain\Filter\FilterContext;
 use AlohaSocial\Core\Domain\Filter\FilterMatch;
+use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\PostRepository;
 use AlohaSocial\Core\Service\FilterService;
 use AlohaSocial\Core\Service\LocalAccountService;
 
+use function array_keys;
 use function array_slice;
 use function count;
 use function is_array;
@@ -68,8 +70,9 @@ final class NotificationFilter
 
 		$kept = [];
 		$hiddenUnread = 0;
+		$postsById = $this->loadPosts($notifications);
 		foreach ($notifications as $notification) {
-			$match = $this->matchFor($userId, $notification);
+			$match = $this->matchFor($userId, $notification, $postsById);
 			if ($match?->action === FilterAction::Hide) {
 				if (($notification['read'] ?? false) !== true) {
 					$hiddenUnread++;
@@ -217,16 +220,44 @@ final class NotificationFilter
 	}
 
 	/**
-	 * @param array<string, mixed> $notification
+	 * Loads every post a page of notifications names in one bounded read.
+	 *
+	 * The unread walk visits each raw page once, so per-row `find()` calls
+	 * made this O(unread) queries on every badge poll and list request.
+	 *
+	 * @param list<array<string, mixed>> $notifications
+	 *
+	 * @return array<string, Post>
 	 */
-	private function matchFor(string $userId, array $notification): ?FilterMatch
+	private function loadPosts(array $notifications): array
+	{
+		if ($this->posts === null) {
+			return [];
+		}
+
+		$ids = [];
+		foreach ($notifications as $notification) {
+			$postId = $notification['post_id'] ?? null;
+			if (is_string($postId) && $postId !== '') {
+				$ids[$postId] = true;
+			}
+		}
+
+		return $ids === [] ? [] : $this->posts->findMany(array_keys($ids));
+	}
+
+	/**
+	 * @param array<string, mixed> $notification
+	 * @param array<string, Post>  $postsById
+	 */
+	private function matchFor(string $userId, array $notification, array $postsById): ?FilterMatch
 	{
 		$postId = $notification['post_id'] ?? null;
-		if (!is_string($postId) || $this->posts === null || $this->filters === null) {
+		if (!is_string($postId) || $this->filters === null) {
 			return null;
 		}
 
-		$post = $this->posts->find($postId);
+		$post = $postsById[$postId] ?? null;
 		if ($post === null || $post->isDeleted()) {
 			return null;
 		}

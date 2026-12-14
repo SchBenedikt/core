@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Domain\Atproto;
 
+use AlohaSocial\Core\Protocol\Atproto\AtprotoPostRecord;
+
 /** Publisher variant that preserves the PDS-assigned content identifier. */
 interface AtprotoRecordPublisher extends AtprotoPublisher
 {

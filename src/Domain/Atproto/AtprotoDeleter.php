@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Domain\Atproto;
 
+use AlohaSocial\Core\Protocol\Atproto\AtprotoPostRecord;
+
 /**
  * Deletes one record from an AT Protocol PDS.
  *

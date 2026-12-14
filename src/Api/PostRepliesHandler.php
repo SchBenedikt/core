@@ -80,7 +80,7 @@ final class PostRepliesHandler implements Handler
 				$sort,
 				$this->reactions === null
 					? null
-					: static fn (array $postIds): array => $this->reactions->favouritesCountsForPosts($postIds),
+					: fn (array $postIds): array => $this->reactions->favouritesCountsForPosts($postIds),
 			);
 		} catch (PostNotFoundException) {
 			throw HttpException::notFound('Post not found.');

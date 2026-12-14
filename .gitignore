@@ -1,5 +1,6 @@
 /vendor/
 /.phpunit.cache/
+/.phpstan-cache/
 /.phpunit.result.cache
 /composer.phar
 /ui/node_modules/
