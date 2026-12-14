@@ -94,6 +94,10 @@ All notable changes to this project are documented here. The format follows
   bypassed by a peer-supplied outbox URL. Hosts whose HTTP client is not
   bounded get no backfill instead of an unchecked fetch. This changes the
   `RemoteOutboxBackfill` constructor signature.
+- The `discovery` capability now reflects whether a host actually supplied a
+  `DiscoverableAccountSource`: assemblies that only substitute the empty
+  in-memory source report `discovery` as not configured instead of enabled
+  while serving an empty directory. Serving behavior is unchanged.
 - The Mastodon timeline projections (home, account statuses, lists) resolve
   their page's local posts, remote rows and boost targets through bounded
   batch reads (`findMany`/`findByActivityIds`/`findPostsByObjectIds`) instead

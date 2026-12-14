@@ -996,7 +996,10 @@ final readonly class Application
 		$photoTagRepository ??= new InMemoryPhotoTagRepository();
 		$postDeliveries ??= new InMemoryPostDeliveryRepository();
 		$interactionDeliveries ??= new InMemoryInteractionDeliveryRepository();
-		$discoverableAccounts ??= new InMemoryDiscoverableAccountSource();
+		// No default discoverable source here: a null flows into assemble(),
+		// which substitutes the empty source for serving but reports the
+		// discovery capability as not configured — the directory would be
+		// empty, and the manifest must not claim otherwise.
 		$dismissedSuggestions ??= new InMemoryDismissedSuggestionRepository();
 		$peerCapabilities ??= new InMemoryPeerCapabilityStore();
 		$engagementTotals ??= new InMemoryRemoteEngagementTotalsStore();
@@ -1647,6 +1650,7 @@ final readonly class Application
 		$notificationSenders ??= new InMemoryNotificationSenderRepository();
 		$conversationMutes ??= new InMemoryConversationMuteRepository();
 		$hiddenDomainRepository ??= new InMemoryHiddenDomainRepository();
+		$discoveryConfigured = $discoverableAccounts !== null;
 		$discoverableAccounts ??= new InMemoryDiscoverableAccountSource();
 		$dismissedSuggestions ??= new InMemoryDismissedSuggestionRepository();
 		$teamRepository ??= new InMemoryTeamRepository();
@@ -2570,7 +2574,7 @@ final readonly class Application
 			'boosts' => Capability::enabled(),
 			'reactions' => Capability::enabled(),
 			'emoji' => Capability::enabled(),
-			'discovery' => Capability::enabled(),
+			'discovery' => Capability::fromAvailability($discoveryConfigured),
 			'media' => Capability::fromAvailability($mediaService !== null),
 			'remote_media' => Capability::fromAvailability($remoteMedia !== null),
 			'remote_threads' => Capability::fromAvailability($remoteThreadService !== null),

@@ -7,7 +7,7 @@
             "package_version": "0.8.0",
             "method": "derived: Routes::manifest() and the CapabilityManifest of Application::inMemory() at generation time",
             "route_manifest_sha256": "169fb110860ed640fd6983f63b15ac637cc735a9d85cb78ca1ad02834dbdcd75",
-            "capability_manifest_sha256": "90145df6f894f9b0cd9dad66fbd63b2632e0693585391eb3cf6b9768820b2b13"
+            "capability_manifest_sha256": "7093c27e7217513bd2f1a3ddbd7b7553c4681db777b16d8bcbee9e83cc1fbdee"
         },
         "nextcloud": {
             "label": "Nextcloud Social app",
