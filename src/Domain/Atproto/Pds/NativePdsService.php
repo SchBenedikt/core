@@ -786,7 +786,7 @@ final class NativePdsService
 		$proof = [$headCid => $commitBytes] + $path;
 		$proof[$record->cid->toString()] = $record->cbor;
 
-		return $this->carString($identity->head, $proof);
+		return $this->collectCar(Car::chunks($identity->head, $proof, false));
 	}
 
 	/** @return array{did: string, active: true, rev?: string} */
@@ -871,6 +871,24 @@ final class NativePdsService
 
 	public function getRepo(string $repo, ?string $since = null): string
 	{
+		return $this->collectCar($this->getRepoChunks($repo, $since));
+	}
+
+	/**
+	 * The repository CAR as a lazy chunk stream (header first, then one
+	 * chunk per block page or diff block). Validation and the diff
+	 * selection run eagerly when this method is called, so callers that
+	 * stream the result to an HTTP response still fail with a proper
+	 * error status before the first byte; a failure mid-iteration can
+	 * only be repository corruption (a block vanishing mid-export).
+	 * Peak memory while consuming is one export page plus one chunk —
+	 * duplicate-CID tracking is off because both sources (primary-key
+	 * pages, diff CID list) are unique by construction.
+	 *
+	 * @return iterable<string>
+	 */
+	public function getRepoChunks(string $repo, ?string $since = null): iterable
+	{
 		$identity = $this->identityForRepo($repo);
 		if ($identity->head === null) {
 			throw PdsError::repoNotFound('The repository has no commits.');
@@ -884,13 +902,51 @@ final class NativePdsService
 			$diffCids = $this->repoSince($identity, $since);
 		}
 
-		return $this->carString($identity->head, $this->exportBlocks($identity->did, $diffCids));
+		return Car::chunks($identity->head, $this->exportBlocks($identity->did, $diffCids), false);
+	}
+
+	/**
+	 * The repository CAR written to a bounded temporary stream
+	 * (php://temp spills to disk past its memory threshold), rewound
+	 * and ready to read. When $maxBytes is set the write refuses to
+	 * cross it (InvalidArgumentException) — an oversized export then
+	 * fails after at most limit+chunk bytes instead of materializing
+	 * the whole archive first. The caller owns the stream.
+	 *
+	 * @return resource
+	 */
+	public function getRepoTempStream(string $repo, ?string $since = null, ?int $maxBytes = null): mixed
+	{
+		$stream = fopen('php://temp/maxmemory:2097152', 'r+b');
+		if ($stream === false) {
+			throw PdsError::internal('A temporary export stream could not be opened.');
+		}
+
+		$written = 0;
+		try {
+			foreach ($this->getRepoChunks($repo, $since) as $chunk) {
+				$written += strlen($chunk);
+				if ($maxBytes !== null && $written > $maxBytes) {
+					throw new InvalidArgumentException('The repository export exceeds the size limit.');
+				}
+				if (fwrite($stream, $chunk) === false) {
+					throw PdsError::internal('The repository export could not be written to the temporary stream.');
+				}
+			}
+		} catch (\Throwable $e) {
+			fclose($stream);
+
+			throw $e;
+		}
+		rewind($stream);
+
+		return $stream;
 	}
 
 	/**
 	 * Blocks to emit for a CAR export, fetched one page (or one diff CID)
-	 * at a time: the archive streams through Car::writeTo, so exporting
-	 * a large repository holds one page plus the archive string instead
+	 * at a time: the archive streams through Car::chunks, so exporting
+	 * a large repository holds one page plus the current chunk instead
 	 * of the whole block table. A diff export emits exactly the CIDs
 	 * repoSince selected, in selection order.
 	 *
@@ -926,19 +982,20 @@ final class NativePdsService
 	}
 
 	/**
-	 * Collect a streamed CAR into the string the XRPC handlers return.
-	 * Peak memory is the archive plus one block at a time.
+	 * Collect streamed CAR chunks into the one string the string-returning
+	 * callers need. Peak memory is the archive plus the current chunk:
+	 * no intermediate chunk list and no second full copy via implode.
 	 *
-	 * @param iterable<string, string> $blocks
+	 * @param iterable<string> $chunks
 	 */
-	private function carString(Cid $root, iterable $blocks): string
+	private function collectCar(iterable $chunks): string
 	{
-		$chunks = [];
-		Car::writeTo($root, $blocks, static function (string $chunk) use (&$chunks): void {
-			$chunks[] = $chunk;
-		});
+		$car = '';
+		foreach ($chunks as $chunk) {
+			$car .= $chunk;
+		}
 
-		return implode('', $chunks);
+		return $car;
 	}
 
 	/**
@@ -1085,7 +1142,7 @@ final class NativePdsService
 			}
 		};
 
-		return $this->carString($root, $selected());
+		return $this->collectCar(Car::chunks($root, $selected(), false));
 	}
 
 	/**

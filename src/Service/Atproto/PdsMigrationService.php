@@ -593,12 +593,19 @@ final class PdsMigrationService
 		}
 
 		$snapshot = $this->pds->moveOutSnapshot($migration->localUserId);
-		$car = $this->pds->getRepo($snapshot['did']);
-		if ($car === '') {
-			throw PdsMigrationException::upstream('The repository export came back empty.');
-		}
-		if (strlen($car) > self::MAX_CAR_BYTES) {
+		// Bounded temp stream: the size limit is enforced while the
+		// archive is written (spilling to disk), so an oversized export
+		// fails without ever materializing beyond the limit. Only the
+		// accepted archive is read back for the blob store put below.
+		try {
+			$stream = $this->pds->getRepoTempStream($snapshot['did'], null, self::MAX_CAR_BYTES);
+		} catch (InvalidArgumentException) {
 			throw PdsMigrationException::upstream('The repository export exceeds the migration size limit.');
+		}
+		$car = stream_get_contents($stream);
+		fclose($stream);
+		if (!is_string($car) || $car === '') {
+			throw PdsMigrationException::upstream('The repository export came back empty.');
 		}
 
 		$path = 'pds/migrations/' . $migration->id . '/repository.car';

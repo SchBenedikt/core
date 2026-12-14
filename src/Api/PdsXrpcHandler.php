@@ -244,9 +244,16 @@ final class PdsXrpcHandler implements Handler
 			throw new XrpcException(400, 'InvalidRequest', 'did is required.');
 		}
 
-		return new Response(200, [
-			'Content-Type' => 'application/vnd.ipld.car',
-		], $pds->getRepo($repo, $request->queryParam('since')));
+		// getRepoChunks validates eagerly (unknown repo, missing head,
+		// diff selection) so those failures still map to an error status
+		// here; the archive itself then streams chunk by chunk instead
+		// of being assembled into one string first.
+		$chunks = $pds->getRepoChunks($repo, $request->queryParam('since'));
+
+		return Response::stream(
+			static fn (): iterable => $chunks,
+			['Content-Type' => 'application/vnd.ipld.car'],
+		);
 	}
 
 	private function getLatestCommit(Request $request, NativePdsService $pds): Response

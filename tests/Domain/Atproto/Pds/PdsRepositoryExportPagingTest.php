@@ -12,6 +12,7 @@ namespace AlohaSocial\Core\Tests\Domain\Atproto\Pds;
 use AlohaSocial\Core\Domain\Atproto\Pds\InMemoryPdsRepository;
 use AlohaSocial\Core\Domain\Atproto\Pds\NativePdsService;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsBlob;
+use AlohaSocial\Core\Domain\Atproto\Pds\PdsError;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRepository;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsSchema;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdoPdsRepository;
@@ -21,6 +22,7 @@ use AlohaSocial\Core\Platform\Db\PdoConnection;
 use AlohaSocial\Core\Protocol\Atproto\Repository\Cid;
 use AlohaSocial\Core\Security\OpenSslSecretBox;
 use DateTimeImmutable;
+use InvalidArgumentException;
 use PDO;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -126,6 +128,55 @@ final class PdsRepositoryExportPagingTest extends TestCase
 			array_map(static fn (PdsBlob $blob): string => $blob->cid, $firstPage),
 			array_map(static fn (PdsBlob $blob): string => $blob->cid, $repository->blobsPage($did, 2, '')),
 		);
+	}
+
+	#[DataProvider('repositories')]
+	public function testGetRepoChunksConcatenateToTheStringExport(PdsRepository $repository): void
+	{
+		[$service, $did] = $this->world($repository);
+		$this->createPost($service, 'one', 'first');
+		$this->createPost($service, 'two', 'second');
+
+		$chunks = iterator_to_array($service->getRepoChunks($did));
+		self::assertGreaterThan(1, count($chunks), 'header plus at least one block chunk');
+		self::assertSame($service->getRepo($did), implode('', $chunks));
+	}
+
+	#[DataProvider('repositories')]
+	public function testGetRepoChunksValidatesEagerly(PdsRepository $repository): void
+	{
+		[$service] = $this->world($repository);
+
+		// The call itself must fail (not the first iteration): handlers
+		// rely on eager validation to answer with an error status
+		// before any byte is streamed.
+		$this->expectException(PdsError::class);
+		$service->getRepoChunks('did:plc:does-not-exist');
+	}
+
+	#[DataProvider('repositories')]
+	public function testGetRepoTempStreamIsBoundedAndRewound(PdsRepository $repository): void
+	{
+		[$service, $did] = $this->world($repository);
+		$this->createPost($service, 'one', 'first');
+
+		$stream = $service->getRepoTempStream($did);
+		try {
+			self::assertSame(0, ftell($stream), 'temp stream is rewound for the caller');
+			self::assertSame($service->getRepo($did), stream_get_contents($stream));
+		} finally {
+			fclose($stream);
+		}
+
+		$limited = $service->getRepoTempStream($did, null, 1_000_000);
+		fclose($limited);
+
+		try {
+			$service->getRepoTempStream($did, null, 10);
+			self::fail('a 10-byte limit must refuse this export');
+		} catch (InvalidArgumentException $exception) {
+			self::assertStringContainsString('exceeds the size limit', $exception->getMessage());
+		}
 	}
 
 	/** @return array{NativePdsService, string} */

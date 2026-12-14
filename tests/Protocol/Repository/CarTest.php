@@ -104,6 +104,38 @@ final class CarTest extends TestCase
 		});
 	}
 
+	public function testChunksStreamsTheSameArchiveAsEncodeFromAGenerator(): void
+	{
+		$car = Car::decode(hex2bin(self::CAR_HEX));
+		$blocks = function () use ($car): iterable {
+			foreach ($car->blocks as $cid => $bytes) {
+				yield $cid => $bytes;
+			}
+		};
+
+		$chunks = iterator_to_array(Car::chunks($car->root, $blocks()));
+
+		self::assertSame(self::CAR_HEX, bin2hex(implode('', $chunks)));
+		self::assertSame(count($car->blocks) + 1, count($chunks));
+	}
+
+	public function testChunksCanSkipDuplicateTrackingWhenUniquenessIsGuaranteed(): void
+	{
+		$car = Car::decode(hex2bin(self::CAR_HEX));
+		$rootKey = $car->root->toString();
+		$blocks = function () use ($car, $rootKey): iterable {
+			yield $rootKey => $car->blocks[$rootKey];
+			yield $rootKey => $car->blocks[$rootKey];
+		};
+
+		// Default tracking refuses the repeat (covered above via writeTo);
+		// opting out yields both copies — export sources that are unique
+		// by construction (primary-key pages, map keys) skip the seen-set.
+		$chunks = iterator_to_array(Car::chunks($car->root, $blocks(), false));
+
+		self::assertCount(3, $chunks);
+	}
+
 	public function testWriteToRefusesABlockWhoseBytesDoNotMatchItsCid(): void
 	{
 		$car = Car::decode(hex2bin(self::CAR_HEX));
