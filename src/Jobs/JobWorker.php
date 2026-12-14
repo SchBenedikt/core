@@ -53,6 +53,59 @@ final class JobWorker
 			$handled++;
 			$this->observe('reserved', $job);
 
+			// A long-running earlier job can leave a later job in this
+			// batch waiting past the renew threshold. Renew its lease
+			// before handling it; a queue that cannot renew never changes
+			// behaviour here.
+			if ($this->queue instanceof LeaseRenewableJobQueue && $job->reservedAt !== null) {
+				$now = $this->clock->now();
+				$age = $now->getTimestamp() - $job->reservedAt->getTimestamp();
+
+				if ($age >= LeaseRenewableJobQueue::RENEW_AFTER_SECONDS) {
+					$renewed = null;
+					$renewFailed = false;
+					try {
+						$renewed = $this->queue->renew($job, $now);
+					} catch (Throwable $exception) {
+						$renewFailed = true;
+						$this->logger->warning(
+							'Job {id} of type {type} could not renew its lease with {code}: {message}',
+							[
+								'id' => $job->id,
+								'type' => $job->type,
+								'code' => JobFailureCode::LEASE_LOST,
+								'message' => $exception->getMessage(),
+								'exception' => $exception,
+							],
+						);
+					}
+
+					if ($renewed === null) {
+						// The lease was lost (or could not be renewed):
+						// another worker owns the reservation now, so
+						// handling, completing, failing or dead-lettering
+						// it here would corrupt the new owner's work.
+						// Leave the foreign reservation intact.
+						if (!$renewFailed) {
+							$this->logger->warning(
+								'Job {id} of type {type} lost its lease before handling with {code}: another worker owns the reservation',
+								[
+									'id' => $job->id,
+									'type' => $job->type,
+									'code' => JobFailureCode::LEASE_LOST,
+								],
+							);
+						}
+
+						$this->observe('abandoned', $job);
+
+						continue;
+					}
+
+					$job = $renewed;
+				}
+			}
+
 			if ($this->isBlockedByAccountDeletion($job)) {
 				$this->observe('abandoned', $job);
 				try {

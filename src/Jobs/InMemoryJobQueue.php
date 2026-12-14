@@ -22,7 +22,7 @@ use Throwable;
  * database, and it implements the same retry and dead-letter rules the
  * durable queue must implement.
  */
-final class InMemoryJobQueue implements JobQueue
+final class InMemoryJobQueue implements LeaseRenewableJobQueue
 {
 	/** After this many failed attempts a job is not retried again. */
 	public const MAX_ATTEMPTS = 5;
@@ -95,11 +95,49 @@ final class InMemoryJobQueue implements JobQueue
 			}
 
 			unset($this->pending[$job->id]);
-			$this->reserved[$job->id] = $job;
-			$reserved[] = $job;
+			$reservedJob = new Job(
+				$job->id,
+				$job->type,
+				$job->payload,
+				$job->availableAt,
+				$job->attempts,
+				$job->subject,
+				Time::toSecondPrecision($now),
+			);
+			$this->reserved[$job->id] = $reservedJob;
+			$reserved[] = $reservedJob;
 		}
 
 		return $reserved;
+	}
+
+	public function renew(Job $job, DateTimeImmutable $now): ?Job
+	{
+		if ($job->reservedAt === null) {
+			return null;
+		}
+
+		$stored = $this->reserved[$job->id] ?? null;
+		if ($stored === null || $stored->reservedAt === null) {
+			return null;
+		}
+
+		if (Time::format(Time::toSecondPrecision($stored->reservedAt)) !== Time::format(Time::toSecondPrecision($job->reservedAt))) {
+			return null;
+		}
+
+		$renewed = new Job(
+			$stored->id,
+			$stored->type,
+			$stored->payload,
+			$stored->availableAt,
+			$stored->attempts,
+			$stored->subject,
+			Time::toSecondPrecision($now),
+		);
+		$this->reserved[$job->id] = $renewed;
+
+		return $renewed;
 	}
 
 	public function cancelBySubject(JobSubject $subject): int
@@ -119,12 +157,20 @@ final class InMemoryJobQueue implements JobQueue
 
 	public function complete(Job $job): void
 	{
+		if ($job->reservedAt !== null && !$this->isCurrentReservation($job)) {
+			return;
+		}
+
 		unset($this->reserved[$job->id]);
 	}
 
 	public function deadLetter(Job $job, Throwable $error, DateTimeImmutable $now): void
 	{
 		if (!isset($this->reserved[$job->id])) {
+			return;
+		}
+
+		if ($job->reservedAt !== null && !$this->isCurrentReservation($job)) {
 			return;
 		}
 
@@ -210,6 +256,16 @@ final class InMemoryJobQueue implements JobQueue
 	public function deadLetterCount(): int
 	{
 		return count($this->dead);
+	}
+
+	private function isCurrentReservation(Job $job): bool
+	{
+		$stored = $this->reserved[$job->id] ?? null;
+		if ($stored === null || $stored->reservedAt === null || $job->reservedAt === null) {
+			return false;
+		}
+
+		return Time::format(Time::toSecondPrecision($stored->reservedAt)) === Time::format(Time::toSecondPrecision($job->reservedAt));
 	}
 
 	/**
