@@ -267,7 +267,14 @@ final class InboxService
 			};
 		} catch (Throwable $exception) {
 			// A bad request must not burn the activity id: the peer may fix
-			// its document and deliver the very same activity again.
+			// its document and deliver the very same activity again. This is
+			// safe after a committed persist, too: the handlers run their
+			// post-persist steps (reply/reblog notification, pending early
+			// Update) INSIDE the persist closure, so a failure either rolls
+			// the whole step back (transactional hosts) or leaves the retry
+			// to heal them idempotently on re-delivery (see handleCreate's
+			// retransmission branch). Keep it that way: new steps after a
+			// persist call must move into the closure, not after it.
 			$this->replay->release($activityId);
 
 			throw $exception;
@@ -384,6 +391,15 @@ final class InboxService
 		$replacePlaceholder = false;
 		if ($existing !== null && $existing->actorId === $post->actorId) {
 			if ($existing->activityId !== $post->objectId) {
+				// Retransmission of an already stored post. Heal the
+				// post-persist steps that a failed first attempt may have
+				// skipped (notification for a local parent, a pending
+				// early Update): both are idempotent — the notification id
+				// is deterministic and the pending take is one-shot — so a
+				// fully successful first delivery simply no-ops here.
+				$this->notifyForLocalReply($post, $actor);
+				$this->applyPendingUpdate($post, $actor);
+
 				return;
 			}
 
@@ -413,18 +429,24 @@ final class InboxService
 			);
 		}
 
+		// Reply interaction, the parent author's notification and a pending
+		// early Update commit or roll back WITH the post: outside this
+		// closure a failure after the insert would strand all three beyond
+		// the reach of a retry (the stored row short-circuits delivery).
 		$this->persistRemotePostAndStreamEvent(
 			$post,
 			$activity,
 			$replacePlaceholder,
 			$actor->followersUrl,
-			fn () => $this->publishReplyInteraction($post, $actor),
-		);
-		$this->notifyForLocalReply($post, $actor);
+			function () use ($post, $actor): void {
+				$this->publishReplyInteraction($post, $actor);
+				$this->notifyForLocalReply($post, $actor);
 
-		// An Update that arrived before this Create is applied now, so the
-		// first version the timeline shows is the one the author last wrote.
-		$this->applyPendingUpdate($post, $actor);
+				// An Update that arrived before this Create is applied now, so the
+				// first version the timeline shows is the one the author last wrote.
+				$this->applyPendingUpdate($post, $actor);
+			},
+		);
 	}
 
 	/**
@@ -679,7 +701,19 @@ final class InboxService
 			return;
 		}
 
-		$persist = function () use ($post, $activity, $actor): void {
+		// A stored boost under this activity id means a previous attempt
+		// persisted and then failed after (or the peer retries a delivered
+		// boost): heal the target author's notification — idempotent by
+		// deterministic notification id — instead of re-inserting into the
+		// primary key and looping on replayed_activity.
+		$storedBoost = $this->remotePosts->findByActivityId($post->activityId);
+		if ($storedBoost !== null && $storedBoost->deletedAt === null) {
+			$this->notifyForLocalReblog($objectId, $actor);
+
+			return;
+		}
+
+		$persist = function () use ($post, $activity, $actor, $objectId): void {
 			$this->insertRemotePost($post);
 
 			// The media import job commits with the boost row, like the
@@ -704,6 +738,10 @@ final class InboxService
 					Time::format($post->publishedAt),
 				);
 			}
+
+			// The target author's reblog notification commits or rolls back
+			// with the boost row, for the same reason as in handleCreate().
+			$this->notifyForLocalReblog($objectId, $actor);
 		};
 
 		if ($this->transactions === null) {
@@ -711,8 +749,6 @@ final class InboxService
 		} else {
 			$this->transactions->transaction($persist);
 		}
-
-		$this->notifyForLocalReblog($objectId, $actor);
 	}
 
 	private function notifyForLocalReply(RemotePost $reply, RemoteActor $actor): void
