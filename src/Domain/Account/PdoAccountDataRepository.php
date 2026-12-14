@@ -509,6 +509,8 @@ final class PdoAccountDataRepository implements AccountDataRepository
 			PdsSchema::PLC_TABLE,
 			PdsSchema::BLOB_TABLE,
 			PdsSchema::EVENT_TABLE,
+			PdsSchema::BLOB_REF_TABLE,
+			PdsSchema::META_TABLE,
 		]);
 		sort($tables);
 
@@ -851,6 +853,8 @@ final class PdoAccountDataRepository implements AccountDataRepository
 			PdsSchema::PLC_TABLE => 'did, cid',
 			PdsSchema::BLOB_TABLE => 'did, cid',
 			PdsSchema::EVENT_TABLE => 'seq',
+			PdsSchema::BLOB_REF_TABLE => 'did, cid, collection, rkey',
+			PdsSchema::META_TABLE => 'did, meta_key',
 		];
 
 		$didScope = 'did IN (SELECT did FROM ' . PdsSchema::IDENTITY_TABLE . ' WHERE local_user_id = :user)';
@@ -902,6 +906,8 @@ final class PdoAccountDataRepository implements AccountDataRepository
 			PdsSchema::PLC_TABLE,
 			PdsSchema::BLOB_TABLE,
 			PdsSchema::EVENT_TABLE,
+			PdsSchema::BLOB_REF_TABLE,
+			PdsSchema::META_TABLE,
 		] as $table) {
 			if (!$this->tableExists($table)) {
 				continue;
