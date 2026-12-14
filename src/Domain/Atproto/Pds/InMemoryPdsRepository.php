@@ -148,6 +148,45 @@ final class InMemoryPdsRepository implements PdsRepository
 		return count($this->records[$did] ?? []);
 	}
 
+	public function recordsPage(string $did, string $collection, int $limit, ?string $cursor, bool $reverse): array
+	{
+		$records = [];
+		foreach ($this->records[$did] ?? [] as $record) {
+			if ($record->collection !== $collection) {
+				continue;
+			}
+			if ($cursor !== null && $cursor !== '') {
+				$comparison = strcmp($record->rkey, $cursor);
+				if ($reverse ? $comparison >= 0 : $comparison <= 0) {
+					continue;
+				}
+			}
+			$records[] = $record;
+		}
+
+		usort(
+			$records,
+			static fn (PdsRecord $left, PdsRecord $right): int => $reverse
+				? strcmp($right->rkey, $left->rkey)
+				: strcmp($left->rkey, $right->rkey),
+		);
+
+		return array_slice($records, 0, max(1, $limit));
+	}
+
+	public function collections(string $did): array
+	{
+		$collections = [];
+		foreach ($this->records[$did] ?? [] as $record) {
+			$collections[$record->collection] = true;
+		}
+
+		$names = array_keys($collections);
+		sort($names);
+
+		return $names;
+	}
+
 	public function record(string $did, string $collection, string $rkey): ?PdsRecord
 	{
 		return $this->records[$did][$collection . '/' . $rkey] ?? null;
