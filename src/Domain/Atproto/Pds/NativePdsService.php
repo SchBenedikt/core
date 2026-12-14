@@ -44,9 +44,6 @@ final class NativePdsService
 {
 	private const MAX_RECORDS = 10_000;
 
-	/** Blocks fetched per page while streaming a CAR export. */
-	private const EXPORT_PAGE_SIZE = 200;
-
 	private const MAX_WRITES = 200;
 
 	private const MAX_BLOB_BYTES = 5_242_880;
@@ -876,14 +873,18 @@ final class NativePdsService
 
 	/**
 	 * The repository CAR as a lazy chunk stream (header first, then one
-	 * chunk per block page or diff block). Validation and the diff
-	 * selection run eagerly when this method is called, so callers that
-	 * stream the result to an HTTP response still fail with a proper
-	 * error status before the first byte; a failure mid-iteration can
-	 * only be repository corruption (a block vanishing mid-export).
-	 * Peak memory while consuming is one export page plus one chunk —
-	 * duplicate-CID tracking is off because both sources (primary-key
-	 * pages, diff CID list) are unique by construction.
+	 * chunk per block). The export is pinned to the head commit read
+	 * here: a full export walks only the tree reachable from that
+	 * commit's data root, a diff export emits only the CID list selected
+	 * against it. Blocks are content-addressed and never deleted or
+	 * rewritten, so concurrent writes after the pin can neither leak
+	 * into the archive nor remove blocks it still needs — the stream
+	 * is a consistent snapshot of the pinned head. Validation and the
+	 * diff selection run eagerly, so callers streaming to an HTTP
+	 * response still fail with a proper error status before the first
+	 * byte; a failure mid-iteration can only be repository corruption.
+	 * Duplicate tracking is off because both sources (tree walk,
+	 * diff CID list) are unique by construction.
 	 *
 	 * @return iterable<string>
 	 */
@@ -893,16 +894,17 @@ final class NativePdsService
 		if ($identity->head === null) {
 			throw PdsError::repoNotFound('The repository has no commits.');
 		}
-		if ($this->repository->block($identity->did, $identity->head->toString()) === null) {
+		$headCommit = $this->repository->commitByCid($identity->did, $identity->head->toString());
+		if ($headCommit === null || $this->repository->block($identity->did, $identity->head->toString()) === null) {
 			throw PdsError::internal('The repository head block is missing.');
 		}
 
 		$diffCids = null;
 		if ($since !== null && $since !== '') {
-			$diffCids = $this->repoSince($identity, $since);
+			$diffCids = $this->repoSince($identity, $headCommit, $since);
 		}
 
-		return Car::chunks($identity->head, $this->exportBlocks($identity->did, $diffCids), false);
+		return Car::chunks($headCommit->cid, $this->exportBlocks($identity->did, $headCommit, $diffCids), false);
 	}
 
 	/**
@@ -944,17 +946,18 @@ final class NativePdsService
 	}
 
 	/**
-	 * Blocks to emit for a CAR export, fetched one page (or one diff CID)
-	 * at a time: the archive streams through Car::chunks, so exporting
-	 * a large repository holds one page plus the current chunk instead
-	 * of the whole block table. A diff export emits exactly the CIDs
-	 * repoSince selected, in selection order.
+	 * Blocks to emit for a CAR export pinned at $headCommit, fetched one
+	 * at a time: a diff export emits exactly the CIDs repoSince selected;
+	 * a full export emits the head commit block plus every block
+	 * reachable from its MST root — nothing newer (concurrent commits),
+	 * nothing orphaned or deleted. Peak memory while consuming is the
+	 * walk's seen-CID set plus the current chunk.
 	 *
 	 * @param list<string>|null $onlyCids
 	 *
 	 * @return iterable<string, string>
 	 */
-	private function exportBlocks(string $did, ?array $onlyCids): iterable
+	private function exportBlocks(string $did, PdsCommit $headCommit, ?array $onlyCids): iterable
 	{
 		if ($onlyCids !== null) {
 			foreach ($onlyCids as $cid) {
@@ -965,18 +968,58 @@ final class NativePdsService
 			return;
 		}
 
-		$cursor = null;
-		while (true) {
-			$page = $this->repository->blocksPage($did, self::EXPORT_PAGE_SIZE, $cursor);
-			if ($page === []) {
-				return;
+		yield $headCommit->cid->toString() => $headCommit->bytes;
+		$load = fn (string $cid): ?string => $this->repository->block($did, $cid);
+		foreach ($this->walkTree($headCommit->dataCid, $load, true) as $entry) {
+			yield $entry['cid'] => $entry['bytes'];
+		}
+	}
+
+	/**
+	 * Depth-first walk of the MST under $dataRoot, yielding each
+	 * reachable block once: tree nodes always (their bytes are needed
+	 * to descend), record blocks only when $loadRecords is set — the
+	 * CID-stream mode used for diff selection never fetches record
+	 * bytes. A repeated CID (a cycle in a corrupt tree, or the same
+	 * record block stored under two keys) is yielded once.
+	 *
+	 * @param callable(string): ?string $load
+	 *
+	 * @return iterable<array{cid: string, bytes: ?string}>
+	 */
+	private function walkTree(Cid $dataRoot, callable $load, bool $loadRecords): iterable
+	{
+		$seen = [];
+		$stack = [$dataRoot];
+		while ($stack !== []) {
+			$cid = array_pop($stack);
+			$key = $cid->toString();
+			if (isset($seen[$key])) {
+				continue;
 			}
-			foreach ($page as $cid => $bytes) {
-				$cursor = $cid;
-				yield $cid => $bytes;
+			$seen[$key] = true;
+
+			$bytes = $load($key) ?? throw PdsError::internal('A repository block is missing.');
+			$node = MstNode::decode($cid, $bytes);
+			yield ['cid' => $key, 'bytes' => $bytes];
+
+			if ($node->left !== null) {
+				$stack[] = $node->left;
 			}
-			if (count($page) < self::EXPORT_PAGE_SIZE) {
-				return;
+			foreach ($node->entries as $entry) {
+				$valueKey = $entry->value->toString();
+				if (!isset($seen[$valueKey])) {
+					$seen[$valueKey] = true;
+					yield [
+						'cid' => $valueKey,
+						'bytes' => $loadRecords
+							? ($load($valueKey) ?? throw PdsError::internal('A record block is missing.'))
+							: null,
+					];
+				}
+				if ($entry->right !== null) {
+					$stack[] = $entry->right;
+				}
 			}
 		}
 	}
@@ -999,39 +1042,41 @@ final class NativePdsService
 	}
 
 	/**
-	 * CIDs reachable from the current head but not from an earlier commit,
-	 * or null when the export must fall back to a complete CAR.
+	 * CIDs reachable from the pinned head commit but not from an earlier
+	 * commit, or null when the export must fall back to a complete CAR.
 	 *
 	 * An unknown or non-ancestor rev falls back to a complete export instead of
-	 * producing a CAR a client cannot apply. The current commit is always the
+	 * producing a CAR a client cannot apply. The pinned commit is always the
 	 * root, even when it was requested through `since`. Only CID strings are
 	 * collected here: the ancestor walk loads one commit at a time and the
-	 * tree walks load MST nodes only, so a sync request costs one lazy
-	 * chain walk instead of the whole block table plus commit history.
-	 * Block bytes for the diff are fetched later by exportBlocks.
+	 * tree walks load MST nodes only (never record bytes), so a sync request
+	 * costs one lazy chain walk instead of the whole block table plus commit
+	 * history. Memory is the old tree's CID set plus the diff list — the
+	 * current tree is streamed past the set, not materialized as a second
+	 * map. Block bytes for the diff are fetched later by exportBlocks.
 	 *
 	 * @return list<string>|null
 	 */
-	private function repoSince(PdsIdentity $identity, string $since): ?array
+	private function repoSince(PdsIdentity $identity, PdsCommit $current, string $since): ?array
 	{
 		$old = $this->repository->commitByRev($identity->did, $since);
 		if ($old === null) {
 			return null;
 		}
 
-		$current = $identity->head === null
-			? null
-			: $this->repository->commitByCid($identity->did, $identity->head->toString());
-		if ($current === null || !$this->isAncestor($identity->did, $old, $current)) {
+		if (!$this->isAncestor($identity->did, $old, $current)) {
 			return null;
 		}
 
 		$load = fn (string $cid): ?string => $this->repository->block($identity->did, $cid);
-		$oldBlocks = $this->reachableCids($old->dataCid, $load);
+		$oldBlocks = [];
+		foreach ($this->walkTree($old->dataCid, $load, false) as $entry) {
+			$oldBlocks[$entry['cid']] = true;
+		}
 		$diff = [];
-		foreach (array_keys($this->reachableCids($current->dataCid, $load)) as $cid) {
-			if (!isset($oldBlocks[$cid])) {
-				$diff[] = $cid;
+		foreach ($this->walkTree($current->dataCid, $load, false) as $entry) {
+			if (!isset($oldBlocks[$entry['cid']])) {
+				$diff[] = $entry['cid'];
 			}
 		}
 		$diff[] = $current->cid->toString();
@@ -1059,46 +1104,6 @@ final class NativePdsService
 			}
 			$cursor = $next;
 		}
-	}
-
-	/**
-	 * Every CID reachable from an MST root: tree nodes and record values.
-	 * Node bytes load through $load as the walk reaches them; record
-	 * block bytes are never fetched here (only their CIDs are collected),
-	 * which is what keeps a diff walk proportional to the tree shape
-	 * instead of the repository size.
-	 *
-	 * @param callable(string): ?string $load
-	 *
-	 * @return array<string, true>
-	 */
-	private function reachableCids(Cid $dataRoot, callable $load): array
-	{
-		$selected = [];
-		$stack = [$dataRoot];
-		while ($stack !== []) {
-			$cid = array_pop($stack);
-			$key = $cid->toString();
-			if (isset($selected[$key])) {
-				continue;
-			}
-
-			$bytes = $load($key) ?? throw PdsError::internal('A repository block is missing.');
-			$selected[$key] = true;
-
-			$node = MstNode::decode($cid, $bytes);
-			if ($node->left !== null) {
-				$stack[] = $node->left;
-			}
-			foreach ($node->entries as $entry) {
-				$selected[$entry->value->toString()] = true;
-				if ($entry->right !== null) {
-					$stack[] = $entry->right;
-				}
-			}
-		}
-
-		return $selected;
 	}
 
 	/**

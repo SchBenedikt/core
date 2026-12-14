@@ -168,6 +168,15 @@ All notable changes to this project are documented here. The format follows
   every record — reply checks and rkey generation resolve on demand
   (batch overlay for `applyWrites`), record limits use `countRecords()`.
   Firehose commit CARs now carry only the new blocks.
+- Native PDS CAR exports are snapshot-consistent: `getRepo` pins the
+  head commit at call time and a full export streams only the blocks
+  reachable from that commit's MST root (plus the commit block), so
+  concurrent writes can neither leak into the archive nor remove blocks
+  it needs — previously a paged scan over the whole block table could
+  include newer/orphaned blocks depending on write timing. Diff exports
+  keep their pinned CID selection; `repoSince` now streams the current
+  tree past the old CID set instead of materializing both maps, and the
+  now-unused `blocksPage()` port method is removed.
 - Native PDS `getRepo` now streams end to end: `getRepoChunks()` yields
   the archive chunk by chunk (the XRPC handler answers with
   `Response::stream`), `getRepoTempStream()` writes it to a bounded

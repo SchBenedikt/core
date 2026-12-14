@@ -421,27 +421,6 @@ final class PdoPdsRepository implements PdsRepository
 		return $row === null ? null : (base64_decode((string) $row['block_cbor'], true) ?: '');
 	}
 
-	public function blocksPage(string $did, int $limit, ?string $cursor): array
-	{
-		$limit = max(1, $limit);
-		$sql = 'SELECT cid, block_cbor FROM ' . PdsSchema::BLOCK_TABLE . ' WHERE did = ?';
-		$parameters = [$did];
-		if ($cursor !== null && $cursor !== '') {
-			$sql .= ' AND cid > ?';
-			$parameters[] = $cursor;
-		}
-		// Clamped int interpolated, mirroring recordsPage(): several
-		// drivers reject bound LIMIT parameters.
-		$sql .= ' ORDER BY cid ASC LIMIT ' . $limit;
-
-		$page = [];
-		foreach ($this->database->fetchAll($sql, $parameters) as $row) {
-			$page[(string) $row['cid']] = base64_decode((string) $row['block_cbor'], true) ?: '';
-		}
-
-		return $page;
-	}
-
 	public function plcOperations(string $did): array
 	{
 		$rows = $this->database->fetchAll(
