@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Tests\Jobs;
 
 use AlohaSocial\Core\Jobs\JobQueue;
 use AlohaSocial\Core\Jobs\JobSchema;
+use AlohaSocial\Core\Jobs\JobSubject;
 use AlohaSocial\Core\Jobs\PdoJobQueue;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
 use AlohaSocial\Core\Platform\Db\Connection;
@@ -145,6 +146,79 @@ final class PdoJobQueueTest extends JobQueueTestCase
 		self::assertCount(1, $retried);
 		self::assertSame(1, $retried[0]->attempts);
 		self::assertSame($reserved[0]->id, $retried[0]->id);
+	}
+
+	public function testRenewExtendsTheLeaseAndAStaleCopyCannotRenewAgain(): void
+	{
+		$queue = new PdoJobQueue($this->connection(), $this->clock, new SequenceIdGenerator('job-'));
+		$queue->push('deliver', ['inbox' => 'https://remote.example/inbox'], null, JobSubject::account('alice'));
+
+		$reserved = $queue->reserve(10, $this->clock->now());
+		self::assertCount(1, $reserved);
+		self::assertNotNull($reserved[0]->reservedAt);
+		self::assertSame(Time::format($this->clock->now()), Time::format($reserved[0]->reservedAt));
+
+		$this->clock->advance(60);
+		$renewed = $queue->renew($reserved[0], $this->clock->now());
+
+		self::assertNotNull($renewed);
+		self::assertSame($reserved[0]->id, $renewed->id);
+		self::assertSame('deliver', $renewed->type);
+		self::assertSame(['inbox' => 'https://remote.example/inbox'], $renewed->payload);
+		self::assertEquals(JobSubject::account('alice'), $renewed->subject);
+		self::assertSame($reserved[0]->attempts, $renewed->attempts);
+		self::assertNotNull($renewed->reservedAt);
+		self::assertSame(Time::format($this->clock->now()), Time::format($renewed->reservedAt));
+
+		$this->clock->advance(60);
+		self::assertNull($queue->renew($reserved[0], $this->clock->now()));
+
+		$renewedAgain = $queue->renew($renewed, $this->clock->now());
+		self::assertNotNull($renewedAgain);
+		self::assertNotNull($renewedAgain->reservedAt);
+		self::assertSame(Time::format($this->clock->now()), Time::format($renewedAgain->reservedAt));
+
+		$queue->complete($renewedAgain);
+		self::assertSame([], $queue->reserve(10, $this->clock->now()));
+	}
+
+	public function testRenewAnUnreservedJobReturnsNull(): void
+	{
+		$queue = new PdoJobQueue($this->connection(), $this->clock, new SequenceIdGenerator('job-'));
+		$job = $queue->push('deliver', []);
+
+		self::assertNull($job->reservedAt);
+		self::assertNull($queue->renew($job, $this->clock->now()));
+	}
+
+	public function testALeaseStolenAfterTheReservationTtlCannotBeRenewedOrFencedOut(): void
+	{
+		$queueA = new PdoJobQueue($this->connection(), $this->clock, new SequenceIdGenerator('job-'));
+		$queueA->push('deliver', []);
+
+		$reservedA = $queueA->reserve(10, $this->clock->now());
+		self::assertCount(1, $reservedA);
+
+		$this->clock->advance(PdoJobQueue::RESERVATION_SECONDS + 1);
+
+		$queueB = new PdoJobQueue($this->connection(), $this->clock, new RandomIdGenerator());
+		$reservedB = $queueB->reserve(10, $this->clock->now());
+		self::assertCount(1, $reservedB);
+		self::assertSame($reservedA[0]->id, $reservedB[0]->id);
+		self::assertNotNull($reservedB[0]->reservedAt);
+		self::assertSame(Time::format($this->clock->now()), Time::format($reservedB[0]->reservedAt));
+
+		self::assertNull($queueA->renew($reservedA[0], $this->clock->now()));
+
+		// Fencing: the stale copy can neither delete nor dead-letter the
+		// reservation the second worker now owns.
+		$queueA->complete($reservedA[0]);
+		$queueA->deadLetter($reservedA[0], new RuntimeException('stale worker'), $this->clock->now());
+		self::assertSame(0, $queueB->deadLetterCount());
+
+		$queueB->complete($reservedB[0]);
+		self::assertSame(0, $queueB->pendingCount());
+		self::assertSame([], $queueB->reserve(10, $this->clock->now()));
 	}
 
 	protected function queue(): JobQueue

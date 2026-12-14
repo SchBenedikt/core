@@ -33,7 +33,7 @@ use function substr;
  * Retry and dead-letter rules match {@see InMemoryJobQueue}; the constants are
  * reused so the two implementations cannot silently diverge.
  */
-final class PdoJobQueue implements JobQueue
+final class PdoJobQueue implements LeaseRenewableJobQueue
 {
 	/**
 	 * A reservation older than this is considered abandoned by a crashed
@@ -103,7 +103,7 @@ final class PdoJobQueue implements JobQueue
 
 		return $this->db->transaction(function (Connection $db) use ($limit, $now, $staleBefore): array {
 			$rows = $db->fetchAll(
-				'SELECT id, type, payload, available_at, attempts, subject_type, subject_id FROM ' . JobSchema::TABLE
+				'SELECT id, type, payload, available_at, attempts, reserved_at, subject_type, subject_id FROM ' . JobSchema::TABLE
 				. ' WHERE dead_at IS NULL'
 				. ' AND available_at <= :now'
 				. ' AND (reserved_at IS NULL OR reserved_at <= :stale)'
@@ -132,12 +132,50 @@ final class PdoJobQueue implements JobQueue
 				// A concurrent worker won the row between our select and
 				// update. It is not ours to return.
 				if ($claimed === 1) {
-					$jobs[] = $this->hydrate($row);
+					$jobs[] = $this->hydrate($row, $now);
 				}
 			}
 
 			return $jobs;
 		});
+	}
+
+	public function renew(Job $job, DateTimeImmutable $now): ?Job
+	{
+		if ($job->reservedAt === null) {
+			return null;
+		}
+
+		$now = Time::toSecondPrecision($now);
+
+		// Conditional on the reservation instant the caller carries: only
+		// the worker that still owns the lease can extend it. A row that
+		// was reclaimed after the TTL, completed or dead-lettered by its
+		// new owner affects no row here.
+		$renewed = $this->db->execute(
+			'UPDATE ' . JobSchema::TABLE
+			. ' SET reserved_at = :now'
+			. ' WHERE id = :id AND dead_at IS NULL AND reserved_at = :expected',
+			[
+				'id' => $job->id,
+				'now' => Time::format($now),
+				'expected' => Time::format(Time::toSecondPrecision($job->reservedAt)),
+			],
+		);
+
+		if ($renewed !== 1) {
+			return null;
+		}
+
+		return new Job(
+			id: $job->id,
+			type: $job->type,
+			payload: $job->payload,
+			availableAt: $job->availableAt,
+			attempts: $job->attempts,
+			subject: $job->subject,
+			reservedAt: $now,
+		);
 	}
 
 	public function cancelBySubject(JobSubject $subject): int
@@ -151,27 +189,40 @@ final class PdoJobQueue implements JobQueue
 
 	public function complete(Job $job): void
 	{
-		$this->db->execute(
-			'DELETE FROM ' . JobSchema::TABLE
-			. ' WHERE id = :id AND reserved_at IS NOT NULL',
-			['id' => $job->id],
-		);
+		$sql = 'DELETE FROM ' . JobSchema::TABLE
+			. ' WHERE id = :id AND reserved_at IS NOT NULL';
+		$params = ['id' => $job->id];
+
+		// Fencing: a copy whose lease was reclaimed by another worker must
+		// not delete the new owner's reservation. Legacy copies without a
+		// reservation instant keep the unfenced behaviour.
+		if ($job->reservedAt !== null) {
+			$sql .= ' AND reserved_at = :expected';
+			$params['expected'] = Time::format(Time::toSecondPrecision($job->reservedAt));
+		}
+
+		$this->db->execute($sql, $params);
 	}
 
 	public function deadLetter(Job $job, Throwable $error, DateTimeImmutable $now): void
 	{
-		$this->db->execute(
-			'UPDATE ' . JobSchema::TABLE
+		$sql = 'UPDATE ' . JobSchema::TABLE
 			. ' SET attempts = :attempts, reserved_at = NULL, dead_at = :now,'
 			. ' last_error = :last_error'
-			. ' WHERE id = :id AND reserved_at IS NOT NULL AND dead_at IS NULL',
-			[
-				'id' => $job->id,
-				'attempts' => $job->attempts + 1,
-				'now' => Time::format($now),
-				'last_error' => self::errorLabel($error),
-			],
-		);
+			. ' WHERE id = :id AND reserved_at IS NOT NULL AND dead_at IS NULL';
+		$params = [
+			'id' => $job->id,
+			'attempts' => $job->attempts + 1,
+			'now' => Time::format($now),
+			'last_error' => self::errorLabel($error),
+		];
+
+		if ($job->reservedAt !== null) {
+			$sql .= ' AND reserved_at = :expected';
+			$params['expected'] = Time::format(Time::toSecondPrecision($job->reservedAt));
+		}
+
+		$this->db->execute($sql, $params);
 	}
 
 	public function fail(Job $job, Throwable $error, DateTimeImmutable $now): void
@@ -283,7 +334,7 @@ final class PdoJobQueue implements JobQueue
 	 *
 	 * @throws JsonException when a stored payload is not valid JSON
 	 */
-	private function hydrate(array $row): Job
+	private function hydrate(array $row, ?DateTimeImmutable $reservedAt = null): Job
 	{
 		$payload = json_decode((string) $row['payload'], true, 64, JSON_THROW_ON_ERROR);
 		if (!is_array($payload)) {
@@ -295,6 +346,10 @@ final class PdoJobQueue implements JobQueue
 			$subject = new JobSubject((string) $row['subject_type'], (string) $row['subject_id']);
 		}
 
+		if ($reservedAt === null && isset($row['reserved_at'])) {
+			$reservedAt = Time::parse((string) $row['reserved_at']);
+		}
+
 		return new Job(
 			id: (string) $row['id'],
 			type: (string) $row['type'],
@@ -302,6 +357,7 @@ final class PdoJobQueue implements JobQueue
 			availableAt: Time::parse((string) $row['available_at']),
 			attempts: (int) $row['attempts'],
 			subject: $subject,
+			reservedAt: $reservedAt,
 		);
 	}
 }

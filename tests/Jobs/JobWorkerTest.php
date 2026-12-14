@@ -16,16 +16,21 @@ use AlohaSocial\Core\Jobs\Job;
 use AlohaSocial\Core\Jobs\JobFailureCode;
 use AlohaSocial\Core\Jobs\JobHandler;
 use AlohaSocial\Core\Jobs\JobHandlerRegistry;
+use AlohaSocial\Core\Jobs\JobSchema;
 use AlohaSocial\Core\Jobs\JobSubject;
 use AlohaSocial\Core\Jobs\JobWorker;
+use AlohaSocial\Core\Jobs\PdoJobQueue;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
+use AlohaSocial\Core\Platform\Db\PdoConnection;
 use AlohaSocial\Core\Service\Federation\InvalidJobPayloadException;
+use AlohaSocial\Core\Support\RandomIdGenerator;
 use AlohaSocial\Core\Support\Time;
 use AlohaSocial\Core\Tests\Support\ArrayPsrLogger;
 use AlohaSocial\Core\Tests\Support\CompletionFailingJobQueue;
 use AlohaSocial\Core\Tests\Support\FailingJobHandler;
 use AlohaSocial\Core\Tests\Support\RecordingJobHandler;
 use AlohaSocial\Core\Tests\Support\SequenceIdGenerator;
+use PDO;
 use PHPUnit\Framework\TestCase;
 
 final class MutableAccountWriteGuard implements AccountWriteGuard
@@ -257,7 +262,124 @@ final class JobWorkerTest extends TestCase
 		self::assertSame(JobFailureCode::COMPLETION_FAILED, $logger->records[0]['context']['code']);
 	}
 
-	private function worker(RecordingJobHandler|FailingJobHandler $handler, ?ArrayPsrLogger $logger = null): JobWorker
+	public function testWorkerRenewsAStaleBatchWaiterBeforeHandlingIt(): void
+	{
+		$handler = new class($this->clock) implements JobHandler {
+			/** @var list<Job> */
+			public array $jobs = [];
+
+			public function __construct(private readonly FrozenClock $clock)
+			{
+			}
+
+			public function handle(Job $job): void
+			{
+				$this->jobs[] = $job;
+
+				if (($job->payload['n'] ?? null) === 1) {
+					$this->clock->advance(200);
+				}
+			}
+		};
+		$this->queue->push('test', ['n' => 1]);
+		$this->queue->push('test', ['n' => 2]);
+
+		$handled = $this->worker($handler)->runOnce();
+
+		self::assertSame(2, $handled);
+		self::assertCount(2, $handler->jobs);
+		self::assertSame(2, $handler->jobs[1]->payload['n']);
+		self::assertNotNull($handler->jobs[1]->reservedAt);
+		self::assertSame(
+			Time::format(Time::parse('2026-11-11T10:00:00Z')->modify('+200 seconds')),
+			Time::format($handler->jobs[1]->reservedAt),
+		);
+		self::assertSame(0, $this->queue->pendingCount());
+	}
+
+	public function testWorkerDoesNotHandleOrCompleteAJobWhoseLeaseWasStolen(): void
+	{
+		$databasePath = sys_get_temp_dir() . '/alohasocial-worker-lease-' . bin2hex(random_bytes(8)) . '.sqlite';
+
+		try {
+			$connection = static fn (): PdoConnection => new PdoConnection(new PDO('sqlite:' . $databasePath));
+			JobSchema::create($connection());
+
+			$queueA = new PdoJobQueue($connection(), $this->clock, new SequenceIdGenerator('job-'));
+			$queueB = new PdoJobQueue($connection(), $this->clock, new RandomIdGenerator());
+			$queueA->push('test', ['role' => 'trigger']);
+			$victim = $queueA->push('test', ['role' => 'victim']);
+
+			$handler = new class($this->clock, $queueB) implements JobHandler {
+				/** @var list<Job> */
+				public array $jobs = [];
+
+				public ?Job $stolenVictim = null;
+
+				public function __construct(
+					private readonly FrozenClock $clock,
+					private readonly PdoJobQueue $otherQueue,
+				) {
+				}
+
+				public function handle(Job $job): void
+				{
+					$this->jobs[] = $job;
+
+					if (count($this->jobs) === 1) {
+						// A long first job: by the time it finishes, every
+						// reservation in the batch is past the TTL, so a
+						// second worker reclaims them — including the
+						// waiting victim. Capture the victim's stolen copy
+						// to prove the first worker left it intact.
+						$this->clock->advance(400);
+						foreach ($this->otherQueue->reserve(10, $this->clock->now()) as $stolen) {
+							if ($stolen->id !== $job->id) {
+								$this->stolenVictim = $stolen;
+							}
+						}
+					}
+				}
+			};
+
+			$logger = new ArrayPsrLogger();
+			$worker = new JobWorker(
+				$queueA,
+				(new JobHandlerRegistry())->with('test', $handler),
+				$this->clock,
+				$logger,
+			);
+
+			$handled = $worker->runOnce(10);
+
+			self::assertSame(2, $handled);
+			self::assertCount(1, $handler->jobs);
+			self::assertNotNull($handler->stolenVictim);
+			self::assertSame($victim->id, $handler->stolenVictim->id);
+			self::assertContains('warning', $logger->levels());
+
+			// The victim row was neither handled nor completed/deleted by
+			// the first worker: it is still there, reserved by the second.
+			$rowCount = (int) $connection()->fetchValue(
+				'SELECT COUNT(*) FROM ' . JobSchema::TABLE . ' WHERE id = :id',
+				['id' => $victim->id],
+			);
+			self::assertSame(1, $rowCount);
+			self::assertSame(0, $queueB->deadLetterCount());
+
+			// And the stolen copy is the one that can complete it.
+			$queueB->complete($handler->stolenVictim);
+			$rowCountAfter = (int) $connection()->fetchValue(
+				'SELECT COUNT(*) FROM ' . JobSchema::TABLE . ' WHERE id = :id',
+				['id' => $victim->id],
+			);
+			self::assertSame(0, $rowCountAfter);
+		} finally {
+			@unlink($databasePath);
+		}
+	}
+
+	private function worker(JobHandler $handler, ?ArrayPsrLogger $logger = null): JobWorker
 	{
 		$registry = (new JobHandlerRegistry())->with('test', $handler);
 

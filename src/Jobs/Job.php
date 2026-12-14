@@ -30,6 +30,7 @@ final readonly class Job
 		public DateTimeImmutable $availableAt,
 		public int $attempts = 0,
 		public ?JobSubject $subject = null,
+		public ?DateTimeImmutable $reservedAt = null,
 	) {
 	}
 }
