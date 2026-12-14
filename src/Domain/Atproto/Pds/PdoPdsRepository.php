@@ -154,6 +154,36 @@ final class PdoPdsRepository implements PdsRepository
 		return (int) ($value ?? 0);
 	}
 
+	public function recordsPage(string $did, string $collection, int $limit, ?string $cursor, bool $reverse): array
+	{
+		$limit = max(1, $limit);
+		$sql = 'SELECT * FROM ' . PdsSchema::RECORD_TABLE . ' WHERE did = ? AND collection = ?';
+		$parameters = [$did, $collection];
+		if ($cursor !== null && $cursor !== '') {
+			$sql .= $reverse ? ' AND rkey < ?' : ' AND rkey > ?';
+			$parameters[] = $cursor;
+		}
+		// The limit is a clamped int by construction (internal callers clamp
+		// to 100); interpolate it like the other LIMITs in this repository
+		// rather than binding, which several drivers reject for LIMIT.
+		$sql .= ' ORDER BY rkey ' . ($reverse ? 'DESC' : 'ASC') . ' LIMIT ' . $limit;
+
+		return array_map(
+			fn (array $row): PdsRecord => $this->hydrateRecord($row),
+			$this->database->fetchAll($sql, $parameters),
+		);
+	}
+
+	public function collections(string $did): array
+	{
+		$rows = $this->database->fetchAll(
+			'SELECT DISTINCT collection FROM ' . PdsSchema::RECORD_TABLE . ' WHERE did = ? ORDER BY collection ASC',
+			[$did],
+		);
+
+		return array_map(static fn (array $row): string => (string) $row['collection'], $rows);
+	}
+
 	public function record(string $did, string $collection, string $rkey): ?PdsRecord
 	{
 		$row = $this->database->fetchOne(

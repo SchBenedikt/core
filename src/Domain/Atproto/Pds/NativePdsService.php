@@ -786,32 +786,18 @@ final class NativePdsService
 	): array {
 		$identity = $this->identityForRepo($repo);
 		$limit = max(1, min(100, $limit));
-		$records = [];
-		foreach ($this->repository->records($identity->did) as $record) {
-			if ($record->collection === $collection) {
-				$records[] = $record;
-			}
-		}
-
-		usort(
-			$records,
-			static fn (PdsRecord $left, PdsRecord $right): int => strcmp($left->rkey, $right->rkey),
+		// One bounded page fetched by the repository (limit+1 rows prove a
+		// successor exists); the whole-repository scan this replaced loaded
+		// every record of every collection to answer for one page.
+		$fetched = $this->repository->recordsPage(
+			$identity->did,
+			$collection,
+			$limit + 1,
+			$cursor,
+			$reverse,
 		);
-		if ($reverse) {
-			$records = array_reverse($records);
-		}
-
-		if ($cursor !== null && $cursor !== '') {
-			$records = array_values(array_filter(
-				$records,
-				static fn (PdsRecord $record): bool => $reverse
-					? strcmp($record->rkey, $cursor) < 0
-					: strcmp($record->rkey, $cursor) > 0,
-			));
-		}
-
-		$page = array_slice($records, 0, $limit);
-		$hasMore = count($records) > $limit;
+		$hasMore = count($fetched) > $limit;
+		$page = array_slice($fetched, 0, $limit);
 		$output = [];
 		foreach ($page as $record) {
 			$value = DagCbor::decode($record->cbor);
@@ -827,7 +813,9 @@ final class NativePdsService
 		}
 
 		$result = ['records' => $output];
-		if ($hasMore && $page !== []) {
+		if ($hasMore) {
+			// $hasMore means the fetched page overflowed the limit, so the
+			// page itself is non-empty and its last rkey is the cursor.
 			$result['cursor'] = $page[array_key_last($page)]->rkey;
 		}
 
@@ -840,12 +828,7 @@ final class NativePdsService
 	public function describeRepo(string $repo): array
 	{
 		$identity = $this->identityForRepo($repo);
-		$collections = [];
-		foreach ($this->repository->records($identity->did) as $record) {
-			$collections[$record->collection] = true;
-		}
-		$collections = array_keys($collections);
-		sort($collections);
+		$collections = $this->repository->collections($identity->did);
 
 		return [
 			'did' => $identity->did,

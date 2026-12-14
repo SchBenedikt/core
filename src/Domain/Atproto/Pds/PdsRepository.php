@@ -74,6 +74,24 @@ interface PdsRepository
 	 */
 	public function countRecords(string $did): int;
 
+	/**
+	 * One page of a single collection in rkey order, without loading the
+	 * rest of the repository. The cursor continues strictly after the last
+	 * rkey of the previous page (`>` ascending, `<` descending); callers
+	 * fetch limit+1 rows to learn whether another page exists.
+	 *
+	 * @return list<PdsRecord>
+	 */
+	public function recordsPage(string $did, string $collection, int $limit, ?string $cursor, bool $reverse): array;
+
+	/**
+	 * The repository's collection names, sorted ascending, without loading
+	 * any record bodies.
+	 *
+	 * @return list<string>
+	 */
+	public function collections(string $did): array;
+
 	public function record(string $did, string $collection, string $rkey): ?PdsRecord;
 
 	/**

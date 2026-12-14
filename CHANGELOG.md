@@ -131,6 +131,10 @@ All notable changes to this project are documented here. The format follows
   PLC and migration endpoints are pinned to validated public addresses with
   body caps enforced while streaming. Hosts constructing the OAuth/PLC
   clients must pass a `FederationTargetGuard` (appended optional parameter).
+- The native PDS pages collections at the repository instead of loading
+  every record to answer one page: `PdsRepository::recordsPage()` (rkey
+  cursor, both directions) backs `listRecords`, and `collections()` backs
+  `describeRepo`, so neither scales with total repository size any longer.
 - Reply, profile-status and photo-tag reads no longer refetch every
   hydrated row through `getVisible()` just to re-check its audience:
   `PostService::visiblePosts()` applies the same visibility predicate to
