@@ -372,6 +372,53 @@ final class ActivityFactoryTest extends TestCase
 		self::assertSame('A cat', $object['name']);
 	}
 
+	public function testAPollPostIsDeliveredAsAQuestion(): void
+	{
+		$poll = new \AlohaSocial\Core\Domain\Post\Poll(
+			options: [
+				new \AlohaSocial\Core\Domain\Post\PollOption('Yes', 3),
+				new \AlohaSocial\Core\Domain\Post\PollOption('No', 1),
+			],
+			multiple: false,
+			hideTotals: false,
+			expiresAt: Time::parse('2026-11-11T11:00:00Z'),
+			votesCount: 4,
+			votersCount: 3,
+		);
+		$post = $this->post('p1', Visibility::Public, poll: $poll);
+
+		$activity = $this->factory->createNote($post);
+
+		self::assertSame('Question', $activity['object']['type']);
+		self::assertSame('2026-11-11T11:00:00Z', $activity['object']['endTime']);
+		self::assertSame(3, $activity['object']['votersCount']);
+		self::assertSame([
+			['type' => 'Note', 'name' => 'Yes', 'replies' => ['type' => 'Collection', 'totalItems' => 3]],
+			['type' => 'Note', 'name' => 'No', 'replies' => ['type' => 'Collection', 'totalItems' => 1]],
+		], $activity['object']['oneOf']);
+		self::assertArrayNotHasKey('anyOf', $activity['object']);
+	}
+
+	public function testAMultipleChoicePollUsesAnyOf(): void
+	{
+		$poll = new \AlohaSocial\Core\Domain\Post\Poll(
+			options: [
+				new \AlohaSocial\Core\Domain\Post\PollOption('Tea'),
+				new \AlohaSocial\Core\Domain\Post\PollOption('Coffee'),
+			],
+			multiple: true,
+			hideTotals: false,
+			expiresAt: Time::parse('2026-11-11T11:00:00Z'),
+		);
+		$post = $this->post('p1', Visibility::Public, poll: $poll);
+
+		$object = $this->factory->createNote($post)['object'];
+
+		self::assertSame('Question', $object['type']);
+		self::assertArrayHasKey('anyOf', $object);
+		self::assertArrayNotHasKey('oneOf', $object);
+	}
+
 	public function testAPollVoteForAnUnknownOptionIsRefused(): void
 	{
 		$poll = new RemotePoll(
@@ -452,6 +499,7 @@ final class ActivityFactoryTest extends TestCase
 		array $recipientIds = [],
 		?string $inReplyToId = null,
 		?string $language = null,
+		?\AlohaSocial\Core\Domain\Post\Poll $poll = null,
 	): Post {
 		return new Post(
 			$id,
@@ -462,7 +510,7 @@ final class ActivityFactoryTest extends TestCase
 			$contentWarning,
 			null,
 			[],
-			null,
+			$poll,
 			$recipientIds,
 			$inReplyToId,
 			language: $language,
