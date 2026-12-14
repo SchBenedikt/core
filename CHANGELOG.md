@@ -139,6 +139,9 @@ All notable changes to this project are documented here. The format follows
   single-choice, `anyOf` for multiple-choice, per-option reply counts,
   `endTime`, `votersCount`) instead of plain Notes, so peers render voting
   UI and their votes arrive against the poll they belong to.
+- The Mastodon notifications list loads its local target posts in one
+  bounded read (`findMany`) instead of one `find()` per notification;
+  remote targets keep their per-item visibility resolution.
 - Reply, profile-status and photo-tag reads no longer refetch every
   hydrated row through `getVisible()` just to re-check its audience:
   `PostService::visiblePosts()` applies the same visibility predicate to
