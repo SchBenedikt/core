@@ -12,7 +12,6 @@ namespace AlohaSocial\Core\Service\Mastodon;
 use AlohaSocial\Core\Domain\Atproto\AtprotoFollowRepository;
 use AlohaSocial\Core\Domain\Conversation\Conversation;
 use AlohaSocial\Core\Domain\Federation\LocalActorDirectory;
-use AlohaSocial\Core\Domain\Federation\FollowState;
 use AlohaSocial\Core\Domain\Federation\HiddenDomainRepository;
 use AlohaSocial\Core\Domain\Federation\FollowingRepository;
 use AlohaSocial\Core\Domain\Federation\BlockRepository;
@@ -27,16 +26,10 @@ use AlohaSocial\Core\Domain\Federation\RemotePostImporter;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Interaction\ReactionRepository;
 use AlohaSocial\Core\Domain\Media\Attachment;
-use AlohaSocial\Core\Domain\Moderation\DomainHides;
-use AlohaSocial\Core\Domain\Post\Bookmark;
 use AlohaSocial\Core\Domain\Post\BookmarkRepository;
 use AlohaSocial\Core\Domain\Post\BoostRepository;
-use AlohaSocial\Core\Domain\Post\Favourite;
 use AlohaSocial\Core\Domain\Post\FavouriteRepository;
 use AlohaSocial\Core\Domain\Post\PollVoteRepository;
-use AlohaSocial\Core\Domain\Post\Post;
-use AlohaSocial\Core\Domain\Post\PostAccessDeniedException;
-use AlohaSocial\Core\Domain\Post\PostConflictException;
 use AlohaSocial\Core\Domain\Post\PostNotFoundException;
 use AlohaSocial\Core\Domain\Post\PostRepository;
 use AlohaSocial\Core\Domain\Post\PostSearchRepository;
@@ -47,32 +40,26 @@ use AlohaSocial\Core\Domain\Search\RemoteActorSearch;
 use AlohaSocial\Core\Domain\Search\RemoteHandle;
 use AlohaSocial\Core\Domain\Search\RemoteSearchException;
 use AlohaSocial\Core\Domain\Search\TrendRepository;
-use AlohaSocial\Core\Domain\Timeline\FeedPreference;
 use AlohaSocial\Core\Domain\Timeline\FeedPreferenceRepository;
 use AlohaSocial\Core\Domain\Timeline\FollowedHashtagRepository;
-use AlohaSocial\Core\Domain\Timeline\TimelineEntry;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Config\Config;
-use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Platform\Storage\StorageException;
 use AlohaSocial\Core\Service\AccountListService;
 use AlohaSocial\Core\Service\AccountNoteService;
 use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\BlockService;
 use AlohaSocial\Core\Service\BoostService;
-use AlohaSocial\Core\Service\CreatePost;
 use AlohaSocial\Core\Service\ConversationService;
 use AlohaSocial\Core\Service\EmojiService;
 use AlohaSocial\Core\Service\EndorsementService;
 use AlohaSocial\Core\Service\FamiliarFollowersService;
 use AlohaSocial\Core\Service\FeaturedTagService;
-use AlohaSocial\Core\Service\FeedDisplayFilter;
 use AlohaSocial\Core\Service\FeedMarkerService;
 use AlohaSocial\Core\Service\FollowRequestService;
 use AlohaSocial\Core\Service\FollowingService;
 use AlohaSocial\Core\Service\LocalRelationshipService;
 use AlohaSocial\Core\Service\NotificationService;
-use AlohaSocial\Core\Service\PostHeldException;
 use AlohaSocial\Core\Service\ValidationException;
 use AlohaSocial\Core\Service\Federation\ActorProfileUpdateService;
 use AlohaSocial\Core\Service\Federation\RemotePollService;
@@ -80,18 +67,13 @@ use AlohaSocial\Core\Service\Federation\RemotePostAccess;
 use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Service\MuteService;
 use AlohaSocial\Core\Service\PostService;
-use AlohaSocial\Core\Service\ReactionException;
 use AlohaSocial\Core\Service\ReactionService;
-use AlohaSocial\Core\Service\ReplyAudienceService;
-use AlohaSocial\Core\Service\TimelinePageBudget;
 use AlohaSocial\Core\Service\TimelineService;
 use AlohaSocial\Core\Service\UserPreferenceService;
 use AlohaSocial\Core\Service\Translation\TranslationFailedException;
 use AlohaSocial\Core\Service\Translation\TranslationService;
 use AlohaSocial\Core\Service\Translation\TranslationUnavailableException;
 use AlohaSocial\Core\Service\Translation\UnsupportedTranslationLanguageException;
-use AlohaSocial\Core\Service\UpdatePost;
-use DateTimeImmutable;
 use InvalidArgumentException;
 
 /**
@@ -125,8 +107,6 @@ final class MastodonService
 
 	public const MAX_NOTIFICATION_COUNT_LIMIT = 1000;
 
-	private const SEARCH_TYPES = ['accounts', 'statuses', 'hashtags'];
-
 	// Endpoint clusters extracted from this facade (which was 5655
 	// lines): each owns one API area with verbatim-moved bodies and the
 	// same service instances wired below, so behaviour is unchanged.
@@ -145,6 +125,12 @@ final class MastodonService
 	private readonly MastodonSocialGraph $socialGraphEndpoint;
 
 	private readonly MastodonTags $tagsEndpoint;
+
+	private readonly MastodonTimelines $timelinesEndpoint;
+
+	private readonly MastodonStatuses $statusesEndpoint;
+
+	private readonly MastodonSearch $searchEndpoint;
 
 	public function __construct(
 		private readonly Config $config,
@@ -275,6 +261,49 @@ final class MastodonService
 			$this->followedHashtags,
 			$this->trends,
 		);
+		$this->statusesEndpoint = new MastodonStatuses(
+			$this->support,
+			$this->pollsEndpoint,
+			$this->posts,
+			$this->postService,
+			$this->presenter,
+			$this->boosts,
+			$this->favourites,
+			$this->bookmarks,
+			$this->boostService,
+			$this->remotePosts,
+			$this->reactionStore,
+			$this->notifications,
+		);
+		$this->timelinesEndpoint = new MastodonTimelines(
+			$this->support,
+			$this->config,
+			$this->posts,
+			$this->presenter,
+			$this->homeTimelines,
+			$this->boosts,
+			$this->remotePosts,
+			$this->followingRepository,
+			$this->relationships,
+			$this->atprotoFollows,
+		);
+		$this->searchEndpoint = new MastodonSearch(
+			$this->support,
+			$this->statusesEndpoint,
+			$this->presenter,
+			$this->searchPosts,
+			$this->searchActors,
+			$this->trends,
+			$this->remoteAccountSearch,
+			$this->blocks,
+			$this->inboundBlocks,
+			$this->followingRepository,
+			$this->relationships,
+			$this->hiddenDomains,
+			$this->remotePosts,
+			$this->remotePostImporter,
+			$this->mutes,
+		);
 	}
 
 	public function isEnabled(): bool
@@ -292,32 +321,7 @@ final class MastodonService
 	 */
 	public function publicTimeline(int $limit, ?string $maxId, ?string $sinceId, ?string $minId, ?string $userId = null): array
 	{
-		$this->support->requireEnabled();
-		[$before, $beforeId, $after, $afterId] = $this->support->cursor($maxId, $sinceId ?? $minId);
-
-		$posts = $this->posts->publicTimeline(
-			$this->support->clamp($limit),
-			$before,
-			$beforeId,
-			$after,
-			$afterId,
-			hideReplies: $this->replyMode($userId) === FeedPreference::REPLY_MODE_NONE,
-		);
-
-		$posts = $this->visibleReplies($posts, $userId);
-
-		// This surface only ever serves local posts, so a stored `remote`
-		// source selection empties it and `local` keeps it; languages apply
-		// per row. Both are display choices on top of the same visibility
-		// rules, exactly as on the native public timeline.
-		$preference = $this->support->feedPreference($userId);
-		$posts = FeedDisplayFilter::rows(
-			$posts,
-			$preference?->sources ?? FeedPreference::SOURCES,
-			$preference?->languages ?? [],
-		);
-
-		return $this->presenter->statuses($this->support->withoutHiddenDomains($posts, $userId), $userId);
+		return $this->timelinesEndpoint->publicTimeline($limit, $maxId, $sinceId, $minId, $userId);
 	}
 
 	/**
@@ -327,52 +331,7 @@ final class MastodonService
 	 */
 	public function hashtagTimeline(string $tag, int $limit, ?string $maxId, ?string $userId, ?string $sinceId = null, ?string $minId = null): array
 	{
-		$this->support->requireEnabled();
-		if ($this->homeTimelines === null) {
-			throw new MastodonRequestException(503, 'timeline_not_configured', 'Hashtag timeline storage is not configured.');
-		}
-		$since = $sinceId !== null && $sinceId !== '' ? $sinceId : ($minId !== null && $minId !== '' ? $minId : null);
-		if ($maxId !== null && $maxId !== '' && $since !== null) {
-			throw new MastodonRequestException(422, 'validation_failed', 'max_id and since_id/min_id cannot be combined.');
-		}
-		[$before, $beforeId] = [null, null];
-		if ($maxId !== null && $maxId !== '') {
-			$post = $this->support->cursorPost($maxId);
-			$before = $post->publishedAt;
-			$beforeId = $post->id;
-		}
-		[$after, $afterId] = [null, null];
-		if ($since !== null) {
-			$post = $this->support->cursorPost($since);
-			$after = $post->publishedAt;
-			$afterId = $post->id;
-		}
-
-		try {
-			$posts = $this->homeTimelines->tag(
-				$tag,
-				$this->support->clamp($limit),
-				$before?->format('Y-m-d\\TH:i:s\\Z'),
-				$beforeId,
-				hideReplies: $this->replyMode($userId) === FeedPreference::REPLY_MODE_NONE,
-				viewerId: $userId,
-				after: $after?->format('Y-m-d\\TH:i:s\\Z'),
-				afterId: $afterId,
-			);
-		} catch (\AlohaSocial\Core\Service\InvalidHashtagException $exception) {
-			throw new MastodonRequestException(422, 'validation_failed', $exception->getMessage());
-		}
-
-		$posts = $this->visibleReplies($posts, $userId);
-
-		$preference = $this->support->feedPreference($userId);
-		$posts = FeedDisplayFilter::rows(
-			$posts,
-			$preference?->sources ?? FeedPreference::SOURCES,
-			$preference?->languages ?? [],
-		);
-
-		return $this->presenter->statuses($posts, $userId);
+		return $this->timelinesEndpoint->hashtagTimeline($tag, $limit, $maxId, $userId, $sinceId, $minId);
 	}
 
 	/**
@@ -382,249 +341,7 @@ final class MastodonService
 	 */
 	public function homeTimeline(string $userId, int $limit, ?string $maxId, ?string $sinceId, ?string $minId = null): array
 	{
-		$this->support->requireEnabled();
-		if ($this->homeTimelines === null || $this->remotePosts === null) {
-			throw new MastodonRequestException(503, 'timeline_not_configured', 'Home timeline storage is not configured.');
-		}
-
-		$sinceId = $sinceId !== null && $sinceId !== '' ? $sinceId : ($minId !== null && $minId !== '' ? $minId : null);
-		if ($maxId !== null && $maxId !== '' && $sinceId !== null) {
-			throw new MastodonRequestException(422, 'validation_failed', 'max_id and since_id/min_id cannot be combined.');
-		}
-
-		$cursorId = null;
-		$cursorTime = null;
-		if ($maxId !== null && $maxId !== '') {
-			[$cursorTime, $cursorId] = $this->homeCursor($userId, $maxId);
-		}
-
-		$after = null;
-		$afterId = null;
-		if ($sinceId !== null && $sinceId !== '') {
-			[$after, $afterId] = $this->homeCursor($userId, $sinceId);
-		}
-
-		// The compatibility timeline gets the same bounded scan as the native
-		// one: a page may come back short when moderation rejects a long run,
-		// and the Link header still lets the client continue from the last
-		// visible status. A stored feed preference steers replies and boosts;
-		// without one the historical Mastodon surface keeps showing both.
-		$preference = $this->support->feedPreference($userId);
-		$replyMode = $preference?->replyMode ?? FeedPreference::REPLY_MODE_ALL;
-		$entries = $this->homeTimelines->homePage(
-			$userId,
-			$this->support->clamp($limit),
-			$cursorTime?->format('Y-m-d\\TH:i:s\\Z'),
-			$cursorId,
-			hideReplies: $replyMode === FeedPreference::REPLY_MODE_NONE,
-			hideBoosts: $preference?->hideBoosts ?? false,
-			scanLimit: TimelinePageBudget::fromConfig($this->config)->homeScanLimit,
-		)->entries;
-
-		$followedReplies = $replyMode === FeedPreference::REPLY_MODE_FOLLOWED
-			? $this->replyAudience()?->followedSet($userId)
-			: null;
-		if ($followedReplies !== null) {
-			$entries = array_values(array_filter(
-				$entries,
-				static fn (TimelineEntry $entry): bool => !ReplyAudienceService::isHiddenReply($entry, $followedReplies),
-			));
-		}
-
-		// The stored source/language preferences apply here exactly as on the
-		// native home timeline; the compatibility surface has no per-request
-		// override, matching how it already treats reply_mode.
-		$entries = FeedDisplayFilter::entries(
-			$entries,
-			$preference?->sources ?? FeedPreference::SOURCES,
-			$preference?->languages ?? [],
-		);
-
-		if ($after !== null && $afterId !== null) {
-			$entries = array_values(array_filter($entries, static fn (TimelineEntry $entry): bool =>
-				$entry->publishedAt > $after
-				|| ($entry->publishedAt == $after && strcmp($entry->id, $afterId) > 0)
-			));
-		}
-
-		// Classify the page first so every cached remote object is projected in
-		// one batched hydration pass. Local and remote rows are pre-loaded in
-		// bounded batches too: a page otherwise cost one find per entry plus
-		// one per remote boost's target object.
-		$jobs = [];
-		$remoteToProject = [];
-		$entryIds = array_map(static fn (TimelineEntry $entry): string => $entry->id, $entries);
-		$remoteById = $this->remotePosts->findByActivityIds($entryIds);
-		$localIds = $entryIds;
-		foreach ($entries as $boostEntry) {
-			if ($boostEntry->isBoost()) {
-				$localIds[] = $boostEntry->objectId;
-			}
-		}
-		$localById = $this->posts->findMany($localIds);
-		$remoteBoostObjectIds = [];
-		foreach ($remoteById as $remoteRow) {
-			if ($remoteRow->isBoost()) {
-				$remoteBoostObjectIds[] = $remoteRow->objectId;
-			}
-		}
-		$remoteBoostObjects = $remoteBoostObjectIds === []
-			? []
-			: $this->remotePosts->findPostsByObjectIds($remoteBoostObjectIds);
-
-		foreach ($entries as $entry) {
-			if ($entry->isBoost()) {
-				$boost = $this->boosts?->find($entry->id);
-				if ($boost !== null) {
-					$post = $localById[$entry->objectId] ?? null;
-					if ($post !== null && !$post->isDeleted()) {
-						$jobs[] = ['boost' => [$boost, $post]];
-					}
-					continue;
-				}
-			}
-
-			$localPost = $localById[$entry->id] ?? null;
-			if ($localPost !== null && !$localPost->isDeleted()) {
-				$jobs[] = ['local' => $localPost];
-				continue;
-			}
-
-			$remote = $remoteById[$entry->id] ?? null;
-			if ($remote === null || $remote->deletedAt !== null) {
-				continue;
-			}
-
-			if ($remote->isBoost()) {
-				$object = $remoteBoostObjects[$remote->objectId] ?? null;
-				if ($object === null || $object->deletedAt !== null) {
-					continue;
-				}
-
-				$jobs[] = ['remote_boost' => [$remote, $object]];
-				$remoteToProject[$object->activityId] = $object;
-				continue;
-			}
-
-			$jobs[] = ['remote' => $remote];
-			$remoteToProject[$remote->activityId] = $remote;
-		}
-
-		$remoteStatuses = $remoteToProject === []
-			? []
-			: $this->presenter->remoteStatuses(array_values($remoteToProject), $userId);
-
-		$statuses = [];
-		foreach ($jobs as $job) {
-			if (isset($job['boost'])) {
-				[$boost, $post] = $job['boost'];
-				$statuses[] = $this->presenter->boostStatus($boost, $post, $userId);
-				continue;
-			}
-
-			if (isset($job['local'])) {
-				$statuses[] = $this->presenter->status($job['local'], $userId);
-				continue;
-			}
-
-			if (isset($job['remote_boost'])) {
-				[$remote, $object] = $job['remote_boost'];
-				$original = $remoteStatuses[$object->activityId] ?? null;
-				if ($original !== null) {
-					$statuses[] = $this->presenter->remoteBoostStatus(
-						$remote,
-						$this->support->withRemotePoll($original, $object, $userId),
-					);
-				}
-				continue;
-			}
-
-			$remote = $job['remote'];
-			$status = $remoteStatuses[$remote->activityId] ?? null;
-			if ($status !== null) {
-				$statuses[] = $this->support->withRemotePoll($status, $remote, $userId);
-			}
-		}
-
-		return $statuses;
-	}
-
-	/**
-	 * The reply mode the compatibility surface runs with. Like the native
-	 * API the stored preference is the default and there is no per-request
-	 * override; a reader who never saved one keeps the historical Mastodon
-	 * behaviour of showing replies.
-	 */
-	private function replyMode(?string $userId): string
-	{
-		return $this->support->feedPreference($userId)?->replyMode ?? FeedPreference::REPLY_MODE_ALL;
-	}
-
-	/**
-	 * The audience service for the `followed` reply mode, built lazily from
-	 * the follow graphs this service already holds. Null when no graph is
-	 * wired, in which case `followed` degrades to `all` — a display choice,
-	 * never an authorization one.
-	 */
-	private function replyAudience(): ?ReplyAudienceService
-	{
-		if ($this->followingRepository === null && $this->atprotoFollows === null && $this->relationships === null) {
-			return null;
-		}
-
-		return new ReplyAudienceService($this->followingRepository, $this->atprotoFollows, $this->relationships);
-	}
-
-	/**
-	 * Applies the `followed` reply mode to a page of local/remote posts.
-	 *
-	 * @param list<Post|RemotePost> $posts
-	 *
-	 * @return list<Post|RemotePost>
-	 */
-	private function visibleReplies(array $posts, ?string $userId): array
-	{
-		if ($this->replyMode($userId) !== FeedPreference::REPLY_MODE_FOLLOWED || $userId === null) {
-			return $posts;
-		}
-
-		$followed = $this->replyAudience()?->followedSet($userId);
-
-		return ReplyAudienceService::visiblePosts($posts, $followed);
-	}
-
-	/**
-	 * Resolve a Mastodon status id to a cursor that is present in this user's
-	 * home timeline. Foreign and pending-follow rows cannot be used as cursors.
-	 *
-	 * @return array{0: DateTimeImmutable, 1: string}
-	 */
-	private function homeCursor(string $userId, string $id): array
-	{
-		$localFollowing = array_fill_keys($this->relationships?->localFollowingUserIds($userId) ?? [], true);
-		$post = $this->posts->find($id);
-		if ($post !== null && !$post->isDeleted()
-			&& ($post->authorId === $userId || isset($localFollowing[$post->authorId]))
-		) {
-			return [$post->publishedAt, $post->id];
-		}
-
-		$boost = $this->boosts?->find($id);
-		if ($boost !== null
-			&& ($boost->userId === $userId || isset($localFollowing[$boost->userId]))
-		) {
-			return [$boost->createdAt, $boost->id];
-		}
-
-		$remote = $this->remotePosts?->findByActivityId($id)
-			?? $this->remotePosts?->findPostByObjectId($id);
-		if ($remote !== null && $remote->deletedAt === null
-			&& $this->followingRepository?->find($userId, $remote->actorId)?->state === FollowState::Accepted
-		) {
-			return [$remote->publishedAt, $remote->activityId];
-		}
-
-		throw new MastodonRequestException(404, 'not_found', 'Home timeline cursor not found.');
+		return $this->timelinesEndpoint->homeTimeline($userId, $limit, $maxId, $sinceId, $minId);
 	}
 
 	/**
@@ -986,31 +703,7 @@ final class MastodonService
 	 */
 	public function status(string $postId, ?string $viewerId): array
 	{
-		$this->support->requireEnabled();
-		if ($this->support->isRemoteObjectTarget($postId)) {
-			if ($viewerId === null) {
-				throw new MastodonRequestException(404, 'not_found', 'Status not found.');
-			}
-
-			$post = $this->support->remotePost($viewerId, $postId);
-			$this->support->requireAiVisible($post, $viewerId);
-			$interaction = $this->support->requireReactionService()->remoteInteractionsFor($viewerId, $post);
-
-			return $this->support->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged'], $viewerId);
-		}
-
-		$boost = $this->boosts?->find($postId);
-		if ($boost !== null) {
-			$post = $this->support->visiblePost($boost->postId, $viewerId);
-			$this->support->requireAiVisible($post, $viewerId);
-
-			return $this->presenter->boostStatus($boost, $post, $viewerId);
-		}
-
-		$post = $this->support->visiblePost($postId, $viewerId);
-		$this->support->requireAiVisible($post, $viewerId);
-
-		return $this->presenter->status($post, $viewerId);
+		return $this->statusesEndpoint->status($postId, $viewerId);
 	}
 
 	/**
@@ -1087,58 +780,7 @@ final class MastodonService
 	 */
 	public function context(string $postId, ?string $viewerId): array
 	{
-		$this->support->requireEnabled();
-		$post = $this->support->visiblePost($postId, $viewerId);
-		$this->support->requireAiVisible($post, $viewerId);
-
-		$ancestors = [];
-		$parentId = $post->inReplyToId;
-		$seen = [$post->id => true];
-		while ($parentId !== null && count($ancestors) < 20 && !isset($seen[$parentId])) {
-			$parent = $this->posts->find($parentId);
-			if ($parent === null || $parent->isDeleted()) {
-				break;
-			}
-
-			try {
-				$parent = $this->support->visiblePost($parentId, $viewerId);
-			} catch (MastodonRequestException) {
-				break;
-			}
-
-			$seen[$parentId] = true;
-			array_unshift($ancestors, $parent);
-			$parentId = $parent->inReplyToId;
-		}
-
-		$descendants = [];
-		$queue = [$post->id];
-		while ($queue !== [] && count($descendants) < 40) {
-			$parentId = array_shift($queue);
-			foreach (array_reverse($this->posts->repliesTo($parentId, 40)) as $reply) {
-				if (isset($seen[$reply->id])) {
-					continue;
-				}
-
-				try {
-					$reply = $this->support->visiblePost($reply->id, $viewerId);
-				} catch (MastodonRequestException) {
-					continue;
-				}
-
-				$seen[$reply->id] = true;
-				$descendants[] = $reply;
-				$queue[] = $reply->id;
-				if (count($descendants) >= 40) {
-					break;
-				}
-			}
-		}
-
-		return [
-			'ancestors' => $this->presenter->statuses($ancestors, $viewerId),
-			'descendants' => $this->presenter->statuses($descendants, $viewerId),
-		];
+		return $this->statusesEndpoint->context($postId, $viewerId);
 	}
 
 	/**
@@ -1158,38 +800,8 @@ final class MastodonService
 		?string $sinceId = null,
 		?string $minId = null,
 	): array {
-		$this->support->requireEnabled();
-		$post = $this->support->visiblePost($postId, $viewerId);
-
-		$entries = [];
-		foreach ($this->boosts?->forPost($post->id) ?? [] as $boost) {
-			$entries[] = [
-				'account' => $this->presenter->account($boost->userId),
-				'at' => $boost->createdAt,
-			];
+			return $this->statusesEndpoint->statusRebloggers($postId, $viewerId, $limit, $maxId, $sinceId, $minId);
 		}
-
-		$objectId = $this->support->baseUrl() . '/api/v1/posts/' . $post->id;
-		foreach ($this->remotePosts?->boostsForObject($objectId) ?? [] as $remote) {
-			$entries[] = [
-				'account' => $this->presenter->actorAccount($remote->actorId),
-				'at' => $remote->publishedAt,
-			];
-		}
-
-		usort($entries, static fn (array $a, array $b): int => $b['at'] <=> $a['at'] ?: strcmp((string) $b['account']['id'], (string) $a['account']['id']));
-
-		$accounts = [];
-		foreach ($entries as $entry) {
-			$id = (string) $entry['account']['id'];
-			if (!isset($accounts[$id])) {
-				$accounts[$id] = $entry['account'];
-			}
-		}
-		$accounts = array_values($accounts);
-
-		return $this->support->engagementPage($accounts, $limit, $maxId, $sinceId, $minId);
-	}
 
 	/**
 	 * `GET /statuses/{id}/favourited_by`: the accounts that liked a visible
@@ -1207,39 +819,8 @@ final class MastodonService
 		?string $sinceId = null,
 		?string $minId = null,
 	): array {
-		$this->support->requireEnabled();
-		$post = $this->support->visiblePost($postId, $viewerId);
-		// Scan past the page: cursors are account ids, and a page may need
-		// entries past the first merged chunk when a cursor skips ahead.
-		$cap = max(100, $this->support->clamp($limit) * 4);
-
-		$entries = [];
-		foreach ($this->favourites?->forPost($post->id, $cap) ?? [] as $favourite) {
-			$entries[] = [
-				'account' => $this->presenter->account($favourite->userId),
-				'at' => $favourite->createdAt,
-			];
+			return $this->statusesEndpoint->statusFavouriters($postId, $viewerId, $limit, $maxId, $sinceId, $minId);
 		}
-
-		foreach ($this->reactionStore?->likesForPost($post->id, $cap) ?? [] as $reaction) {
-			$entries[] = [
-				'account' => $this->presenter->actorAccount($reaction->subjectId),
-				'at' => $reaction->createdAt,
-			];
-		}
-
-		usort($entries, static fn (array $a, array $b): int => $b['at'] <=> $a['at'] ?: strcmp((string) $b['account']['id'], (string) $a['account']['id']));
-
-		$accounts = [];
-		foreach ($entries as $entry) {
-			$id = (string) $entry['account']['id'];
-			if (!isset($accounts[$id])) {
-				$accounts[$id] = $entry['account'];
-			}
-		}
-
-		return $this->support->engagementPage(array_values($accounts), $limit, $maxId, $sinceId, $minId);
-	}
 
 	/**
 	 * Reblogs a visible local status; a repeat is idempotent.
@@ -1248,30 +829,7 @@ final class MastodonService
 	 */
 	public function reblogStatus(string $userId, string $postId): array
 	{
-		$this->support->requireEnabled();
-		$this->support->requireLocalAccount($userId);
-		if ($this->support->isRemoteObjectTarget($postId)) {
-			$post = $this->support->remotePost($userId, $postId);
-			try {
-				$interaction = $this->support->requireReactionService()->boostRemote($userId, $postId);
-			} catch (ReactionException $exception) {
-				throw $this->support->mapRemoteReactionException($exception);
-			}
-
-			return $this->support->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged'], $userId);
-		}
-
-		$post = $this->support->visiblePost($postId, $userId);
-
-		try {
-			$result = $this->requireBoostService()->boost($userId, $post->id);
-		} catch (ValidationException $exception) {
-			throw new MastodonRequestException(422, 'validation_failed', $exception->getMessage());
-		} catch (PostNotFoundException) {
-			throw new MastodonRequestException(404, 'not_found', 'Status not found.');
-		}
-
-		return $this->presenter->boostStatus($result->boost, $post, $userId);
+		return $this->statusesEndpoint->reblogStatus($userId, $postId);
 	}
 
 	/**
@@ -1281,23 +839,7 @@ final class MastodonService
 	 */
 	public function unreblogStatus(string $userId, string $postId): array
 	{
-		$this->support->requireEnabled();
-		$this->support->requireLocalAccount($userId);
-		if ($this->support->isRemoteObjectTarget($postId)) {
-			$post = $this->support->remotePost($userId, $postId);
-			try {
-				$interaction = $this->support->requireReactionService()->unboostRemote($userId, $postId);
-			} catch (ReactionException $exception) {
-				throw $this->support->mapRemoteReactionException($exception);
-			}
-
-			return $this->support->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged'], $userId);
-		}
-
-		$post = $this->support->visiblePost($postId, $userId);
-		$this->requireBoostService()->unboost($userId, $post->id);
-
-		return $this->presenter->status($post, $userId);
+		return $this->statusesEndpoint->unreblogStatus($userId, $postId);
 	}
 
 	/**
@@ -1348,78 +890,12 @@ final class MastodonService
 		?string $quotedStatusId = null,
 		?string $language = null,
 	): array {
-		$this->support->requireEnabled();
-		$this->support->requireLocalAccount($userId);
-
-		$pollModel = $poll === null ? null : $this->pollsEndpoint->pollFromInput($poll);
-		$postId = $idempotencyKey === null
-			? null
-			: 'mastodon-' . substr(hash('sha256', $userId . "\0" . $idempotencyKey), 0, 32);
-		$command = new CreatePost(
-			authorId: $userId,
-			content: $content,
-			visibility: $visibility,
-			contentWarning: $spoilerText,
-			attachmentIds: $mediaIds,
-			postId: $postId,
-			poll: $pollModel,
-			inReplyToId: $inReplyToId,
-			recipientIds: $recipientIds,
-			quotedPostId: $quotedStatusId,
-			language: $language,
-		);
-
-		try {
-			$post = $this->postService->create($command);
-		} catch (PostHeldException $exception) {
-			throw new MastodonRequestException(
-				422,
-				'validation_failed',
-				'This status is waiting for moderator review.',
-			);
-		} catch (DatabaseException $exception) {
-			// A repeated idempotency key maps to the same deterministic post id.
-			// The row already exists, so return it instead of inserting a
-			// duplicate; a real storage failure still propagates.
-			if ($postId === null) {
-				throw $exception;
-			}
-
-			$existing = $this->posts->find($postId);
-			if ($existing === null) {
-				throw $exception;
-			}
-
-			if ($existing->isDeleted()) {
-				throw new MastodonRequestException(404, 'not_found', 'Status not found.');
-			}
-
-			if (!$command->matchesPost(
-				$existing,
-				$this->postService->quoteObjectIdOf($quotedStatusId),
-			)) {
-				throw new MastodonRequestException(
-					409,
-					'idempotency_conflict',
-					'This Idempotency-Key was already used for a different status.',
-				);
-			}
-
-			$post = $existing;
-		}
-
-		return $this->presenter->status($post, $userId);
+		return $this->statusesEndpoint->createStatus($userId, $content, $visibility, $spoilerText, $mediaIds, $idempotencyKey, $poll, $inReplyToId, $recipientIds, $quotedStatusId, $language);
 	}
 
 	public function deleteStatus(string $userId, string $postId): void
 	{
-		$this->support->requireEnabled();
-
-		try {
-			$this->postService->delete($userId, $postId);
-		} catch (PostNotFoundException|PostAccessDeniedException) {
-			throw new MastodonRequestException(404, 'not_found', 'Status not found.');
-		}
+		$this->statusesEndpoint->deleteStatus($userId, $postId);
 	}
 
 	/**
@@ -1443,25 +919,7 @@ final class MastodonService
 		?string $language = null,
 		bool $languageProvided = false,
 	): array {
-		$this->support->requireEnabled();
-		$this->support->requireLocalAccount($userId);
-
-		try {
-			$post = $this->postService->edit($userId, $postId, new UpdatePost(
-				content: $content,
-				contentWarning: $spoilerText,
-				contentWarningProvided: $spoilerProvided,
-				attachmentIds: $mediaIds,
-				language: $language,
-				languageProvided: $languageProvided,
-			));
-		} catch (PostNotFoundException|PostAccessDeniedException) {
-			throw new MastodonRequestException(404, 'not_found', 'Status not found.');
-		} catch (PostConflictException) {
-			throw new MastodonRequestException(409, 'conflict', 'The status was edited concurrently.');
-		}
-
-		return $this->presenter->status($post, $userId);
+		return $this->statusesEndpoint->updateStatus($userId, $postId, $content, $spoilerProvided, $spoilerText, $mediaIds, $language, $languageProvided);
 	}
 
 	/**
@@ -1474,39 +932,7 @@ final class MastodonService
 	 */
 	public function favouriteStatus(string $userId, string $postId): array
 	{
-		$this->support->requireEnabled();
-		$this->support->requireLocalAccount($userId);
-		if ($this->support->isRemoteObjectTarget($postId)) {
-			$post = $this->support->remotePost($userId, $postId);
-			try {
-				$interaction = $this->support->requireReactionService()->likeRemote($userId, $postId);
-			} catch (ReactionException $exception) {
-				throw $this->support->mapRemoteReactionException($exception);
-			}
-
-			return $this->support->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged'], $userId);
-		}
-
-		$post = $this->support->visiblePost($postId, $userId);
-		$favourites = $this->requireFavourites();
-
-		try {
-			$favourites->insert(new Favourite(
-				userId: $userId,
-				postId: $post->id,
-				createdAt: $this->support->now(),
-			));
-		} catch (DatabaseException $exception) {
-			if (!$favourites->exists($userId, $post->id)) {
-				throw $exception;
-			}
-		}
-
-		if ($post->authorId !== $userId) {
-			$this->notifications?->recordFavourite($post->authorId, $userId, $post->id);
-		}
-
-		return $this->presenter->status($post, $userId);
+		return $this->statusesEndpoint->favouriteStatus($userId, $postId);
 	}
 
 	/**
@@ -1519,23 +945,7 @@ final class MastodonService
 	 */
 	public function unfavouriteStatus(string $userId, string $postId): array
 	{
-		$this->support->requireEnabled();
-		$this->support->requireLocalAccount($userId);
-		if ($this->support->isRemoteObjectTarget($postId)) {
-			$post = $this->support->remotePost($userId, $postId);
-			try {
-				$interaction = $this->support->requireReactionService()->unlikeRemote($userId, $postId);
-			} catch (ReactionException $exception) {
-				throw $this->support->mapRemoteReactionException($exception);
-			}
-
-			return $this->support->remoteStatus($post, $interaction['viewer']['favourited'], $interaction['viewer']['reblogged'], $userId);
-		}
-
-		$post = $this->support->visiblePost($postId, $userId);
-		$this->requireFavourites()->remove($userId, $post->id);
-
-		return $this->presenter->status($post, $userId);
+		return $this->statusesEndpoint->unfavouriteStatus($userId, $postId);
 	}
 
 	/**
@@ -1549,27 +959,7 @@ final class MastodonService
 	 */
 	public function bookmarkStatus(string $userId, string $postId): array
 	{
-		$this->support->requireEnabled();
-		$this->support->requireLocalAccount($userId);
-
-		$post = $this->support->visiblePost($postId, $userId);
-		$bookmarks = $this->requireBookmarks();
-
-		if (!$bookmarks->exists($userId, $post->id)) {
-			try {
-				$bookmarks->insert(new Bookmark(
-					userId: $userId,
-					postId: $post->id,
-					createdAt: $this->support->now(),
-				));
-			} catch (DatabaseException $exception) {
-				if (!$bookmarks->exists($userId, $post->id)) {
-					throw $exception;
-				}
-			}
-		}
-
-		return $this->presenter->status($post, $userId);
+		return $this->statusesEndpoint->bookmarkStatus($userId, $postId);
 	}
 
 	/**
@@ -1579,13 +969,7 @@ final class MastodonService
 	 */
 	public function unbookmarkStatus(string $userId, string $postId): array
 	{
-		$this->support->requireEnabled();
-		$this->support->requireLocalAccount($userId);
-
-		$post = $this->support->visiblePost($postId, $userId);
-		$this->requireBookmarks()->remove($userId, $post->id);
-
-		return $this->presenter->status($post, $userId);
+		return $this->statusesEndpoint->unbookmarkStatus($userId, $postId);
 	}
 
 	/**
@@ -1604,39 +988,7 @@ final class MastodonService
 		?string $sinceId,
 		?string $minId,
 	): array {
-		$this->support->requireEnabled();
-		$this->support->requireLocalAccount($userId);
-		$bookmarks = $this->requireBookmarks();
-
-		[$before, $beforePostId, $after, $afterPostId] = $this->bookmarkCursor(
-			$bookmarks,
-			$userId,
-			$maxId,
-			$sinceId ?? $minId,
-		);
-
-		$bookmarkRows = $bookmarks->forUser(
-			$userId,
-			$this->support->clamp($limit),
-			$before,
-			$beforePostId,
-			$after,
-			$afterPostId,
-		);
-		$byId = $this->posts->findMany(array_map(
-			static fn (Bookmark $bookmark): string => $bookmark->postId,
-			$bookmarkRows,
-		));
-		$candidates = [];
-		foreach ($bookmarkRows as $bookmark) {
-			$post = $byId[$bookmark->postId] ?? null;
-			if ($post !== null) {
-				$candidates[] = $post;
-			}
-		}
-		$posts = $this->postService->visiblePosts($candidates, $userId);
-
-		return $this->presenter->statuses($posts, $userId);
+		return $this->statusesEndpoint->bookmarks($userId, $limit, $maxId, $sinceId, $minId);
 	}
 
 	/**
@@ -2331,180 +1683,7 @@ final class MastodonService
 		bool $resolve = false,
 		?string $accountId = null,
 	): array {
-		$this->support->requireEnabled();
-		$this->support->requireLocalAccount($userId);
-
-		$query = trim($query);
-		if ($query === '') {
-			throw new MastodonRequestException(
-				422,
-				'validation_failed',
-				'The search query is required.',
-			);
-		}
-
-		$type = $type === null ? null : strtolower(trim($type));
-		if ($type === '') {
-			$type = null;
-		}
-		if ($type !== null && !in_array($type, self::SEARCH_TYPES, true)) {
-			throw new MastodonRequestException(
-				422,
-				'validation_failed',
-				'Invalid search type.',
-			);
-		}
-
-		$limit = $this->support->clamp($limit);
-		$offset = max(0, min(self::MAX_SEARCH_OFFSET, $offset));
-		$accountId = $accountId === null ? null : trim($accountId);
-		if ($accountId === '') {
-			$accountId = null;
-		}
-
-		$hidden = $this->searchHiddenAuthors($userId);
-		$hiddenDomains = $this->hiddenDomains?->domainsFor($userId) ?? [];
-
-		$remoteHandle = $resolve && $offset === 0 && ($type === null || $type === 'accounts')
-			? RemoteHandle::tryFrom($query)
-			: null;
-		$resolvedRemoteAccount = null;
-		if ($remoteHandle !== null) {
-			if ($this->remoteAccountSearch === null) {
-				throw new MastodonRequestException(
-					503,
-					'search_not_configured',
-					'Remote account search is not configured.',
-				);
-			}
-
-			try {
-				$profile = $this->remoteAccountSearch->lookup($remoteHandle);
-			} catch (RemoteSearchException) {
-				throw new MastodonRequestException(
-					503,
-					'remote_search_failed',
-					'Remote account lookup failed.',
-				);
-			}
-
-			if ($profile !== null
-				&& (!$following || $this->followingRepository?->find($userId, $profile->actorId)?->state === FollowState::Accepted)
-				&& $this->blocks?->findByActor($userId, $profile->actorId) === null
-				&& $this->inboundBlocks?->isBlocked($userId, $profile->actorId) !== true
-				&& !DomainHides::actorIsHidden($hiddenDomains, $profile->actorId)
-			) {
-				$resolvedRemoteAccount = $this->presenter->remoteAccount($profile);
-			}
-		}
-
-		$resolvedStatus = null;
-		if ($resolve && $offset === 0 && ($type === null || $type === 'statuses')) {
-			$resolvedStatus = $this->resolveStatusUrl($query, $userId);
-			// account_id scopes every returned status, resolved ones included,
-			// and a personally hidden domain never surfaces through resolve.
-			if ($resolvedStatus !== null) {
-				$resolvedAuthor = (string) ($resolvedStatus['account']['id'] ?? '');
-				if (($accountId !== null && $resolvedAuthor !== $accountId)
-					|| DomainHides::actorIsHidden($hiddenDomains, $resolvedAuthor)
-				) {
-					$resolvedStatus = null;
-				}
-			}
-		}
-
-		$allowedAuthors = null;
-		if ($following) {
-			if ($this->relationships === null) {
-				throw new MastodonRequestException(
-					503,
-					'search_not_configured',
-					'Local following search is not configured.',
-				);
-			}
-
-			$allowedAuthors = $this->relationships->localFollowingUserIds($userId);
-		}
-
-		$accounts = [];
-		$statuses = [];
-		$hashtags = [];
-
-		if (($type === null || $type === 'hashtags') && $this->trends !== null) {
-			$since = $this->support->now()->modify('-7 days');
-			foreach ($this->trends->top($since, $limit, $query) as $trend) {
-				$hashtags[] = [
-					'name' => $trend->hashtag,
-					'url' => $this->support->baseUrl() . '/tags/' . rawurlencode($trend->hashtag),
-					'history' => [],
-				];
-			}
-		}
-
-		if ($type === null || $type === 'accounts') {
-			if ($this->searchActors === null && $resolvedRemoteAccount === null) {
-				throw new MastodonRequestException(
-					503,
-					'search_not_configured',
-					'Local account search is not configured.',
-				);
-			}
-
-			$localAccounts = $this->searchActors === null
-				? []
-				: array_map(
-					fn (string $accountId): array => $this->presenter->account($accountId),
-					array_values(array_filter(
-						$this->searchActors->search($query, $limit, $offset, $allowedAuthors),
-						static fn (string $id): bool => !isset($hidden['blocked'][$id]),
-					)),
-				);
-			$accounts = $resolvedRemoteAccount !== null && $offset === 0
-				? array_slice([$resolvedRemoteAccount, ...$localAccounts], 0, $limit)
-				: array_slice($localAccounts, 0, $limit);
-		}
-
-		if ($type === null || $type === 'statuses') {
-			if ($this->searchPosts === null) {
-				throw new MastodonRequestException(
-					503,
-					'search_not_configured',
-					'Local status search is not configured.',
-				);
-			}
-
-			// account_id narrows the status collection to one author; combined
-			// with following=true the author must also be followed.
-			$statusAuthors = $allowedAuthors;
-			if ($accountId !== null) {
-				$statusAuthors = $allowedAuthors === null
-					? [$accountId]
-					: (in_array($accountId, $allowedAuthors, true) ? [$accountId] : []);
-			}
-
-			$posts = $statusAuthors === []
-				? []
-				: $this->searchPosts->search($query, $limit, $offset, $statusAuthors);
-			$posts = array_values(array_filter(
-				$posts,
-				static fn (Post $post): bool => !isset($hidden['blocked'][$post->authorId])
-					&& !isset($hidden['muted'][$post->authorId]),
-			));
-			$statuses = $this->presenter->statuses(
-				$this->support->withoutHiddenDomains($posts, $userId),
-				$userId,
-			);
-		}
-
-		if ($resolvedStatus !== null) {
-			$statuses = array_slice([$resolvedStatus, ...$statuses], 0, $limit);
-		}
-
-		return [
-			'accounts' => $accounts,
-			'statuses' => $statuses,
-			'hashtags' => $hashtags,
-		];
+		return $this->searchEndpoint->search($userId, $query, $type, $limit, $offset, $following, $resolve, $accountId);
 	}
 
 	/**
@@ -2855,90 +2034,6 @@ final class MastodonService
 		return $attachment;
 	}
 
-	/**
-	 * Mastodon `resolve` on a status URL: the query names an object, so the
-	 * answer is that object under the same visibility rule as a direct
-	 * status read — never a search hit and never a private object.
-	 *
-	 * Two URL shapes resolve: a remote object IRI/activity id verbatim, and
-	 * this instance's own post/status URLs, whose last path segment is the
-	 * local id (or a percent-encoded remote object id on the compat route).
-	 * Anything that does not resolve is simply absent from the results.
-	 *
-	 * @return array<string, mixed>|null
-	 */
-	private function resolveStatusUrl(string $query, string $userId): ?array
-	{
-		if (!str_contains($query, '://')) {
-			return null;
-		}
-
-		$candidates = [$query];
-		$path = parse_url($query, PHP_URL_PATH);
-		if (is_string($path)
-			&& preg_match('#/(?:api/v1/posts|api/mastodon/v1/statuses)/([^/]+)/?$#', $path, $matches) === 1
-		) {
-			$candidates[] = rawurldecode($matches[1]);
-		}
-
-		foreach ($candidates as $candidate) {
-			$this->importRemoteStatusCandidate($candidate);
-			try {
-				return $this->status($candidate, $userId);
-			} catch (MastodonRequestException) {
-				// Try the next candidate; an unresolvable URL is no result.
-			}
-		}
-
-		return null;
-	}
-
-	/**
-	 * Best-effort bounded import of a remote status URL before the read rule
-	 * decides. The port is the host's fetch boundary: it may answer from its
-	 * cache or fetch once from the origin, and it alone decides which objects
-	 * are safe to store. A cached object skips the port entirely, and a local
-	 * instance URL is never offered to it. Any failure keeps the object
-	 * unknown, so the read below answers exactly as before.
-	 */
-	private function importRemoteStatusCandidate(string $candidate): void
-	{
-		if ($this->remotePostImporter === null
-			|| !$this->support->isRemoteObjectTarget($candidate)
-			|| $this->remotePosts?->findPostByObjectId($candidate) !== null
-			|| $this->isLocalInstanceUrl($candidate)
-		) {
-			return;
-		}
-
-		try {
-			$this->remotePostImporter->ensure($candidate);
-		} catch (\Throwable) {
-			// A failed import is an unknown object, not an error page.
-		}
-	}
-
-	private function isLocalInstanceUrl(string $url): bool
-	{
-		$host = parse_url($url, PHP_URL_HOST);
-		$base = parse_url($this->support->baseUrl(), PHP_URL_HOST);
-
-		return is_string($host)
-			&& is_string($base)
-			&& strtolower($host) === strtolower($base);
-	}
-
-	/**
-	 * @return array{blocked: array<string, true>, muted: array<string, true>}
-	 */
-	private function searchHiddenAuthors(string $userId): array
-	{
-		return [
-			'blocked' => array_fill_keys($this->relationships?->blockedAccountIds($userId) ?? [], true),
-			'muted' => array_fill_keys($this->mutes?->actorIds($userId) ?? [], true),
-		];
-	}
-
 	private function requireMedia(): MediaService
 	{
 		if ($this->media === null) {
@@ -2950,96 +2045,6 @@ final class MastodonService
 		}
 
 		return $this->media;
-	}
-
-	private function requireFavourites(): FavouriteRepository
-	{
-		if ($this->favourites === null) {
-			throw new MastodonRequestException(
-				503,
-				'favourites_not_configured',
-				'Favourite storage is not configured.',
-			);
-		}
-
-		return $this->favourites;
-	}
-
-	private function requireBoostService(): BoostService
-	{
-		if ($this->boostService === null) {
-			throw new MastodonRequestException(
-				503,
-				'boosts_not_configured',
-				'Boost storage is not configured.',
-			);
-		}
-
-		return $this->boostService;
-	}
-
-	private function requireBookmarks(): BookmarkRepository
-	{
-		if ($this->bookmarks === null) {
-			throw new MastodonRequestException(
-				503,
-				'bookmarks_not_configured',
-				'Bookmark storage is not configured.',
-			);
-		}
-
-		return $this->bookmarks;
-	}
-
-	/**
-	 * Resolves one status-id cursor to the caller's bookmark timestamp.
-	 *
-	 * @return array{0: ?\DateTimeImmutable, 1: ?string, 2: ?\DateTimeImmutable, 3: ?string}
-	 */
-	private function bookmarkCursor(
-		BookmarkRepository $bookmarks,
-		string $userId,
-		?string $maxId,
-		?string $sinceId,
-	): array {
-		if ($maxId !== null && $maxId !== '' && $sinceId !== null && $sinceId !== '') {
-			throw new MastodonRequestException(
-				422,
-				'validation_failed',
-				'max_id and since_id/min_id cannot be combined.',
-			);
-		}
-
-		$before = null;
-		$beforePostId = null;
-		if ($maxId !== null && $maxId !== '') {
-			$bookmark = $this->bookmarkCursorBookmark($bookmarks, $userId, $maxId);
-			$before = $bookmark->createdAt;
-			$beforePostId = $bookmark->postId;
-		}
-
-		$after = null;
-		$afterPostId = null;
-		if ($sinceId !== null && $sinceId !== '') {
-			$bookmark = $this->bookmarkCursorBookmark($bookmarks, $userId, $sinceId);
-			$after = $bookmark->createdAt;
-			$afterPostId = $bookmark->postId;
-		}
-
-		return [$before, $beforePostId, $after, $afterPostId];
-	}
-
-	private function bookmarkCursorBookmark(
-		BookmarkRepository $bookmarks,
-		string $userId,
-		string $postId,
-	): Bookmark {
-		$bookmark = $bookmarks->find($userId, $postId);
-		if ($bookmark === null) {
-			throw new MastodonRequestException(404, 'not_found', 'Status cursor not found.');
-		}
-
-		return $bookmark;
 	}
 
 	/**

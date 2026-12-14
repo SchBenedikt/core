@@ -147,6 +147,11 @@ All notable changes to this project are documented here. The format follows
   facade keeps constructor wiring and one-line delegates; behaviour is
   unchanged (full gate green, PHPStan baseline entries repointed to follow
   the moved code).
+- The remaining `MastodonService` clusters move out too: `MastodonTimelines`
+  (public/hashtag/home with reply visibility), `MastodonStatuses` (reads,
+  context, engagement, reblog/favourite/bookmark, CRUD) and `MastodonSearch`
+  (with bounded remote-URL resolution through `MastodonStatuses`). Bodies
+  are verbatim; the facade delegates and keeps its public constants.
 - The Mastodon notifications list loads its local target posts in one
   bounded read (`findMany`) instead of one `find()` per notification;
   remote targets keep their per-item visibility resolution.
