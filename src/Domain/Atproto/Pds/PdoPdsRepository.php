@@ -324,6 +324,25 @@ final class PdoPdsRepository implements PdsRepository
 		return array_map(fn (array $row): PdsIdentity => $this->hydrateIdentity($row), $rows);
 	}
 
+	public function identitiesPage(int $limit, ?string $cursor): array
+	{
+		$limit = max(1, $limit);
+		$sql = 'SELECT * FROM ' . PdsSchema::IDENTITY_TABLE;
+		$parameters = [];
+		if ($cursor !== null && $cursor !== '') {
+			$sql .= ' WHERE did > ?';
+			$parameters[] = $cursor;
+		}
+		// Clamped int interpolated, mirroring recordsPage(): several
+		// drivers reject bound LIMIT parameters.
+		$sql .= ' ORDER BY did ASC LIMIT ' . $limit;
+
+		return array_map(
+			fn (array $row): PdsIdentity => $this->hydrateIdentity($row),
+			$this->database->fetchAll($sql, $parameters),
+		);
+	}
+
 	public function blobs(string $did): array
 	{
 		$rows = $this->database->fetchAll(
@@ -516,13 +535,49 @@ final class PdoPdsRepository implements PdsRepository
 			[$did],
 		);
 
-		return array_map(static fn (array $row): PdsPlcOperation => new PdsPlcOperation(
+		return array_map(fn (array $row): PdsPlcOperation => $this->hydratePlcOperation($row), $rows);
+	}
+
+	public function latestPlcOperation(string $did): ?PdsPlcOperation
+	{
+		$row = $this->database->fetchOne(
+			'SELECT * FROM ' . PdsSchema::PLC_TABLE . ' WHERE did = ? ORDER BY seq DESC LIMIT 1',
+			[$did],
+		);
+
+		return $row === null ? null : $this->hydratePlcOperation($row);
+	}
+
+	public function plcOperationByCid(string $did, string $cid): ?PdsPlcOperation
+	{
+		$row = $this->database->fetchOne(
+			'SELECT * FROM ' . PdsSchema::PLC_TABLE . ' WHERE did = ? AND cid = ?',
+			[$did, $cid],
+		);
+
+		return $row === null ? null : $this->hydratePlcOperation($row);
+	}
+
+	public function countPlcOperations(string $did): int
+	{
+		$value = $this->database->fetchValue(
+			'SELECT COUNT(*) FROM ' . PdsSchema::PLC_TABLE . ' WHERE did = ?',
+			[$did],
+		);
+
+		return (int) ($value ?? 0);
+	}
+
+	/** @param array<string, mixed> $row */
+	private function hydratePlcOperation(array $row): PdsPlcOperation
+	{
+		return new PdsPlcOperation(
 			(string) $row['did'],
 			Cid::fromString((string) $row['cid']),
 			(int) $row['seq'],
 			base64_decode((string) $row['operation_cbor'], true) ?: '',
 			(string) $row['created_at'],
-		), $rows);
+		);
 	}
 
 	private function identityWhere(string $column, string $value): ?PdsIdentity

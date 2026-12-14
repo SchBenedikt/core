@@ -327,6 +327,20 @@ final class InMemoryPdsRepository implements PdsRepository
 		return array_values($this->identities);
 	}
 
+	public function identitiesPage(int $limit, ?string $cursor): array
+	{
+		$identities = [];
+		foreach ($this->identities as $identity) {
+			if ($cursor !== null && $cursor !== '' && strcmp($identity->did, $cursor) <= 0) {
+				continue;
+			}
+			$identities[] = $identity;
+		}
+		usort($identities, static fn (PdsIdentity $left, PdsIdentity $right): int => strcmp($left->did, $right->did));
+
+		return array_slice($identities, 0, max(1, $limit));
+	}
+
 	public function blobs(string $did): array
 	{
 		return $this->blobs[$did] ?? [];
@@ -411,5 +425,28 @@ final class InMemoryPdsRepository implements PdsRepository
 	public function plcOperations(string $did): array
 	{
 		return $this->operations[$did] ?? [];
+	}
+
+	public function latestPlcOperation(string $did): ?PdsPlcOperation
+	{
+		$operations = $this->operations[$did] ?? [];
+
+		return $operations === [] ? null : $operations[array_key_last($operations)];
+	}
+
+	public function plcOperationByCid(string $did, string $cid): ?PdsPlcOperation
+	{
+		foreach ($this->operations[$did] ?? [] as $operation) {
+			if ($operation->cid->toString() === $cid) {
+				return $operation;
+			}
+		}
+
+		return null;
+	}
+
+	public function countPlcOperations(string $did): int
+	{
+		return count($this->operations[$did] ?? []);
 	}
 }

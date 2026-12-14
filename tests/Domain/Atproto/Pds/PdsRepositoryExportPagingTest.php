@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Tests\Domain\Atproto\Pds;
 
 use AlohaSocial\Core\Domain\Atproto\Pds\InMemoryPdsRepository;
 use AlohaSocial\Core\Domain\Atproto\Pds\NativePdsService;
+use AlohaSocial\Core\Domain\Atproto\Pds\PdsIdentity;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsBlob;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsCommit;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsError;
@@ -284,6 +285,67 @@ final class PdsRepositoryExportPagingTest extends TestCase
 	}
 
 	/** @param iterable<string> $chunks */
+	#[DataProvider('repositories')]
+	public function testIdentitiesPageWalksInDidOrder(PdsRepository $repository): void
+	{
+		[$service, $did] = $this->world($repository);
+		$dids = [$did];
+		foreach (['bob', 'carol'] as $user) {
+			$dids[] = (string) $service->createIdentity($user)['did'];
+		}
+		sort($dids, SORT_STRING);
+
+		$firstPage = $repository->identitiesPage(2, null);
+		self::assertSame([$dids[0], $dids[1]], array_map(static fn (PdsIdentity $identity): string => $identity->did, $firstPage));
+
+		$secondPage = $repository->identitiesPage(2, $dids[1]);
+		self::assertSame([$dids[2]], array_map(static fn (PdsIdentity $identity): string => $identity->did, $secondPage));
+		self::assertSame([], $repository->identitiesPage(2, $dids[2]));
+		// An empty cursor means "from the start", as the other pages do.
+		self::assertSame(
+			array_map(static fn (PdsIdentity $identity): string => $identity->did, $firstPage),
+			array_map(static fn (PdsIdentity $identity): string => $identity->did, $repository->identitiesPage(2, '')),
+		);
+	}
+
+	#[DataProvider('repositories')]
+	public function testPlcOperationSingleReads(PdsRepository $repository): void
+	{
+		[, $did] = $this->world($repository);
+
+		self::assertSame(1, $repository->countPlcOperations($did));
+		$genesis = $repository->latestPlcOperation($did);
+		self::assertNotNull($genesis);
+		self::assertSame(1, $genesis->seq);
+		self::assertSame(
+			$genesis->cid->toString(),
+			$repository->plcOperationByCid($did, $genesis->cid->toString())?->cid->toString(),
+		);
+		self::assertNull($repository->plcOperationByCid($did, Cid::forData('unknown')->toString()));
+		self::assertNull($repository->plcOperationByCid('did:plc:other', $genesis->cid->toString()));
+		self::assertSame(0, $repository->countPlcOperations('did:plc:other'));
+		self::assertNull($repository->latestPlcOperation('did:plc:other'));
+	}
+
+	#[DataProvider('repositories')]
+	public function testListReposPagesInDidOrderWithoutDuplicates(PdsRepository $repository): void
+	{
+		[$service, $did] = $this->world($repository);
+		$dids = [$did];
+		foreach (['bob', 'carol'] as $user) {
+			$dids[] = (string) $service->createIdentity($user)['did'];
+		}
+		sort($dids, SORT_STRING);
+
+		$firstPage = $service->listRepos(2);
+		self::assertSame([$dids[0], $dids[1]], array_column($firstPage['repos'], 'did'));
+		self::assertSame($dids[1], $firstPage['cursor'] ?? null);
+
+		$secondPage = $service->listRepos(2, (string) $firstPage['cursor']);
+		self::assertSame([$dids[2]], array_column($secondPage['repos'], 'did'));
+		self::assertArrayNotHasKey('cursor', $secondPage);
+	}
+
 	private function decodeChunks(iterable $chunks): Car
 	{
 		return Car::decode(implode('', iterator_to_array($chunks, false)));
