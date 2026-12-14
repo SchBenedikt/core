@@ -143,6 +143,11 @@ final class InMemoryPdsRepository implements PdsRepository
 		return $this->records[$did] ?? [];
 	}
 
+	public function countRecords(string $did): int
+	{
+		return count($this->records[$did] ?? []);
+	}
+
 	public function record(string $did, string $collection, string $rkey): ?PdsRecord
 	{
 		return $this->records[$did][$collection . '/' . $rkey] ?? null;
@@ -211,6 +216,11 @@ final class InMemoryPdsRepository implements PdsRepository
 	public function blobs(string $did): array
 	{
 		return $this->blobs[$did] ?? [];
+	}
+
+	public function countBlobs(string $did): int
+	{
+		return count($this->blobs[$did] ?? []);
 	}
 
 	public function blob(string $did, string $cid): ?PdsBlob

@@ -4681,7 +4681,8 @@ final class MastodonService
 		$jobs = [];
 		$remoteToProject = [];
 		$entryIds = array_map(static fn (TimelineEntry $entry): string => $entry->id, $entries);
-		$remoteById = $this->remotePosts?->findByActivityIds($entryIds) ?? [];
+		$remotePosts = $this->remotePosts;
+		$remoteById = $remotePosts?->findByActivityIds($entryIds) ?? [];
 		$localIds = $entryIds;
 		foreach ($entries as $boostEntry) {
 			if ($boostEntry->isBoost()) {
@@ -4695,9 +4696,11 @@ final class MastodonService
 				$remoteBoostObjectIds[] = $remoteRow->objectId;
 			}
 		}
-		$remoteBoostObjects = $remoteBoostObjectIds === [] || $this->remotePosts === null
+		// Non-empty ids can only come from $remoteById rows, which exist only
+		// when $remotePosts was set above.
+		$remoteBoostObjects = $remoteBoostObjectIds === []
 			? []
-			: $this->remotePosts->findPostsByObjectIds($remoteBoostObjectIds);
+			: $remotePosts->findPostsByObjectIds($remoteBoostObjectIds);
 
 		foreach ($entries as $entry) {
 			if ($entry->isBoost()) {

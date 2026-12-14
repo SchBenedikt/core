@@ -68,6 +68,12 @@ interface PdsRepository
 	 */
 	public function records(string $did): array;
 
+	/**
+	 * How many records the repository holds, without loading them: describe
+	 * and empty-repository guards must stay O(1) in the repository size.
+	 */
+	public function countRecords(string $did): int;
+
 	public function record(string $did, string $collection, string $rkey): ?PdsRecord;
 
 	/**
@@ -108,6 +114,11 @@ interface PdsRepository
 	public function putBlob(PdsBlob $blob): void;
 
 	public function totalBlobBytes(string $did): int;
+
+	/**
+	 * How many blobs the repository holds, without loading their metadata.
+	 */
+	public function countBlobs(string $did): int;
 
 	/**
 	 * @return list<PdsCommit>
