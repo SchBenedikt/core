@@ -123,9 +123,23 @@ interface PdsRepository
 	public function identities(): array;
 
 	/**
+	 * Every blob of the repository, keyed by CID. Reserved for tests and
+	 * small admin inspections: paged callers use {@see blobsPage()} so a
+	 * list endpoint never materializes the whole blob table.
+	 *
 	 * @return array<string, PdsBlob> keyed by CID
 	 */
 	public function blobs(string $did): array;
+
+	/**
+	 * One page of blob metadata in CID order, without loading the rest.
+	 * The cursor continues strictly after the last CID of the previous
+	 * page; callers fetch limit+1 rows to learn whether another page
+	 * exists (same convention as {@see recordsPage()}).
+	 *
+	 * @return list<PdsBlob>
+	 */
+	public function blobsPage(string $did, int $limit, ?string $cursor): array;
 
 	public function blob(string $did, string $cid): ?PdsBlob;
 
@@ -139,14 +153,40 @@ interface PdsRepository
 	public function countBlobs(string $did): int;
 
 	/**
+	 * Every commit in sequence order. Reserved for tests and inspections:
+	 * sync diffs walk the ancestor chain through {@see commitByCid()}
+	 * instead of loading the whole commit history per request.
+	 *
 	 * @return list<PdsCommit>
 	 */
 	public function commits(string $did): array;
 
+	public function commitByCid(string $did, string $cid): ?PdsCommit;
+
+	public function commitByRev(string $did, string $rev): ?PdsCommit;
+
 	/**
+	 * Every block of the repository, keyed by CID. Reserved for tests and
+	 * import verification: CAR export pages through {@see blocksPage()}
+	 * and fetches single blocks through {@see block()} so exporting a
+	 * large repository never holds every block in memory at once.
+	 *
 	 * @return array<string, string> CID string to block bytes
 	 */
 	public function blocks(string $did): array;
+
+	public function block(string $did, string $cid): ?string;
+
+	/**
+	 * One page of blocks as a CID-to-bytes map in CID order, without
+	 * loading the rest of the repository. The cursor continues strictly
+	 * after the last CID of the previous page. Callers stream the page
+	 * out (CAR export) and fetch the next one, so peak memory stays at
+	 * one page plus the emitted archive instead of the whole repository.
+	 *
+	 * @return array<string, string> CID string to block bytes
+	 */
+	public function blocksPage(string $did, int $limit, ?string $cursor): array;
 
 	/**
 	 * @return list<PdsPlcOperation>

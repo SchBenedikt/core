@@ -158,6 +158,16 @@ All notable changes to this project are documented here. The format follows
   context, engagement, reblog/favourite/bookmark, CRUD) and `MastodonSearch`
   (with bounded remote-URL resolution through `MastodonStatuses`). Bodies
   are verbatim; the facade delegates and keeps its public constants.
+- Native PDS CAR export streams instead of materializing the whole
+  repository: `getRepo` pages blocks through the new
+  `PdsRepository::blocksPage()`/`block()` reads and emits them via the new
+  `Car::writeTo()` writer (digest verification kept per block), sync diffs
+  walk the commit chain with `commitByRev()`/`commitByCid()` and collect
+  reachable CIDs without record bytes, `getBlocks` fetches only the
+  requested blocks, `getSyncRecord` loads proof nodes through an
+  `Mst` block loader, and `listBlobs`/`listMissingBlobs` page instead of
+  loading every blob/record. `moveOutSnapshot` sums blob bytes in the
+  repository (`totalBlobBytes()`) instead of hydrating every blob.
 - The Mastodon notifications list loads its local target posts in one
   bounded read (`findMany`) instead of one `find()` per notification;
   remote targets keep their per-item visibility resolution.

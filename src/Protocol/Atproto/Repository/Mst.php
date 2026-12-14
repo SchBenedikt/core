@@ -24,13 +24,39 @@ final class Mst
 	/** @var array<string, MstNode> */
 	private array $nodes = [];
 
+	/** @var \Closure(string): ?string */
+	private \Closure $loadBlock;
+
 	/**
 	 * @param array<string, string> $blocks keyed by CID string
 	 */
 	public function __construct(
 		private readonly Cid $root,
-		private readonly array $blocks,
+		array $blocks,
 	) {
+		$this->loadBlock = static fn (string $cid): ?string => $blocks[$cid] ?? null;
+	}
+
+	/**
+	 * A tree whose blocks are fetched on demand instead of being held as
+	 * one map: proof paths and sync walks then load only the nodes they
+	 * actually visit (the loader receives the CID string of each block
+	 * the traversal reaches). The array constructor above stays for
+	 * callers that already decoded a whole archive (repository import).
+	 *
+	 * @param callable(string): ?string $loader
+	 */
+	public static function withBlockLoader(Cid $root, callable $loader): self
+	{
+		$mst = new self($root, []);
+		$mst->loadBlock = \Closure::fromCallable($loader);
+
+		return $mst;
+	}
+
+	private function bytes(string $cid): ?string
+	{
+		return ($this->loadBlock)($cid);
 	}
 
 	public function root(): Cid
@@ -98,7 +124,7 @@ final class Mst
 				throw new UnexpectedValueException('The MST contains a cycle.');
 			}
 			$visited[$id] = true;
-			$bytes = $this->blocks[$id] ?? null;
+			$bytes = $this->bytes($id);
 			if ($bytes === null) {
 				throw new UnexpectedValueException('The MST block ' . $id . ' is missing.');
 			}
@@ -210,7 +236,7 @@ final class Mst
 			return $this->nodes[$key];
 		}
 
-		$bytes = $this->blocks[$key] ?? null;
+		$bytes = $this->bytes($key);
 		if ($bytes === null) {
 			throw new UnexpectedValueException('The MST block ' . $key . ' is missing.');
 		}

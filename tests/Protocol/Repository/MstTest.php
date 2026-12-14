@@ -159,6 +159,45 @@ final class MstTest extends TestCase
 		(new Mst(Cid::fromString(self::ROOT), []))->all();
 	}
 
+	public function testItLooksUpAndProvesThroughABlockLoader(): void
+	{
+		$cids = [
+			'app.bsky.feed.post/0' => Cid::forData('zero'),
+			'app.bsky.feed.post/1' => Cid::forData('one'),
+			'app.bsky.feed.post/2' => Cid::forData('two'),
+		];
+		$built = (new MstBuilder())->build($cids);
+		$loaded = [];
+		$mst = Mst::withBlockLoader($built['root'], static function (string $cid) use ($built, &$loaded): ?string {
+			$loaded[] = $cid;
+
+			return $built['blocks'][$cid] ?? null;
+		});
+
+		foreach ($cids as $key => $cid) {
+			self::assertSame($cid->toString(), $mst->lookup($key)?->toString());
+		}
+		self::assertNull($mst->lookup('app.bsky.feed.post/absent'));
+
+		$proof = $mst->proofPath('app.bsky.feed.post/1');
+		self::assertNotEmpty($proof);
+		foreach (array_keys($proof) as $cid) {
+			self::assertArrayHasKey($cid, $built['blocks'], 'proof blocks come from the loader load set');
+		}
+		// The loader was actually consulted (nodes are not pre-held).
+		self::assertNotEmpty($loaded);
+	}
+
+	public function testItRefusesAMissingBlockThroughTheLoader(): void
+	{
+		$this->expectException(UnexpectedValueException::class);
+
+		Mst::withBlockLoader(
+			Cid::forData('root'),
+			static fn (string $cid): ?string => null,
+		)->lookup('app.bsky.feed.post/0');
+	}
+
 	public function testItRefusesAMixedLayerNode(): void
 	{
 		$this->expectException(InvalidArgumentException::class);
