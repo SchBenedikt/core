@@ -39,7 +39,7 @@ final class PdoJobQueue implements LeaseRenewableJobQueue
 	 * A reservation older than this is considered abandoned by a crashed
 	 * worker and may be taken again.
 	 */
-	public const RESERVATION_SECONDS = 300;
+	public const RESERVATION_SECONDS = InMemoryJobQueue::RESERVATION_SECONDS;
 
 	public const MAX_ATTEMPTS = InMemoryJobQueue::MAX_ATTEMPTS;
 
@@ -229,14 +229,24 @@ final class PdoJobQueue implements LeaseRenewableJobQueue
 	{
 		$attempts = $job->attempts + 1;
 
+		// Fencing, mirroring complete()/deadLetter(): a copy whose lease
+		// was reclaimed by another worker must not reschedule or
+		// dead-letter the new owner's reservation. Legacy copies without
+		// a reservation instant keep the unfenced behaviour.
+		$fence = '';
+		$condition = ['id' => $job->id];
+		if ($job->reservedAt !== null) {
+			$fence = ' AND reserved_at = :expected';
+			$condition['expected'] = Time::format(Time::toSecondPrecision($job->reservedAt));
+		}
+
 		if ($attempts >= self::MAX_ATTEMPTS) {
 			$this->db->execute(
 				'UPDATE ' . JobSchema::TABLE
 				. ' SET attempts = :attempts, reserved_at = NULL, dead_at = :now,'
 				. ' last_error = :last_error'
-				. ' WHERE id = :id',
-				[
-					'id' => $job->id,
+				. ' WHERE id = :id' . $fence,
+				$condition + [
 					'attempts' => $attempts,
 					'now' => Time::format($now),
 					'last_error' => self::errorLabel($error),
@@ -253,9 +263,8 @@ final class PdoJobQueue implements LeaseRenewableJobQueue
 			'UPDATE ' . JobSchema::TABLE
 			. ' SET attempts = :attempts, available_at = :available_at,'
 			. ' reserved_at = NULL, dead_at = NULL, last_error = :last_error'
-			. ' WHERE id = :id',
-			[
-				'id' => $job->id,
+			. ' WHERE id = :id' . $fence,
+			$condition + [
 				'attempts' => $attempts,
 				'available_at' => Time::format($availableAt),
 				'last_error' => self::errorLabel($error),

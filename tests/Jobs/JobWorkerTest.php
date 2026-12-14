@@ -12,6 +12,7 @@ namespace AlohaSocial\Core\Tests\Jobs;
 use AlohaSocial\Core\Domain\Account\AccountDeletionSweeper;
 use AlohaSocial\Core\Domain\Account\AccountWriteGuard;
 use AlohaSocial\Core\Jobs\InMemoryJobQueue;
+use AlohaSocial\Core\Jobs\HeartbeatJobHandler;
 use AlohaSocial\Core\Jobs\Job;
 use AlohaSocial\Core\Jobs\JobFailureCode;
 use AlohaSocial\Core\Jobs\JobHandler;
@@ -28,6 +29,7 @@ use AlohaSocial\Core\Support\Time;
 use AlohaSocial\Core\Tests\Support\ArrayPsrLogger;
 use AlohaSocial\Core\Tests\Support\CompletionFailingJobQueue;
 use AlohaSocial\Core\Tests\Support\FailingJobHandler;
+use AlohaSocial\Core\Tests\Support\OutcomeFailingJobQueue;
 use AlohaSocial\Core\Tests\Support\RecordingJobHandler;
 use AlohaSocial\Core\Tests\Support\SequenceIdGenerator;
 use PDO;
@@ -377,6 +379,166 @@ final class JobWorkerTest extends TestCase
 		} finally {
 			@unlink($databasePath);
 		}
+	}
+
+	public function testHeartbeatRenewsTheLeaseDuringALongHandler(): void
+	{
+		$handler = new class($this->queue, $this->clock) implements HeartbeatJobHandler {
+			public ?bool $reclaimableMidway = null;
+
+			/** @var list<bool> */
+			public array $heartbeatResults = [];
+
+			public function __construct(
+				private readonly InMemoryJobQueue $queue,
+				private readonly FrozenClock $clock,
+			) {
+			}
+
+			public function handle(Job $job): void
+			{
+				$this->handleWithHeartbeat($job, static fn (): bool => true);
+			}
+
+			public function handleWithHeartbeat(Job $job, callable $heartbeat): void
+			{
+				// ~240s of work in two stretches, past the 10s renewal
+				// threshold both times but inside the reservation TTL
+				// counted from the last renewal.
+				$this->clock->advance(120);
+				$this->heartbeatResults[] = $heartbeat();
+				$this->clock->advance(120);
+				$this->heartbeatResults[] = $heartbeat();
+
+				// 299s after the last renewal the reservation must not
+				// be reclaimable yet; without heartbeats it would be
+				// 539s old and handed straight out.
+				$this->reclaimableMidway = $this->queue->reserve(
+					10,
+					$this->clock->now()->modify('+299 seconds'),
+				) !== [];
+			}
+		};
+		$this->queue->push('test', []);
+		$worker = new JobWorker(
+			$this->queue,
+			(new JobHandlerRegistry())->with('test', $handler),
+			$this->clock,
+			new ArrayPsrLogger(),
+			null,
+			null,
+			null,
+			10,
+		);
+
+		self::assertSame(1, $worker->runOnce());
+		self::assertSame([true, true], $handler->heartbeatResults);
+		self::assertFalse($handler->reclaimableMidway);
+		self::assertSame(0, $this->queue->pendingCount());
+		self::assertSame(0, $this->queue->deadLetterCount());
+	}
+
+	public function testWorkerAbandonsTheJobWhenHeartbeatLosesTheLease(): void
+	{
+		$handler = new class($this->queue, $this->clock) implements HeartbeatJobHandler {
+			public ?bool $heartbeatResult = null;
+
+			public int $stolenCount = 0;
+
+			public function __construct(
+				private readonly InMemoryJobQueue $queue,
+				private readonly FrozenClock $clock,
+			) {
+			}
+
+			public function handle(Job $job): void
+			{
+				$this->handleWithHeartbeat($job, static fn (): bool => true);
+			}
+
+			public function handleWithHeartbeat(Job $job, callable $heartbeat): void
+			{
+				// Another worker reclaims the job after the TTL and
+				// completes it while this handler is still running.
+				$this->clock->advance(400);
+				$stolen = $this->queue->reserve(10, $this->clock->now());
+				$this->stolenCount = count($stolen);
+				$this->queue->complete($stolen[0]);
+
+				$this->heartbeatResult = $heartbeat();
+			}
+		};
+		$this->queue->push('test', []);
+		$worker = new JobWorker(
+			$this->queue,
+			(new JobHandlerRegistry())->with('test', $handler),
+			$this->clock,
+			new ArrayPsrLogger(),
+			null,
+			null,
+			null,
+			10,
+		);
+
+		self::assertSame(1, $worker->runOnce());
+		self::assertSame(1, $handler->stolenCount, 'the other worker really did reclaim the job');
+		self::assertFalse($handler->heartbeatResult, 'heartbeat reports the lost lease');
+		// Completed exactly once (by the other worker): the losing
+		// worker neither completed, failed nor dead-lettered it again.
+		self::assertSame(0, $this->queue->pendingCount());
+		self::assertSame(0, $this->queue->deadLetterCount());
+		self::assertSame([], $this->queue->reserve(10, $this->clock->now()));
+	}
+
+	public function testQueueFailFailureDoesNotStopTheBatch(): void
+	{
+		$queue = new OutcomeFailingJobQueue($this->queue);
+		$queue->throwOnFail = true;
+		$logger = new ArrayPsrLogger();
+		$queue->push('test', ['n' => 1]);
+		$queue->push('test', ['n' => 2]);
+		$worker = new JobWorker(
+			$queue,
+			(new JobHandlerRegistry())->with('test', new FailingJobHandler()),
+			$this->clock,
+			$logger,
+		);
+
+		self::assertSame(2, $worker->runOnce(), 'both jobs attempted despite queue fail() throwing');
+
+		$codes = array_map(static fn (array $record): mixed => $record['context']['code'] ?? null, $logger->records);
+		self::assertContains(JobFailureCode::OUTCOME_RECORD_FAILED, $codes);
+	}
+
+	public function testQueueDeadLetterFailureDoesNotStopTheBatch(): void
+	{
+		$queue = new OutcomeFailingJobQueue($this->queue);
+		$queue->throwOnDeadLetter = true;
+		$logger = new ArrayPsrLogger();
+		$handler = new class implements JobHandler {
+			public function handle(Job $job): void
+			{
+				throw new class extends \RuntimeException implements \AlohaSocial\Core\Jobs\TerminalJobException {
+					public function errorCode(): string
+					{
+						return 'test_terminal';
+					}
+				};
+			}
+		};
+		$queue->push('test', ['n' => 1]);
+		$queue->push('test', ['n' => 2]);
+		$worker = new JobWorker(
+			$queue,
+			(new JobHandlerRegistry())->with('test', $handler),
+			$this->clock,
+			$logger,
+		);
+
+		self::assertSame(2, $worker->runOnce(), 'both jobs attempted despite queue deadLetter() throwing');
+
+		$codes = array_map(static fn (array $record): mixed => $record['context']['code'] ?? null, $logger->records);
+		self::assertContains(JobFailureCode::OUTCOME_RECORD_FAILED, $codes);
 	}
 
 	private function worker(JobHandler $handler, ?ArrayPsrLogger $logger = null): JobWorker

@@ -98,6 +98,38 @@ final class AccountMoveTest extends TestCase
 		self::assertSame('accepted', $app->following->find('u2', self::TARGET)?->state->value);
 	}
 
+	public function testHeartbeatLossStopsTheBatchWithoutCompletingTheMove(): void
+	{
+		$app = $this->app();
+		foreach (['u1', 'u2', 'u3'] as $index => $user) {
+			$result = $app->following->follow($user, self::SOURCE, self::SOURCE_INBOX);
+			if ($index > 0) {
+				$app->following->respondToFollow($result->followed->followActivityId ?? '', self::SOURCE, \AlohaSocial\Core\Domain\Federation\FollowState::Accepted);
+			}
+		}
+
+		$activity = $this->moveActivity('move-heartbeat');
+		self::assertSame(202, $this->deliver($app, $activity)->status);
+		$eventId = $activity['id'];
+
+		$calls = 0;
+		$heartbeat = static function () use (&$calls): bool {
+			return ++$calls < 2;
+		};
+		$stopped = $app->accountMoves?->continue($eventId, $heartbeat);
+
+		// Two edges processed and saved, then the lost lease stopped
+		// the batch: move still pending, third edge untouched, and a
+		// later continue() without heartbeat resumes and completes.
+		self::assertSame(AccountMoveState::Pending, $stopped?->state);
+		self::assertCount(2, $stopped?->processedOutgoingIds ?? []);
+		self::assertSame(2, $calls);
+
+		$finished = $app->accountMoves?->continue($eventId);
+		self::assertTrue($finished?->isCompleted());
+		self::assertCount(3, $finished?->processedOutgoingIds ?? []);
+	}
+
 	public function testAcceptedFollowersMoveAndPendingRequestsAreDropped(): void
 	{
 		$app = $this->app();

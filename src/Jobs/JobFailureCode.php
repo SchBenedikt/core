@@ -30,6 +30,12 @@ final class JobFailureCode
 	public const LEASE_LOST = 'job_lease_lost';
 
 	/**
+	 * The handler outcome (fail/dead-letter) could not be recorded in
+	 * the queue; the reservation TTL recovers the job instead.
+	 */
+	public const OUTCOME_RECORD_FAILED = 'job_outcome_record_failed';
+
+	/**
 	 * The peer permanently refused a federated delivery (3xx or a non-408/429
 	 * 4xx). The job is dead-lettered without further attempts.
 	 */

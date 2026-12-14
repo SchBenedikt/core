@@ -50,11 +50,20 @@ final readonly class JobHandlerRegistry
 		return $types;
 	}
 
-	public function handle(Job $job): void
+	/**
+	 * @param null|callable(): bool $heartbeat lease heartbeat for handlers that accept one; null keeps plain dispatch
+	 */
+	public function handle(Job $job, ?callable $heartbeat = null): void
 	{
 		$handler = $this->handlers[$job->type] ?? null;
 		if ($handler === null) {
 			throw new UnknownJobTypeException($job->type);
+		}
+
+		if ($heartbeat !== null && $handler instanceof HeartbeatJobHandler) {
+			$handler->handleWithHeartbeat($job, $heartbeat);
+
+			return;
 		}
 
 		$handler->handle($job);

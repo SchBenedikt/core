@@ -150,6 +150,29 @@ abstract class JobQueueTestCase extends TestCase
 		self::assertSame([], $this->queue()->reserve(10, $this->clock()->now()));
 	}
 
+	public function testFailOfAStaleReservationDoesNotDisturbTheNewOwner(): void
+	{
+		$this->queue()->push('a', []);
+		$stale = $this->queue()->reserve(10, $this->clock()->now())[0];
+
+		// Past the reservation TTL another worker reclaims the job.
+		$this->clock()->advance(InMemoryJobQueue::RESERVATION_SECONDS + 1);
+		$owner = $this->queue()->reserve(10, $this->clock()->now());
+		self::assertCount(1, $owner);
+
+		// The stale owner's late fail must not reschedule, dead-letter
+		// or otherwise touch the new owner's reservation.
+		$this->queue()->fail($stale, new RuntimeException('late failure from the stale owner'), $this->clock()->now());
+
+		self::assertSame(0, $this->queue()->pendingCount());
+		self::assertSame(0, $this->queue()->deadLetterCount());
+		self::assertSame([], $this->queue()->reserve(10, $this->clock()->now()), 'still owned by the new worker');
+
+		$this->queue()->complete($owner[0]);
+		self::assertSame(0, $this->queue()->pendingCount());
+		self::assertSame([], $this->queue()->reserve(10, $this->clock()->now()));
+	}
+
 	public function testFailReschedulesWithBackoff(): void
 	{
 		$this->queue()->push('a', []);
