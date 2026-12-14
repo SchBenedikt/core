@@ -229,8 +229,7 @@ final class NativePdsService
 			$timestamp,
 		);
 
-		$operations = $this->repository->plcOperations($identity->did);
-		$previous = $operations === [] ? null : $operations[array_key_last($operations)]->cid;
+		$previous = $this->repository->latestPlcOperation($identity->did)?->cid;
 		$rotationPrivate = $this->secrets->open($oldRotation->sealedPrivateKey);
 		$generated = PdsPlc::operation(
 			$rotated,
@@ -243,7 +242,7 @@ final class NativePdsService
 		$operation = new PdsPlcOperation(
 			$identity->did,
 			$generated['cid'],
-			count($operations) + 1,
+			$this->repository->countPlcOperations($identity->did) + 1,
 			$generated['bytes'],
 			$timestamp,
 		);
@@ -272,12 +271,11 @@ final class NativePdsService
 		}
 
 		$identity = $this->requireIdentityForUser($localUserId);
-		$operations = $this->repository->plcOperations($identity->did);
-		if ($operations === []) {
+		$operation = $this->repository->latestPlcOperation($identity->did);
+		if ($operation === null) {
 			throw PdsError::internal('The identity has no PLC operation.');
 		}
 
-		$operation = $operations[array_key_last($operations)];
 		$this->publishOperation($operation);
 
 		return [
@@ -452,16 +450,15 @@ final class NativePdsService
 		}
 
 		$cid = Cid::forData($operationBytes);
-		foreach ($this->repository->plcOperations($identity->did) as $operation) {
-			if ($operation->cid->equals($cid)) {
-				return ['cid' => $cid->toString(), 'seq' => $operation->seq, 'duplicate' => true];
-			}
+		$existing = $this->repository->plcOperationByCid($identity->did, $cid->toString());
+		if ($existing !== null) {
+			return ['cid' => $cid->toString(), 'seq' => $existing->seq, 'duplicate' => true];
 		}
 
 		$operation = new PdsPlcOperation(
 			$identity->did,
 			$cid,
-			count($this->repository->plcOperations($identity->did)) + 1,
+			$this->repository->countPlcOperations($identity->did) + 1,
 			$operationBytes,
 			Time::format($this->clock->now()),
 		);
@@ -1241,21 +1238,16 @@ final class NativePdsService
 	public function listRepos(int $limit = 50, ?string $cursor = null): array
 	{
 		$limit = max(1, min(100, $limit));
+		$identities = $this->repository->identitiesPage($limit + 1, $cursor === '' ? null : $cursor);
+		$hasMore = count($identities) > $limit;
 		$repos = [];
-		foreach ($this->repository->identities() as $identity) {
-			if ($cursor !== null && $cursor !== '' && strcmp($identity->did, $cursor) <= 0) {
-				continue;
-			}
-
+		foreach (array_slice($identities, 0, $limit) as $identity) {
 			$repos[] = [
 				'did' => $identity->did,
 				'head' => $identity->head?->toString(),
 				'rev' => $identity->headRev,
 			];
 		}
-
-		$hasMore = count($repos) > $limit;
-		$repos = array_slice($repos, 0, $limit);
 		$result = ['repos' => $repos];
 		if ($hasMore && $repos !== []) {
 			$result['cursor'] = $repos[array_key_last($repos)]['did'];

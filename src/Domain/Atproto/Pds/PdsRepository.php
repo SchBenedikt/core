@@ -148,9 +148,23 @@ interface PdsRepository
 	public function latestSeq(): int;
 
 	/**
+	 * Every identity in creation order. Reserved for tests and small
+	 * admin inspections: paged callers use {@see identitiesPage()} so a
+	 * list endpoint never materializes the whole identity table.
+	 *
 	 * @return list<PdsIdentity> ordered by creation time
 	 */
 	public function identities(): array;
+
+	/**
+	 * One page of identities in DID order, without loading the rest.
+	 * The cursor continues strictly after the last DID of the previous
+	 * page; callers fetch limit+1 rows to learn whether another page
+	 * exists (same convention as {@see recordsPage()}).
+	 *
+	 * @return list<PdsIdentity>
+	 */
+	public function identitiesPage(int $limit, ?string $cursor): array;
 
 	/**
 	 * Every blob of the repository, keyed by CID. Reserved for tests and
@@ -210,7 +224,20 @@ interface PdsRepository
 	public function block(string $did, string $cid): ?string;
 
 	/**
+	 * Every PLC operation of the DID in sequence order. Reserved for
+	 * tests and inspections: the rotation paths read {@see latestPlcOperation()},
+	 * {@see plcOperationByCid()} and {@see countPlcOperations()} instead.
+	 *
 	 * @return list<PdsPlcOperation>
 	 */
 	public function plcOperations(string $did): array;
+
+	public function latestPlcOperation(string $did): ?PdsPlcOperation;
+
+	public function plcOperationByCid(string $did, string $cid): ?PdsPlcOperation;
+
+	/**
+	 * How many PLC operations the DID holds, without loading them.
+	 */
+	public function countPlcOperations(string $did): int;
 }
