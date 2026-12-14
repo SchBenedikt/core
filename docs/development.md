@@ -93,8 +93,8 @@ The order matters: the contract first, then the core, then the hosts.
 ## Conventions
 
 - **SPDX headers.** Every new file starts with
-  `SPDX-FileCopyrightText: 2026 Aloha Social contributors` and
-  `SPDX-License-Identifier: AGPL-3.0-or-later`. Files that cannot carry a
+  the copyright line naming the contributors and the license
+  identifier line for AGPL-3.0-or-later. Files that cannot carry a
   header are listed in `REUSE.toml`.
 - **Strict types.** `declare(strict_types=1)` in every PHP file.
 - **Immutability.** Value objects are `final readonly`; state changes return a

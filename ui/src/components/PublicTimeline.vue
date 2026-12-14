@@ -1,4 +1,6 @@
 <script setup lang="ts">
+// SPDX-FileCopyrightText: 2026 Aloha Social contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import { computed } from 'vue';
 import { usePublicTimeline } from '../composables/use-public-timeline.js';
 import PostCard from './PostCard.vue';

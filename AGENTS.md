@@ -58,8 +58,8 @@ full documentation index is `docs/README.md`.
 ## Conventions
 
 - `declare(strict_types=1)` and an SPDX header in every file
-  (`SPDX-FileCopyrightText: 2026 Aloha Social contributors`,
-  `SPDX-License-Identifier: AGPL-3.0-or-later`). Files that cannot carry a
+  (the copyright line naming the contributors and the license
+  identifier line for AGPL-3.0-or-later). Files that cannot carry a
   header go into `REUSE.toml`.
 - Value objects are `final readonly`; a change returns a new instance.
 - Business rules live in `src/Service`; handlers only map input and output.
