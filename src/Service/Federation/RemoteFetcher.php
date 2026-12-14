@@ -9,12 +9,15 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Service\Federation;
 
+use AlohaSocial\Core\Platform\Clock\MonotonicClock;
+use AlohaSocial\Core\Platform\Clock\SystemMonotonicClock;
 use AlohaSocial\Core\Platform\Http\BoundedHttpClient;
 use AlohaSocial\Core\Platform\Http\HttpClientException;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
 use AlohaSocial\Core\Platform\Http\ResponseLimitExceededException;
 use AlohaSocial\Core\Platform\Network\HostResolver;
 
+use function ceil;
 use function explode;
 use function filter_var;
 use function in_array;
@@ -25,6 +28,7 @@ use function is_array;
 use function is_int;
 use function is_string;
 use function max;
+use function min;
 use function ord;
 use function parse_url;
 use function preg_match;
@@ -49,6 +53,11 @@ use const FILTER_VALIDATE_IP;
  * be globally routable. The validated addresses are passed to the HTTP client
  * for connection pinning. Redirects are followed manually with the same
  * checks. The body is capped while reading, not only after buffering it.
+ *
+ * The timeout passed to {@see self::fetch()} is a total budget for the whole
+ * fetch, including every redirect hop, not a fresh allowance per request:
+ * each hop is given only the time remaining until the shared deadline, and a
+ * hop that would start after that deadline is refused with reason `timeout`.
  *
  * This is the shared security core for remote media and thread/context
  * documents. Feature services map the generic reasons onto their documented
@@ -101,6 +110,7 @@ final class RemoteFetcher
 	public function __construct(
 		private readonly BoundedHttpClient $http,
 		private readonly HostResolver $resolver,
+		private readonly MonotonicClock $monotonicClock = new SystemMonotonicClock(),
 	) {
 	}
 
@@ -120,6 +130,8 @@ final class RemoteFetcher
 		$maxBytes = max(1, $maxBytes);
 		$maxRedirects = max(0, $maxRedirects);
 
+		$deadline = $this->monotonicClock->monotonicSeconds() + $timeoutSeconds;
+
 		$current = trim($url);
 		$redirects = 0;
 
@@ -132,6 +144,16 @@ final class RemoteFetcher
 		}
 
 		while (true) {
+			$remaining = $deadline - $this->monotonicClock->monotonicSeconds();
+			if ($remaining <= 0) {
+				throw new RemoteFetchException(
+					'timeout',
+					'The remote document fetch exceeded its overall time budget.',
+				);
+			}
+
+			$hopTimeoutSeconds = max(1, min($timeoutSeconds, (int) ceil($remaining)));
+
 			$ips = $this->validatedAddresses($current);
 
 			try {
@@ -140,7 +162,7 @@ final class RemoteFetcher
 					$current,
 					$headers,
 					'',
-					$timeoutSeconds,
+					$hopTimeoutSeconds,
 					$maxBytes,
 					$ips,
 				);

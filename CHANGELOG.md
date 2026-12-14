@@ -86,6 +86,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Remote document fetches now enforce their timeout as a total budget across
+  every redirect hop instead of a fresh per-request allowance: `RemoteFetcher`
+  computes one deadline from a monotonic clock before the first request, each
+  hop receives only the time remaining until that deadline, and a hop that
+  would start after expiry is refused with the stable `timeout` reason. Fast
+  fetches are unaffected; slow redirect chains can no longer stretch a fetch
+  to `timeout × (redirects + 1)`.
 - Outbox backfill now fetches through the same bounded, SSRF-guarded client
   as remote media and actor documents: `RemoteOutboxBackfill` requires a
   `BoundedHttpClient` plus a `HostResolver`, validates and pins every
