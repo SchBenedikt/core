@@ -201,6 +201,7 @@ final class PdoPdsRepository implements PdsRepository
 		array $puts,
 		array $deletes,
 		?PdsEvent $event = null,
+		array $blobReferences = [],
 	): ?PdsEvent {
 		return $this->database->transaction(function (Connection $database) use (
 			$identity,
@@ -209,6 +210,7 @@ final class PdoPdsRepository implements PdsRepository
 			$puts,
 			$deletes,
 			$event,
+			$blobReferences,
 		): ?PdsEvent {
 			$database->execute(
 				'UPDATE ' . PdsSchema::IDENTITY_TABLE
@@ -228,6 +230,10 @@ final class PdoPdsRepository implements PdsRepository
 			foreach ($deletes as $delete) {
 				$database->execute(
 					'DELETE FROM ' . PdsSchema::RECORD_TABLE . ' WHERE did = ? AND collection = ? AND rkey = ?',
+					[$identity->did, $delete[0], $delete[1]],
+				);
+				$database->execute(
+					'DELETE FROM ' . PdsSchema::BLOB_REF_TABLE . ' WHERE did = ? AND collection = ? AND rkey = ?',
 					[$identity->did, $delete[0], $delete[1]],
 				);
 			}
@@ -251,6 +257,32 @@ final class PdoPdsRepository implements PdsRepository
 						$put->updatedAt,
 					],
 				);
+			}
+
+			// Blob-reference index, in the same transaction: replace the
+			// touched records' references wholesale (puts may not carry
+			// a $blobReferences entry when the caller has none).
+			foreach ($puts as $put) {
+				$database->execute(
+					'DELETE FROM ' . PdsSchema::BLOB_REF_TABLE . ' WHERE did = ? AND collection = ? AND rkey = ?',
+					[$put->did, $put->collection, $put->rkey],
+				);
+			}
+			foreach ($blobReferences as $reference) {
+				foreach ($reference['cids'] as $cid) {
+					$database->execute(
+						'INSERT INTO ' . PdsSchema::BLOB_REF_TABLE
+						. ' (did, cid, collection, rkey, record_uri, record_cid) VALUES (?, ?, ?, ?, ?, ?)',
+						[
+							$identity->did,
+							$cid,
+							$reference['collection'],
+							$reference['rkey'],
+							'at://' . $identity->did . '/' . $reference['collection'] . '/' . $reference['rkey'],
+							$reference['recordCid'],
+						],
+					);
+				}
 			}
 
 			return $event === null ? null : $this->insertEvent($database, $event);
@@ -335,6 +367,62 @@ final class PdoPdsRepository implements PdsRepository
 		);
 
 		return $row === null ? null : $this->hydrateBlob($row);
+	}
+
+	public function blobReferencePage(string $did, int $limit, ?string $cursor): array
+	{
+		$limit = max(1, $limit);
+		$sql = 'SELECT cid, MIN(record_uri) AS record_uri FROM ' . PdsSchema::BLOB_REF_TABLE . ' WHERE did = ?';
+		$parameters = [$did];
+		if ($cursor !== null && $cursor !== '') {
+			$sql .= ' AND cid > ?';
+			$parameters[] = $cursor;
+		}
+		// Grouped representative per CID; clamped int interpolated,
+		// mirroring recordsPage(): several drivers reject bound LIMITs.
+		$sql .= ' GROUP BY cid ORDER BY cid ASC LIMIT ' . $limit;
+
+		return array_map(
+			static fn (array $row): PdsBlobReference => new PdsBlobReference((string) $row['cid'], (string) $row['record_uri']),
+			$this->database->fetchAll($sql, $parameters),
+		);
+	}
+
+	public function blobReferenceIndexReady(string $did): bool
+	{
+		$value = $this->database->fetchValue(
+			'SELECT meta_value FROM ' . PdsSchema::META_TABLE . ' WHERE did = ? AND meta_key = ?',
+			[$did, 'blob_refs_ready'],
+		);
+
+		return $value === '1';
+	}
+
+	public function markBlobReferenceIndexReady(string $did): void
+	{
+		$table = PdsSchema::META_TABLE;
+		$this->database->execute(
+			"INSERT INTO {$table} (did, meta_key, meta_value) SELECT ?, 'blob_refs_ready', '1'"
+			. " WHERE NOT EXISTS (SELECT 1 FROM {$table} WHERE did = ? AND meta_key = 'blob_refs_ready')",
+			[$did, $did],
+		);
+	}
+
+	public function putBlobReferencesIfCurrent(string $did, string $collection, string $rkey, string $recordCid, array $cids): void
+	{
+		$uri = 'at://' . $did . '/' . $collection . '/' . $rkey;
+		foreach ($cids as $cid) {
+			// NOT EXISTS keeps the backfill idempotent against references
+			// live commits already indexed (and against itself on retry).
+			$this->database->execute(
+				'INSERT INTO ' . PdsSchema::BLOB_REF_TABLE
+				. ' (did, cid, collection, rkey, record_uri, record_cid)'
+				. ' SELECT ?, ?, ?, ?, ?, ?'
+				. ' WHERE EXISTS (SELECT 1 FROM ' . PdsSchema::RECORD_TABLE . ' WHERE did = ? AND collection = ? AND rkey = ? AND cid = ?)'
+				. ' AND NOT EXISTS (SELECT 1 FROM ' . PdsSchema::BLOB_REF_TABLE . ' WHERE did = ? AND cid = ? AND collection = ? AND rkey = ?)',
+				[$did, $cid, $collection, $rkey, $uri, $recordCid, $did, $collection, $rkey, $recordCid, $did, $cid, $collection, $rkey],
+			);
+		}
 	}
 
 	public function putBlob(PdsBlob $blob): void

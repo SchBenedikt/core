@@ -12,18 +12,25 @@ namespace AlohaSocial\Core\Tests\Domain\Atproto\Pds;
 use AlohaSocial\Core\Domain\Atproto\Pds\InMemoryPdsRepository;
 use AlohaSocial\Core\Domain\Atproto\Pds\NativePdsService;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsBlob;
+use AlohaSocial\Core\Domain\Atproto\Pds\PdsCommit;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsError;
+use AlohaSocial\Core\Domain\Atproto\Pds\PdsRecord;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRepository;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsSchema;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdoPdsRepository;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
 use AlohaSocial\Core\Platform\Config\ArrayConfig;
+use AlohaSocial\Core\Platform\Db\Connection;
 use AlohaSocial\Core\Platform\Db\PdoConnection;
+use AlohaSocial\Core\Platform\Storage\InMemoryBlobStore;
 use AlohaSocial\Core\Protocol\Atproto\Repository\Car;
 use AlohaSocial\Core\Protocol\Atproto\Repository\Cid;
+use AlohaSocial\Core\Protocol\Atproto\Repository\DagCbor;
 use AlohaSocial\Core\Protocol\Atproto\Repository\Mst;
 use AlohaSocial\Core\Protocol\Atproto\Repository\RepoCommit;
+use AlohaSocial\Core\Protocol\Atproto\Tid;
 use AlohaSocial\Core\Security\OpenSslSecretBox;
+use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use PDO;
@@ -39,7 +46,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class PdsRepositoryExportPagingTest extends TestCase
 {
-	/** @return array<string, array{PdsRepository}> */
+	/** @return array<string, array{PdsRepository, ?Connection}> */
 	public static function repositories(): array
 	{
 		$pdo = new PDO('sqlite::memory:');
@@ -48,8 +55,8 @@ final class PdsRepositoryExportPagingTest extends TestCase
 		PdsSchema::create($connection);
 
 		return [
-			'in-memory' => [new InMemoryPdsRepository()],
-			'pdo' => [new PdoPdsRepository($connection)],
+			'in-memory' => [new InMemoryPdsRepository(), null],
+			'pdo' => [new PdoPdsRepository($connection), $connection],
 		];
 	}
 
@@ -282,9 +289,11 @@ final class PdsRepositoryExportPagingTest extends TestCase
 		return Car::decode(implode('', iterator_to_array($chunks, false)));
 	}
 
-	/** @return array{NativePdsService, string} */
+	/** @return array{NativePdsService, string, OpenSslSecretBox, FrozenClock} */
 	private function world(PdsRepository $repository, array $syncConfig = []): array
 	{
+		$secretBox = OpenSslSecretBox::fromBase64Key(OpenSslSecretBox::generateKey());
+		$clock = new FrozenClock(new DateTimeImmutable('2026-11-29T00:00:00Z'));
 		$service = new NativePdsService(
 			new ArrayConfig(['social' => [
 				'atproto.pds.enabled' => 'true',
@@ -293,11 +302,165 @@ final class PdsRepositoryExportPagingTest extends TestCase
 				...$syncConfig,
 			]]),
 			$repository,
-			OpenSslSecretBox::fromBase64Key(OpenSslSecretBox::generateKey()),
-			new FrozenClock(new DateTimeImmutable('2026-11-29T00:00:00Z')),
+			$secretBox,
+			$clock,
+			new InMemoryBlobStore(),
 		);
 
-		return [$service, (string) $service->createIdentity('alice')['did']];
+		return [$service, (string) $service->createIdentity('alice')['did'], $secretBox, $clock];
+	}
+
+	#[DataProvider('repositories')]
+	public function testListMissingBlobsUsesTheLiveIndex(PdsRepository $repository): void
+	{
+		[$service, $did] = $this->world($repository);
+		$uploaded = $service->uploadBlob('alice', 'image/png', 'present-bytes');
+		$presentCid = $uploaded['blob']['ref']['$link'];
+		$missingCid = Cid::forBlob('missing-bytes')->toString();
+
+		$service->createRecord('alice', [
+			'collection' => 'app.test.item',
+			'rkey' => 'with-files',
+			'record' => [
+				'$type' => 'app.test.item',
+				'files' => [$this->blobRef($presentCid), $this->blobRef($missingCid)],
+			],
+		]);
+
+		$missing = $service->listMissingBlobs('alice', $did);
+		self::assertSame([['cid' => $missingCid, 'recordUri' => 'at://' . $did . '/app.test.item/with-files']], $missing['blobs']);
+		self::assertArrayNotHasKey('cursor', $missing);
+
+		// Rewriting the record without the missing reference (but with
+		// the uploaded one) clears it from the index in the same commit.
+		$service->putRecord('alice', [
+			'collection' => 'app.test.item',
+			'rkey' => 'with-files',
+			'record' => [
+				'$type' => 'app.test.item',
+				'files' => [$this->blobRef($presentCid)],
+			],
+		]);
+		self::assertSame([], $service->listMissingBlobs('alice', $did)['blobs']);
+
+		// Deleting the last referencing record removes the reference too.
+		$service->createRecord('alice', [
+			'collection' => 'app.test.item',
+			'rkey' => 'transient',
+			'record' => [
+				'$type' => 'app.test.item',
+				'files' => [$this->blobRef($missingCid)],
+			],
+		]);
+		self::assertCount(1, $service->listMissingBlobs('alice', $did)['blobs']);
+		$service->deleteRecord('alice', ['collection' => 'app.test.item', 'rkey' => 'transient']);
+		self::assertSame([], $service->listMissingBlobs('alice', $did)['blobs']);
+	}
+
+	#[DataProvider('repositories')]
+	public function testListMissingBlobsBackfillsPreIndexRecords(PdsRepository $repository, ?Connection $connection = null): void
+	{
+		[$service, $did, $secretBox, $clock] = $this->world($repository);
+		$missingCid = Cid::forBlob('legacy-missing-bytes')->toString();
+
+		// Write one record the pre-index way: a direct commit with no
+		// blob-reference rows, as every repository did before the index.
+		$identity = $repository->identityByDid($did);
+		self::assertNotNull($identity);
+		$previous = $repository->commitByCid($did, $identity->head->toString());
+		self::assertNotNull($previous);
+		$signing = $repository->key($did, $identity->signingKeyId);
+		self::assertNotNull($signing);
+
+		$cbor = DagCbor::encode([
+			'$type' => 'app.test.item',
+			'files' => [[
+				'$type' => 'blob',
+				'ref' => Cid::forBlob('legacy-missing-bytes'),
+				'mimeType' => 'image/png',
+				'size' => 21,
+			]],
+		]);
+		$recordCid = Cid::forData($cbor);
+		$record = new PdsRecord(
+			$did,
+			'app.test.item',
+			'legacy',
+			$recordCid,
+			$cbor,
+			'2026-11-29T00:00:00Z',
+			'2026-11-29T00:00:00Z',
+		);
+		$mst = Mst::withBlockLoader(
+			$previous->dataCid,
+			fn (string $cid): ?string => $repository->block($did, $cid),
+		)->updated(['app.test.item/legacy' => $recordCid]);
+		$rev = Tid::forRecord($clock->now(), $did . '|backfill-test');
+		$commit = RepoCommit::sign($did, $rev, $previous->cid, $mst['root'], $secretBox->open($signing->sealedPrivateKey));
+		$blocks = $mst['blocks'];
+		$blocks[$recordCid->toString()] = $cbor;
+		$blocks[$commit->cid()->toString()] = $commit->bytes();
+		$storedCommit = new PdsCommit(
+			$did,
+			$commit->cid(),
+			$identity->seq + 1,
+			$rev,
+			$mst['root'],
+			$previous->cid,
+			$signing->id,
+			$commit->bytes(),
+			Time::format($clock->now()),
+		);
+		$repository->applyCommit(
+			$identity->withHead($commit->cid(), $rev, $identity->seq + 1, Time::format($clock->now())),
+			$storedCommit,
+			$blocks,
+			[$record],
+			[],
+			null,
+		);
+
+		// Simulate the pre-index deployment state: no marker, no rows.
+		$this->clearBlobReferenceIndex($repository, $connection, $did);
+		self::assertFalse($repository->blobReferenceIndexReady($did));
+
+		$missing = $service->listMissingBlobs('alice', $did);
+		self::assertSame(
+			[['cid' => $missingCid, 'recordUri' => 'at://' . $did . '/app.test.item/legacy']],
+			$missing['blobs'],
+		);
+		self::assertTrue($repository->blobReferenceIndexReady($did), 'backfill marks the index ready');
+		// Second call serves from the index with the same answer.
+		self::assertSame($missing, $service->listMissingBlobs('alice', $did));
+	}
+
+	/** @return array<string, mixed> */
+	private function blobRef(string $cid): array
+	{
+		return [
+			'$type' => 'blob',
+			'ref' => ['$link' => $cid],
+			'mimeType' => 'image/png',
+			'size' => 13,
+		];
+	}
+
+	private function clearBlobReferenceIndex(PdsRepository $repository, ?Connection $connection, string $did): void
+	{
+		if ($connection !== null) {
+			$connection->execute('DELETE FROM ' . PdsSchema::BLOB_REF_TABLE . ' WHERE did = ?', [$did]);
+			$connection->execute('DELETE FROM ' . PdsSchema::META_TABLE . ' WHERE did = ?', [$did]);
+
+			return;
+		}
+		$refs = new \ReflectionProperty($repository, 'blobRefs');
+		$all = $refs->getValue($repository);
+		unset($all[$did]);
+		$refs->setValue($repository, $all);
+		$meta = new \ReflectionProperty($repository, 'meta');
+		$allMeta = $meta->getValue($repository);
+		unset($allMeta[$did]);
+		$meta->setValue($repository, $allMeta);
 	}
 
 	private function createPost(NativePdsService $service, string $rkey, string $text): string

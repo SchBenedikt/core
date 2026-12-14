@@ -38,6 +38,10 @@ final class PdsSchema
 
 	public const SEQUENCE_TABLE = 'social_pds_sequence';
 
+	public const BLOB_REF_TABLE = 'social_pds_blob_ref';
+
+	public const META_TABLE = 'social_pds_meta';
+
 	/**
 	 * @return list<string>
 	 */
@@ -136,6 +140,22 @@ final class PdsSchema
 			. ' value INTEGER NOT NULL'
 			. ')',
 			'INSERT INTO ' . self::SEQUENCE_TABLE . " (name, value) VALUES ('firehose', 0)",
+			'CREATE TABLE ' . self::BLOB_REF_TABLE . ' ('
+			. ' did VARCHAR(255) NOT NULL,'
+			. ' cid VARCHAR(255) NOT NULL,'
+			. ' collection VARCHAR(128) NOT NULL,'
+			. ' rkey VARCHAR(512) NOT NULL,'
+			. ' record_uri VARCHAR(1024) NOT NULL,'
+			. ' record_cid VARCHAR(255) NOT NULL,'
+			. ' PRIMARY KEY (did, cid, collection, rkey)'
+			. ')',
+			'CREATE INDEX ' . self::BLOB_REF_TABLE . '_did_cid ON ' . self::BLOB_REF_TABLE . ' (did, cid)',
+			'CREATE TABLE ' . self::META_TABLE . ' ('
+			. ' did VARCHAR(255) NOT NULL,'
+			. ' meta_key VARCHAR(64) NOT NULL,'
+			. ' meta_value VARCHAR(255) NOT NULL,'
+			. ' PRIMARY KEY (did, meta_key)'
+			. ')',
 		];
 	}
 
@@ -172,6 +192,22 @@ final class PdsSchema
 			. ' value INTEGER NOT NULL'
 			. ')',
 			'INSERT INTO ' . self::SEQUENCE_TABLE . " (name, value) SELECT 'firehose', 0 WHERE NOT EXISTS (SELECT 1 FROM " . self::SEQUENCE_TABLE . " WHERE name = 'firehose')",
+			'CREATE TABLE IF NOT EXISTS ' . self::BLOB_REF_TABLE . ' ('
+			. ' did VARCHAR(255) NOT NULL,'
+			. ' cid VARCHAR(255) NOT NULL,'
+			. ' collection VARCHAR(128) NOT NULL,'
+			. ' rkey VARCHAR(512) NOT NULL,'
+			. ' record_uri VARCHAR(1024) NOT NULL,'
+			. ' record_cid VARCHAR(255) NOT NULL,'
+			. ' PRIMARY KEY (did, cid, collection, rkey)'
+			. ')',
+			'CREATE INDEX IF NOT EXISTS ' . self::BLOB_REF_TABLE . '_did_cid ON ' . self::BLOB_REF_TABLE . ' (did, cid)',
+			'CREATE TABLE IF NOT EXISTS ' . self::META_TABLE . ' ('
+			. ' did VARCHAR(255) NOT NULL,'
+			. ' meta_key VARCHAR(64) NOT NULL,'
+			. ' meta_value VARCHAR(255) NOT NULL,'
+			. ' PRIMARY KEY (did, meta_key)'
+			. ')',
 		];
 	}
 
