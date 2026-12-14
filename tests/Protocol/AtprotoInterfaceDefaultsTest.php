@@ -26,11 +26,11 @@ final class AtprotoInterfaceDefaultsTest extends TestCase
 	public function testPublisherPortsDefaultToThePostCollection(): void
 	{
 		foreach ([AtprotoPublisher::class, AtprotoRecordPublisher::class] as $port) {
-			$parameter = new ReflectionMethod($port, 'publish')->getParameters()[3];
+			$parameter = (new ReflectionMethod($port, 'publish'))->getParameters()[3];
 			self::assertSame(AtprotoPostRecord::COLLECTION, $parameter->getDefaultValue(), $port);
 		}
 
-		$parameter = new ReflectionMethod(AtprotoDeleter::class, 'delete')->getParameters()[2];
+		$parameter = (new ReflectionMethod(AtprotoDeleter::class, 'delete'))->getParameters()[2];
 		self::assertSame(AtprotoPostRecord::COLLECTION, $parameter->getDefaultValue());
 	}
 }
