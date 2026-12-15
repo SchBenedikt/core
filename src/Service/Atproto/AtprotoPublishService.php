@@ -109,7 +109,7 @@ final class AtprotoPublishService
 			'user_id' => $post->authorId,
 			'post_id' => $post->id,
 			'account_did' => $account->did,
-		], subject: JobSubject::account($post->authorId));
+		], subject: JobSubject::account($post->authorId)->withRef($post->id . '|' . $account->did));
 	}
 
 	/**
@@ -168,7 +168,7 @@ final class AtprotoPublishService
 				'post_id' => $post->id,
 				'account_did' => $publication->accountDid,
 				'update' => true,
-			], subject: JobSubject::account($post->authorId));
+			], subject: JobSubject::account($post->authorId)->withRef($post->id . '|' . $publication->accountDid));
 		}
 	}
 
@@ -178,7 +178,7 @@ final class AtprotoPublishService
 			'user_id' => $post->authorId,
 			'post_id' => $post->id,
 			'account_did' => $accountDid,
-		], subject: JobSubject::account($post->authorId));
+		], subject: JobSubject::account($post->authorId)->withRef($post->id . '|' . $accountDid));
 	}
 
 	/**

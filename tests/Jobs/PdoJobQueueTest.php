@@ -93,6 +93,29 @@ final class PdoJobQueueTest extends JobQueueTestCase
 		self::assertSame('RuntimeException: remote inbox rejected the activity', $error);
 	}
 
+	public function testDeadLetterRedactsSecretsFromTheStoredError(): void
+	{
+		$this->queue->push('deliver', []);
+		$reserved = $this->queue->reserve(10, $this->clock->now());
+		self::assertCount(1, $reserved);
+
+		$this->queue->deadLetter(
+			$reserved[0],
+			new RuntimeException('POST https://user:hunter2@relay.example/ingest?token=abc123 failed with Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signaturepart access_token=sekrit'),
+			$this->clock->now(),
+		);
+
+		$error = (string) $this->connection()->fetchValue(
+			'SELECT last_error FROM ' . JobSchema::TABLE . ' WHERE id = :id',
+			['id' => $reserved[0]->id],
+		);
+		self::assertStringNotContainsString('hunter2', $error);
+		self::assertStringNotContainsString('abc123', $error);
+		self::assertStringNotContainsString('sekrit', $error);
+		self::assertStringNotContainsString('eyJhbGciOiJIUzI1NiJ9', $error);
+		self::assertStringContainsString('https://relay.example/ingest', $error);
+	}
+
 	public function testTerminalFailRecordsLastErrorAndRetryKeepsItVisible(): void
 	{
 		$this->queue->push('deliver', []);
