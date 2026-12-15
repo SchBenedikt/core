@@ -23,6 +23,8 @@ final class AtprotoPublicationSchema
 {
 	public const TABLE = 'social_atproto_publication';
 
+	public const URI_INDEX = 'social_atproto_publication_uri';
+
 	/**
 	 * @return list<string>
 	 */
@@ -44,6 +46,8 @@ final class AtprotoPublicationSchema
 			. ' (account_did, rkey)',
 			'CREATE INDEX ' . self::TABLE . '_published ON ' . self::TABLE
 			. ' (published_at)',
+			'CREATE INDEX ' . self::URI_INDEX . ' ON ' . self::TABLE
+			. ' (uri)',
 		];
 	}
 
@@ -64,6 +68,9 @@ final class AtprotoPublicationSchema
 		}
 
 		SchemaUpgrade::addColumnIfMissing($connection, self::TABLE, 'cid', 'VARCHAR(256) NULL');
+		// URI lookups resolve replies/likes/reposts to local posts; without
+		// the index they degenerate into full-table scans per record.
+		SchemaUpgrade::createIndexIfMissing($connection, self::TABLE, self::URI_INDEX, 'uri');
 		if (SchemaUpgrade::columnExists($connection, self::TABLE, 'account_did')) {
 			$connection->execute('DROP TABLE IF EXISTS ' . self::TABLE . '_identity_new');
 			$connection->execute('DROP TABLE IF EXISTS ' . self::TABLE . '_identity_old');
@@ -118,5 +125,6 @@ final class AtprotoPublicationSchema
 		}
 		$connection->execute('CREATE UNIQUE INDEX ' . self::TABLE . '_record_key ON ' . self::TABLE . ' (account_did, rkey)');
 		SchemaUpgrade::createIndexIfMissing($connection, self::TABLE, self::TABLE . '_published', 'published_at');
+		SchemaUpgrade::createIndexIfMissing($connection, self::TABLE, self::URI_INDEX, 'uri');
 	}
 }
