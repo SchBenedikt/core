@@ -26,6 +26,16 @@ use AlohaSocial\Core\Domain\Federation\MuteRepository;
 use AlohaSocial\Core\Domain\Federation\MuteSchema;
 use AlohaSocial\Core\Domain\Federation\PdoBlockRepository;
 use AlohaSocial\Core\Domain\Federation\PdoMuteRepository;
+use AlohaSocial\Core\Domain\Timeline\AccountList;
+use AlohaSocial\Core\Domain\Timeline\AccountListRepository;
+use AlohaSocial\Core\Domain\Timeline\AccountListSchema;
+use AlohaSocial\Core\Domain\Timeline\FollowedHashtagRepository;
+use AlohaSocial\Core\Domain\Timeline\FollowedHashtagSchema;
+use AlohaSocial\Core\Domain\Timeline\InMemoryAccountListRepository;
+use AlohaSocial\Core\Domain\Timeline\InMemoryFollowedHashtagRepository;
+use AlohaSocial\Core\Domain\Timeline\ListRepliesPolicy;
+use AlohaSocial\Core\Domain\Timeline\PdoAccountListRepository;
+use AlohaSocial\Core\Domain\Timeline\PdoFollowedHashtagRepository;
 use AlohaSocial\Core\Domain\Federation\ActivityLogSchema;
 use AlohaSocial\Core\Domain\Federation\FollowerRepository;
 use AlohaSocial\Core\Domain\Federation\FollowerSchema;
@@ -660,7 +670,7 @@ final class CutoverImporterTest extends TestCase
 		return $dataset;
 	}
 
-	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository}> */
+	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository}> */
 	public static function v2Worlds(): array
 	{
 		$pdo = new PDO('sqlite::memory:');
@@ -681,6 +691,8 @@ final class CutoverImporterTest extends TestCase
 		PostPinSchema::create($connection);
 		BlockSchema::create($connection);
 		MuteSchema::create($connection);
+		AccountListSchema::create($connection);
+		FollowedHashtagSchema::create($connection);
 		$clock = new FrozenClock(new DateTimeImmutable('2026-11-11T10:00:00Z'));
 
 		return [
@@ -701,6 +713,8 @@ final class CutoverImporterTest extends TestCase
 				new InMemoryPostPinRepository(),
 				new InMemoryBlockRepository(),
 				new InMemoryMuteRepository(),
+				new InMemoryAccountListRepository(),
+				new InMemoryFollowedHashtagRepository(),
 			],
 			'pdo' => [
 				new PdoPdsRepository($connection),
@@ -719,6 +733,8 @@ final class CutoverImporterTest extends TestCase
 				new PdoPostPinRepository($connection),
 				new PdoBlockRepository($connection),
 				new PdoMuteRepository($connection),
+				new PdoAccountListRepository($connection),
+				new PdoFollowedHashtagRepository($connection),
 			],
 		];
 	}
@@ -1152,6 +1168,105 @@ final class CutoverImporterTest extends TestCase
 		]];
 		$dataset['counts']['blocks'] = 1;
 		$dataset['counts']['mutes'] = 1;
+
+		return $dataset;
+	}
+
+	#[DataProvider('v2Worlds')]
+	public function testV6SectionsImportThroughTheirPorts(PdsRepository $pds, ?Connection $connection, PostRepository $posts, FollowerRepository $followers, FollowingRepository $following, ActivityLog $activityLog, JobQueue $queue, PostRevisionRepository $revisions, AttachmentRepository $media, ReactionRepository $reactions, FavouriteRepository $favourites, BoostRepository $boosts, BookmarkRepository $bookmarks, PostPinRepository $postPins, BlockRepository $blocks, MuteRepository $mutes, AccountListRepository $accountLists, FollowedHashtagRepository $followedHashtags): void
+	{
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags);
+		$dataset = $this->v6Dataset();
+
+		$report = $importer->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted(), json_encode($report->conflicts));
+		self::assertSame(1, $report->imported['account_lists'] ?? null);
+		self::assertSame(1, $report->imported['account_list_members'] ?? null);
+		self::assertSame(1, $report->imported['followed_hashtags'] ?? null);
+		self::assertNotNull($accountLists->find('alice', 'list-1'));
+		self::assertSame(['https://remote.example/users/bob'], $accountLists->memberIds('alice', 'list-1'));
+		self::assertSame(['indieweb'], $followedHashtags->tags('alice'));
+
+		$second = $importer->importJson($this->encode($dataset));
+		self::assertTrue($second->accepted());
+		self::assertSame(1, $second->skipped['account_lists'] ?? null);
+		self::assertSame(1, $second->skipped['account_list_members'] ?? null);
+		self::assertSame(1, $second->skipped['followed_hashtags'] ?? null);
+	}
+
+	public function testV6SectionsStayDeferredWithoutPorts(): void
+	{
+		$report = $this->importer(new InMemoryPdsRepository(), null)->importJson($this->encode($this->v6Dataset()));
+
+		self::assertTrue($report->accepted());
+		foreach (['account_lists', 'account_list_members', 'followed_hashtags'] as $section) {
+			self::assertContains($section, $report->deferredSections, $section);
+		}
+	}
+
+	public function testAConflictingListRollsBackWithARunner(): void
+	{
+		[$pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags] = self::v2Worlds()['pdo'];
+		assert($connection instanceof Connection);
+		$now = Time::parse('2026-11-11T12:40:00Z');
+		$accountLists->insert(new AccountList('list-1', 'alice', 'A different title', ListRepliesPolicy::Followed, false, $now, $now));
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags);
+
+		$report = $importer->importJson($this->encode($this->v6Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertTrue($report->rolledBack);
+		self::assertNull($posts->find('post-1'));
+		self::assertSame('A different title', $accountLists->find('alice', 'list-1')?->title);
+	}
+
+	public function testAConflictingHashtagTimeIsReportedWithoutARunner(): void
+	{
+		$followedHashtags = new InMemoryFollowedHashtagRepository();
+		$followedHashtags->follow('alice', 'indieweb', Time::parse('2026-11-01T09:00:00Z'));
+		$accountLists = new InMemoryAccountListRepository();
+		$importer = new CutoverImporter(new CutoverValidator(), new InMemoryPdsRepository(), null, new InMemoryPostRepository(), null, null, null, null, null, null, null, null, null, null, null, null, null, $accountLists, $followedHashtags);
+
+		$report = $importer->importJson($this->encode($this->v6Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertSame(CutoverImportReport::STATUS_CONFLICT, $report->status());
+		self::assertNotNull($accountLists->find('alice', 'list-1'));
+		self::assertSame(['https://remote.example/users/bob'], $accountLists->memberIds('alice', 'list-1'));
+	}
+
+	/**
+	 * The v5 dataset extended with one list (one member) and one
+	 * followed hashtag.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function v6Dataset(): array
+	{
+		$dataset = $this->v5Dataset();
+		$dataset['account_lists'] = [[
+			'id' => 'list-1',
+			'user_id' => 'alice',
+			'title' => 'Python devs',
+			'replies_policy' => 'followed',
+			'exclusive' => false,
+			'created_at' => '2026-11-11T12:40:00Z',
+			'updated_at' => '2026-11-11T12:45:00Z',
+		]];
+		$dataset['account_list_members'] = [[
+			'list_id' => 'list-1',
+			'account_id' => 'https://remote.example/users/bob',
+			'created_at' => '2026-11-11T12:50:00Z',
+		]];
+		$dataset['followed_hashtags'] = [[
+			'user_id' => 'alice',
+			'hashtag' => 'indieweb',
+			'created_at' => '2026-11-11T12:55:00Z',
+		]];
+		$dataset['counts']['account_lists'] = 1;
+		$dataset['counts']['account_list_members'] = 1;
+		$dataset['counts']['followed_hashtags'] = 1;
 
 		return $dataset;
 	}

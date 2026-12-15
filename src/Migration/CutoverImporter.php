@@ -41,6 +41,10 @@ use AlohaSocial\Core\Domain\Post\Favourite;
 use AlohaSocial\Core\Domain\Post\FavouriteRepository;
 use AlohaSocial\Core\Domain\Post\Poll;
 use AlohaSocial\Core\Domain\Post\PollOption;
+use AlohaSocial\Core\Domain\Timeline\AccountList;
+use AlohaSocial\Core\Domain\Timeline\AccountListRepository;
+use AlohaSocial\Core\Domain\Timeline\FollowedHashtagRepository;
+use AlohaSocial\Core\Domain\Timeline\ListRepliesPolicy;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\PostPin;
 use AlohaSocial\Core\Domain\Post\PostPinRepository;
@@ -152,6 +156,9 @@ final class CutoverImporter
 		'post_pins',
 		'blocks',
 		'mutes',
+		'account_lists',
+		'account_list_members',
+		'followed_hashtags',
 	];
 
 	public function __construct(
@@ -172,6 +179,8 @@ final class CutoverImporter
 		private readonly ?PostPinRepository $postPins = null,
 		private readonly ?BlockRepository $blocks = null,
 		private readonly ?MuteRepository $mutes = null,
+		private readonly ?AccountListRepository $accountLists = null,
+		private readonly ?FollowedHashtagRepository $followedHashtags = null,
 	) {
 	}
 
@@ -243,6 +252,9 @@ final class CutoverImporter
 			'post_pins',
 			'blocks',
 			'mutes',
+			'account_lists',
+			'account_list_members',
+			'followed_hashtags',
 		];
 		$imported = array_fill_keys($sections, 0);
 		$skipped = array_fill_keys($sections, 0);
@@ -343,6 +355,9 @@ final class CutoverImporter
 		$postPinsDeferred = $this->importPostPins($dataset, $imported, $skipped, $conflicts);
 		$blocksDeferred = $this->importBlocks($dataset, $imported, $skipped, $conflicts);
 		$mutesDeferred = $this->importMutes($dataset, $imported, $skipped, $conflicts);
+		$listsDeferred = $this->importAccountLists($dataset, $imported, $skipped, $conflicts);
+		$listMembersDeferred = $this->importListMembers($dataset, $imported, $skipped);
+		$followedHashtagsDeferred = $this->importFollowedHashtags($dataset, $imported, $skipped, $conflicts);
 
 		$extraDeferred = [];
 		if ($identityDeferred) {
@@ -412,6 +427,15 @@ final class CutoverImporter
 		}
 		if ($mutesDeferred && array_key_exists('mutes', $dataset)) {
 			$extraDeferred[] = 'mutes';
+		}
+		if ($listsDeferred && array_key_exists('account_lists', $dataset)) {
+			$extraDeferred[] = 'account_lists';
+		}
+		if ($listMembersDeferred && array_key_exists('account_list_members', $dataset)) {
+			$extraDeferred[] = 'account_list_members';
+		}
+		if ($followedHashtagsDeferred && array_key_exists('followed_hashtags', $dataset)) {
+			$extraDeferred[] = 'followed_hashtags';
 		}
 
 		$report = new CutoverImportReport(
@@ -1986,6 +2010,137 @@ final class CutoverImporter
 				$skipped['mutes']++;
 			} else {
 				$conflicts[] = 'Mute ' . $mute->userId . ' -> ' . $mute->actorId . ' already exists with different settings.';
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Import private account lists. The owner-scoped find is the
+	 * guard: an existing list with different fields conflicts
+	 * instead of being overwritten by update().
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importAccountLists(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'account_lists');
+		if ($this->accountLists === null) {
+			return $rows !== [];
+		}
+
+		foreach ($rows as $row) {
+			$policy = ListRepliesPolicy::tryFrom((string) ($row['replies_policy'] ?? ''));
+			if ($policy === null) {
+				$conflicts[] = 'Account list ' . (string) ($row['id'] ?? '?') . ' has an unknown replies policy.';
+
+				continue;
+			}
+			$list = new AccountList(
+				(string) $row['id'],
+				(string) $row['user_id'],
+				(string) $row['title'],
+				$policy,
+				(bool) ($row['exclusive'] ?? false),
+				Time::parse((string) $row['created_at']),
+				Time::parse((string) $row['updated_at']),
+			);
+			$existing = $this->accountLists->find($list->userId, $list->id);
+			if ($existing === null) {
+				$this->accountLists->insert($list);
+				$imported['account_lists']++;
+			} elseif (
+				$existing->title === $list->title
+				&& $existing->repliesPolicy === $list->repliesPolicy
+				&& $existing->exclusive === $list->exclusive
+				&& Time::format($existing->createdAt) === Time::format($list->createdAt)
+				&& Time::format($existing->updatedAt) === Time::format($list->updatedAt)
+			) {
+				$skipped['account_lists']++;
+			} else {
+				$conflicts[] = 'Account list ' . $list->id . ' already exists with different fields.';
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Import list memberships through the port's idempotent
+	 * addMembers, whose return value (new pairs) drives the
+	 * imported/skipped accounting. The owner comes from the
+	 * exported list row; members of lists that did not land stay
+	 * deferred with their list.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 */
+	private function importListMembers(array $dataset, array &$imported, array &$skipped): bool
+	{
+		$rows = $this->rows($dataset, 'account_list_members');
+		if ($this->accountLists === null) {
+			return $rows !== [];
+		}
+
+		$ownersByList = [];
+		foreach ($this->rows($dataset, 'account_lists') as $listRow) {
+			$ownersByList[(string) ($listRow['id'] ?? '')] = (string) ($listRow['user_id'] ?? '');
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$listId = (string) $row['list_id'];
+			$ownerId = $ownersByList[$listId] ?? null;
+			if ($ownerId === null || $this->accountLists->find($ownerId, $listId) === null) {
+				$deferred = true;
+
+				continue;
+			}
+			$added = $this->accountLists->addMembers($ownerId, $listId, [(string) $row['account_id']], Time::parse((string) $row['created_at']));
+			if ($added > 0) {
+				$imported['account_list_members']++;
+			} else {
+				$skipped['account_list_members']++;
+			}
+		}
+
+		return $deferred;
+	}
+
+	/**
+	 * Import followed hashtags. The port keeps the original
+	 * timestamp on a repeat follow, so the equality guard runs
+	 * through find() first: a different stored time conflicts.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importFollowedHashtags(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'followed_hashtags');
+		if ($this->followedHashtags === null) {
+			return $rows !== [];
+		}
+
+		foreach ($rows as $row) {
+			$userId = (string) $row['user_id'];
+			$tag = (string) $row['hashtag'];
+			$createdAt = Time::parse((string) $row['created_at']);
+			$existing = $this->followedHashtags->find($userId, $tag);
+			if ($existing === null) {
+				$this->followedHashtags->follow($userId, $tag, $createdAt);
+				$imported['followed_hashtags']++;
+			} elseif (Time::format($existing->createdAt) === Time::format($createdAt)) {
+				$skipped['followed_hashtags']++;
+			} else {
+				$conflicts[] = 'Followed hashtag ' . $userId . ' #' . $tag . ' already exists with a different follow time.';
 			}
 		}
 
