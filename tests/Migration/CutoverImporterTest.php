@@ -54,7 +54,7 @@ final class CutoverImporterTest extends TestCase
 	}
 
 	#[DataProvider('repositories')]
-	public function testImportWritesPlcOperationsAndBlobsAndDefersIdentitySections(PdsRepository $repository, ?Connection $connection): void
+	public function testImportRecreatesIdentityAndWritesPlcOperationsAndBlobs(PdsRepository $repository, ?Connection $connection): void
 	{
 		$importer = $this->importer($repository, $connection);
 
@@ -64,8 +64,13 @@ final class CutoverImporterTest extends TestCase
 		self::assertSame(CutoverImportReport::STATUS_IMPORTED, $report->status());
 		self::assertSame(1, $report->imported['atproto_pds_plc_operations'] ?? null);
 		self::assertSame(1, $report->imported['atproto_pds_blobs'] ?? null);
-		self::assertContains('atproto_pds_identities', $report->deferredSections);
-		self::assertContains('atproto_pds_keys', $report->deferredSections);
+		self::assertSame(1, $report->imported['atproto_pds_identities'] ?? null);
+		self::assertSame(2, $report->imported['atproto_pds_keys'] ?? null);
+		self::assertSame(1, $report->imported['atproto_pds_commits'] ?? null);
+		self::assertSame(1, $report->imported['atproto_pds_blocks'] ?? null);
+		self::assertNotContains('atproto_pds_identities', $report->deferredSections);
+		self::assertNotNull($repository->identityByDid('did:plc:alice'));
+		self::assertCount(2, $repository->keys('did:plc:alice'));
 
 		$operation = $repository->plcOperationByCid('did:plc:alice', $this->plcCid());
 		self::assertNotNull($operation);
@@ -86,8 +91,27 @@ final class CutoverImporterTest extends TestCase
 		self::assertSame(1, $second->skipped['atproto_pds_plc_operations'] ?? null);
 		self::assertSame(0, $second->imported['atproto_pds_blobs'] ?? null);
 		self::assertSame(1, $second->skipped['atproto_pds_blobs'] ?? null);
+		self::assertSame(1, $second->skipped['atproto_pds_identities'] ?? null);
+		self::assertSame(2, $second->skipped['atproto_pds_keys'] ?? null);
+		self::assertNotNull($repository->identityByDid('did:plc:alice'));
 		self::assertCount(1, $repository->plcOperations('did:plc:alice'));
 		self::assertSame(1, $repository->countBlobs('did:plc:alice'));
+	}
+
+	#[DataProvider('repositories')]
+	public function testAnIdentityWithoutAGenesisCommitStaysDeferred(PdsRepository $repository, ?Connection $connection): void
+	{
+		$dataset = $this->dataset();
+		unset($dataset['atproto_pds_commits'], $dataset['atproto_pds_blocks'], $dataset['counts']['atproto_pds_commits'], $dataset['counts']['atproto_pds_blocks']);
+
+		$report = $this->importer($repository, $connection)->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted());
+		self::assertContains('atproto_pds_identities', $report->deferredSections);
+		self::assertContains('atproto_pds_keys', $report->deferredSections);
+		self::assertNull($repository->identityByDid('did:plc:alice'));
+		// Single-record sections are unaffected by the deferral.
+		self::assertNotNull($repository->blob('did:plc:alice', $this->blobCid()));
 	}
 
 	#[DataProvider('repositories')]
@@ -183,10 +207,11 @@ final class CutoverImporterTest extends TestCase
 	}
 
 	/**
-	 * A minimal but fully valid v19 export: the v1 identity slice plus
-	 * the PDS sections this importer slice owns (identities and keys
-	 * are present so their deferral is reported, records/commits are
-	 * omitted as optional sections).
+	 * A minimal but fully valid v20 export: the v1 identity slice plus
+	 * the PDS sections this importer slice owns, including a complete
+	 * genesis (identity head, keys, genesis commit, one block) so the
+	 * identity fast-path recreates the repository. Records and later
+	 * commits are omitted as optional sections.
 	 *
 	 * @return array<string, mixed>
 	 */
@@ -194,10 +219,15 @@ final class CutoverImporterTest extends TestCase
 	{
 		$blobCid = $this->blobCid();
 		$plcCid = $this->plcCid();
+		$dataCid = Cid::forData('data-blocks')->toString();
+		$commitBytes = DagCbor::encode(['did' => 'did:plc:alice', 'version' => 3, 'prev' => null, 'rev' => 'rev1', 'data' => $dataCid]);
+		$commitCid = Cid::forData($commitBytes)->toString();
+		$blockBytes = DagCbor::encode(['block' => 'genesis-data']);
+		$blockCid = Cid::forData($blockBytes)->toString();
 
 		return [
 			'format' => CutoverValidator::FORMAT,
-			'version' => 19,
+			'version' => 20,
 			'instance_url' => 'https://social.example',
 			'accounts' => [[
 				'legacy_user_id' => 'alice',
@@ -228,8 +258,8 @@ final class CutoverImporterTest extends TestCase
 				'handle' => 'alice.example',
 				'signing_key_id' => 'key-1',
 				'rotation_key_id' => 'key-2',
-				'head_cid' => null,
-				'head_rev' => null,
+				'head_cid' => $commitCid,
+				'head_rev' => 'rev1',
 				'seq' => 0,
 				'created_at' => '2026-11-11T14:40:00Z',
 				'updated_at' => '2026-11-11T14:41:00Z',
@@ -260,6 +290,22 @@ final class CutoverImporterTest extends TestCase
 					'retired_at' => null,
 				],
 			],
+			'atproto_pds_commits' => [[
+				'did' => 'did:plc:alice',
+				'cid' => $commitCid,
+				'seq' => 0,
+				'rev' => 'rev1',
+				'data_cid' => $dataCid,
+				'prev_cid' => null,
+				'signing_key_id' => 'key-1',
+				'commit_cbor' => base64_encode($commitBytes),
+				'created_at' => '2026-11-11T14:42:00Z',
+			]],
+			'atproto_pds_blocks' => [[
+				'did' => 'did:plc:alice',
+				'cid' => $blockCid,
+				'block_cbor' => base64_encode($blockBytes),
+			]],
 			'atproto_pds_blobs' => [[
 				'did' => 'did:plc:alice',
 				'cid' => $blobCid,
@@ -283,6 +329,8 @@ final class CutoverImporterTest extends TestCase
 				'activity_log' => 0,
 				'atproto_pds_identities' => 1,
 				'atproto_pds_keys' => 2,
+				'atproto_pds_commits' => 1,
+				'atproto_pds_blocks' => 1,
 				'atproto_pds_blobs' => 1,
 				'atproto_pds_plc_operations' => 1,
 			],
