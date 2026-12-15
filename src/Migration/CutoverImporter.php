@@ -18,6 +18,10 @@ use AlohaSocial\Core\Domain\Atproto\Pds\PdsPlcOperation;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRecord;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRepository;
 use AlohaSocial\Core\Domain\Federation\ActivityLog;
+use AlohaSocial\Core\Domain\Federation\AccountMove;
+use AlohaSocial\Core\Domain\Federation\AccountMoveDirection;
+use AlohaSocial\Core\Domain\Federation\AccountMoveRepository;
+use AlohaSocial\Core\Domain\Federation\AccountMoveState;
 use AlohaSocial\Core\Domain\Federation\Block;
 use AlohaSocial\Core\Domain\Federation\BlockRepository;
 use AlohaSocial\Core\Domain\Federation\Mute;
@@ -192,6 +196,7 @@ final class CutoverImporter
 		'media_collections',
 		'media_collection_items',
 		'keyword_filters',
+		'account_moves',
 	];
 
 	public function __construct(
@@ -219,6 +224,7 @@ final class CutoverImporter
 		private readonly ?StoryRepository $stories = null,
 		private readonly ?MediaCollectionRepository $mediaCollections = null,
 		private readonly ?FilterRuleRepository $filterRules = null,
+		private readonly ?AccountMoveRepository $accountMoves = null,
 	) {
 	}
 
@@ -302,6 +308,7 @@ final class CutoverImporter
 			'media_collections',
 			'media_collection_items',
 			'keyword_filters',
+			'account_moves',
 		];
 		$imported = array_fill_keys($sections, 0);
 		$skipped = array_fill_keys($sections, 0);
@@ -414,6 +421,7 @@ final class CutoverImporter
 		$mediaCollectionsDeferred = $this->importMediaCollections($dataset, $imported, $skipped, $conflicts);
 		$mediaCollectionItemsDeferred = $this->importMediaCollectionItems($dataset, $imported, $skipped, $conflicts);
 		$keywordFiltersDeferred = $this->importKeywordFilters($dataset, $imported, $skipped, $conflicts);
+		$accountMovesDeferred = $this->importAccountMoves($dataset, $imported, $skipped, $conflicts);
 
 		$extraDeferred = [];
 		if ($identityDeferred) {
@@ -519,6 +527,9 @@ final class CutoverImporter
 		}
 		if ($keywordFiltersDeferred && array_key_exists('keyword_filters', $dataset)) {
 			$extraDeferred[] = 'keyword_filters';
+		}
+		if ($accountMovesDeferred && array_key_exists('account_moves', $dataset)) {
+			$extraDeferred[] = 'account_moves';
 		}
 
 		$report = new CutoverImportReport(
@@ -2933,6 +2944,76 @@ final class CutoverImporter
 		}
 
 		return true;
+	}
+
+	/**
+	 * Import accepted account moves. The export row is the domain
+	 * shape including migration progress; a stored move with
+	 * different fields conflicts instead of being overwritten
+	 * through save() — progress/lifecycle state must not silently
+	 * rewind on a cutover.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importAccountMoves(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'account_moves');
+		if ($this->accountMoves === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$direction = AccountMoveDirection::tryFrom((string) ($row['direction'] ?? ''));
+			$state = AccountMoveState::tryFrom((string) ($row['state'] ?? ''));
+			if ($direction === null || $state === null) {
+				$conflicts[] = 'Account move ' . (string) ($row['event_id'] ?? '?') . ' has an unknown direction or state.';
+
+				continue;
+			}
+			try {
+				$move = new AccountMove(
+					(string) $row['event_id'],
+					(string) $row['origin_actor'],
+					(string) $row['target_actor'],
+					(string) $row['target_inbox'],
+					$direction,
+					$state,
+					$this->stringList($row['processed_outgoing_ids'] ?? null),
+					$this->stringList($row['processed_follower_ids'] ?? null),
+					Time::parse((string) $row['created_at']),
+					Time::parse((string) $row['updated_at']),
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = $this->accountMoves->find($move->eventId);
+			if ($existing === null) {
+				$this->accountMoves->insert($move);
+				$imported['account_moves']++;
+			} elseif (
+				$existing->originActorId === $move->originActorId
+				&& $existing->targetActorId === $move->targetActorId
+				&& $existing->targetInboxUrl === $move->targetInboxUrl
+				&& $existing->direction === $move->direction
+				&& $existing->state === $move->state
+				&& $existing->processedOutgoingIds === $move->processedOutgoingIds
+				&& $existing->processedFollowerIds === $move->processedFollowerIds
+				&& Time::format($existing->createdAt) === Time::format($move->createdAt)
+				&& Time::format($existing->updatedAt) === Time::format($move->updatedAt)
+			) {
+				$skipped['account_moves']++;
+			} else {
+				$conflicts[] = 'Account move ' . $move->eventId . ' already exists with different fields.';
+			}
+		}
+
+		return $deferred;
 	}
 
 	/**

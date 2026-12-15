@@ -16,6 +16,13 @@ use AlohaSocial\Core\Domain\Atproto\Pds\PdsRepository;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsSchema;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdoPdsRepository;
 use AlohaSocial\Core\Domain\Federation\ActivityLog;
+use AlohaSocial\Core\Domain\Federation\AccountMove;
+use AlohaSocial\Core\Domain\Federation\AccountMoveDirection;
+use AlohaSocial\Core\Domain\Federation\AccountMoveRepository;
+use AlohaSocial\Core\Domain\Federation\AccountMoveSchema;
+use AlohaSocial\Core\Domain\Federation\AccountMoveState;
+use AlohaSocial\Core\Domain\Federation\InMemoryAccountMoveRepository;
+use AlohaSocial\Core\Domain\Federation\PdoAccountMoveRepository;
 use AlohaSocial\Core\Domain\Federation\Block;
 use AlohaSocial\Core\Domain\Federation\BlockRepository;
 use AlohaSocial\Core\Domain\Federation\BlockSchema;
@@ -704,7 +711,7 @@ final class CutoverImporterTest extends TestCase
 		return $dataset;
 	}
 
-	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository, NotificationRepository, ScheduledPostRepository, StoryRepository, MediaCollectionRepository, FilterRuleRepository}> */
+	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository, NotificationRepository, ScheduledPostRepository, StoryRepository, MediaCollectionRepository, FilterRuleRepository, AccountMoveRepository}> */
 	public static function v2Worlds(): array
 	{
 		$pdo = new PDO('sqlite::memory:');
@@ -732,6 +739,7 @@ final class CutoverImporterTest extends TestCase
 		StorySchema::create($connection);
 		MediaCollectionSchema::create($connection);
 		FilterSchema::create($connection);
+		AccountMoveSchema::create($connection);
 		$clock = new FrozenClock(new DateTimeImmutable('2026-11-11T10:00:00Z'));
 
 		return [
@@ -759,6 +767,7 @@ final class CutoverImporterTest extends TestCase
 				new InMemoryStoryRepository(),
 				new InMemoryMediaCollectionRepository(),
 				new InMemoryFilterRuleRepository(),
+				new InMemoryAccountMoveRepository(),
 			],
 			'pdo' => [
 				new PdoPdsRepository($connection),
@@ -784,6 +793,7 @@ final class CutoverImporterTest extends TestCase
 				new PdoStoryRepository($connection),
 				new PdoMediaCollectionRepository($connection),
 				new PdoFilterRuleRepository($connection),
+				new PdoAccountMoveRepository($connection),
 			],
 		];
 	}
@@ -1790,6 +1800,89 @@ final class CutoverImporterTest extends TestCase
 			'expires_at' => null,
 		]];
 		$dataset['counts']['keyword_filters'] = 1;
+
+		return $dataset;
+	}
+
+	#[DataProvider('v2Worlds')]
+	public function testV12SectionsImportThroughTheirPorts(PdsRepository $pds, ?Connection $connection, PostRepository $posts, FollowerRepository $followers, FollowingRepository $following, ActivityLog $activityLog, JobQueue $queue, PostRevisionRepository $revisions, AttachmentRepository $media, ReactionRepository $reactions, FavouriteRepository $favourites, BoostRepository $boosts, BookmarkRepository $bookmarks, PostPinRepository $postPins, BlockRepository $blocks, MuteRepository $mutes, AccountListRepository $accountLists, FollowedHashtagRepository $followedHashtags, NotificationRepository $notifications, ScheduledPostRepository $scheduledPosts, StoryRepository $stories, MediaCollectionRepository $mediaCollections, FilterRuleRepository $filterRules, AccountMoveRepository $accountMoves): void
+	{
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules, $accountMoves);
+		$dataset = $this->v12Dataset();
+
+		$report = $importer->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted(), json_encode($report->conflicts));
+		self::assertSame(1, $report->imported['account_moves'] ?? null);
+		$stored = $accountMoves->find('https://remote.example/activities/move-1');
+		self::assertNotNull($stored);
+		self::assertSame(AccountMoveState::Pending, $stored->state);
+		self::assertSame(['follower-1'], $stored->processedFollowerIds);
+
+		$second = $importer->importJson($this->encode($dataset));
+		self::assertTrue($second->accepted());
+		self::assertSame(1, $second->skipped['account_moves'] ?? null);
+	}
+
+	public function testV12SectionsStayDeferredWithoutPorts(): void
+	{
+		$report = $this->importer(new InMemoryPdsRepository(), null)->importJson($this->encode($this->v12Dataset()));
+
+		self::assertTrue($report->accepted());
+		self::assertContains('account_moves', $report->deferredSections);
+	}
+
+	public function testAConflictingAccountMoveRollsBackWithARunner(): void
+	{
+		[$pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules, $accountMoves] = self::v2Worlds()['pdo'];
+		assert($connection instanceof Connection);
+		$accountMoves->insert(new AccountMove('https://remote.example/activities/move-1', 'https://remote.example/users/bob', 'https://remote.example/users/bob-new', 'https://remote.example/users/bob-new/inbox', AccountMoveDirection::Inbound, AccountMoveState::Completed, [], ['follower-1'], Time::parse('2026-11-11T13:45:00Z'), Time::parse('2026-11-11T13:46:00Z')));
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules, $accountMoves);
+
+		$report = $importer->importJson($this->encode($this->v12Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertTrue($report->rolledBack);
+		self::assertNull($posts->find('post-1'));
+		self::assertSame(AccountMoveState::Completed, $accountMoves->find('https://remote.example/activities/move-1')?->state);
+	}
+
+	public function testAConflictingAccountMoveIsReportedWithoutARunner(): void
+	{
+		$accountMoves = new InMemoryAccountMoveRepository();
+		$accountMoves->insert(new AccountMove('https://remote.example/activities/move-1', 'https://remote.example/users/bob', 'https://remote.example/users/someone-else', 'https://remote.example/users/bob-new/inbox', AccountMoveDirection::Inbound, AccountMoveState::Pending, [], ['follower-1'], Time::parse('2026-11-11T13:45:00Z'), Time::parse('2026-11-11T13:46:00Z')));
+		$filterRules = new InMemoryFilterRuleRepository();
+		$importer = new CutoverImporter(new CutoverValidator(), new InMemoryPdsRepository(), null, new InMemoryPostRepository(), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, $filterRules, $accountMoves);
+
+		$report = $importer->importJson($this->encode($this->v12Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertSame(CutoverImportReport::STATUS_CONFLICT, $report->status());
+		self::assertNotNull($filterRules->find('filter-1'));
+		self::assertSame('https://remote.example/users/someone-else', $accountMoves->find('https://remote.example/activities/move-1')?->targetActorId);
+	}
+
+	/**
+	 * The v11 dataset extended with one inbound account move.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function v12Dataset(): array
+	{
+		$dataset = $this->v11Dataset();
+		$dataset['account_moves'] = [[
+			'event_id' => 'https://remote.example/activities/move-1',
+			'origin_actor' => 'https://remote.example/users/bob',
+			'target_actor' => 'https://remote.example/users/bob-new',
+			'target_inbox' => 'https://remote.example/users/bob-new/inbox',
+			'direction' => 'inbound',
+			'state' => 'pending',
+			'processed_outgoing_ids' => [],
+			'processed_follower_ids' => ['follower-1'],
+			'created_at' => '2026-11-11T13:45:00Z',
+			'updated_at' => '2026-11-11T13:46:00Z',
+		]];
+		$dataset['counts']['account_moves'] = 1;
 
 		return $dataset;
 	}
