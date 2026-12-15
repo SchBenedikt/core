@@ -47,6 +47,7 @@ use const JSON_UNESCAPED_UNICODE;
  * sections (keyword_filters), `v12` by the version-12 sections (account
  * moves), `v13` by the version-13 sections (reports, moderation actions,
  * held posts), `v14` by the version-14 sections (profile metadata),
+ * `v15` by the version-15 sections (media processing),
  * `inventory-only` by none of them (the host still has to preserve it,
  * but the neutral validator cannot see it yet).
  */
@@ -183,7 +184,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'derived at upload time by the ImageProcessor port',
 				self::STATUS_SUPPORTED,
-				'inventory-only',
+				'v15',
 				retention: 'convert',
 			),
 							self::entry(
