@@ -22,7 +22,7 @@ use Throwable;
  * database, and it implements the same retry and dead-letter rules the
  * durable queue must implement.
  */
-final class InMemoryJobQueue implements LeaseRenewableJobQueue
+final class InMemoryJobQueue implements ImportableJobQueue, LeaseRenewableJobQueue
 {
 	/** After this many failed attempts a job is not retried again. */
 	public const MAX_ATTEMPTS = 5;
@@ -82,6 +82,32 @@ final class InMemoryJobQueue implements LeaseRenewableJobQueue
 		$this->pending[$job->id] = $job;
 
 		return $job;
+	}
+
+	public function pushImported(Job $job, ?DateTimeImmutable $deadAt = null): bool
+	{
+		if (trim($job->type) === '') {
+			throw new InvalidJobException(JobFailureCode::INVALID_TYPE, 'A job needs a type.');
+		}
+		if (isset($this->pending[$job->id]) || isset($this->reserved[$job->id]) || isset($this->dead[$job->id])) {
+			return false;
+		}
+
+		$stored = new Job(
+			$job->id,
+			$job->type,
+			$job->payload,
+			Time::toSecondPrecision($job->availableAt),
+			$job->attempts,
+			$job->subject,
+		);
+		if ($deadAt !== null) {
+			$this->dead[$job->id] = $stored;
+		} else {
+			$this->pending[$job->id] = $stored;
+		}
+
+		return true;
 	}
 
 	public function reserve(int $limit, DateTimeImmutable $now): array

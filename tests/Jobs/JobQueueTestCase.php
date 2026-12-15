@@ -13,6 +13,8 @@ use AlohaSocial\Core\Jobs\InMemoryJobQueue;
 use AlohaSocial\Core\Jobs\InvalidJobException;
 use AlohaSocial\Core\Jobs\JobBackoff;
 use AlohaSocial\Core\Jobs\JobFailureCode;
+use AlohaSocial\Core\Jobs\ImportableJobQueue;
+use AlohaSocial\Core\Jobs\Job;
 use AlohaSocial\Core\Jobs\JobQueue;
 use AlohaSocial\Core\Jobs\JobSubject;
 use AlohaSocial\Core\Jobs\RetryAfterAware;
@@ -32,6 +34,41 @@ abstract class JobQueueTestCase extends TestCase
 	abstract protected function queue(): JobQueue;
 
 	abstract protected function clock(): FrozenClock;
+
+	public function testPushImportedStoresTheJobAsIsAndRefusesDuplicates(): void
+	{
+		$queue = $this->queue();
+		if (!$queue instanceof ImportableJobQueue) {
+			self::markTestSkipped('This queue cannot import jobs (cutover capability).');
+		}
+
+		$job = new Job('imported-1', 'federation.deliver', ['activity' => ['id' => 'a1']], new \DateTimeImmutable('2026-11-11T10:00:00Z'), 2);
+		self::assertTrue($queue->pushImported($job));
+		self::assertSame(1, $queue->pendingCount());
+		self::assertFalse($queue->pushImported($job));
+		self::assertSame(1, $queue->pendingCount());
+
+		$reserved = $queue->reserve(1, new \DateTimeImmutable('2026-11-11T10:00:00Z'));
+		self::assertCount(1, $reserved);
+		self::assertSame('imported-1', $reserved[0]->id);
+		self::assertSame(2, $reserved[0]->attempts);
+	}
+
+	public function testPushImportedRestoresADeadLetteredJob(): void
+	{
+		$queue = $this->queue();
+		if (!$queue instanceof ImportableJobQueue) {
+			self::markTestSkipped('This queue cannot import jobs (cutover capability).');
+		}
+
+		$job = new Job('imported-2', 'federation.deliver', [], new \DateTimeImmutable('2026-11-11T10:00:00Z'), 5);
+		self::assertTrue($queue->pushImported($job, new \DateTimeImmutable('2026-11-11T11:00:00Z')));
+
+		self::assertSame(0, $queue->pendingCount());
+		self::assertSame(1, $queue->deadLetterCount());
+		self::assertNotNull($queue->findDeadLettered('imported-2'));
+		self::assertFalse($queue->pushImported($job));
+	}
 
 	public function testPushReturnsAPendingJob(): void
 	{

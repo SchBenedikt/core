@@ -33,7 +33,7 @@ use function substr;
  * Retry and dead-letter rules match {@see InMemoryJobQueue}; the constants are
  * reused so the two implementations cannot silently diverge.
  */
-final class PdoJobQueue implements LeaseRenewableJobQueue
+final class PdoJobQueue implements ImportableJobQueue, LeaseRenewableJobQueue
 {
 	/**
 	 * A reservation older than this is considered abandoned by a crashed
@@ -88,6 +88,41 @@ final class PdoJobQueue implements LeaseRenewableJobQueue
 		);
 
 		return $job;
+	}
+
+	public function pushImported(Job $job, ?DateTimeImmutable $deadAt = null): bool
+	{
+		if (trim($job->type) === '') {
+			throw new InvalidJobException(JobFailureCode::INVALID_TYPE, 'A job needs a type.');
+		}
+
+		return $this->db->transaction(function (Connection $db) use ($job, $deadAt): bool {
+			$existing = $db->fetchValue(
+				'SELECT id FROM ' . JobSchema::TABLE . ' WHERE id = :id',
+				['id' => $job->id],
+			);
+			if ($existing !== null) {
+				return false;
+			}
+
+			$db->execute(
+				'INSERT INTO ' . JobSchema::TABLE
+				. ' (id, type, payload, available_at, attempts, reserved_at, dead_at, subject_type, subject_id)'
+				. ' VALUES (:id, :type, :payload, :available_at, :attempts, NULL, :dead_at, :subject_type, :subject_id)',
+				[
+					'id' => $job->id,
+					'type' => $job->type,
+					'payload' => json_encode($job->payload, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+					'available_at' => Time::format($job->availableAt),
+					'attempts' => $job->attempts,
+					'dead_at' => $deadAt === null ? null : Time::format($deadAt),
+					'subject_type' => $job->subject?->type,
+					'subject_id' => $job->subject?->id,
+				],
+			);
+
+			return true;
+		});
 	}
 
 	public function reserve(int $limit, DateTimeImmutable $now): array
