@@ -10,6 +10,11 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Tests\Migration;
 
 use AlohaSocial\Core\Domain\Atproto\Pds\InMemoryPdsRepository;
+use AlohaSocial\Core\Domain\Atproto\AtprotoPublication;
+use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationRepository;
+use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationSchema;
+use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoPublicationRepository;
+use AlohaSocial\Core\Domain\Atproto\PdoAtprotoPublicationRepository;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsBlob;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsPlcOperation;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRepository;
@@ -745,7 +750,7 @@ final class CutoverImporterTest extends TestCase
 		return $dataset;
 	}
 
-	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository, NotificationRepository, ScheduledPostRepository, StoryRepository, MediaCollectionRepository, FilterRuleRepository, AccountMoveRepository, ReportRepository, ModerationActionRepository, HeldPostRepository, LocalActorProfileProvider, LocalActorProfileWriter, RecommendationRepository}> */
+	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository, NotificationRepository, ScheduledPostRepository, StoryRepository, MediaCollectionRepository, FilterRuleRepository, AccountMoveRepository, ReportRepository, ModerationActionRepository, HeldPostRepository, LocalActorProfileProvider, LocalActorProfileWriter, RecommendationRepository, AtprotoPublicationRepository}> */
 	public static function v2Worlds(): array
 	{
 		$pdo = new PDO('sqlite::memory:');
@@ -771,6 +776,7 @@ final class CutoverImporterTest extends TestCase
 		NotificationSchema::create($connection);
 		ScheduledPostSchema::create($connection);
 		RecommendationSchema::create($connection);
+		AtprotoPublicationSchema::create($connection);
 		StorySchema::create($connection);
 		MediaCollectionSchema::create($connection);
 		FilterSchema::create($connection);
@@ -816,6 +822,7 @@ final class CutoverImporterTest extends TestCase
 				$profileStoreInMemory,
 				$profileStoreInMemory,
 				new InMemoryRecommendationRepository(),
+				new InMemoryAtprotoPublicationRepository(),
 			],
 			'pdo' => [
 				new PdoPdsRepository($connection),
@@ -848,6 +855,7 @@ final class CutoverImporterTest extends TestCase
 				$profileStorePdo,
 				$profileStorePdo,
 				new PdoRecommendationRepository($connection),
+				new PdoAtprotoPublicationRepository($connection),
 			],
 		];
 	}
@@ -2326,6 +2334,88 @@ final class CutoverImporterTest extends TestCase
 		$dataset['counts']['recommendation_preferences'] = 1;
 		$dataset['counts']['recommendation_feedback'] = 1;
 		$dataset['counts']['recommendation_signals'] = 1;
+
+		return $dataset;
+	}
+
+	#[DataProvider('v2Worlds')]
+	public function testV17SectionsImportThroughTheirPorts(PdsRepository $pds, ?Connection $connection, PostRepository $posts, FollowerRepository $followers, FollowingRepository $following, ActivityLog $activityLog, JobQueue $queue, PostRevisionRepository $revisions, AttachmentRepository $media, ReactionRepository $reactions, FavouriteRepository $favourites, BoostRepository $boosts, BookmarkRepository $bookmarks, PostPinRepository $postPins, BlockRepository $blocks, MuteRepository $mutes, AccountListRepository $accountLists, FollowedHashtagRepository $followedHashtags, NotificationRepository $notifications, ScheduledPostRepository $scheduledPosts, StoryRepository $stories, MediaCollectionRepository $mediaCollections, FilterRuleRepository $filterRules, AccountMoveRepository $accountMoves, ReportRepository $reports, ModerationActionRepository $moderationActions, HeldPostRepository $heldPosts, LocalActorProfileProvider $profileProvider, LocalActorProfileWriter $profileWriter, RecommendationRepository $recommendations, AtprotoPublicationRepository $atprotoPublications): void
+	{
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules, $accountMoves, $reports, $moderationActions, $heldPosts, $profileProvider, $profileWriter, $recommendations, $atprotoPublications);
+		$dataset = $this->v17Dataset();
+
+		$report = $importer->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted(), json_encode($report->conflicts));
+		self::assertSame(1, $report->imported['atproto_publications'] ?? null);
+		$stored = $atprotoPublications->findForPost('alice', 'post-1', 'did:plc:alice');
+		self::assertNotNull($stored);
+		self::assertSame('3kxyzabc123', $stored->rkey);
+		self::assertSame('bafy-test-cid', $stored->cid);
+
+		$second = $importer->importJson($this->encode($dataset));
+		self::assertTrue($second->accepted());
+		self::assertSame(1, $second->skipped['atproto_publications'] ?? null);
+	}
+
+	public function testV17SectionsStayDeferredWithoutPorts(): void
+	{
+		$report = $this->importer(new InMemoryPdsRepository(), null)->importJson($this->encode($this->v17Dataset()));
+
+		self::assertTrue($report->accepted());
+		self::assertContains('atproto_publications', $report->deferredSections);
+	}
+
+	public function testAConflictingPublicationRollsBackWithARunner(): void
+	{
+		[$pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules, $accountMoves, $reports, $moderationActions, $heldPosts, $profileProvider, $profileWriter, $recommendations, $atprotoPublications] = self::v2Worlds()['pdo'];
+		assert($connection instanceof Connection);
+		$atprotoPublications->insert(new AtprotoPublication('alice', 'post-1', '3kxyzabc123', 'at://did:plc:alice/app.bsky.feed.post/3kxyzabc123', Time::parse('2026-11-11T14:30:00Z'), pdsUrl: 'https://pds.example', cid: 'bafy-other-cid'));
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules, $accountMoves, $reports, $moderationActions, $heldPosts, $profileProvider, $profileWriter, $recommendations, $atprotoPublications);
+
+		$report = $importer->importJson($this->encode($this->v17Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertTrue($report->rolledBack);
+		self::assertNull($posts->find('post-1'));
+		self::assertSame('bafy-other-cid', $atprotoPublications->findForPost('alice', 'post-1', 'did:plc:alice')?->cid);
+	}
+
+	public function testAConflictingPublicationIsReportedWithoutARunner(): void
+	{
+		$atprotoPublications = new InMemoryAtprotoPublicationRepository();
+		$atprotoPublications->insert(new AtprotoPublication('alice', 'post-1', '3kother9999', 'at://did:plc:alice/app.bsky.feed.post/3kother9999', Time::parse('2026-11-11T14:30:00Z'), pdsUrl: 'https://pds.example'));
+		$recommendations = new InMemoryRecommendationRepository();
+		$importer = new CutoverImporter(new CutoverValidator(), new InMemoryPdsRepository(), null, new InMemoryPostRepository(), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, $recommendations, $atprotoPublications);
+
+		$report = $importer->importJson($this->encode($this->v17Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertSame(CutoverImportReport::STATUS_CONFLICT, $report->status());
+		self::assertSame(1, $recommendations->signalCount('alice'));
+		self::assertSame('3kother9999', $atprotoPublications->findForPost('alice', 'post-1', 'did:plc:alice')?->rkey);
+	}
+
+	/**
+	 * The v16 dataset extended with alice's ATProto publication
+	 * of post-1.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function v17Dataset(): array
+	{
+		$dataset = $this->v16Dataset();
+		$dataset['atproto_publications'] = [[
+			'local_user_id' => 'alice',
+			'post_id' => 'post-1',
+			'account_did' => 'did:plc:alice',
+			'rkey' => '3kxyzabc123',
+			'uri' => 'at://did:plc:alice/app.bsky.feed.post/3kxyzabc123',
+			'cid' => 'bafy-test-cid',
+			'pds_url' => 'https://pds.example',
+			'published_at' => '2026-11-11T14:30:00Z',
+		]];
+		$dataset['counts']['atproto_publications'] = 1;
 
 		return $dataset;
 	}
