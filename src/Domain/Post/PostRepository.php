@@ -259,6 +259,15 @@ interface PostRepository
 	 *
 	 * @return list<Post>
 	 */
+	/**
+	 * Every post of one author (including deleted, archived and
+	 * non-public ones), oldest first. This is the cutover-export
+	 * enumeration; authorPosts() stays the public timeline read.
+	 *
+	 * @return list<Post>
+	 */
+	public function allPostsByAuthor(string $authorId): array;
+
 	public function authorPosts(string $userId): array;
 
 	/**
