@@ -230,3 +230,44 @@ describe('PostCard poll voting', () => {
 		expect(wrapper.findAll('input[type="radio"]')).toHaveLength(0);
 	});
 });
+
+describe('PostCard engagement actions', () => {
+	it('shows no action buttons by default', () => {
+		const wrapper = mount(PostCard, { props: { post: post('one') } });
+
+		expect(wrapper.find('.aloha-post-card__actions').exists()).toBe(false);
+	});
+
+	it('emits favourite and bookmark when actions are allowed', async () => {
+		const wrapper = mount(PostCard, {
+			props: { post: post('one'), allowActions: true },
+		});
+		const buttons = wrapper.findAll('.aloha-post-card__actions button');
+
+		expect(buttons).toHaveLength(2);
+		expect(buttons[0]!.text()).toBe('Favourite');
+		expect(buttons[0]!.attributes('aria-pressed')).toBe('false');
+		expect(buttons[1]!.text()).toBe('Bookmark');
+
+		await buttons[0]!.trigger('click');
+		await buttons[1]!.trigger('click');
+
+		expect(wrapper.emitted('favourite')?.[0]).toEqual(['one']);
+		expect(wrapper.emitted('bookmark')?.[0]).toEqual(['one']);
+	});
+
+	it('reflects active engagement flags as pressed', () => {
+		const wrapper = mount(PostCard, {
+			props: {
+				post: post('one', { favourited: true, bookmarked: true }),
+				allowActions: true,
+			},
+		});
+		const buttons = wrapper.findAll('.aloha-post-card__actions button');
+
+		expect(buttons[0]!.text()).toBe('Favourited');
+		expect(buttons[0]!.attributes('aria-pressed')).toBe('true');
+		expect(buttons[1]!.text()).toBe('Bookmarked');
+		expect(buttons[1]!.attributes('aria-pressed')).toBe('true');
+	});
+});

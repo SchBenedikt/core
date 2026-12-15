@@ -4,14 +4,20 @@
 import { computed, ref, watch } from 'vue';
 import type { Post } from '../types.js';
 
-// Voting is opt-in: read-only hosts (public timelines, signed-out
-// readers) get the plain projection, while a signed-in host surface
-// passes allowVoting and handles the emitted vote itself.
-const props = withDefaults(defineProps<{ post: Post; allowVoting?: boolean }>(), {
+// Voting and engagement actions are opt-in: read-only hosts (public
+// timelines, signed-out readers) get the plain projection, while a
+// signed-in host surface passes allowVoting/allowActions and handles
+// the emitted events itself.
+const props = withDefaults(defineProps<{ post: Post; allowVoting?: boolean; allowActions?: boolean }>(), {
 	allowVoting: false,
+	allowActions: false,
 });
 
-const emit = defineEmits<{ vote: [postId: string, choices: number[]] }>();
+const emit = defineEmits<{
+	vote: [postId: string, choices: number[]];
+	favourite: [postId: string];
+	bookmark: [postId: string];
+}>();
 
 const selected = ref<number[]>([]);
 
@@ -201,6 +207,23 @@ function formatDate(value: string): string {
 				/>
 			</li>
 		</ul>
+
+		<div v-if="allowActions" class="aloha-post-card__actions">
+			<button
+				type="button"
+				:aria-pressed="post.favourited === true"
+				@click="emit('favourite', post.id)"
+			>
+				{{ post.favourited ? 'Favourited' : 'Favourite' }}
+			</button>
+			<button
+				type="button"
+				:aria-pressed="post.bookmarked === true"
+				@click="emit('bookmark', post.id)"
+			>
+				{{ post.bookmarked ? 'Bookmarked' : 'Bookmark' }}
+			</button>
+		</div>
 	</article>
 </template>
 
@@ -260,6 +283,26 @@ function formatDate(value: string): string {
 	color: var(--aloha-muted-text, #5f6b7a);
 	font-size: 0.875rem;
 	overflow-wrap: anywhere;
+}
+
+.aloha-post-card__actions {
+	display: flex;
+	gap: 0.5rem;
+	margin-top: 0.85rem;
+}
+
+.aloha-post-card__actions button {
+	padding: 0.4rem 0.9rem;
+	border: 1px solid var(--aloha-border-color, #d9dee7);
+	border-radius: 0.5rem;
+	background: var(--aloha-button-background, transparent);
+	color: inherit;
+	cursor: pointer;
+}
+
+.aloha-post-card__actions button[aria-pressed='true'] {
+	background: var(--aloha-accent-color, #2457a6);
+	color: var(--aloha-accent-text-color, #ffffff);
 }
 
 .aloha-post-card__poll {

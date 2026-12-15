@@ -14,15 +14,37 @@ const { post, loading, error, reload, replies, repliesLoading, repliesError, has
 const replying = ref(false);
 const quoting = ref(false);
 const api = useCoreApi();
-const voteError = ref<string | null>(null);
+const actionError = ref<string | null>(null);
+
+async function onFavouriteToggle(postId: string): Promise<void> {
+	actionError.value = null;
+	try {
+		post.value = post.value?.favourited === true
+			? await api.unfavouritePost(postId)
+			: await api.favouritePost(postId);
+	} catch (failure) {
+		actionError.value = toUiFailure(failure).message;
+	}
+}
+
+async function onBookmarkToggle(postId: string): Promise<void> {
+	actionError.value = null;
+	try {
+		post.value = post.value?.bookmarked === true
+			? await api.unbookmarkPost(postId)
+			: await api.bookmarkPost(postId);
+	} catch (failure) {
+		actionError.value = toUiFailure(failure).message;
+	}
+}
 
 async function onVote(postId: string, choices: number[]): Promise<void> {
-	voteError.value = null;
+	actionError.value = null;
 	try {
 		await api.votePoll(postId, choices);
 		await reload();
 	} catch (failure) {
-		voteError.value = toUiFailure(failure).message;
+		actionError.value = toUiFailure(failure).message;
 	}
 }
 
@@ -52,9 +74,9 @@ async function onComposerCreated(): Promise<void> {
 		</p>
 
 		<template v-else>
-			<PostCard :post="post" allow-voting @vote="onVote" />
-			<p v-if="voteError" class="aloha-post-detail__error" role="alert">
-				{{ voteError }}
+			<PostCard :post="post" allow-voting allow-actions @vote="onVote" @favourite="onFavouriteToggle" @bookmark="onBookmarkToggle" />
+			<p v-if="actionError" class="aloha-post-detail__error" role="alert">
+				{{ actionError }}
 			</p>
 
 			<div v-if="!replying && !quoting" class="aloha-post-detail__actions">

@@ -523,6 +523,41 @@ describe('CoreApi local interactions', () => {
 		});
 	});
 
+	it('favourites, unfavourites, bookmarks and unbookmarks a post', async () => {
+		const bridge = new FakeHostBridge({
+			responses: {
+				'POST /api/v1/posts/one/favourite': {
+					status: 200,
+					body: JSON.stringify({ post: { ...post('one'), favourited: true } }),
+				},
+				'DELETE /api/v1/posts/one/favourite': {
+					status: 200,
+					body: JSON.stringify({ post: { ...post('one'), favourited: false } }),
+				},
+				'POST /api/v1/posts/one/bookmark': {
+					status: 200,
+					body: JSON.stringify({ post: { ...post('one'), bookmarked: true } }),
+				},
+				'DELETE /api/v1/posts/one/bookmark': {
+					status: 200,
+					body: JSON.stringify({ post: { ...post('one'), bookmarked: false } }),
+				},
+			},
+		});
+		const api = new CoreApi(bridge);
+
+		expect((await api.favouritePost('one')).favourited).toBe(true);
+		expect((await api.unfavouritePost('one')).favourited).toBe(false);
+		expect((await api.bookmarkPost('one')).bookmarked).toBe(true);
+		expect((await api.unbookmarkPost('one')).bookmarked).toBe(false);
+		expect(bridge.calls.map((call) => `${call.method} ${call.path}`)).toEqual([
+			'POST /api/v1/posts/one/favourite',
+			'DELETE /api/v1/posts/one/favourite',
+			'POST /api/v1/posts/one/bookmark',
+			'DELETE /api/v1/posts/one/bookmark',
+		]);
+	});
+
 	it('rejects an empty or invalid poll vote before asking the bridge', async () => {
 		const bridge = new FakeHostBridge();
 		const api = new CoreApi(bridge);
