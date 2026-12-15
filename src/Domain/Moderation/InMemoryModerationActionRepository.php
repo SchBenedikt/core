@@ -122,4 +122,36 @@ final class InMemoryModerationActionRepository implements ModerationActionReposi
 	{
 		return $this->findActive(ModerationActionKind::SuspendActor, $actorId) !== null;
 	}
+
+	public function restrictedActors(array $actorIds): array
+	{
+		$wanted = array_fill_keys($actorIds, true);
+		$restricted = [];
+		foreach ($this->actions as $action) {
+			if ($action->isActive()
+				&& ($action->kind === ModerationActionKind::SilenceActor || $action->kind === ModerationActionKind::SuspendActor)
+				&& isset($wanted[$action->target])
+			) {
+				$restricted[$action->target] = true;
+			}
+		}
+
+		return $restricted;
+	}
+
+	public function blockedDomains(array $domains): array
+	{
+		$wanted = array_fill_keys($domains, true);
+		$blocked = [];
+		foreach ($this->actions as $action) {
+			if ($action->isActive()
+				&& $action->kind === ModerationActionKind::BlockDomain
+				&& isset($wanted[$action->target])
+			) {
+				$blocked[$action->target] = true;
+			}
+		}
+
+		return $blocked;
+	}
 }

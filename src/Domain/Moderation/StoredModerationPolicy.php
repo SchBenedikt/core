@@ -9,6 +9,10 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Domain\Moderation;
 
+use function array_filter;
+use function array_keys;
+use function array_unique;
+use function array_values;
 use function filter_var;
 use function in_array;
 use function parse_url;
@@ -29,7 +33,7 @@ use function trim;
  * implied by a domain block: blocking `example.com` does not block
  * `sub.example.com`, because a moderator can name either one explicitly.
  */
-final class StoredModerationPolicy implements ModerationPolicy
+final class StoredModerationPolicy implements ModerationPolicy, BatchModerationPolicy
 {
 	public function __construct(
 		private readonly ModerationActionRepository $actions,
@@ -50,6 +54,49 @@ final class StoredModerationPolicy implements ModerationPolicy
 		$domain = self::domainOf($actorId);
 
 		return $domain === null || $this->allowsDomain($domain);
+	}
+
+	/**
+	 * One restricted-actors probe and one blocked-domains probe for the
+	 * whole set instead of two per actor; decisions are identical to
+	 * calling {@see allowsActor()} per id.
+	 *
+	 * @param list<string> $actorIds
+	 * @return array<string, bool> keyed by the actor ids exactly as passed
+	 */
+	public function allowsActors(array $actorIds): array
+	{
+		$distinct = [];
+		$domainByActor = [];
+		foreach ($actorIds as $actorId) {
+			$trimmed = trim($actorId);
+			if ($trimmed === '' || isset($distinct[$trimmed])) {
+				continue;
+			}
+			$distinct[$trimmed] = true;
+			$domainByActor[$trimmed] = self::domainOf($trimmed);
+		}
+		$distinctIds = array_keys($distinct);
+		$restricted = $this->actions->restrictedActors($distinctIds);
+		$domains = array_values(array_unique(array_filter(
+			array_values($domainByActor),
+			static fn (?string $domain): bool => $domain !== null,
+		)));
+		$blocked = $this->actions->blockedDomains($domains);
+
+		$allowed = [];
+		foreach ($actorIds as $actorId) {
+			$trimmed = trim($actorId);
+			if ($trimmed === '') {
+				$allowed[$actorId] = true;
+				continue;
+			}
+			$domain = $domainByActor[$trimmed];
+			$allowed[$actorId] = !isset($restricted[$trimmed])
+				&& ($domain === null || !isset($blocked[$domain]));
+		}
+
+		return $allowed;
 	}
 
 	public function allowsFederation(string $actorId): bool

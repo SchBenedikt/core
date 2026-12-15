@@ -17,6 +17,7 @@ use AlohaSocial\Core\Domain\Moderation\DomainHides;
 use AlohaSocial\Core\Domain\Post\Hashtags;
 use AlohaSocial\Core\Domain\Post\Links;
 use AlohaSocial\Core\Domain\Post\Post;
+use AlohaSocial\Core\Domain\Moderation\BatchModerationPolicy;
 use AlohaSocial\Core\Domain\Moderation\ModerationPolicy;
 use AlohaSocial\Core\Domain\Post\PostRepository;
 use AlohaSocial\Core\Domain\Post\TimelineCursor;
@@ -144,10 +145,13 @@ final class TimelineService
 			$cursor = $next;
 			$resume = $next;
 
+			// One moderation probe set for the whole scanned chunk instead
+			// of two per entry (see {@see BatchModerationPolicy}).
+			$allowedActors = $this->batchAllowsActors($batch);
 			$allowed = array_values(array_filter(
 				$batch,
-				fn (TimelineEntry $entry): bool => $this->moderation?->allowsActor($entry->authorId) !== false
-					&& ($entry->objectAuthorId === null || $this->moderation?->allowsActor($entry->objectAuthorId) !== false)
+				fn (TimelineEntry $entry): bool => $this->entryActorAllowed($allowedActors, $entry->authorId)
+					&& ($entry->objectAuthorId === null || $this->entryActorAllowed($allowedActors, $entry->objectAuthorId))
 					&& !DomainHides::actorIsHidden($hiddenDomains, $entry->authorId)
 					&& ($entry->objectAuthorId === null || !DomainHides::actorIsHidden($hiddenDomains, $entry->objectAuthorId)),
 			));
@@ -535,10 +539,46 @@ final class TimelineService
 			return $posts;
 		}
 
+		$allowedActors = $this->moderation instanceof BatchModerationPolicy
+			? $this->moderation->allowsActors(array_map(static fn (Post $post): string => $post->authorId, $posts))
+			: null;
+
 		return array_values(array_filter(
 			$posts,
-			fn (Post $post): bool => $this->moderation->allowsActor($post->authorId),
+			fn (Post $post): bool => $this->entryActorAllowed($allowedActors, $post->authorId),
 		));
+	}
+
+	/**
+	 * @param list<TimelineEntry> $entries
+	 * @return array<string, bool>|null null when no policy or no batch support
+	 */
+	private function batchAllowsActors(array $entries): ?array
+	{
+		if (!$this->moderation instanceof BatchModerationPolicy) {
+			return null;
+		}
+		$actorIds = [];
+		foreach ($entries as $entry) {
+			$actorIds[] = $entry->authorId;
+			if ($entry->objectAuthorId !== null) {
+				$actorIds[] = $entry->objectAuthorId;
+			}
+		}
+
+		return $this->moderation->allowsActors($actorIds);
+	}
+
+	/**
+	 * @param array<string, bool>|null $allowedActors
+	 */
+	private function entryActorAllowed(?array $allowedActors, string $actorId): bool
+	{
+		if ($allowedActors !== null) {
+			return $allowedActors[$actorId] ?? $this->moderation?->allowsActor($actorId) !== false;
+		}
+
+		return $this->moderation?->allowsActor($actorId) !== false;
 	}
 
 	/**
