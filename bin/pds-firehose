@@ -13,6 +13,7 @@ use AlohaSocial\Core\Domain\Atproto\Pds\PdsFirehose;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsSchema;
 use AlohaSocial\Core\Platform\Db\PdoConnection;
 use AlohaSocial\Core\Protocol\Atproto\Repository\DagCbor;
+use AlohaSocial\Core\Support\ErrorRedactor;
 
 $localAutoloader = dirname(__DIR__) . '/vendor/autoload.php';
 $hostAutoloader = dirname(__DIR__, 3) . '/autoload.php';
@@ -73,10 +74,17 @@ function firehose_reject(array $client, int $status, string $message): void
 }
 
 /**
+ * Parses complete masked frames out of the client buffer.
+ *
+ * Returns false on a protocol violation (unmasked frame or a claimed
+ * length over the cap): the caller closes that client. Without this a
+ * peer could grow the buffer without bound by trickling a frame that can
+ * never complete.
+ *
  * @param array<string, mixed> $client
  * @param list<array{0: int, 1: string}> $frames
  */
-function firehose_parse_frames(array &$client, array &$frames): void
+function firehose_parse_frames(array &$client, array &$frames): bool
 {
 	$buffer = $client['buffer'];
 	while (strlen($buffer) >= 2) {
@@ -102,7 +110,10 @@ function firehose_parse_frames(array &$client, array &$frames): void
 			$offset = 10;
 		}
 
-		if (!$masked || $length > 10_485_760 || strlen($buffer) < $offset + 4 + $length) {
+		if (!$masked || $length > 10_485_760) {
+			return false;
+		}
+		if (strlen($buffer) < $offset + 4 + $length) {
 			break;
 		}
 
@@ -118,13 +129,16 @@ function firehose_parse_frames(array &$client, array &$frames): void
 	}
 
 	$client['buffer'] = $buffer;
+
+	return true;
 }
 
 $options = getopt('', ['database:', 'dsn:', 'host::', 'port::', 'poll-ms::', 'max-clients::']);
 $databasePath = (string) ($options['database'] ?? getenv('PDS_DATABASE') ?: '');
 $dsn = (string) ($options['dsn'] ?? getenv('PDS_DATABASE_DSN') ?: '');
 $host = (string) ($options['host'] ?? getenv('PDS_FIREHOSE_HOST') ?: '127.0.0.1');
-$port = (int) ($options['port'] ?? getenv('PDS_FIREHOSE_PORT') ?: 2584);
+$portOption = $options['port'] ?? getenv('PDS_FIREHOSE_PORT');
+$port = $portOption === false || $portOption === '' || $portOption === null ? 2584 : (int) $portOption;
 $pollMilliseconds = max(10, min(2_000, (int) ($options['poll-ms'] ?? 50)));
 $maxClients = (int) ($options['max-clients'] ?? getenv('PDS_FIREHOSE_MAX_CLIENTS') ?: 256);
 
@@ -223,6 +237,14 @@ while (true) {
 		if (!$client['open']) {
 			$headerEnd = strpos($client['buffer'], "\r\n\r\n");
 			if ($headerEnd === false) {
+				// A peer that never finishes its handshake must not grow
+				// memory without bound (one slow-loris per client slot).
+				if (strlen($client['buffer']) > 16_384) {
+					firehose_reject($client, 400, 'Request headers too large.');
+					@fclose($stream);
+					unset($clients[$id]);
+				}
+
 				continue;
 			}
 
@@ -274,7 +296,7 @@ while (true) {
 			try {
 				$cursor = $firehose->startingCursor(isset($query['cursor']) ? (string) $query['cursor'] : null);
 			} catch (InvalidArgumentException $e) {
-				firehose_reject($client, 400, $e->getMessage());
+				firehose_reject($client, 400, 'Invalid cursor.');
 				@fclose($stream);
 				unset($clients[$id]);
 
@@ -297,7 +319,12 @@ while (true) {
 		}
 
 		$frames = [];
-		firehose_parse_frames($client, $frames);
+		if (!firehose_parse_frames($client, $frames)) {
+			@fclose($stream);
+			unset($clients[$id]);
+
+			continue;
+		}
 		foreach ($frames as [$opcode, $payload]) {
 			if ($opcode === 0x8) {
 				@fclose($stream);
@@ -318,7 +345,16 @@ while (true) {
 			continue;
 		}
 
-		$events = $firehose->after((int) $client['cursor'], 500);
+		try {
+			$events = $firehose->after((int) $client['cursor'], 500);
+		} catch (Throwable $e) {
+			// One failing store read must not kill the process (and every
+			// subscriber with it): log it and retry on the next poll; the
+			// per-client cursors still resume where they left off.
+			fwrite(STDERR, 'pds-firehose: event read failed: ' . ErrorRedactor::text($e->getMessage(), 300) . "\n");
+
+			break;
+		}
 		foreach ($events as $event) {
 			$frame = DagCbor::encode($event->toArray());
 			if (!firehose_write($client['stream'], $frame, 0x2)) {
