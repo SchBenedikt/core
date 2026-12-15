@@ -250,41 +250,95 @@ final class FilterService
 		Post $post,
 		array $altTexts = [],
 	): ?FilterMatch {
-		$aiMatch = $this->aiMatch($userId, $context, $post->content);
-		if ($aiMatch !== null) {
-			return $aiMatch;
-		}
+		return $this->matchPosts($userId, $context, [$post], [$post->id => $altTexts])[$post->id] ?? null;
+	}
 
+	/**
+	 * Batch form of {@see matchPost()}: rules and the AI preference load
+	 * once for the whole page instead of once per post.
+	 *
+	 * @param list<Post>                          $posts
+	 * @param array<string, list<string>>         $altTextsByPostId
+	 * @return array<string, FilterMatch> keyed by post id
+	 */
+	public function matchPosts(
+		string $userId,
+		FilterContext $context,
+		array $posts,
+		array $altTextsByPostId = [],
+	): array {
+		$hideAi = $this->aiHideEnabled($userId);
 		$rules = $this->activeFor($userId, $context);
-		if ($rules === []) {
-			return null;
+		$matches = [];
+		foreach ($posts as $post) {
+			$aiMatch = $this->aiMatchWithPreference($hideAi, $context, $post->content);
+			if ($aiMatch !== null) {
+				$matches[$post->id] = $aiMatch;
+				continue;
+			}
+			if ($rules === []) {
+				continue;
+			}
+			$texts = [$post->content, $post->contentWarning ?? ''];
+			foreach ($post->poll?->options ?? [] as $option) {
+				$texts[] = $option->title;
+			}
+			foreach ($altTextsByPostId[$post->id] ?? [] as $altText) {
+				$texts[] = $altText;
+			}
+			$match = $this->matchTexts($rules, $context, $texts);
+			if ($match !== null) {
+				$matches[$post->id] = $match;
+			}
 		}
 
-		$texts = [$post->content, $post->contentWarning ?? ''];
-		foreach ($post->poll?->options ?? [] as $option) {
-			$texts[] = $option->title;
-		}
-
-		foreach ($altTexts as $altText) {
-			$texts[] = $altText;
-		}
-
-		return $this->matchTexts($rules, $context, $texts);
+		return $matches;
 	}
 
 	public function matchEntry(string $userId, FilterContext $context, TimelineEntry $entry): ?FilterMatch
 	{
-		$aiMatch = $this->aiMatch($userId, $context, $entry->content);
-		if ($aiMatch !== null) {
-			return $aiMatch;
-		}
+		return $this->matchEntries($userId, $context, [$entry])[$entry->id] ?? null;
+	}
 
+	/**
+	 * Batch form of {@see matchEntry()}: one rules/preference load per page.
+	 *
+	 * @param list<TimelineEntry> $entries
+	 * @return array<string, FilterMatch> keyed by entry id
+	 */
+	public function matchEntries(
+		string $userId,
+		FilterContext $context,
+		array $entries,
+	): array {
+		$hideAi = $this->aiHideEnabled($userId);
 		$rules = $this->activeFor($userId, $context);
-		if ($rules === []) {
-			return null;
+		$matches = [];
+		foreach ($entries as $entry) {
+			$aiMatch = $this->aiMatchWithPreference($hideAi, $context, $entry->content);
+			if ($aiMatch !== null) {
+				$matches[$entry->id] = $aiMatch;
+				continue;
+			}
+			if ($rules === []) {
+				continue;
+			}
+			$match = $this->matchTexts($rules, $context, [$entry->content, $entry->contentWarning ?? '']);
+			if ($match !== null) {
+				$matches[$entry->id] = $match;
+			}
 		}
 
-		return $this->matchTexts($rules, $context, [$entry->content, $entry->contentWarning ?? '']);
+		return $matches;
+	}
+
+	private function aiHideEnabled(string $userId): bool
+	{
+		if ($this->userPreferences === null || $this->aiContent === null) {
+			return false;
+		}
+
+		return $this->userPreferences->preference($userId)->hideAi;
 	}
 
 	/**
@@ -294,17 +348,13 @@ final class FilterService
 	 * a keyword rule: it applies in every context at once, and a `hide` is
 	 * final — there is no warn spelling for it. The returned match carries
 	 * the matched tag as its keyword so a client can still explain the hide.
+	 * The preference itself is loaded once per batch by {@see aiHideEnabled()}.
 	 */
-	private function aiMatch(string $userId, FilterContext $context, string $content): ?FilterMatch
+	private function aiMatchWithPreference(bool $hideAi, FilterContext $context, string $content): ?FilterMatch
 	{
-		if ($this->userPreferences === null || $this->aiContent === null) {
+		if (!$hideAi || $this->aiContent === null) {
 			return null;
 		}
-
-		if (!$this->userPreferences->preference($userId)->hideAi) {
-			return null;
-		}
-
 		$tag = $this->aiContent->aiTag($content);
 		if ($tag === null) {
 			return null;
