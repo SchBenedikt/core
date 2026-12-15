@@ -59,7 +59,7 @@ final class MigrationInventoryTest extends TestCase
 
 	public function testEveryFeatureNamesItsOwnerAndValidationLevel(): void
 	{
-		$levels = ['v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'inventory-only'];
+		$levels = ['v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14', 'inventory-only'];
 
 		foreach (MigrationInventory::entries() as $entry) {
 			self::assertContains($entry['owner'], [MigrationInventory::OWNER_CORE, MigrationInventory::OWNER_HOST]);
@@ -114,6 +114,7 @@ final class MigrationInventoryTest extends TestCase
 		self::assertSame('v11', $byFeature['keyword_filters']['validation'], 'keyword_filters');
 		self::assertSame('v12', $byFeature['account_moves']['validation'], 'account_moves');
 		self::assertSame('v13', $byFeature['moderation']['validation'], 'moderation');
+		self::assertSame('v14', $byFeature['profile_metadata']['validation'], 'profile_metadata');
 
 		self::assertSame('supported', $byFeature['quotes']['status']);
 		self::assertNull($byFeature['quotes']['gap_issue']);

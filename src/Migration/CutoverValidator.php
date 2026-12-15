@@ -183,12 +183,18 @@ use function trim;
  * follower rows — a resumed migration must neither lose nor
  * re-apply an edge. Version-11 exports validate exactly as before.
  *
- * Version 13 adds `reports`, `moderation_actions` and
- * `held_posts`: report status/decision combinations mirror the
- * domain state machine, actions reference exported reports,
- * held posts resolve their author and (once approved) their
- * published post — the moderation queue survives the move with
- * its decisions intact. Version-12 exports validate exactly as
+ * Version 13 adds `reports`, `moderation_actions` and `held_posts`:
+ * report status/decision combinations mirror the domain state
+ * machine, actions reference exported reports, held posts resolve
+ * their author and (once approved) their published post — the
+ * moderation queue survives the move with its decisions intact.
+ * Version-12 exports validate exactly as before.
+ *
+ * Version 14 adds `profile_metadata`: one profile per exported
+ * account, with the domain object's name/summary bounds, absolute
+ * http(s) avatar/header/attachment URLs and bounded profile
+ * fields — identity presentation survives the move instead of
+ * resetting to defaults. Version-13 exports validate exactly as
  * before.
  *
  * Version 4 adds `polls` (one poll per known post, with the domain's
@@ -222,7 +228,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -453,6 +459,10 @@ final class CutoverValidator
 
 			if ($version >= 13) {
 				$this->validateVersionThirteen($dataset, $violations, $postIds, $accountKeys, $counts);
+			}
+
+			if ($version >= 14) {
+				$this->validateVersionFourteen($dataset, $violations, $accountKeys, $counts);
 			}
 
 			$this->validateCounts($dataset, $violations, $counts);
@@ -4328,6 +4338,232 @@ final class CutoverValidator
 			);
 		}
 		$heldPostIds[$id] = true;
+	}
+
+	/**
+	 * Version 14 section: per-account profile metadata. One profile
+	 * per exported account; names, summary, URLs and fields mirror
+	 * the LocalActorProfile domain rules (absolute http(s) URLs only,
+	 * bounded lengths and counts), so presentation survives the move
+	 * instead of silently resetting to instance defaults.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, int> $counts
+	 */
+	private function validateVersionFourteen(
+		array $dataset,
+		array &$violations,
+		array $accountKeys,
+		array &$counts,
+	): void
+	{
+		/** @var array<string, true> $profiledUsers */
+		$profiledUsers = [];
+		$profileRows = 0;
+		foreach ($this->optionalRecords($dataset, 'profile_metadata') as $index => $entry) {
+			$profileRows++;
+			$this->validateProfileMetadata(
+				$this->record($entry, 'profile_metadata[' . $index . ']'),
+				'profile_metadata[' . $index . ']',
+				$violations,
+				$accountKeys,
+				$profiledUsers,
+			);
+		}
+
+		$counts['profile_metadata'] = $profileRows;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, true> $profiledUsers
+	 */
+	private function validateProfileMetadata(
+		array $row,
+		string $record,
+		array &$violations,
+		array $accountKeys,
+		array &$profiledUsers,
+	): void
+	{
+		$userId = $this->requiredString($row, 'user_id', $record);
+		$displayName = trim($this->stringValue($row, 'display_name', $record));
+		$summary = $this->stringValue($row, 'summary', $record);
+		$avatarUrl = $this->nullableString($row, 'avatar', $record);
+		$headerUrl = $this->nullableString($row, 'header', $record);
+		$attachments = $row['attachments'] ?? [];
+		$fields = $row['fields'] ?? [];
+		$locked = $row['locked'] ?? null;
+		$hideCollections = $row['hide_collections'] ?? null;
+		$createdValue = $this->nullableString($row, 'created_at', $record);
+		$updatedValue = $this->requiredString($row, 'updated_at', $record);
+
+		$this->checkLength($record, 'user_id', $userId, 255, $violations);
+
+		if (!array_key_exists($userId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'user_id',
+				'Profile points at an account that is not in the export.',
+				'a known local_user_id',
+				$userId,
+			);
+		}
+		if (array_key_exists($userId, $profiledUsers)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'user_id',
+				'An account has more than one profile row in the export.',
+				'one profile per account',
+				$userId,
+			);
+		}
+		$profiledUsers[$userId] = true;
+
+		if ($displayName === '' || mb_strlen($displayName) > 255) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'display_name',
+				'A local profile needs a bounded display name.',
+				'a non-empty name up to 255 characters',
+				$displayName === '' ? '(empty)' : mb_strlen($displayName) . ' characters',
+			);
+		}
+		$this->checkLength($record, 'summary', $summary, 5000, $violations);
+
+		foreach (['avatar' => $avatarUrl, 'header' => $headerUrl] as $field => $url) {
+			if ($url !== null) {
+				$this->profileUrl($url, $record, $field, $violations);
+			}
+		}
+
+		if (!is_array($attachments) || !array_is_list($attachments)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'attachments',
+				'Profile attachments must be a list.',
+				'a list of URLs',
+				is_array($attachments) ? 'not a list' : gettype($attachments),
+			);
+		} else {
+			if (count($attachments) > 8) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'attachments',
+					'A local profile carries too many attachments.',
+					'<= 8 attachments',
+					count($attachments) . ' attachments',
+				);
+			}
+			foreach ($attachments as $attachmentIndex => $attachmentUrl) {
+				if (!is_string($attachmentUrl)) {
+					$violations[] = new MigrationViolation(
+						$record . '.attachments[' . $attachmentIndex . ']',
+						'attachments',
+						'A profile attachment needs an absolute URL.',
+						'an absolute http(s) URL',
+						gettype($attachmentUrl),
+					);
+					continue;
+				}
+				$this->profileUrl($attachmentUrl, $record . '.attachments[' . $attachmentIndex . ']', 'attachments', $violations);
+			}
+		}
+
+		if (!is_array($fields) || !array_is_list($fields)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'fields',
+				'Profile fields must be a list.',
+				'a list of fields',
+				is_array($fields) ? 'not a list' : gettype($fields),
+			);
+		} else {
+			if (count($fields) > 4) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'fields',
+					'A local profile carries too many fields.',
+					'<= 4 fields',
+					count($fields) . ' fields',
+				);
+			}
+			foreach ($fields as $fieldIndex => $fieldEntry) {
+				$fieldRecord = $record . '.fields[' . $fieldIndex . ']';
+				$fieldRow = $this->record($fieldEntry, $fieldRecord);
+				$fieldName = trim($this->stringValue($fieldRow, 'name', $fieldRecord));
+				$fieldValue = trim($this->stringValue($fieldRow, 'value', $fieldRecord));
+				$verified = $fieldRow['verified'] ?? null;
+				if ($fieldName === '' || mb_strlen($fieldName) > 255) {
+					$violations[] = new MigrationViolation(
+						$fieldRecord,
+						'name',
+						'A profile field needs a bounded name.',
+						'a non-empty name up to 255 characters',
+						$fieldName === '' ? '(empty)' : mb_strlen($fieldName) . ' characters',
+					);
+				}
+				if ($fieldValue === '' || mb_strlen($fieldValue) > 1024) {
+					$violations[] = new MigrationViolation(
+						$fieldRecord,
+						'value',
+						'A profile field needs a bounded value.',
+						'a non-empty value up to 1024 characters',
+						$fieldValue === '' ? '(empty)' : mb_strlen($fieldValue) . ' characters',
+					);
+				}
+				if (!is_bool($verified)) {
+					$violations[] = new MigrationViolation(
+						$fieldRecord,
+						'verified',
+						'The verified flag must be a boolean.',
+						'true or false',
+						gettype($verified),
+					);
+				}
+			}
+		}
+
+		foreach (['locked' => $locked, 'hide_collections' => $hideCollections] as $flag => $value) {
+			if (!is_bool($value)) {
+				$violations[] = new MigrationViolation(
+					$record,
+					$flag,
+					'The profile flag must be a boolean.',
+					'true or false',
+					gettype($value),
+				);
+			}
+		}
+
+		$this->timestamp($updatedValue, $record, 'updated_at', $violations);
+		if ($createdValue !== null) {
+			$this->timestamp($createdValue, $record, 'created_at', $violations);
+		}
+	}
+
+	/**
+	 * @param list<MigrationViolation> $violations
+	 */
+	private function profileUrl(string $url, string $record, string $field, array &$violations): void
+	{
+		$url = trim($url);
+		if ($url === '' || mb_strlen($url) > 512) {
+			$violations[] = new MigrationViolation(
+				$record,
+				$field,
+				'A profile URL is empty or too long.',
+				'a bounded absolute http(s) URL',
+				$url === '' ? '(empty)' : mb_strlen($url) . ' characters',
+			);
+
+			return;
+		}
+		$this->requireHttpUrl($record, $field, $url, $violations);
 	}
 
 	/**
