@@ -43,6 +43,21 @@ use function round;
  */
 final class GdImageProcessor implements ImageProcessor
 {
+	private readonly int $maxDimension;
+
+	private readonly int $maxPixels;
+
+	/**
+	 * @param int $maxDimension per-side decode ceiling, clamped to the
+	 *                           domain maximum (Attachment::MAX_DIMENSION)
+	 * @param int $maxPixels    total-pixel decode ceiling, clamped likewise
+	 */
+	public function __construct(int $maxDimension = Attachment::MAX_DIMENSION, int $maxPixels = Attachment::MAX_PIXELS)
+	{
+		$this->maxDimension = max(1, min(Attachment::MAX_DIMENSION, $maxDimension));
+		$this->maxPixels = max(1, min(Attachment::MAX_PIXELS, $maxPixels));
+	}
+
 	public function thumbnail(string $bytes, int $maxWidth, int $maxHeight): ProcessedImage
 	{
 		if ($maxWidth < 1 || $maxHeight < 1) {
@@ -63,9 +78,9 @@ final class GdImageProcessor implements ImageProcessor
 		$mimeType = (string) $info['mime'];
 
 		if ($width < 1 || $height < 1
-			|| $width > Attachment::MAX_DIMENSION
-			|| $height > Attachment::MAX_DIMENSION
-			|| $width * $height > Attachment::MAX_PIXELS
+			|| $width > $this->maxDimension
+			|| $height > $this->maxDimension
+			|| $width * $height > $this->maxPixels
 		) {
 			throw new ImageProcessingException('The image is too large to decode safely.');
 		}

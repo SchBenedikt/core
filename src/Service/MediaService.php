@@ -83,6 +83,16 @@ final class MediaService implements AttachmentPresenter
 
 	public const CONFIG_THUMBNAIL_MAX_DIMENSION = 'media.thumbnail_max_dimension';
 
+	/**
+	 * Operator-tightenable decode ceilings. The Attachment constants stay
+	 * the absolute maximum; these keys only ever lower them (a 40 MP
+	 * decode is ~160 MB of bitmap, which small hosts cannot afford per
+	 * concurrent upload). Zero or absent means the domain default.
+	 */
+	public const CONFIG_MAX_DIMENSION = 'media.max_dimension';
+
+	public const CONFIG_MAX_PIXELS = 'media.max_pixels';
+
 	public const DEFAULT_THUMBNAIL_MAX_DIMENSION = 640;
 
 	/**
@@ -296,11 +306,13 @@ final class MediaService implements AttachmentPresenter
 		$width = $detected->width;
 		$height = $detected->height;
 		$duration = $detected->durationSeconds;
+		$maxDimension = self::configuredMaxDimension($this->config);
+		$maxPixels = self::configuredMaxPixels($this->config);
 		if ($kind === MediaKind::Image
 			&& ($width < 1 || $height < 1
-				|| $width > Attachment::MAX_DIMENSION
-				|| $height > Attachment::MAX_DIMENSION
-				|| $width * $height > Attachment::MAX_PIXELS)
+				|| $width > $maxDimension
+				|| $height > $maxDimension
+				|| $width * $height > $maxPixels)
 		) {
 			throw new ValidationException(['file' => 'The image dimensions are not supported.']);
 		}
@@ -1360,6 +1372,29 @@ final class MediaService implements AttachmentPresenter
 		$configured = $this->config->getInt(self::CONFIG_APP, $key, $kind->maxBytes());
 
 		return max(1, min($kind->maxBytes(), $configured));
+	}
+
+	/**
+	 * The configured per-side decode ceiling, clamped to the domain
+	 * maximum. Shared with the image processor wiring so the upload
+	 * validation and the GD decode guard enforce the same bound.
+	 */
+	public static function configuredMaxDimension(Config $config): int
+	{
+		$configured = $config->getInt(self::CONFIG_APP, self::CONFIG_MAX_DIMENSION, Attachment::MAX_DIMENSION);
+
+		return max(1, min(Attachment::MAX_DIMENSION, $configured));
+	}
+
+	/**
+	 * The configured total-pixel decode ceiling, clamped to the domain
+	 * maximum; see {@see configuredMaxDimension()}.
+	 */
+	public static function configuredMaxPixels(Config $config): int
+	{
+		$configured = $config->getInt(self::CONFIG_APP, self::CONFIG_MAX_PIXELS, Attachment::MAX_PIXELS);
+
+		return max(1, min(Attachment::MAX_PIXELS, $configured));
 	}
 
 	private function thumbnailMaxDimension(): int

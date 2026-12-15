@@ -22,6 +22,8 @@ use AlohaSocial\Core\Platform\Config\ArrayConfig;
 use AlohaSocial\Core\Platform\Image\GdImageProcessor;
 use AlohaSocial\Core\Platform\Storage\InMemoryBlobStore;
 use AlohaSocial\Core\Service\MediaService;
+use AlohaSocial\Core\Service\ValidationException;
+use AlohaSocial\Core\Tests\Platform\Image\ImageFixture;
 use AlohaSocial\Core\Support\RandomIdGenerator;
 use AlohaSocial\Core\Support\Time;
 use PHPUnit\Framework\TestCase;
@@ -136,5 +138,39 @@ final class MediaDiscardTest extends TestCase
 			ids: new RandomIdGenerator(),
 			remotePosts: $remotePosts,
 		);
+	}
+
+	public function testUploadBeyondTheConfiguredPixelLimitIsRefused(): void
+	{
+		$attachments = new InMemoryAttachmentRepository();
+		$posts = new InMemoryPostRepository();
+		$remotePosts = new InMemoryRemotePostRepository();
+		$blobs = new InMemoryBlobStore();
+		$service = new MediaService(
+			attachments: $attachments,
+			posts: $posts,
+			blobs: $blobs,
+			images: new GdImageProcessor(
+				MediaService::configuredMaxDimension(new ArrayConfig(['social' => ['media.max_pixels' => '1000']])),
+				MediaService::configuredMaxPixels(new ArrayConfig(['social' => ['media.max_pixels' => '1000']])),
+			),
+			config: new ArrayConfig(['social' => ['media.max_pixels' => '1000']]),
+			clock: new FrozenClock(Time::parse('2026-11-24T12:00:00Z')),
+			ids: new RandomIdGenerator(),
+			remotePosts: $remotePosts,
+		);
+
+		// A 100x50 image is 5,000 pixels: over the operator's 1,000 cap.
+		try {
+			$service->upload('alice', ImageFixture::png(100, 50));
+			self::fail('Expected the oversized upload to be refused.');
+		} catch (ValidationException $exception) {
+			self::assertArrayHasKey('file', $exception->fields());
+		}
+
+		// The same image passes under the default domain ceiling.
+		$defaultService = $this->media($attachments, $posts, $remotePosts, $blobs);
+		$attachment = $defaultService->upload('alice', ImageFixture::png(100, 50));
+		self::assertSame(100, $attachment->width);
 	}
 }
