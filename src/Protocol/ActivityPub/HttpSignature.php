@@ -26,6 +26,12 @@ use function is_string;
  *
  * `verify()` refuses a body whose digest is not signed: a signature over the
  * headers alone would let anybody replace the payload of a replayed delivery.
+ *
+ * When an expected host is given, the signed `host` value must also match
+ * it (case-insensitive hostname comparison, port-insensitive): without
+ * the binding, a captured signed request verifies at any other host the
+ * peer can be pointed at, because the replayed Host header travels with
+ * the request.
  */
 final class HttpSignature
 {
@@ -112,6 +118,7 @@ final class HttpSignature
 		string $body,
 		int $maxAgeSeconds,
 		DateTimeImmutable $now,
+		?string $expectedHost = null,
 	): void {
 		$signatureHeader = $headers['signature'] ?? null;
 		if (!is_string($signatureHeader) || trim($signatureHeader) === '') {
@@ -163,6 +170,10 @@ final class HttpSignature
 			$values[$name] = $value;
 		}
 
+		if ($expectedHost !== null && self::normalizeHost((string) ($values['host'] ?? '')) !== self::normalizeHost($expectedHost)) {
+			throw SignatureException::hostMismatch();
+		}
+
 		$decodedSignature = base64_decode($parameters['signature'] ?? '', true);
 		if ($decodedSignature === false || $decodedSignature === '') {
 			throw SignatureException::malformed('The signature is not valid base64.');
@@ -199,6 +210,30 @@ final class HttpSignature
 				throw SignatureException::stale($date, $maxAgeSeconds);
 			}
 		}
+	}
+
+	/**
+	 * The comparison form for host binding: lower-cased hostname without
+	 * port or trailing dot. IPv6 literals keep their brackets. Port is
+	 * deployment detail — signers include non-default ports in the signed
+	 * Host value while the instance URL may or may not carry one — while
+	 * the hostname is the identity a replay must not cross.
+	 */
+	private static function normalizeHost(string $host): string
+	{
+		$host = strtolower(trim($host));
+		if (str_starts_with($host, '[')) {
+			$end = strpos($host, ']');
+
+			return $end === false ? $host : substr($host, 0, $end + 1);
+		}
+
+		$colon = strpos($host, ':');
+		if ($colon !== false) {
+			$host = substr($host, 0, $colon);
+		}
+
+		return rtrim($host, '.');
 	}
 
 	/**

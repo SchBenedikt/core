@@ -1442,6 +1442,13 @@ final class ApplicationAssembler
 		// Inbound federation needs a way to resolve a key id, a client to
 		// reach the peer and a key to sign the Accept. Missing any of them
 		// leaves the endpoint honestly at 503 rather than half-working.
+		// Inbound signatures are bound to this instance's hostname: a
+		// captured signed delivery must not verify when replayed at a
+		// different host (the signed Host header travels with the request).
+		$configuredInstanceUrl = $config->get('social', 'instance.url');
+		$instanceHost = is_string($configuredInstanceUrl) ? parse_url($configuredInstanceUrl, PHP_URL_HOST) : null;
+		$inboxExpectedHost = is_string($instanceHost) && trim($instanceHost) !== '' ? trim($instanceHost) : null;
+
 		$inboxService = ($actorResolver !== null && $httpClient !== null && $signingKey !== null)
 			? new InboxService(
 				$actorResolver,
@@ -1480,6 +1487,7 @@ final class ApplicationAssembler
 				localRelationships: $localRelationships,
 				boostChains: new BoostChainResolver($remotePosts),
 				replyRequests: $replyRequestService,
+				expectedHost: $inboxExpectedHost,
 			)
 			: null;
 

@@ -518,6 +518,52 @@ final class ApplicationHostTest extends TestCase
 		self::assertNotContains($bobPublic, array_column($pending, 'id'));
 	}
 
+	public function testForHostRejectsASignedCreateForAnotherHost(): void
+	{
+		$database = $this->database();
+		$http = new FakeHttpClient();
+		$following = new PdoFollowingRepository($database);
+		$following->insert(new FollowedActor(
+			'f1',
+			'alice',
+			self::BOB,
+			self::BOB_INBOX,
+			Time::parse('2026-11-11T09:00:00Z'),
+		));
+
+		$app = $this->host($database, $http, new InMemoryActorResolver([
+			'https://remote.example/users/bob#main-key' => new RemoteActor(
+				self::BOB,
+				'https://remote.example/users/bob#main-key',
+				self::BOB_INBOX,
+				self::$remoteKey->publicKeyPem(),
+			),
+		]));
+
+		$create = [
+			'id' => 'https://remote.example/activities/create-other-host',
+			'type' => 'Create',
+			'actor' => self::BOB,
+			'to' => ['https://www.w3.org/ns/activitystreams#Public'],
+			'object' => [
+				'id' => 'https://remote.example/notes/other-host',
+				'type' => 'Note',
+				'attributedTo' => self::BOB,
+				'content' => 'signed for another instance',
+				'published' => '2026-11-11T10:01:00Z',
+			],
+		];
+
+		// The RSA signature is valid for these bytes, but it was made for a
+		// different host: the binding refuses the cross-host replay.
+		$response = $app->handle($this->signedInbox($create, 'other.example'));
+
+		self::assertSame(401, $response->status);
+		self::assertSame(0, (int) $database->fetchValue(
+			'SELECT COUNT(*) FROM ' . RemotePostSchema::TABLE,
+		));
+	}
+
 	public function testForHostPersistsASignedCreateAndServesItInTheHomeTimeline(): void
 	{
 		$database = $this->database();
@@ -1834,7 +1880,7 @@ final class ApplicationHostTest extends TestCase
 	/**
 	 * @param array<string, mixed> $activity
 	 */
-	private function signedInbox(array $activity): Request
+	private function signedInbox(array $activity, string $host = 'localhost'): Request
 	{
 		$body = json_encode($activity, JSON_THROW_ON_ERROR);
 
@@ -1846,7 +1892,7 @@ final class ApplicationHostTest extends TestCase
 				'https://remote.example/users/bob#main-key',
 				'POST',
 				'/inbox',
-				'localhost',
+				$host,
 				$body,
 				$this->clock->now(),
 			),

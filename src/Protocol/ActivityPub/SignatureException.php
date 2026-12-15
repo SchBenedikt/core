@@ -46,6 +46,11 @@ final class SignatureException extends RuntimeException
 		return new self('The signature does not verify.', 'invalid_signature');
 	}
 
+	public static function hostMismatch(): self
+	{
+		return new self('The signed host does not match this instance.', 'host_mismatch');
+	}
+
 	public static function digestMismatch(): self
 	{
 		return new self('The digest header does not match the request body.', 'digest_mismatch');

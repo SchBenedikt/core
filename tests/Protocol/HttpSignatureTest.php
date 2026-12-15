@@ -364,6 +364,46 @@ final class HttpSignatureTest extends TestCase
 		return array_change_key_case($signed, CASE_LOWER);
 	}
 
+	public function testVerifyRejectsSignedHostMismatchWhenExpectedHostGiven(): void
+	{
+		$signed = $this->sign('body');
+
+		$this->assertRefusal(
+			'host_mismatch',
+			fn () => HttpSignature::verify(
+				self::$key->publicKeyPem(),
+				'POST',
+				self::TARGET,
+				$this->incoming($signed),
+				'body',
+				300,
+				$this->now,
+				'other.example',
+			),
+		);
+	}
+
+	public function testVerifyAcceptsExpectedHostCaseAndPortInsensitively(): void
+	{
+		$signed = $this->sign('body');
+
+		// The signed host is remote.example (no port); the expected host
+		// naming the same instance with different case and an explicit
+		// default port must still bind.
+		HttpSignature::verify(
+			self::$key->publicKeyPem(),
+			'POST',
+			self::TARGET,
+			$this->incoming($signed),
+			'body',
+			300,
+			$this->now,
+			'REMOTE.example:443',
+		);
+
+		self::assertTrue(true);
+	}
+
 	private function assertRefusal(string $reason, callable $operation): void
 	{
 		try {
