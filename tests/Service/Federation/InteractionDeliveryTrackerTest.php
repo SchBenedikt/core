@@ -111,6 +111,19 @@ final class InteractionDeliveryTrackerTest extends TestCase
 		self::assertSame(InteractionDeliveryState::Waiting, $this->stored()?->state);
 	}
 
+	public function testFailureReasonIsRedactedBeforeItIsStoredOnTheDelivery(): void
+	{
+		$this->tracker->failed($this->job(0), new RuntimeException(
+			'POST https://user:hunter2@remote.example/inbox?token=abc123 Authorization: Bearer sekret-token',
+		));
+
+		$lastError = (string) $this->stored()?->lastError;
+		self::assertStringNotContainsString('hunter2', $lastError);
+		self::assertStringNotContainsString('abc123', $lastError);
+		self::assertStringNotContainsString('sekret-token', $lastError);
+		self::assertStringContainsString('https://remote.example/inbox', $lastError);
+	}
+
 	private function stored(): ?InteractionDelivery
 	{
 		return $this->deliveries->findByJobId(self::JOB);

@@ -75,6 +75,19 @@ final class FollowDeliveryTrackerTest extends TestCase
 		self::assertSame('inbox timeout', $this->delivery()?->lastError);
 	}
 
+	public function testFailureReasonIsRedactedBeforeItIsStoredOnTheEdge(): void
+	{
+		$this->tracker->failed($this->job(0), new RuntimeException(
+			'POST https://user:hunter2@remote.example/inbox?token=abc123 Authorization: Bearer sekret-token',
+		));
+
+		$lastError = (string) $this->delivery()?->lastError;
+		self::assertStringNotContainsString('hunter2', $lastError);
+		self::assertStringNotContainsString('abc123', $lastError);
+		self::assertStringNotContainsString('sekret-token', $lastError);
+		self::assertStringContainsString('https://remote.example/inbox', $lastError);
+	}
+
 	public function testAbandonmentIsTerminalButKeepsTheReason(): void
 	{
 		$job = $this->job(4);
