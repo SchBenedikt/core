@@ -26,6 +26,8 @@ export const coreRoutes = {
 	postFavourite: (id: string): string => `${apiBase}/posts/${encodeURIComponent(id)}/favourite`,
 	postBookmarkPattern: `${apiBase}/posts/{id}/bookmark`,
 	postBookmark: (id: string): string => `${apiBase}/posts/${encodeURIComponent(id)}/bookmark`,
+	postBoostPattern: `${apiBase}/posts/{id}/boost`,
+	postBoost: (id: string): string => `${apiBase}/posts/${encodeURIComponent(id)}/boost`,
 	accountPattern: `${apiBase}/accounts/{id}`,
 	account: (id: string): string => `${apiBase}/accounts/${encodeURIComponent(id)}`,
 	accountFollowPattern: `${apiBase}/accounts/{id}/follow`,

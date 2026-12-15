@@ -460,4 +460,47 @@ describe('PostDetail', () => {
 		]);
 	});
 
+	it('toggles a boost on the main post and reflects it locally', async () => {
+		const bridge = new FakeHostBridge({
+			user: { id: 'bob', handle: 'bob' },
+			responses: {
+				'GET /api/v1/capabilities': capabilitiesResponse(),
+				'GET /api/v1/posts/one': postResponse('one'),
+				'GET /api/v1/posts/one/replies': repliesResponse([]),
+				'POST /api/v1/posts/one/boost': {
+					status: 201,
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({
+						boost: {
+							id: 'boost-1',
+							user_id: 'bob',
+							post_id: 'one',
+							created_at: '2026-11-11T10:00:00Z',
+						},
+					}),
+				},
+				'DELETE /api/v1/posts/one/boost': { status: 204, body: '' },
+			},
+		});
+		const wrapper = mountDetail(bridge);
+		await flushPromises();
+
+		const boostButton = () => wrapper.findAll('.aloha-post-card__actions button')[2]!;
+		expect(boostButton().text()).toBe('Boost');
+
+		await boostButton().trigger('click');
+		await flushPromises();
+		expect(boostButton().text()).toBe('Boosted');
+		expect(boostButton().attributes('aria-pressed')).toBe('true');
+
+		await boostButton().trigger('click');
+		await flushPromises();
+		expect(boostButton().text()).toBe('Boost');
+
+		expect(bridge.calls.filter((call) => call.method !== 'GET').map((call) => `${call.method} ${call.path}`)).toEqual([
+			'POST /api/v1/posts/one/boost',
+			'DELETE /api/v1/posts/one/boost',
+		]);
+	});
+
 });

@@ -238,22 +238,36 @@ describe('PostCard engagement actions', () => {
 		expect(wrapper.find('.aloha-post-card__actions').exists()).toBe(false);
 	});
 
-	it('emits favourite and bookmark when actions are allowed', async () => {
+	it('emits favourite, bookmark and boost when actions are allowed', async () => {
 		const wrapper = mount(PostCard, {
 			props: { post: post('one'), allowActions: true },
 		});
 		const buttons = wrapper.findAll('.aloha-post-card__actions button');
 
-		expect(buttons).toHaveLength(2);
+		expect(buttons).toHaveLength(3);
 		expect(buttons[0]!.text()).toBe('Favourite');
 		expect(buttons[0]!.attributes('aria-pressed')).toBe('false');
 		expect(buttons[1]!.text()).toBe('Bookmark');
+		expect(buttons[2]!.text()).toBe('Boost');
+		expect(buttons[2]!.attributes('aria-pressed')).toBe('false');
 
 		await buttons[0]!.trigger('click');
 		await buttons[1]!.trigger('click');
+		await buttons[2]!.trigger('click');
 
 		expect(wrapper.emitted('favourite')?.[0]).toEqual(['one']);
 		expect(wrapper.emitted('bookmark')?.[0]).toEqual(['one']);
+		expect(wrapper.emitted('boost')?.[0]).toEqual(['one']);
+	});
+
+	it('shows a locally boosted post as pressed', () => {
+		const wrapper = mount(PostCard, {
+			props: { post: post('one', { boosted: true }), allowActions: true },
+		});
+		const buttons = wrapper.findAll('.aloha-post-card__actions button');
+
+		expect(buttons[2]!.text()).toBe('Boosted');
+		expect(buttons[2]!.attributes('aria-pressed')).toBe('true');
 	});
 
 	it('reflects active engagement flags as pressed', () => {
