@@ -177,6 +177,12 @@ use function trim;
  * per-reader hiding and warning policy survives the move instead
  * of resetting. Version-10 exports validate exactly as before.
  *
+ * Version 12 adds `account_moves`: event ids are unique, actor and
+ * inbox URLs are bounded, direction/state are domain enum values,
+ * and the processed-edge lists reference exported following and
+ * follower rows — a resumed migration must neither lose nor
+ * re-apply an edge. Version-11 exports validate exactly as before.
+ *
  * Version 4 adds `polls` (one poll per known post, with the domain's
  * option-count/title/count rules) and `post_pins` (known user and
  * post per pin, explicit positions contiguous from one per user, so
@@ -208,7 +214,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -431,6 +437,10 @@ final class CutoverValidator
 
 			if ($version >= 11) {
 				$this->validateVersionEleven($dataset, $violations, $accountKeys, $counts);
+			}
+
+			if ($version >= 12) {
+				$this->validateVersionTwelve($dataset, $violations, $counts);
 			}
 
 			$this->validateCounts($dataset, $violations, $counts);
@@ -3621,6 +3631,224 @@ final class CutoverValidator
 		}
 		$filterIds[$id] = true;
 		$rulesByUser[$userId] = ($rulesByUser[$userId] ?? 0) + 1;
+	}
+
+	/**
+	 * Version 12 section: account moves. The event id is the Move
+	 * activity id and therefore unique; actor and inbox URLs are
+	 * bounded by the domain object. Processed-edge lists are resume
+	 * state: every id must reference an exported following/follower
+	 * row, without duplicates, so an interrupted migration resumes
+	 * exactly where it stopped instead of re-applying edges.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, int> $counts
+	 */
+	private function validateVersionTwelve(
+		array $dataset,
+		array &$violations,
+		array &$counts,
+	): void
+	{
+		/** @var array<string, true> $followingIds */
+		$followingIds = [];
+		foreach ($this->optionalRecords($dataset, 'following') as $entry) {
+			if (is_array($entry) && is_string($entry['id'] ?? null)) {
+				$followingIds[$entry['id']] = true;
+			}
+		}
+		/** @var array<string, true> $followerIds */
+		$followerIds = [];
+		foreach ($this->optionalRecords($dataset, 'followers') as $entry) {
+			if (is_array($entry) && is_string($entry['id'] ?? null)) {
+				$followerIds[$entry['id']] = true;
+			}
+		}
+
+		/** @var array<string, true> $eventIds */
+		$eventIds = [];
+		$moveRows = 0;
+		foreach ($this->optionalRecords($dataset, 'account_moves') as $index => $entry) {
+			$moveRows++;
+			$this->validateAccountMove(
+				$this->record($entry, 'account_moves[' . $index . ']'),
+				'account_moves[' . $index . ']',
+				$violations,
+				$followingIds,
+				$followerIds,
+				$eventIds,
+			);
+		}
+
+		$counts['account_moves'] = $moveRows;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $followingIds
+	 * @param array<string, true> $followerIds
+	 * @param array<string, true> $eventIds
+	 */
+	private function validateAccountMove(
+		array $row,
+		string $record,
+		array &$violations,
+		array $followingIds,
+		array $followerIds,
+		array &$eventIds,
+	): void
+	{
+		$eventId = $this->requiredString($row, 'event_id', $record);
+		$originActor = $this->requiredString($row, 'origin_actor', $record);
+		$targetActor = $this->requiredString($row, 'target_actor', $record);
+		$targetInbox = $this->requiredString($row, 'target_inbox', $record);
+		$direction = $this->requiredString($row, 'direction', $record);
+		$state = $this->requiredString($row, 'state', $record);
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+		$updatedValue = $this->requiredString($row, 'updated_at', $record);
+
+		$this->checkLength($record, 'event_id', $eventId, 512, $violations);
+		$this->checkLength($record, 'origin_actor', $originActor, 512, $violations);
+		$this->checkLength($record, 'target_actor', $targetActor, 512, $violations);
+		$this->checkLength($record, 'target_inbox', $targetInbox, 512, $violations);
+		$this->requireHttpUrl($record, 'event_id', $eventId, $violations);
+		$this->requireHttpUrl($record, 'origin_actor', $originActor, $violations);
+		$this->requireHttpUrl($record, 'target_actor', $targetActor, $violations);
+		$this->requireHttpUrl($record, 'target_inbox', $targetInbox, $violations);
+
+		if ($originActor === $targetActor) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'target_actor',
+				'An account move cannot target its own origin actor.',
+				'a different target actor',
+				$targetActor,
+			);
+		}
+
+		if (!in_array($direction, ['inbound', 'outbound'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'direction',
+				'Unsupported account move direction.',
+				'inbound or outbound',
+				$direction,
+			);
+		}
+
+		if (!in_array($state, ['pending', 'completed'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'state',
+				'Unsupported account move state.',
+				'pending or completed',
+				$state,
+			);
+		}
+
+		$processedOutgoing = $this->moveProcessedIds($row, 'processed_outgoing_ids', $record, $violations);
+		foreach ($processedOutgoing as $processedId) {
+			if (!array_key_exists($processedId, $followingIds)) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'processed_outgoing_ids',
+					'Processed outgoing id does not reference an exported following row.',
+					'a known following id',
+					$processedId,
+				);
+			}
+		}
+
+		$processedFollowers = $this->moveProcessedIds($row, 'processed_follower_ids', $record, $violations);
+		foreach ($processedFollowers as $processedId) {
+			if (!array_key_exists($processedId, $followerIds)) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'processed_follower_ids',
+					'Processed follower id does not reference an exported follower row.',
+					'a known follower id',
+					$processedId,
+				);
+			}
+		}
+
+		$createdAt = $this->timestamp($createdValue, $record, 'created_at', $violations);
+		$updatedAt = $this->timestamp($updatedValue, $record, 'updated_at', $violations);
+		if ($createdAt !== null && $updatedAt !== null && $updatedAt < $createdAt) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'updated_at',
+				'An account move cannot be updated before it was created.',
+				'updated_at >= created_at',
+				$updatedValue . ' < ' . $createdValue,
+			);
+		}
+
+		if (array_key_exists($eventId, $eventIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'event_id',
+				'Duplicate account move event id in the export.',
+				'unique event id',
+				$eventId,
+			);
+		}
+		$eventIds[$eventId] = true;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @return list<string>
+	 */
+	private function moveProcessedIds(array $row, string $field, string $record, array &$violations): array
+	{
+		$value = $row[$field] ?? null;
+		if ($value === null) {
+			return [];
+		}
+		if (!is_array($value) || !array_is_list($value)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				$field,
+				'Processed id lists must be lists.',
+				'a list of ids',
+				is_array($value) ? 'not a list' : gettype($value),
+			);
+
+			return [];
+		}
+
+		$ids = [];
+		$seen = [];
+		foreach ($value as $entry) {
+			if (!is_string($entry) || $entry === '') {
+				$violations[] = new MigrationViolation(
+					$record,
+					$field,
+					'A processed id must be a non-empty string.',
+					'non-empty string ids',
+					is_string($entry) ? $entry : gettype($entry),
+				);
+				continue;
+			}
+			if (isset($seen[$entry])) {
+				$violations[] = new MigrationViolation(
+					$record,
+					$field,
+					'A processed id list cannot repeat an id.',
+					'each id once',
+					$entry,
+				);
+				continue;
+			}
+			$seen[$entry] = true;
+			$ids[] = $entry;
+		}
+
+		return $ids;
 	}
 
 	/**
