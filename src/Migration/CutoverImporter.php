@@ -72,6 +72,12 @@ use AlohaSocial\Core\Domain\Story\Story;
 use AlohaSocial\Core\Domain\Story\StoryReaction;
 use AlohaSocial\Core\Domain\Story\StoryReply;
 use AlohaSocial\Core\Domain\Story\StoryRepository;
+use AlohaSocial\Core\Domain\Recommendation\RecommendationFeedback;
+use AlohaSocial\Core\Domain\Recommendation\RecommendationFeedbackKind;
+use AlohaSocial\Core\Domain\Recommendation\RecommendationPreference;
+use AlohaSocial\Core\Domain\Recommendation\RecommendationRepository;
+use AlohaSocial\Core\Domain\Recommendation\RecommendationSignal;
+use AlohaSocial\Core\Domain\Recommendation\RecommendationSignalKind;
 use AlohaSocial\Core\Domain\Scheduling\ScheduledPoll;
 use AlohaSocial\Core\Domain\Scheduling\ScheduledPost;
 use AlohaSocial\Core\Domain\Scheduling\ScheduledPostRepository;
@@ -219,6 +225,9 @@ final class CutoverImporter
 		'held_posts',
 		'profile_metadata',
 		'media_processing',
+		'recommendation_preferences',
+		'recommendation_feedback',
+		'recommendation_signals',
 	];
 
 	public function __construct(
@@ -252,6 +261,7 @@ final class CutoverImporter
 		private readonly ?HeldPostRepository $heldPosts = null,
 		private readonly ?LocalActorProfileProvider $profileProvider = null,
 		private readonly ?LocalActorProfileWriter $profileWriter = null,
+		private readonly ?RecommendationRepository $recommendations = null,
 	) {
 	}
 
@@ -341,6 +351,9 @@ final class CutoverImporter
 			'held_posts',
 			'profile_metadata',
 			'media_processing',
+			'recommendation_preferences',
+			'recommendation_feedback',
+			'recommendation_signals',
 		];
 		$imported = array_fill_keys($sections, 0);
 		$skipped = array_fill_keys($sections, 0);
@@ -435,6 +448,9 @@ final class CutoverImporter
 		$revisionsDeferred = $this->importRevisions($dataset, $imported, $skipped, $conflicts);
 		$mediaDeferred = $this->importMedia($dataset, $imported, $skipped, $conflicts);
 		$mediaProcessingDeferred = $this->importMediaProcessing($dataset, $imported, $skipped, $conflicts);
+		$recommendationPreferencesDeferred = $this->importRecommendationPreferences($dataset, $imported, $skipped, $conflicts);
+		$recommendationFeedbackDeferred = $this->importRecommendationFeedback($dataset, $imported, $skipped, $conflicts);
+		$recommendationSignalsDeferred = $this->importRecommendationSignals($dataset, $imported, $skipped, $conflicts);
 		$reactionsDeferred = $this->importReactions($dataset, $imported, $skipped);
 		$favouritesDeferred = $this->importFavourites($dataset, $imported, $skipped);
 		$boostsDeferred = $this->importBoosts($dataset, $imported, $skipped, $conflicts);
@@ -507,6 +523,15 @@ final class CutoverImporter
 		}
 		if ($mediaProcessingDeferred && array_key_exists('media_processing', $dataset)) {
 			$extraDeferred[] = 'media_processing';
+		}
+		if ($recommendationPreferencesDeferred && array_key_exists('recommendation_preferences', $dataset)) {
+			$extraDeferred[] = 'recommendation_preferences';
+		}
+		if ($recommendationFeedbackDeferred && array_key_exists('recommendation_feedback', $dataset)) {
+			$extraDeferred[] = 'recommendation_feedback';
+		}
+		if ($recommendationSignalsDeferred && array_key_exists('recommendation_signals', $dataset)) {
+			$extraDeferred[] = 'recommendation_signals';
 		}
 		if ($reactionsDeferred && array_key_exists('reactions', $dataset)) {
 			$extraDeferred[] = 'reactions';
@@ -3436,6 +3461,176 @@ final class CutoverImporter
 			}
 			$this->media->updateProcessing($attachmentId, $state, $error, $attempts);
 			$imported['media_processing']++;
+		}
+
+		return $deferred;
+	}
+
+	/**
+	 * Import recommendation preferences. savePreference replaces
+	 * wholesale, so the equality guard runs through preference()
+	 * first: a diverged stored preference conflicts.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importRecommendationPreferences(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'recommendation_preferences');
+		if ($this->recommendations === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			try {
+				$preference = new RecommendationPreference(
+					(string) $row['user_id'],
+					(bool) ($row['enabled'] ?? false),
+					(bool) ($row['behavioral_consent'] ?? false),
+					$this->stringList($row['interests'] ?? null),
+					$this->stringList($row['languages'] ?? null),
+					Time::parse((string) $row['updated_at']),
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = $this->recommendations->preference($preference->userId);
+			if ($existing === null) {
+				$this->recommendations->savePreference($preference);
+				$imported['recommendation_preferences']++;
+			} elseif (
+				$existing->enabled === $preference->enabled
+				&& $existing->behavioralConsent === $preference->behavioralConsent
+				&& $existing->interests === $preference->interests
+				&& $existing->languages === $preference->languages
+				&& Time::format($existing->updatedAt) === Time::format($preference->updatedAt)
+			) {
+				$skipped['recommendation_preferences']++;
+			} else {
+				$conflicts[] = 'Recommendation preference for ' . $preference->userId . ' already exists with different fields.';
+			}
+		}
+
+		return $deferred;
+	}
+
+	/**
+	 * Import explicit recommendation feedback. saveFeedback
+	 * replaces the (user, candidate) pair, so the guard compares
+	 * through feedback() first.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importRecommendationFeedback(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'recommendation_feedback');
+		if ($this->recommendations === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$kind = RecommendationFeedbackKind::tryFrom((string) ($row['action'] ?? ''));
+			if ($kind === null) {
+				$conflicts[] = 'Recommendation feedback for ' . (string) ($row['user_id'] ?? '?') . ' has an unknown action.';
+
+				continue;
+			}
+			try {
+				$feedback = new RecommendationFeedback(
+					(string) $row['user_id'],
+					(string) $row['candidate_id'],
+					$kind,
+					Time::parse((string) $row['created_at']),
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = $this->recommendations->feedback($feedback->userId, $feedback->candidateId);
+			if ($existing === null) {
+				$this->recommendations->saveFeedback($feedback);
+				$imported['recommendation_feedback']++;
+			} elseif (
+				$existing->kind === $feedback->kind
+				&& Time::format($existing->createdAt) === Time::format($feedback->createdAt)
+			) {
+				$skipped['recommendation_feedback']++;
+			} else {
+				$conflicts[] = 'Recommendation feedback ' . $feedback->userId . ' -> ' . $feedback->candidateId . ' already exists with different fields.';
+			}
+		}
+
+		return $deferred;
+	}
+
+	/**
+	 * Import consented interaction signals. appendSignal adds a
+	 * row unconditionally, so the guard scans the user's signals
+	 * by id first: equal rows skip, differing rows conflict.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importRecommendationSignals(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'recommendation_signals');
+		if ($this->recommendations === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$kind = RecommendationSignalKind::tryFrom((string) ($row['kind'] ?? ''));
+			if ($kind === null) {
+				$conflicts[] = 'Recommendation signal ' . (string) ($row['id'] ?? '?') . ' has an unknown kind.';
+
+				continue;
+			}
+			try {
+				$signal = new RecommendationSignal(
+					(string) $row['id'],
+					(string) $row['user_id'],
+					$kind,
+					(string) $row['candidate_id'],
+					Time::parse((string) $row['created_at']),
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = null;
+			foreach ($this->recommendations->signalsFor($signal->userId, 1000000) as $stored) {
+				if ($stored->id === $signal->id) {
+					$existing = $stored;
+
+					break;
+				}
+			}
+			if ($existing === null) {
+				$this->recommendations->appendSignal($signal);
+				$imported['recommendation_signals']++;
+			} elseif (
+				$existing->kind === $signal->kind
+				&& $existing->candidateId === $signal->candidateId
+				&& Time::format($existing->createdAt) === Time::format($signal->createdAt)
+			) {
+				$skipped['recommendation_signals']++;
+			} else {
+				$conflicts[] = 'Recommendation signal ' . $signal->id . ' already exists with different fields.';
+			}
 		}
 
 		return $deferred;
