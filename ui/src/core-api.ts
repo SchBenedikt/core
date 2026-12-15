@@ -325,18 +325,46 @@ export class CoreApi {
 			);
 		}
 
+		const visibility = input.visibility ?? 'public';
+		const recipientIds = [...new Set(
+			(input.recipientIds ?? []).map((recipientId) => recipientId.trim()).filter((recipientId) => recipientId !== ''),
+		)];
+		if (recipientIds.length > 0 && visibility !== 'direct') {
+			throw new UiApiError(
+				400,
+				'invalid_post',
+				'Recipients are only used by direct posts.',
+				{ recipient_ids: 'Recipients are only used by direct posts.' },
+			);
+		}
+		// A direct reply may omit explicit recipients: the core merges in
+		// the parent conversation's participants and still rejects the post
+		// when nobody remains. A direct root post has no such fallback.
+		const hasReplyTarget = input.inReplyToId !== undefined && input.inReplyToId !== null && input.inReplyToId.trim() !== '';
+		if (visibility === 'direct' && recipientIds.length === 0 && !hasReplyTarget) {
+			throw new UiApiError(
+				400,
+				'invalid_post',
+				'A direct post needs at least one local recipient.',
+				{ recipient_ids: 'A direct post needs at least one local recipient.' },
+			);
+		}
+
 		const body: Record<string, unknown> = {
 			content: input.content,
-			visibility: input.visibility ?? 'public',
+			visibility,
 		};
 		if (warning !== '') {
 			body.content_warning = warning;
 		}
-		if (input.inReplyToId !== undefined && input.inReplyToId !== null && input.inReplyToId !== '') {
+		if (hasReplyTarget) {
 			body.in_reply_to_id = input.inReplyToId;
 		}
 		if (input.replyPolicy !== undefined && input.replyPolicy !== null && input.replyPolicy !== '') {
 			body.reply_policy = input.replyPolicy;
+		}
+		if (visibility === 'direct' && recipientIds.length > 0) {
+			body.recipient_ids = recipientIds;
 		}
 
 		const data = await this.request<{ post?: unknown }>({

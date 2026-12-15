@@ -346,6 +346,72 @@ describe('CoreApi local interactions', () => {
 		expect(bridge.calls[1]?.body).not.toHaveProperty('reply_policy');
 	});
 
+	it('sends normalized recipient ids for a direct post', async () => {
+		const bridge = new FakeHostBridge({
+			responses: {
+				'POST /api/v1/posts': { status: 201, body: JSON.stringify({ post: post('new') }) },
+			},
+		});
+
+		await new CoreApi(bridge).createPost({
+			content: 'For you two',
+			visibility: 'direct',
+			recipientIds: [' bob ', '', 'carol', 'bob'],
+		});
+
+		expect(bridge.calls[0]?.body).toEqual({
+			content: 'For you two',
+			visibility: 'direct',
+			recipient_ids: ['bob', 'carol'],
+		});
+	});
+
+	it('rejects recipients outside direct posts and recipient-less direct roots', async () => {
+		const bridge = new FakeHostBridge();
+		const api = new CoreApi(bridge);
+
+		await expect(api.createPost({
+			content: 'Wrong audience',
+			visibility: 'public',
+			recipientIds: ['bob'],
+		})).rejects.toMatchObject({
+			status: 400,
+			code: 'invalid_post',
+			fields: { recipient_ids: 'Recipients are only used by direct posts.' },
+		});
+		await expect(api.createPost({
+			content: 'Nobody to reach',
+			visibility: 'direct',
+			recipientIds: ['  '],
+		})).rejects.toMatchObject({
+			status: 400,
+			code: 'invalid_post',
+			fields: { recipient_ids: 'A direct post needs at least one local recipient.' },
+		});
+		expect(bridge.calls).toHaveLength(0);
+	});
+
+	it('lets a direct reply omit recipients so the core inherits the conversation', async () => {
+		const bridge = new FakeHostBridge({
+			responses: {
+				'POST /api/v1/posts': { status: 201, body: JSON.stringify({ post: post('new') }) },
+			},
+		});
+
+		await new CoreApi(bridge).createPost({
+			content: 'Continuing here',
+			visibility: 'direct',
+			inReplyToId: 'parent',
+		});
+
+		expect(bridge.calls[0]?.body).toEqual({
+			content: 'Continuing here',
+			visibility: 'direct',
+			in_reply_to_id: 'parent',
+		});
+		expect(bridge.calls[0]?.body).not.toHaveProperty('recipient_ids');
+	});
+
 	it('rejects an empty or over-limit post before asking the bridge', async () => {
 		const bridge = new FakeHostBridge();
 		const api = new CoreApi(bridge);

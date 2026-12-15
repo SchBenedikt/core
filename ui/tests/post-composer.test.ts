@@ -213,4 +213,88 @@ describe('PostComposer', () => {
 		expect(postCalls(bridge)).toHaveLength(0);
 	});
 
+	it('requires recipients for a direct root post and sends them normalized', async () => {
+		const bridge = new FakeHostBridge({
+			user: { id: 'alice', handle: 'alice' },
+			responses: {
+				'POST /api/v1/posts': createdResponse(),
+			},
+		});
+		const wrapper = mountComposer(bridge);
+		await flushPromises();
+
+		await wrapper.get('select').setValue('direct');
+		await wrapper.get('textarea').setValue('Just for you');
+		await flushPromises();
+
+		expect(wrapper.get('input[placeholder="bob, carol"]').attributes('aria-invalid')).toBe('true');
+		expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined();
+		await wrapper.get('form').trigger('submit');
+		await flushPromises();
+		expect(postCalls(bridge)).toHaveLength(0);
+
+		await wrapper.get('input[placeholder="bob, carol"]').setValue(' bob, carol bob ');
+		expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeUndefined();
+		await wrapper.get('form').trigger('submit');
+		await flushPromises();
+
+		expect(postCalls(bridge)).toHaveLength(1);
+		expect(postCalls(bridge)[0]?.body).toMatchObject({
+			content: 'Just for you',
+			visibility: 'direct',
+			recipient_ids: ['bob', 'carol'],
+		});
+		expect(wrapper.emitted('created')).toHaveLength(1);
+	});
+
+	it('honours direct defaults from the host', async () => {
+		const bridge = new FakeHostBridge({
+			user: { id: 'alice', handle: 'alice' },
+			responses: {
+				'POST /api/v1/posts': createdResponse(),
+			},
+		});
+		const wrapper = mountComposer(bridge, {
+			defaultVisibility: 'direct',
+			defaultRecipientIds: ['bob'],
+		});
+		await flushPromises();
+
+		expect((wrapper.get('input[placeholder="bob, carol"]').element as HTMLInputElement).value).toBe('bob');
+		await wrapper.get('textarea').setValue('Prefilled');
+		await wrapper.get('form').trigger('submit');
+		await flushPromises();
+
+		expect(postCalls(bridge)[0]?.body).toMatchObject({
+			visibility: 'direct',
+			recipient_ids: ['bob'],
+		});
+	});
+
+	it('lets a direct reply stay blank and inherit the conversation recipients', async () => {
+		const bridge = new FakeHostBridge({
+			user: { id: 'alice', handle: 'alice' },
+			responses: {
+				'POST /api/v1/posts': createdResponse(),
+			},
+		});
+		const wrapper = mountComposer(bridge, {
+			inReplyToId: 'parent',
+			defaultVisibility: 'direct',
+		});
+		await flushPromises();
+
+		expect(wrapper.text()).toContain('Leave blank to reply to the conversation participants');
+		await wrapper.get('textarea').setValue('Still us');
+		expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeUndefined();
+		await wrapper.get('form').trigger('submit');
+		await flushPromises();
+
+		expect(postCalls(bridge)[0]?.body).toMatchObject({
+			visibility: 'direct',
+			in_reply_to_id: 'parent',
+		});
+		expect(postCalls(bridge)[0]?.body).not.toHaveProperty('recipient_ids');
+	});
+
 });
