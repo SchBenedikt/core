@@ -165,11 +165,12 @@ final class CutoverExporter
 		$counts['quotes'] = count($posts['quotes']);
 
 		$media = $this->exportMedia($posts);
-		$dataset['media'] = $media['rows'];
-		$counts['media'] = count($media['rows']);
-		$dataset['media_processing'] = $media['processing'];
-		$counts['media_processing'] = count($media['processing']);
-		if ($media['rows'] === [] && $this->media === null) {
+		if ($this->media !== null) {
+			$dataset['media'] = $media['rows'];
+			$counts['media'] = count($media['rows']);
+			$dataset['media_processing'] = $media['processing'];
+			$counts['media_processing'] = count($media['processing']);
+		} else {
 			$omitted[] = 'media';
 			$omitted[] = 'media_processing';
 		}
