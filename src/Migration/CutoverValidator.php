@@ -203,6 +203,14 @@ use function trim;
  * move instead of silently resetting to ready. Version-14
  * exports validate exactly as before.
  *
+ * Version 16 adds `recommendation_preferences`,
+ * `recommendation_feedback` and `recommendation_signals`: owners
+ * resolve against the exported accounts, interest/language lists
+ * and feedback/signal kinds mirror the domain objects, pairs are
+ * unique per schema, and signals require the exported behavioral
+ * consent they were recorded under. Version-15 exports validate
+ * exactly as before.
+ *
  * Version 4 adds `polls` (one poll per known post, with the domain's
  * option-count/title/count rules) and `post_pins` (known user and
  * post per pin, explicit positions contiguous from one per user, so
@@ -234,7 +242,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -473,6 +481,10 @@ final class CutoverValidator
 
 			if ($version >= 15) {
 				$this->validateVersionFifteen($dataset, $violations, $counts);
+			}
+
+			if ($version >= 16) {
+				$this->validateVersionSixteen($dataset, $violations, $accountKeys, $counts);
 			}
 
 			$this->validateCounts($dataset, $violations, $counts);
@@ -4684,6 +4696,344 @@ final class CutoverValidator
 			);
 		}
 		$processedAttachments[$attachmentId] = true;
+	}
+
+	/**
+	 * Version 16 sections: recommendation preferences, explicit
+	 * feedback and consented interaction signals. Preferences are
+	 * one row per exported account; feedback pairs are unique per
+	 * schema primary key. Signals additionally require the exported
+	 * behavioral consent of their owner whenever a preference row
+	 * exists: signals recorded without consent must not cross over.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, int> $counts
+	 */
+	private function validateVersionSixteen(
+		array $dataset,
+		array &$violations,
+		array $accountKeys,
+		array &$counts,
+	): void
+	{
+		/** @var array<string, bool> $consentByUser */
+		$consentByUser = [];
+		$preferenceRows = 0;
+		foreach ($this->optionalRecords($dataset, 'recommendation_preferences') as $index => $entry) {
+			$preferenceRows++;
+			$this->validateRecommendationPreference(
+				$this->record($entry, 'recommendation_preferences[' . $index . ']'),
+				'recommendation_preferences[' . $index . ']',
+				$violations,
+				$accountKeys,
+				$consentByUser,
+			);
+		}
+
+		/** @var array<string, true> $feedbackPairs */
+		$feedbackPairs = [];
+		$feedbackRows = 0;
+		foreach ($this->optionalRecords($dataset, 'recommendation_feedback') as $index => $entry) {
+			$feedbackRows++;
+			$this->validateRecommendationFeedback(
+				$this->record($entry, 'recommendation_feedback[' . $index . ']'),
+				'recommendation_feedback[' . $index . ']',
+				$violations,
+				$accountKeys,
+				$feedbackPairs,
+			);
+		}
+
+		/** @var array<string, true> $signalIds */
+		$signalIds = [];
+		$signalRows = 0;
+		foreach ($this->optionalRecords($dataset, 'recommendation_signals') as $index => $entry) {
+			$signalRows++;
+			$this->validateRecommendationSignal(
+				$this->record($entry, 'recommendation_signals[' . $index . ']'),
+				'recommendation_signals[' . $index . ']',
+				$violations,
+				$accountKeys,
+				$consentByUser,
+				$signalIds,
+			);
+		}
+
+		$counts['recommendation_preferences'] = $preferenceRows;
+		$counts['recommendation_feedback'] = $feedbackRows;
+		$counts['recommendation_signals'] = $signalRows;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, bool> $consentByUser
+	 */
+	private function validateRecommendationPreference(
+		array $row,
+		string $record,
+		array &$violations,
+		array $accountKeys,
+		array &$consentByUser,
+	): void
+	{
+		$userId = $this->requiredString($row, 'user_id', $record);
+		$enabled = $row['enabled'] ?? null;
+		$consent = $row['behavioral_consent'] ?? null;
+		$interests = $row['interests'] ?? [];
+		$languages = $row['languages'] ?? [];
+		$updatedValue = $this->requiredString($row, 'updated_at', $record);
+
+		$this->checkLength($record, 'user_id', $userId, 255, $violations);
+
+		if (!array_key_exists($userId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'user_id',
+				'Preference points at an account that is not in the export.',
+				'a known local_user_id',
+				$userId,
+			);
+		}
+		if (array_key_exists($userId, $consentByUser)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'user_id',
+				'An account has more than one recommendation preference row in the export.',
+				'one preference per account',
+				$userId,
+			);
+		}
+
+		foreach (['enabled' => $enabled, 'behavioral_consent' => $consent] as $flag => $value) {
+			if (!is_bool($value)) {
+				$violations[] = new MigrationViolation(
+					$record,
+					$flag,
+					'The recommendation flag must be a boolean.',
+					'true or false',
+					gettype($value),
+				);
+			}
+		}
+		$consentByUser[$userId] = $consent === true;
+
+		if (!is_array($interests) || !array_is_list($interests)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'interests',
+				'Recommendation interests must be a list.',
+				'a list of interests',
+				is_array($interests) ? 'not a list' : gettype($interests),
+			);
+		} else {
+			if (count($interests) > 20) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'interests',
+					'Recommendation interests are invalid.',
+					'<= 20 interests',
+					count($interests) . ' interests',
+				);
+			}
+			$seenInterests = [];
+			foreach ($interests as $interestIndex => $interest) {
+				$interestRecord = $record . '.interests[' . $interestIndex . ']';
+				if (!is_string($interest) || $interest === '' || mb_strlen($interest) > 100 || preg_match('/^[\p{L}\p{N}_]+$/u', $interest) !== 1) {
+					$violations[] = new MigrationViolation(
+						$interestRecord,
+						'interests',
+						'A recommendation interest is invalid.',
+						'a normalized tag of at most 100 characters',
+						is_string($interest) ? $interest : gettype($interest),
+					);
+					continue;
+				}
+				if (isset($seenInterests[$interest])) {
+					$violations[] = new MigrationViolation(
+						$interestRecord,
+						'interests',
+						'A recommendation cannot repeat an interest.',
+						'each interest once',
+						$interest,
+					);
+				}
+				$seenInterests[$interest] = true;
+			}
+		}
+
+		if (!is_array($languages) || !array_is_list($languages)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'languages',
+				'Recommendation languages must be a list.',
+				'a list of language tags',
+				is_array($languages) ? 'not a list' : gettype($languages),
+			);
+		} else {
+			if (count($languages) > 10) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'languages',
+					'Recommendation languages are invalid.',
+					'<= 10 languages',
+					count($languages) . ' languages',
+				);
+			}
+			$seenLanguages = [];
+			foreach ($languages as $languageIndex => $language) {
+				$languageRecord = $record . '.languages[' . $languageIndex . ']';
+				if (!is_string($language) || preg_match('/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/D', $language) !== 1) {
+					$violations[] = new MigrationViolation(
+						$languageRecord,
+						'languages',
+						'A recommendation language tag is invalid.',
+						'a lowercase BCP-47 tag',
+						is_string($language) ? $language : gettype($language),
+					);
+					continue;
+				}
+				if (isset($seenLanguages[$language])) {
+					$violations[] = new MigrationViolation(
+						$languageRecord,
+						'languages',
+						'A recommendation cannot repeat a language.',
+						'each language once',
+						$language,
+					);
+				}
+				$seenLanguages[$language] = true;
+			}
+		}
+
+		$this->timestamp($updatedValue, $record, 'updated_at', $violations);
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, true> $feedbackPairs
+	 */
+	private function validateRecommendationFeedback(
+		array $row,
+		string $record,
+		array &$violations,
+		array $accountKeys,
+		array &$feedbackPairs,
+	): void
+	{
+		$userId = $this->requiredString($row, 'user_id', $record);
+		$candidateId = $this->requiredString($row, 'candidate_id', $record);
+		$action = $this->requiredString($row, 'action', $record);
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+
+		$this->checkLength($record, 'user_id', $userId, 255, $violations);
+		$this->checkLength($record, 'candidate_id', $candidateId, 700, $violations);
+
+		if (!array_key_exists($userId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'user_id',
+				'Feedback points at an account that is not in the export.',
+				'a known local_user_id',
+				$userId,
+			);
+		}
+
+		if (!in_array($action, ['more', 'less', 'hide'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'action',
+				'Unsupported recommendation feedback action.',
+				'more, less or hide',
+				$action,
+			);
+		}
+
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+
+		$pair = $userId . "\0" . $candidateId;
+		if (array_key_exists($pair, $feedbackPairs)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'candidate_id',
+				'The same account already gave feedback on this candidate in the export.',
+				'one feedback per account and candidate',
+				$userId . ' -> ' . $candidateId,
+			);
+		}
+		$feedbackPairs[$pair] = true;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, bool> $consentByUser
+	 * @param array<string, true> $signalIds
+	 */
+	private function validateRecommendationSignal(
+		array $row,
+		string $record,
+		array &$violations,
+		array $accountKeys,
+		array $consentByUser,
+		array &$signalIds,
+	): void
+	{
+		$id = $this->requiredString($row, 'id', $record);
+		$userId = $this->requiredString($row, 'user_id', $record);
+		$kind = $this->requiredString($row, 'kind', $record);
+		$candidateId = $this->requiredString($row, 'candidate_id', $record);
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+
+		$this->checkLength($record, 'id', $id, 64, $violations);
+		$this->checkLength($record, 'user_id', $userId, 255, $violations);
+		$this->checkLength($record, 'candidate_id', $candidateId, 700, $violations);
+
+		if (!array_key_exists($userId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'user_id',
+				'Signal points at an account that is not in the export.',
+				'a known local_user_id',
+				$userId,
+			);
+		} elseif (array_key_exists($userId, $consentByUser) && !$consentByUser[$userId]) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'user_id',
+				'Signal was recorded without the owner\'s behavioral consent.',
+				'behavioral_consent in the exported preference',
+				$userId,
+			);
+		}
+
+		if (!in_array($kind, ['impression', 'click', 'like', 'reply', 'repost', 'bookmark'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'kind',
+				'Unsupported recommendation signal kind.',
+				'impression, click, like, reply, repost or bookmark',
+				$kind,
+			);
+		}
+
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+
+		if (array_key_exists($id, $signalIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'id',
+				'Duplicate recommendation signal id in the export.',
+				$id,
+			);
+		}
+		$signalIds[$id] = true;
 	}
 
 	/**
