@@ -1114,6 +1114,13 @@ final class MediaService implements AttachmentPresenter
 		}
 
 		$idsByPost = $this->posts->attachmentIdsFor(array_values(array_unique($postIds)));
+
+		// Local poll hydration rides the same batch: timeline entries are a
+		// slim projection without the poll, and clients of the home feed
+		// render (and vote on) polls from this payload alone.
+		$pollsByPost = $postIds === []
+			? []
+			: $this->posts->findMany(array_values(array_unique($postIds)));
 		$idsByRemotePost = $this->remotePosts === null
 			? []
 			: $this->remotePosts->attachmentIdsFor(array_values(array_unique($remoteIds)));
@@ -1176,6 +1183,11 @@ final class MediaService implements AttachmentPresenter
 			}
 
 			if ($entry->visibility !== null) {
+				$poll = ($pollsByPost[$entry->id] ?? null)?->poll;
+				if ($poll !== null) {
+					$data['poll'] = $poll->toArray();
+				}
+
 				$card = $linkCards[$entry->id] ?? null;
 				if ($card !== null) {
 					$data['link_card'] = $this->presentLinkCard($card, $attachments);
