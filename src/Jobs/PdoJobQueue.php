@@ -19,6 +19,12 @@ use Throwable;
 use UnexpectedValueException;
 
 use function get_class;
+use function is_array;
+use function is_string;
+use function parse_url;
+use function preg_replace;
+use function preg_replace_callback;
+use function strtolower;
 use function substr;
 
 /**
@@ -75,8 +81,8 @@ final class PdoJobQueue implements ImportableJobQueue, LeaseRenewableJobQueue
 
 		$this->db->execute(
 			'INSERT INTO ' . JobSchema::TABLE
-			. ' (id, type, payload, available_at, attempts, reserved_at, dead_at, subject_type, subject_id)'
-			. ' VALUES (:id, :type, :payload, :available_at, 0, NULL, NULL, :subject_type, :subject_id)',
+			. ' (id, type, payload, available_at, attempts, reserved_at, dead_at, subject_type, subject_id, subject_ref)'
+			. ' VALUES (:id, :type, :payload, :available_at, 0, NULL, NULL, :subject_type, :subject_id, :subject_ref)',
 			[
 				'id' => $job->id,
 				'type' => $job->type,
@@ -84,6 +90,7 @@ final class PdoJobQueue implements ImportableJobQueue, LeaseRenewableJobQueue
 				'available_at' => Time::format($job->availableAt),
 				'subject_type' => $subject?->type,
 				'subject_id' => $subject?->id,
+				'subject_ref' => $subject?->ref,
 			],
 		);
 
@@ -107,8 +114,8 @@ final class PdoJobQueue implements ImportableJobQueue, LeaseRenewableJobQueue
 
 			$db->execute(
 				'INSERT INTO ' . JobSchema::TABLE
-				. ' (id, type, payload, available_at, attempts, reserved_at, dead_at, subject_type, subject_id)'
-				. ' VALUES (:id, :type, :payload, :available_at, :attempts, NULL, :dead_at, :subject_type, :subject_id)',
+				. ' (id, type, payload, available_at, attempts, reserved_at, dead_at, subject_type, subject_id, subject_ref)'
+				. ' VALUES (:id, :type, :payload, :available_at, :attempts, NULL, :dead_at, :subject_type, :subject_id, :subject_ref)',
 				[
 					'id' => $job->id,
 					'type' => $job->type,
@@ -118,6 +125,7 @@ final class PdoJobQueue implements ImportableJobQueue, LeaseRenewableJobQueue
 					'dead_at' => $deadAt === null ? null : Time::format($deadAt),
 					'subject_type' => $job->subject?->type,
 					'subject_id' => $job->subject?->id,
+					'subject_ref' => $job->subject?->ref,
 				],
 			);
 
@@ -128,7 +136,7 @@ final class PdoJobQueue implements ImportableJobQueue, LeaseRenewableJobQueue
 	public function jobsForExport(): array
 	{
 		$rows = $this->db->fetchAll(
-			'SELECT id, type, payload, available_at, attempts, reserved_at, dead_at, subject_type, subject_id FROM ' . JobSchema::TABLE
+			'SELECT id, type, payload, available_at, attempts, reserved_at, dead_at, subject_type, subject_id, subject_ref FROM ' . JobSchema::TABLE
 			. ' ORDER BY available_at ASC, id ASC',
 		);
 		$jobs = [];
@@ -155,7 +163,7 @@ final class PdoJobQueue implements ImportableJobQueue, LeaseRenewableJobQueue
 
 		return $this->db->transaction(function (Connection $db) use ($limit, $now, $staleBefore): array {
 			$rows = $db->fetchAll(
-				'SELECT id, type, payload, available_at, attempts, reserved_at, subject_type, subject_id FROM ' . JobSchema::TABLE
+				'SELECT id, type, payload, available_at, attempts, reserved_at, subject_type, subject_id, subject_ref FROM ' . JobSchema::TABLE
 				. ' WHERE dead_at IS NULL'
 				. ' AND available_at <= :now'
 				. ' AND (reserved_at IS NULL OR reserved_at <= :stale)'
@@ -327,7 +335,7 @@ final class PdoJobQueue implements ImportableJobQueue, LeaseRenewableJobQueue
 	public function findDeadLettered(string $jobId): ?Job
 	{
 		$row = $this->db->fetchOne(
-			'SELECT id, type, payload, available_at, attempts, subject_type, subject_id'
+			'SELECT id, type, payload, available_at, attempts, subject_type, subject_id, subject_ref'
 			. ' FROM ' . JobSchema::TABLE
 			. ' WHERE id = :id AND dead_at IS NOT NULL',
 			['id' => $jobId],
@@ -357,7 +365,7 @@ final class PdoJobQueue implements ImportableJobQueue, LeaseRenewableJobQueue
 		}
 
 		$row = $this->db->fetchOne(
-			'SELECT id, type, payload, available_at, attempts, subject_type, subject_id'
+			'SELECT id, type, payload, available_at, attempts, subject_type, subject_id, subject_ref'
 			. ' FROM ' . JobSchema::TABLE . ' WHERE id = :id',
 			['id' => $jobId],
 		);
@@ -384,10 +392,40 @@ final class PdoJobQueue implements ImportableJobQueue, LeaseRenewableJobQueue
 	 * Sanitized outcome stored on the row: the exception class and a
 	 * truncated message. Handler errors describe the failure, never job
 	 * payloads or credentials, and stay inside the VARCHAR(200) column.
+	 * Truncation alone is not sanitization — an exception message can carry
+	 * a URL with credentials or a query token — so URLs keep only scheme,
+	 * host and path, and key-shaped secrets are replaced before the label
+	 * is stored where member- and admin-facing diagnostics can read it.
 	 */
 	private static function errorLabel(Throwable $error): string
 	{
-		return substr(get_class($error) . ': ' . $error->getMessage(), 0, 200);
+		$message = preg_replace_callback(
+			'~[a-z][a-z0-9+.-]*://[^\s<>"\']+~i',
+			static function (array $match): string {
+				$parts = parse_url($match[0]);
+				if (!is_array($parts) || !isset($parts['scheme'], $parts['host'])) {
+					return '[redacted]';
+				}
+				$path = $parts['path'] ?? '';
+
+				return strtolower((string) $parts['scheme']) . '://' . strtolower((string) $parts['host']) . $path;
+			},
+			$error->getMessage(),
+		) ?? $error->getMessage();
+		$message = preg_replace(
+			'/(authorization|cookie|set-cookie|x-api-key)\s*[:=]\s*[^\r\n,;]+/i',
+			'$1: [redacted]',
+			$message,
+		) ?? $message;
+		$message = preg_replace('/\bBearer\s+[A-Za-z0-9._~+\/=-]+/i', 'Bearer [redacted]', $message) ?? $message;
+		$message = preg_replace(
+			'/(["\']?(?:password|passwd|secret|client_secret|access_token|refresh_token|api_key|apikey|private_key|token)["\']?\s*[:=]\s*)["\']?[^"\'\s,;&}]+/i',
+			'$1[redacted]',
+			$message,
+		) ?? $message;
+		$message = preg_replace('/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/', '[redacted]', $message) ?? $message;
+
+		return substr(get_class($error) . ': ' . $message, 0, 200);
 	}
 
 	/**
@@ -404,7 +442,10 @@ final class PdoJobQueue implements ImportableJobQueue, LeaseRenewableJobQueue
 
 		$subject = null;
 		if (isset($row['subject_type'], $row['subject_id']) && $row['subject_type'] !== null) {
-			$subject = new JobSubject((string) $row['subject_type'], (string) $row['subject_id']);
+			$ref = isset($row['subject_ref']) && is_string($row['subject_ref']) && $row['subject_ref'] !== ''
+				? $row['subject_ref']
+				: null;
+			$subject = new JobSubject((string) $row['subject_type'], (string) $row['subject_id'], $ref);
 		}
 
 		if ($reservedAt === null && isset($row['reserved_at'])) {

@@ -133,6 +133,20 @@ abstract class JobQueueTestCase extends TestCase
 		}
 	}
 
+	public function testSubjectRefSurvivesReserveAndPlainCancellationStillMatches(): void
+	{
+		$subject = JobSubject::account('alice')->withRef('post-1|did:plc:alice123');
+		$this->queue()->push('publish', [], null, $subject);
+
+		$reserved = $this->queue()->reserve(10, $this->clock()->now());
+
+		self::assertCount(1, $reserved);
+		self::assertSame('alice', $reserved[0]->subject?->id);
+		self::assertSame('post-1|did:plc:alice123', $reserved[0]->subject?->ref);
+		// Account erasure cancels by the plain subject, ref included.
+		self::assertSame(1, $this->queue()->cancelBySubject(JobSubject::account('alice')));
+	}
+
 	public function testReserveReturnsOnlyDueJobs(): void
 	{
 		$this->queue()->push('now', []);

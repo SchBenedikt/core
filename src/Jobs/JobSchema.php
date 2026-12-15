@@ -29,6 +29,8 @@ final class JobSchema
 
 	public const SUBJECT_INDEX = 'social_job_subject';
 
+	public const SUBJECT_REF_INDEX = 'social_job_subject_ref';
+
 	private const ID_DEFINITION = 'VARCHAR(64) NOT NULL PRIMARY KEY';
 
 	private const TYPE_DEFINITION = 'VARCHAR(64) NOT NULL';
@@ -47,6 +49,8 @@ final class JobSchema
 
 	private const SUBJECT_ID_DEFINITION = 'VARCHAR(255) NULL';
 
+	private const SUBJECT_REF_DEFINITION = 'VARCHAR(255) NULL';
+
 	private const LAST_ERROR_DEFINITION = 'VARCHAR(200) NULL';
 
 	private const RETRIED_AT_DEFINITION = 'VARCHAR(20) NULL';
@@ -58,6 +62,8 @@ final class JobSchema
 	private const DEAD_INDEX_COLUMNS = 'dead_at';
 
 	private const SUBJECT_INDEX_COLUMNS = 'subject_type, subject_id';
+
+	private const SUBJECT_REF_INDEX_COLUMNS = 'subject_type, subject_id, subject_ref';
 
 	/**
 	 * @return list<string>
@@ -75,6 +81,7 @@ final class JobSchema
 			. ' dead_at ' . self::DEAD_AT_DEFINITION . ','
 			. ' subject_type ' . self::SUBJECT_TYPE_DEFINITION . ','
 			. ' subject_id ' . self::SUBJECT_ID_DEFINITION . ','
+			. ' subject_ref ' . self::SUBJECT_REF_DEFINITION . ','
 			. ' last_error ' . self::LAST_ERROR_DEFINITION . ','
 			. ' retried_at ' . self::RETRIED_AT_DEFINITION . ','
 			. ' retried_by ' . self::RETRIED_BY_DEFINITION
@@ -85,6 +92,8 @@ final class JobSchema
 				. ' (' . self::DEAD_INDEX_COLUMNS . ')',
 			'CREATE INDEX ' . self::SUBJECT_INDEX . ' ON ' . self::TABLE
 				. ' (' . self::SUBJECT_INDEX_COLUMNS . ')',
+			'CREATE INDEX ' . self::SUBJECT_REF_INDEX . ' ON ' . self::TABLE
+				. ' (' . self::SUBJECT_REF_INDEX_COLUMNS . ')',
 		];
 	}
 
@@ -126,6 +135,12 @@ final class JobSchema
 		SchemaUpgrade::addColumnIfMissing(
 			$connection,
 			self::TABLE,
+			'subject_ref',
+			self::SUBJECT_REF_DEFINITION,
+		);
+		SchemaUpgrade::addColumnIfMissing(
+			$connection,
+			self::TABLE,
 			'last_error',
 			self::LAST_ERROR_DEFINITION,
 		);
@@ -158,6 +173,12 @@ final class JobSchema
 			self::TABLE,
 			self::SUBJECT_INDEX,
 			self::SUBJECT_INDEX_COLUMNS,
+		);
+		SchemaUpgrade::createIndexIfMissing(
+			$connection,
+			self::TABLE,
+			self::SUBJECT_REF_INDEX,
+			self::SUBJECT_REF_INDEX_COLUMNS,
 		);
 	}
 }
