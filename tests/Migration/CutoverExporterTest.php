@@ -68,6 +68,7 @@ use AlohaSocial\Core\Domain\Federation\MuteSchema;
 use AlohaSocial\Core\Domain\Federation\PdoBlockRepository;
 use AlohaSocial\Core\Domain\Federation\PdoFollowerRepository;
 use AlohaSocial\Core\Domain\Federation\PdoFollowingRepository;
+use AlohaSocial\Core\Domain\Federation\RemotePostSchema;
 use AlohaSocial\Core\Domain\Federation\PdoMuteRepository;
 use AlohaSocial\Core\Domain\Filter\FilterAction;
 use AlohaSocial\Core\Domain\Filter\FilterContext;
@@ -261,9 +262,10 @@ final class CutoverExporterTest extends TestCase
 		self::assertSame('https://remote.example/notes/9', $post->quotedObjectId);
 		self::assertNotNull($destination['media']->find('att-1'));
 		self::assertSame(MediaProcessingState::Failed, $destination['media']->find('att-1')?->processingState);
-		self::assertSame(3, $report->counts()['media'] ?? null);
+		self::assertSame(4, $report->counts()['media'] ?? null);
 		self::assertNotNull($destination['media']->find('att-2'));
 		self::assertNotNull($destination['media']->find('att-3'));
+		self::assertNotNull($destination['media']->find('att-4'));
 		self::assertCount(1, $destination['revisions']->forPost('post-1'));
 		self::assertNotNull($destination['favourites']->exists('alice', 'post-1') ? $post : null);
 		self::assertSame(1, $destination['boosts']->countForPost('post-1'));
@@ -405,6 +407,7 @@ final class CutoverExporterTest extends TestCase
 		AtprotoPublicationSchema::create($connection);
 		\AlohaSocial\Core\Domain\Atproto\AtprotoInboundSchema::create($connection);
 		AccountMoveSchema::create($connection);
+		RemotePostSchema::create($connection);
 		JobSchema::create($connection);
 
 		return [
@@ -553,6 +556,7 @@ final class CutoverExporterTest extends TestCase
 		$w['media']->insert(new Attachment('att-1', 'alice', 'attachments/att-1.webp', 'media/att-1/thumbnail.webp', 'image/webp', 800, 600, 1024, 'A sunset over the harbour', Time::parse('2026-11-11T10:05:00Z')));
 		$w['media']->insert(new Attachment('att-2', 'alice', 'attachments/att-2.webp', 'media/att-2/thumbnail.webp', 'image/webp', 640, 480, 2048, 'Scheduled shot', Time::parse('2026-11-11T10:06:00Z')));
 		$w['media']->insert(new Attachment('att-3', 'alice', 'attachments/att-3.webp', 'media/att-3/thumbnail.webp', 'image/webp', 512, 512, 1536, 'Story shot', Time::parse('2026-11-11T10:07:00Z')));
+		$w['media']->insert(new Attachment('att-4', 'alice', 'attachments/att-4.webp', 'media/att-4/thumbnail.webp', 'image/webp', 320, 240, 900, null, Time::parse('2026-11-11T10:08:00Z')));
 		$w['media']->updateProcessing('att-1', MediaProcessingState::Failed, 'transcode exploded', 2);
 		$w['followers']->insert(new Follower('follower-1', 'alice', 'https://remote.example/users/bob', 'https://remote.example/users/bob/inbox', Time::parse('2026-11-11T10:00:00Z')));
 		$w['following']->insert(new FollowedActor('follow-1', 'alice', 'https://remote.example/users/bob', 'https://remote.example/users/bob/inbox', Time::parse('2026-11-11T10:00:00Z'), followActivityId: 'https://social.example/api/v1/following/follow-1/follow'));

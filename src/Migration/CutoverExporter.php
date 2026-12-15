@@ -170,7 +170,7 @@ final class CutoverExporter
 		$dataset['quotes'] = $posts['quotes'];
 		$counts['quotes'] = count($posts['quotes']);
 
-		$media = $this->exportMedia($posts);
+		$media = $this->exportMedia($posts, $now);
 		if ($this->media !== null) {
 			$dataset['media'] = $media['rows'];
 			$counts['media'] = count($media['rows']);
@@ -453,7 +453,7 @@ final class CutoverExporter
 	 * @param array{rows: list<array<string, mixed>>, ids: list<string>, polls: list<array<string, mixed>>, quotes: list<array<string, mixed>>, attachmentIdsByPost: array<string, list<string>>} $posts
 	 * @return array{rows: list<array<string, mixed>>, processing: list<array<string, mixed>>}
 	 */
-	private function exportMedia(array $posts): array
+	private function exportMedia(array $posts, DateTimeImmutable $now): array
 	{
 		if ($this->media === null) {
 			return ['rows' => [], 'processing' => []];
@@ -482,6 +482,28 @@ final class CutoverExporter
 					$attachmentPost[$story->attachmentId] ??= null;
 				}
 			}
+		}
+		// Truly orphaned rows (uploaded but never attached) export
+		// post-less too, up to the export instant. The retention
+		// read pages by creation time, so advance one second past
+		// each page and dedupe by id at same-second boundaries.
+		$before = $now->modify('+1 second');
+		while (true) {
+			$page = $this->media->unattachedBefore($before, 1000);
+			if ($page === []) {
+				break;
+			}
+			$newRows = 0;
+			foreach ($page as $orphan) {
+				if (!array_key_exists($orphan->id, $attachmentPost)) {
+					$attachmentPost[$orphan->id] = null;
+					$newRows++;
+				}
+			}
+			if ($newRows === 0) {
+				break;
+			}
+			$before = $page[array_key_last($page)]->createdAt->modify('+1 second');
 		}
 		$rows = [];
 		$processing = [];
