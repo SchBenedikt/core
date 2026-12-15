@@ -46,6 +46,14 @@ use AlohaSocial\Core\Domain\Collection\MediaCollectionItem;
 use AlohaSocial\Core\Domain\Collection\MediaCollectionRepository;
 use AlohaSocial\Core\Domain\Collection\MediaCollectionSchema;
 use AlohaSocial\Core\Domain\Collection\PdoMediaCollectionRepository;
+use AlohaSocial\Core\Domain\Filter\FilterAction;
+use AlohaSocial\Core\Domain\Filter\FilterContext;
+use AlohaSocial\Core\Domain\Filter\FilterKeyword;
+use AlohaSocial\Core\Domain\Filter\FilterRule;
+use AlohaSocial\Core\Domain\Filter\FilterRuleRepository;
+use AlohaSocial\Core\Domain\Filter\FilterSchema;
+use AlohaSocial\Core\Domain\Filter\InMemoryFilterRuleRepository;
+use AlohaSocial\Core\Domain\Filter\PdoFilterRuleRepository;
 use AlohaSocial\Core\Domain\Story\InMemoryStoryRepository;
 use AlohaSocial\Core\Domain\Story\PdoStoryRepository;
 use AlohaSocial\Core\Domain\Story\Story;
@@ -696,7 +704,7 @@ final class CutoverImporterTest extends TestCase
 		return $dataset;
 	}
 
-	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository, NotificationRepository, ScheduledPostRepository, StoryRepository, MediaCollectionRepository}> */
+	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository, NotificationRepository, ScheduledPostRepository, StoryRepository, MediaCollectionRepository, FilterRuleRepository}> */
 	public static function v2Worlds(): array
 	{
 		$pdo = new PDO('sqlite::memory:');
@@ -723,6 +731,7 @@ final class CutoverImporterTest extends TestCase
 		ScheduledPostSchema::create($connection);
 		StorySchema::create($connection);
 		MediaCollectionSchema::create($connection);
+		FilterSchema::create($connection);
 		$clock = new FrozenClock(new DateTimeImmutable('2026-11-11T10:00:00Z'));
 
 		return [
@@ -749,6 +758,7 @@ final class CutoverImporterTest extends TestCase
 				new InMemoryScheduledPostRepository(),
 				new InMemoryStoryRepository(),
 				new InMemoryMediaCollectionRepository(),
+				new InMemoryFilterRuleRepository(),
 			],
 			'pdo' => [
 				new PdoPdsRepository($connection),
@@ -773,6 +783,7 @@ final class CutoverImporterTest extends TestCase
 				new PdoScheduledPostRepository($connection),
 				new PdoStoryRepository($connection),
 				new PdoMediaCollectionRepository($connection),
+				new PdoFilterRuleRepository($connection),
 			],
 		];
 	}
@@ -1693,6 +1704,92 @@ final class CutoverImporterTest extends TestCase
 		]];
 		$dataset['counts']['media_collections'] = 1;
 		$dataset['counts']['media_collection_items'] = 1;
+
+		return $dataset;
+	}
+
+	#[DataProvider('v2Worlds')]
+	public function testV11SectionsImportThroughTheirPorts(PdsRepository $pds, ?Connection $connection, PostRepository $posts, FollowerRepository $followers, FollowingRepository $following, ActivityLog $activityLog, JobQueue $queue, PostRevisionRepository $revisions, AttachmentRepository $media, ReactionRepository $reactions, FavouriteRepository $favourites, BoostRepository $boosts, BookmarkRepository $bookmarks, PostPinRepository $postPins, BlockRepository $blocks, MuteRepository $mutes, AccountListRepository $accountLists, FollowedHashtagRepository $followedHashtags, NotificationRepository $notifications, ScheduledPostRepository $scheduledPosts, StoryRepository $stories, MediaCollectionRepository $mediaCollections, FilterRuleRepository $filterRules): void
+	{
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules);
+		$dataset = $this->v11Dataset();
+
+		$report = $importer->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted(), json_encode($report->conflicts));
+		self::assertSame(1, $report->imported['keyword_filters'] ?? null);
+		$stored = $filterRules->find('filter-1');
+		self::assertNotNull($stored);
+		self::assertSame(FilterAction::Hide, $stored->action);
+		self::assertSame([FilterContext::Home, FilterContext::Public], $stored->contexts);
+		self::assertSame('spoiler', $stored->keywords[0]->text);
+		self::assertTrue($stored->keywords[0]->wholeWord);
+
+		$second = $importer->importJson($this->encode($dataset));
+		self::assertTrue($second->accepted());
+		self::assertSame(1, $second->skipped['keyword_filters'] ?? null);
+	}
+
+	public function testV11SectionsStayDeferredWithoutPorts(): void
+	{
+		$report = $this->importer(new InMemoryPdsRepository(), null)->importJson($this->encode($this->v11Dataset()));
+
+		self::assertTrue($report->accepted());
+		self::assertContains('keyword_filters', $report->deferredSections);
+	}
+
+	public function testAConflictingFilterRuleRollsBackWithARunner(): void
+	{
+		[$pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules] = self::v2Worlds()['pdo'];
+		assert($connection instanceof Connection);
+		$filterRules->insert(new FilterRule('filter-1', 'alice', 'A different name', FilterAction::Hide, [FilterContext::Home], [new FilterKeyword('spoiler', true)], Time::parse('2026-11-11T13:40:00Z')));
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules);
+
+		$report = $importer->importJson($this->encode($this->v11Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertTrue($report->rolledBack);
+		self::assertNull($posts->find('post-1'));
+		self::assertSame('A different name', $filterRules->find('filter-1')?->name);
+	}
+
+	public function testAConflictingFilterRuleIsReportedWithoutARunner(): void
+	{
+		$filterRules = new InMemoryFilterRuleRepository();
+		$filterRules->insert(new FilterRule('filter-1', 'alice', 'Spoilers', FilterAction::Warn, [FilterContext::Home, FilterContext::Public], [new FilterKeyword('spoiler', true), new FilterKeyword('ending', false)], Time::parse('2026-11-11T13:40:00Z')));
+		$mediaCollections = new InMemoryMediaCollectionRepository();
+		$importer = new CutoverImporter(new CutoverValidator(), new InMemoryPdsRepository(), null, new InMemoryPostRepository(), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, $mediaCollections, $filterRules);
+
+		$report = $importer->importJson($this->encode($this->v11Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertSame(CutoverImportReport::STATUS_CONFLICT, $report->status());
+		self::assertNotNull($mediaCollections->find('collection-1'));
+		self::assertSame(FilterAction::Warn, $filterRules->find('filter-1')?->action);
+	}
+
+	/**
+	 * The v10 dataset extended with one keyword filter.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function v11Dataset(): array
+	{
+		$dataset = $this->v10Dataset();
+		$dataset['keyword_filters'] = [[
+			'id' => 'filter-1',
+			'user_id' => 'alice',
+			'name' => 'Spoilers',
+			'action' => 'hide',
+			'contexts' => ['home', 'public'],
+			'keywords' => [
+				['text' => 'spoiler', 'whole_word' => true],
+				['text' => 'ending', 'whole_word' => false],
+			],
+			'created_at' => '2026-11-11T13:40:00Z',
+			'expires_at' => null,
+		]];
+		$dataset['counts']['keyword_filters'] = 1;
 
 		return $dataset;
 	}
