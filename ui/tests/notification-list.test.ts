@@ -46,6 +46,10 @@ describe('NotificationList', () => {
 					status: 200,
 					body: JSON.stringify({ dismissed: true }),
 				},
+				'POST /api/v1/notifications/n2/dismiss': {
+					status: 200,
+					body: JSON.stringify({ dismissed: true }),
+				},
 			},
 		});
 		const wrapper = mountList(bridge);
@@ -56,18 +60,22 @@ describe('NotificationList', () => {
 		expect(wrapper.text()).toContain('@bob followed you');
 		expect(wrapper.text()).toContain('@carol mentioned you');
 
+		// Viewing a post notification dismisses it (marks it read)
+		// before the host navigates.
 		await buttonByText(wrapper, 'View post').trigger('click');
+		await flushPromises();
 		expect(wrapper.emitted('open-post')?.[0]).toEqual(['post-1']);
+		expect(bridge.calls.filter((call) => call.method === 'POST').map((call) => call.path)).toEqual([
+			'/api/v1/notifications/n2/dismiss',
+		]);
+		expect(wrapper.text()).toContain('1 unread');
+		expect(wrapper.text()).not.toContain('@carol mentioned you');
 
 		await wrapper.get('[aria-label="Dismiss notification from bob"]').trigger('click');
 		await flushPromises();
 
-		expect(bridge.calls[1]).toMatchObject({
-			method: 'POST',
-			path: '/api/v1/notifications/n1/dismiss',
-		});
-		expect(wrapper.findAll('li')).toHaveLength(1);
-		expect(wrapper.text()).toContain('1 unread');
+		expect(wrapper.findAll('li')).toHaveLength(0);
+		expect(wrapper.text()).toContain('0 unread');
 		expect(wrapper.text()).not.toContain('@bob followed you');
 	});
 

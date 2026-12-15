@@ -53,6 +53,19 @@ function describe(notification: Notification): string {
 	return typeLabels[notification.type];
 }
 
+// Opening a notification marks it read (dismiss removes it from
+// the unread list) before the host navigates, so the badge drops
+// even if the follow-up view fails to load. A failed dismiss
+// still navigates: the user's intent to look wins, and the error
+// state stays visible in the (now stale) list behind the view.
+async function openPost(notification: Notification): Promise<void> {
+	if (notification.post_id === null) {
+		return;
+	}
+	await dismiss(notification.id);
+	emit('open-post', notification.post_id);
+}
+
 function formatDate(value: string): string {
 	const date = new Date(value);
 	if (Number.isNaN(date.getTime())) {
@@ -127,7 +140,7 @@ function currentPath(): string {
 						<button
 							v-if="notification.post_id"
 							type="button"
-							@click="emit('open-post', notification.post_id)"
+							@click="openPost(notification)"
 						>
 							View post
 						</button>
