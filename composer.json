@@ -69,12 +69,16 @@
 		"benchmark:feed": "@php bin/benchmark-feed",
 		"parity:inventory": "@php bin/parity-inventory",
 		"parity:check": "@php bin/parity-inventory --check",
+		"route-parity:check": "@php bin/route-parity --check",
+		"table-owner:check": "@php bin/table-owner-matrix --check",
 		"check": [
 			"@lint",
 			"@check:boundary",
 			"@check:attribution",
 			"@check:links",
 			"@parity:check",
+			"@route-parity:check",
+			"@table-owner:check",
 			"@analyse",
 			"@test"
 		]
