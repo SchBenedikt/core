@@ -65,4 +65,23 @@ interface ModerationActionRepository
 	 * refuses the actor's activities at ingest and outbound delivery.
 	 */
 	public function isActorSuspended(string $actorId): bool;
+
+	/**
+	 * Batch form of {@see isActorRestricted()}: the subset of the given
+	 * actor ids that is restricted, keyed by actor id. One query for a
+	 * whole timeline page instead of one per entry.
+	 *
+	 * @param list<string> $actorIds
+	 * @return array<string, true>
+	 */
+	public function restrictedActors(array $actorIds): array;
+
+	/**
+	 * Batch form of {@see isDomainBlocked()}: the subset of the given
+	 * domains that is blocked, keyed by domain.
+	 *
+	 * @param list<string> $domains
+	 * @return array<string, true>
+	 */
+	public function blockedDomains(array $domains): array;
 }

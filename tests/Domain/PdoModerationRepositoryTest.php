@@ -180,6 +180,41 @@ final class PdoModerationRepositoryTest extends TestCase
 		self::assertTrue($policy->allowsFederation('https://other.example/users/bob'));
 	}
 
+	public function testBatchPolicyMatchesPerActorDecisions(): void
+	{
+		$actions = new PdoModerationActionRepository($this->db);
+		$actions->insert($this->action('action-silence', ModerationActionKind::SilenceActor, 'https://remote.example/users/bob'));
+		$actions->insert($this->action('action-domain', ModerationActionKind::BlockDomain, 'blocked.example'));
+		$actions->insert($this->action('action-reversed', ModerationActionKind::SuspendActor, 'https://remote.example/users/carol'));
+		$actions->reverse('action-reversed', 'mod-2', 'appeal accepted', Time::parse('2026-11-14T11:00:00Z'));
+
+		$policy = new StoredModerationPolicy($actions);
+		$actorIds = [
+			'https://remote.example/users/bob',
+			'https://remote.example/users/carol',
+			'https://blocked.example/users/dave',
+			'https://other.example/users/bob',
+			' alice ',
+			'',
+			'https://remote.example/users/bob',
+		];
+
+		$batch = $policy->allowsActors($actorIds);
+		foreach ($actorIds as $actorId) {
+			self::assertSame($policy->allowsActor($actorId), $batch[$actorId], $actorId);
+		}
+		self::assertSame(
+			['https://remote.example/users/bob' => true],
+			$actions->restrictedActors($actorIds),
+		);
+		self::assertSame(
+			['blocked.example' => true],
+			$actions->blockedDomains(['remote.example', 'blocked.example', 'blocked.example']),
+		);
+		self::assertSame([], $actions->restrictedActors([]));
+		self::assertSame([], $actions->blockedDomains([]));
+	}
+
 	public function testHeldPostClaimApproveRejectAndRelease(): void
 	{
 		$held = new PdoHeldPostRepository($this->db);

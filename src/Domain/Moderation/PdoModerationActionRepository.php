@@ -138,6 +138,58 @@ final class PdoModerationActionRepository implements ModerationActionRepository
 		return $this->findActive(ModerationActionKind::SuspendActor, $actorId) !== null;
 	}
 
+	public function restrictedActors(array $actorIds): array
+	{
+		$actorIds = array_values(array_unique(array_filter($actorIds, static fn (string $id): bool => $id !== '')));
+		if ($actorIds === []) {
+			return [];
+		}
+		$placeholders = [];
+		$parameters = [];
+		foreach ($actorIds as $index => $actorId) {
+			$placeholders[] = ':actor_' . $index;
+			$parameters['actor_' . $index] = $actorId;
+		}
+		$rows = $this->db->fetchAll(
+			'SELECT DISTINCT target FROM ' . ModerationActionSchema::TABLE
+			. " WHERE reversed_at IS NULL AND kind IN ('silence_actor', 'suspend_actor')"
+			. ' AND target IN (' . implode(', ', $placeholders) . ')',
+			$parameters,
+		);
+		$restricted = [];
+		foreach ($rows as $row) {
+			$restricted[(string) $row['target']] = true;
+		}
+
+		return $restricted;
+	}
+
+	public function blockedDomains(array $domains): array
+	{
+		$domains = array_values(array_unique(array_filter($domains, static fn (string $domain): bool => $domain !== '')));
+		if ($domains === []) {
+			return [];
+		}
+		$placeholders = [];
+		$parameters = [];
+		foreach ($domains as $index => $domain) {
+			$placeholders[] = ':domain_' . $index;
+			$parameters['domain_' . $index] = $domain;
+		}
+		$rows = $this->db->fetchAll(
+			'SELECT DISTINCT target FROM ' . ModerationActionSchema::TABLE
+			. ' WHERE reversed_at IS NULL AND kind = :kind'
+			. ' AND target IN (' . implode(', ', $placeholders) . ')',
+			['kind' => ModerationActionKind::BlockDomain->value] + $parameters,
+		);
+		$blocked = [];
+		foreach ($rows as $row) {
+			$blocked[(string) $row['target']] = true;
+		}
+
+		return $blocked;
+	}
+
 	/**
 	 * @param array<string, mixed> $row
 	 */
