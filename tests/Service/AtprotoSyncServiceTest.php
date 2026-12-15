@@ -368,6 +368,27 @@ final class AtprotoSyncServiceTest extends TestCase
 		self::assertSame('cached', $page->posts[0]->text);
 	}
 
+	public function testASourceFailureStoresARedactedCheckpointError(): void
+	{
+		$service = $this->service();
+		$this->source->failure = new RuntimeException(
+			'connect https://user:hunter2@relay.example/stream?token=abc123 Authorization: Bearer sekret-token',
+		);
+
+		try {
+			$service->sync();
+			self::fail('A failed source must throw.');
+		} catch (AtprotoSyncException $exception) {
+			self::assertSame(AtprotoSyncException::SOURCE_UNAVAILABLE, $exception->reason);
+		}
+
+		$detail = $service->status()->detail;
+		self::assertStringNotContainsString('hunter2', $detail);
+		self::assertStringNotContainsString('abc123', $detail);
+		self::assertStringNotContainsString('sekret-token', $detail);
+		self::assertStringContainsString('https://relay.example/stream', $detail);
+	}
+
 	public function testStatusReportsANonLiveSourceHealth(): void
 	{
 		$service = $this->service();
