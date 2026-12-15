@@ -15,6 +15,8 @@ use AlohaSocial\Core\Domain\Atproto\Pds\PdsRepository;
 use AlohaSocial\Core\Domain\Collection\MediaCollectionRepository;
 use AlohaSocial\Core\Domain\Federation\ActivityLog;
 use AlohaSocial\Core\Domain\Federation\AccountMoveRepository;
+use AlohaSocial\Core\Jobs\ImportableJobQueue;
+use AlohaSocial\Core\Jobs\JobQueue;
 use AlohaSocial\Core\Domain\Federation\BlockRepository;
 use AlohaSocial\Core\Domain\Federation\FollowerRepository;
 use AlohaSocial\Core\Domain\Federation\FollowingRepository;
@@ -68,9 +70,12 @@ use const JSON_THROW_ON_ERROR;
  * rows (and therefore the local user list) are host-supplied.
  *
  * Sections the ports cannot enumerate are omitted and named in the
- * report instead of being silently dropped: the delivery queue and
- * the activity replay log have no read side. Remote ATProto
- * records/accounts enumerate per configured source. Within enumerated sections the
+ * report instead of being silently dropped. Queue enumeration
+ * needs the importable-queue capability and only carries jobs
+ * whose payload names a deliverable activity (type/id, inbox and
+ * key id); reservations do not survive the move (a reserved job
+ * exports as pending). Remote ATProto records/accounts enumerate
+ * per configured source. Within enumerated sections the
  * export is best-effort by port semantics: reports/held posts come
  * from their pending queues, moderation actions are the active
  * ones, stories are the currently active ones, and blob references
@@ -122,6 +127,8 @@ final class CutoverExporter
 		private readonly ?PdsRepository $pds = null,
 		private readonly ?AtprotoInboundRepository $atprotoInbound = null,
 		private readonly ?AccountMoveRepository $accountMoves = null,
+		private readonly ?ActivityLog $activityLog = null,
+		private readonly ?JobQueue $queue = null,
 	) {
 		$this->localUserIds = $localUserIds ?? array_map(
 			static fn (array $row): string => (string) ($row['local_user_id'] ?? ''),
@@ -140,7 +147,7 @@ final class CutoverExporter
 	public function export(DateTimeImmutable $now): CutoverExportReport
 	{
 		$instanceUrl = rtrim($this->instanceUrl, '/');
-		$omitted = ['queue', 'activity_log'];
+		$omitted = [];
 		$dataset = [
 			'format' => CutoverValidator::FORMAT,
 			'version' => 22,
@@ -262,9 +269,9 @@ final class CutoverExporter
 
 		// The v1 core sections are mandatory keys in the format even
 		// when this exporter cannot enumerate them (see omitted).
-		$dataset['queue'] ??= [];
-		$dataset['activity_log'] ??= [];
+		$dataset['queue'] = $this->exportQueue($omitted);
 		$counts['queue'] = count($dataset['queue']);
+		$dataset['activity_log'] = $this->exportActivityLog($omitted);
 		$counts['activity_log'] = count($dataset['activity_log']);
 
 		$dataset['counts'] = $counts;
@@ -1439,6 +1446,74 @@ final class CutoverExporter
 					'updated_at' => Time::format($account->updatedAt),
 				];
 			}
+		}
+
+		return $rows;
+	}
+
+	/**
+	 * Export the delivery queue through the importable-queue
+	 * capability. Only jobs whose payload names a deliverable
+	 * activity (type/id, inbox, key id) can be represented in the
+	 * flattened v1 row shape; the full payload rides along so the
+	 * importer restores the job exactly. Reservations do not
+	 * survive the move: a reserved job exports as pending.
+	 *
+	 * @param list<string> $omitted
+	 * @return list<array<string, mixed>>
+	 */
+	private function exportQueue(array &$omitted): array
+	{
+		if (!$this->queue instanceof ImportableJobQueue) {
+			$omitted[] = 'queue';
+
+			return [];
+		}
+		$rows = [];
+		foreach ($this->queue->jobsForExport() as $entry) {
+			$job = $entry['job'];
+			$activity = $job->payload['activity'] ?? null;
+			$activityId = is_array($activity) ? ($activity['id'] ?? null) : null;
+			$activityType = is_array($activity) ? ($activity['type'] ?? null) : null;
+			$inbox = $job->payload['inbox'] ?? null;
+			$keyId = $job->payload['key_id'] ?? null;
+			if (!is_string($activityId) || !is_string($activityType) || !is_string($inbox) || !is_string($keyId)) {
+				continue;
+			}
+			$rows[] = [
+				'id' => $job->id,
+				'type' => $job->type,
+				'activity_type' => $activityType,
+				'activity_id' => $activityId,
+				'inbox' => $inbox,
+				'key_id' => $keyId,
+				'available_at' => Time::format($job->availableAt),
+				'attempts' => $job->attempts,
+				'dead_at' => $entry['deadAt'] === null ? null : Time::format($entry['deadAt']),
+				'payload' => $job->payload,
+			];
+		}
+
+		return $rows;
+	}
+
+	/**
+	 * @param list<string> $omitted
+	 * @return list<array<string, mixed>>
+	 */
+	private function exportActivityLog(array &$omitted): array
+	{
+		if ($this->activityLog === null) {
+			$omitted[] = 'activity_log';
+
+			return [];
+		}
+		$rows = [];
+		foreach ($this->activityLog->allClaims() as $claim) {
+			$rows[] = [
+				'activity_id' => $claim['activity_id'],
+				'seen_at' => Time::format($claim['seen_at']),
+			];
 		}
 
 		return $rows;

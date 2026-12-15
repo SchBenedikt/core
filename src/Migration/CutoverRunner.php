@@ -174,6 +174,8 @@ final class CutoverRunner
 			$pds,
 			$atprotoInbound,
 			$accountMoves,
+			$activityLog,
+			$queue,
 		);
 	}
 

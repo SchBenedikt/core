@@ -11,6 +11,8 @@ namespace AlohaSocial\Core\Domain\Federation;
 
 use DateTimeImmutable;
 
+use function usort;
+
 /**
  * Replay memory in the process, for tests, the demo and tools.
  *
@@ -23,7 +25,7 @@ final class InMemoryActivityLog implements ActivityLog
 	public const RETENTION_SECONDS = 86400;
 
 	/**
-	 * @var array<string, array{expires_at: DateTimeImmutable, digest: ?string}>
+	 * @var array<string, array{seen_at: DateTimeImmutable, expires_at: DateTimeImmutable, digest: ?string}>
 	 */
 	private array $entries = [];
 
@@ -36,6 +38,7 @@ final class InMemoryActivityLog implements ActivityLog
 		}
 
 		$this->entries[$activityId] = [
+			'seen_at' => $now,
 			'expires_at' => $now->modify('+' . self::RETENTION_SECONDS . ' seconds'),
 			'digest' => $digest,
 		];
@@ -51,6 +54,20 @@ final class InMemoryActivityLog implements ActivityLog
 	public function release(string $activityId): void
 	{
 		unset($this->entries[$activityId]);
+	}
+
+	public function allClaims(): array
+	{
+		$claims = [];
+		foreach ($this->entries as $activityId => $entry) {
+			$claims[] = ['activity_id' => $activityId, 'seen_at' => $entry['seen_at']];
+		}
+		usort(
+			$claims,
+			static fn (array $a, array $b): int => [$a['seen_at'], $a['activity_id']] <=> [$b['seen_at'], $b['activity_id']],
+		);
+
+		return $claims;
 	}
 
 	private function prune(DateTimeImmutable $now): void

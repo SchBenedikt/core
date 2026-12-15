@@ -32,4 +32,16 @@ interface ImportableJobQueue extends JobQueue
 	 * cutover import restartable.
 	 */
 	public function pushImported(Job $job, ?DateTimeImmutable $deadAt = null): bool;
+
+	/**
+	 * Every stored job (pending, reserved and dead-lettered) in
+	 * availability order, with the dead-letter time where one
+	 * exists. This is the cutover-export enumeration; a reserved
+	 * job exports as pending (its reservation does not survive a
+	 * move). Hosts implementing this capability get queue export
+	 * for free alongside import.
+	 *
+	 * @return list<array{job: Job, deadAt: ?DateTimeImmutable}>
+	 */
+	public function jobsForExport(): array;
 }
