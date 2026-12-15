@@ -141,6 +141,7 @@ final class InboxService
 		private readonly ?LocalRelationshipService $localRelationships = null,
 		private readonly ?BoostChainResolver $boostChains = null,
 		private readonly ?\AlohaSocial\Core\Service\ReplyRequestService $replyRequests = null,
+		private readonly ?string $expectedHost = null,
 	) {
 	}
 
@@ -317,6 +318,7 @@ final class InboxService
 				$body,
 				self::MAX_SKEW_SECONDS,
 				$this->clock->now(),
+				$this->expectedHost,
 			);
 		} catch (SignatureException $exception) {
 			$reason = $exception->reason === 'stale_date' ? 'signature_expired' : 'invalid_signature';

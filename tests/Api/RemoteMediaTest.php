@@ -1379,7 +1379,7 @@ final class RemoteMediaTest extends TestCase
 			$keyId,
 			'POST',
 			'/inbox',
-			'localhost',
+			'social.example',
 			$body,
 			$this->clock->now(),
 		);

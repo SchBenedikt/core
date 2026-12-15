@@ -503,7 +503,7 @@ final class QuoteApiTest extends TestCase
 			self::KEY_ID,
 			'POST',
 			'/inbox',
-			'localhost',
+			'social.example',
 			$body,
 			$at ?? $this->clock->now(),
 		);

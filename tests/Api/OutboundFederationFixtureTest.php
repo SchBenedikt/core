@@ -437,7 +437,7 @@ final class OutboundFederationFixtureTest extends TestCase
 			self::ALICE_KEY,
 			'POST',
 			'/inbox',
-			'localhost',
+			(string) parse_url(self::B_BASE, PHP_URL_HOST),
 			$body,
 			$this->clock->now(),
 		);
