@@ -302,6 +302,27 @@ final class FederationDeliveryHandlerTest extends TestCase
 		self::assertSame([], $this->http->requests);
 	}
 
+	public function testAGuardRefusalIsTerminalOnTheQueuedPath(): void
+	{
+		try {
+			$this->handler->handle(new Job(
+				'job-ssrf',
+				JobType::FEDERATION_DELIVER,
+				[
+					'inbox' => 'https://private.example/inbox',
+					'activity' => ['type' => 'Create'],
+					'key_id' => self::KEY_ID,
+				],
+				Time::parse('2026-11-13T12:00:00Z'),
+			));
+			self::fail('A guard-refused target must dead-letter, not retry.');
+		} catch (InvalidJobPayloadException $exception) {
+			self::assertInstanceOf(TerminalJobException::class, $exception);
+		}
+
+		self::assertSame([], $this->http->requests);
+	}
+
 	public function testAnUnknownGuardTypeIsTerminal(): void
 	{
 		$this->expectException(InvalidJobPayloadException::class);
