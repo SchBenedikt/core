@@ -47,9 +47,10 @@ use const JSON_UNESCAPED_UNICODE;
  * sections (keyword_filters), `v12` by the version-12 sections (account
  * moves), `v13` by the version-13 sections (reports, moderation actions,
  * held posts), `v14` by the version-14 sections (profile metadata),
- * `v15` by the version-15 sections (media processing),
- * `inventory-only` by none of them (the host still has to preserve it,
- * but the neutral validator cannot see it yet).
+ * `v15` by the version-15 sections (media processing), `v16` by the
+ * version-16 sections (recommendation preferences, feedback and
+ * signals), `inventory-only` by none of them (the host still has to
+ * preserve it, but the neutral validator cannot see it yet).
  */
 final class MigrationInventory
 {
@@ -273,7 +274,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_recommendation_preference, social_recommendation_feedback and social_recommendation_signal rows; snapshots are a short-lived cache and are not migrated',
 				self::STATUS_SUPPORTED,
-				'inventory-only',
+				'v16',
 			),
 			self::entry(
 				'notifications',
