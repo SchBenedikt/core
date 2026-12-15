@@ -72,6 +72,16 @@ final class CheckpointFailingAtprotoRepository implements AtprotoInboundReposito
 		return $this->inner->accountByHandle($source, $handle);
 	}
 
+	public function recordsBySource(string $source): array
+	{
+		return $this->inner->recordsBySource($source);
+	}
+
+	public function accountsBySource(string $source): array
+	{
+		return $this->inner->accountsBySource($source);
+	}
+
 	public function saveAccount(AtprotoRemoteAccount $account): void
 	{
 		$this->inner->saveAccount($account);
