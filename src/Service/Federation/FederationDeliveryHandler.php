@@ -17,6 +17,7 @@ use AlohaSocial\Core\Platform\Http\BoundedHttpClient;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
 use AlohaSocial\Core\Protocol\ActivityPub\HttpSignature;
 use AlohaSocial\Core\Protocol\ActivityPub\RsaKeyPair;
+use AlohaSocial\Core\Support\ErrorRedactor;
 use JsonException;
 
 use function ctype_digit;
@@ -41,6 +42,10 @@ use function trim;
  *   `Retry-After` header rides on the exception so the queue honours it;
  * - 3xx and every other 4xx → {@see DeliveryRejectedException}: permanent,
  *   the job dead-letters at once with the status as its reason;
+ * - a target-guard refusal (`ssrf_blocked`/`invalid_url`) on the queued
+ *   path → {@see InvalidJobPayloadException}: permanent for this exact
+ *   request, dead-lettered immediately instead of burning retry attempts
+ *   (DNS failures stay retryable);
  * - a `guard` payload is re-checked against live state before anything is
  *   sent, so a job whose logical work was superseded completes silently
  *   instead of resurrecting it. The `type` key picks the guard: `reaction`
@@ -117,7 +122,22 @@ final class FederationDeliveryHandler implements JobHandler
 			}
 		}
 
-		$this->deliver($inbox, $activity, $keyId);
+		try {
+			$this->deliver($inbox, $activity, $keyId);
+		} catch (RemoteFetchException $exception) {
+			// A guard refusal over a blocked or malformed destination is
+			// permanent for this exact request: retrying the same signed
+			// payload at the same inbox cannot succeed. DNS failures stay
+			// retryable — they propagate and the queue backs off.
+			if ($exception->reason === 'ssrf_blocked' || $exception->reason === 'invalid_url') {
+				throw new InvalidJobPayloadException(
+					'The delivery target was refused: ' . ErrorRedactor::text($exception->getMessage(), 300),
+					0,
+					$exception,
+				);
+			}
+			throw $exception;
+		}
 	}
 
 	/**
@@ -140,7 +160,9 @@ final class FederationDeliveryHandler implements JobHandler
 		$host = $parts['host'] ?? null;
 		$scheme = $parts['scheme'] ?? null;
 		if (!is_string($host) || ($scheme !== 'https' && $scheme !== 'http')) {
-			throw new InvalidJobPayloadException('Not an absolute http(s) inbox URL: ' . $inbox);
+			throw new InvalidJobPayloadException(
+				'Not an absolute http(s) inbox URL: ' . ErrorRedactor::text($inbox, 300),
+			);
 		}
 
 		// Validate before signing or opening a connection. The guard supplies
