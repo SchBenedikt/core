@@ -163,6 +163,13 @@ use function trim;
  * rows, so they need no section of their own. Version-8 exports
  * validate exactly as before.
  *
+ * Version 10 adds `media_collections` with
+ * `media_collection_items`: owners resolve against the exported
+ * accounts, audiences follow the domain visibility rules, and
+ * items must reference the owner's own exported posts with
+ * unique pairs and positions, so curation state survives the
+ * move unchanged. Version-9 exports validate exactly as before.
+ *
  * Version 4 adds `polls` (one poll per known post, with the domain's
  * option-count/title/count rules) and `post_pins` (known user and
  * post per pin, explicit positions contiguous from one per user, so
@@ -194,7 +201,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -409,6 +416,10 @@ final class CutoverValidator
 
 			if ($version >= 9) {
 				$this->validateVersionNine($dataset, $violations, $accountKeys, $counts);
+			}
+
+			if ($version >= 10) {
+				$this->validateVersionTen($dataset, $violations, $postIds, $accountKeys, $counts);
 			}
 
 			$this->validateCounts($dataset, $violations, $counts);
@@ -3058,6 +3069,318 @@ final class CutoverValidator
 			);
 		}
 		$replyIds[$id] = true;
+	}
+
+	/**
+	 * Version 10 sections: media collections and their items. An item
+	 * may only reference the collection owner's own exported posts
+	 * (the service refuses other authors, archived posts and posts
+	 * without image/video attachments), positions are unique per
+	 * collection and bounded by the domain maximum. Positions are not
+	 * required to be contiguous: removing an item leaves a gap by
+	 * design, unlike profile pins.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $postIds
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, int> $counts
+	 */
+	private function validateVersionTen(
+		array $dataset,
+		array &$violations,
+		array $postIds,
+		array $accountKeys,
+		array &$counts,
+	): void
+	{
+		/** @var array<string, string> $postAuthors */
+		$postAuthors = [];
+		/** @var array<string, true> $archivedPosts */
+		$archivedPosts = [];
+		/** @var array<string, true> $postsWithMedia */
+		$postsWithMedia = [];
+		foreach ($this->optionalRecords($dataset, 'posts') as $entry) {
+			if (!is_array($entry) || !is_string($entry['id'] ?? null)) {
+				continue;
+			}
+			if (is_string($entry['author_id'] ?? null)) {
+				$postAuthors[$entry['id']] = $entry['author_id'];
+			}
+			if (($entry['archived_at'] ?? null) !== null) {
+				$archivedPosts[$entry['id']] = true;
+			}
+			if (is_array($entry['attachment_ids'] ?? null) && $entry['attachment_ids'] !== []) {
+				$postsWithMedia[$entry['id']] = true;
+			}
+		}
+
+		/** @var array<string, true> $collectionIds */
+		$collectionIds = [];
+		/** @var array<string, string> $collectionOwners */
+		$collectionOwners = [];
+		$collectionRows = 0;
+		foreach ($this->optionalRecords($dataset, 'media_collections') as $index => $entry) {
+			$collectionRows++;
+			$this->validateMediaCollection(
+				$this->record($entry, 'media_collections[' . $index . ']'),
+				'media_collections[' . $index . ']',
+				$violations,
+				$accountKeys,
+				$collectionIds,
+				$collectionOwners,
+			);
+		}
+
+		/** @var array<string, true> $itemPairs */
+		$itemPairs = [];
+		/** @var array<string, true> $itemPositions */
+		$itemPositions = [];
+		/** @var array<string, int> $itemCounts */
+		$itemCounts = [];
+		$itemRows = 0;
+		foreach ($this->optionalRecords($dataset, 'media_collection_items') as $index => $entry) {
+			$itemRows++;
+			$this->validateMediaCollectionItem(
+				$this->record($entry, 'media_collection_items[' . $index . ']'),
+				'media_collection_items[' . $index . ']',
+				$violations,
+				$postIds,
+				$collectionOwners,
+				$postAuthors,
+				$archivedPosts,
+				$postsWithMedia,
+				$itemPairs,
+				$itemPositions,
+				$itemCounts,
+			);
+		}
+
+		foreach ($itemCounts as $collectionId => $count) {
+			if ($count > 200) {
+				$violations[] = new MigrationViolation(
+					'media_collection_items',
+					'items',
+					'A collection can contain at most 200 posts.',
+					'<= 200 items',
+					$collectionId . ': ' . $count . ' items',
+				);
+			}
+		}
+
+		$counts['media_collections'] = $collectionRows;
+		$counts['media_collection_items'] = $itemRows;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, true> $collectionIds
+	 * @param array<string, string> $collectionOwners
+	 */
+	private function validateMediaCollection(
+		array $row,
+		string $record,
+		array &$violations,
+		array $accountKeys,
+		array &$collectionIds,
+		array &$collectionOwners,
+	): void
+	{
+		$id = $this->requiredString($row, 'id', $record);
+		$ownerId = $this->requiredString($row, 'owner_id', $record);
+		$title = trim($this->stringValue($row, 'title', $record));
+		$description = $this->stringValue($row, 'description', $record);
+		$audience = $this->requiredString($row, 'audience', $record);
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+		$updatedValue = $this->requiredString($row, 'updated_at', $record);
+
+		$this->checkLength($record, 'id', $id, 64, $violations);
+		$this->checkLength($record, 'owner_id', $ownerId, 255, $violations);
+
+		if ($title === '' || mb_strlen($title) > 100) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'title',
+				'A collection needs a bounded title.',
+				'a non-empty title up to 100 characters',
+				$title === '' ? '(empty)' : mb_strlen($title) . ' characters',
+			);
+		}
+		$this->checkLength($record, 'description', $description, 1000, $violations);
+
+		if ($audience === 'direct') {
+			$violations[] = new MigrationViolation(
+				$record,
+				'audience',
+				'A collection cannot be direct.',
+				'public, unlisted or followers',
+				$audience,
+			);
+		} elseif (!in_array($audience, ['public', 'unlisted', 'followers'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'audience',
+				'Unsupported collection audience.',
+				'public, unlisted or followers',
+				$audience,
+			);
+		}
+
+		if (!array_key_exists($ownerId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'owner_id',
+				'Collection points at an account that is not in the export.',
+				'a known local_user_id',
+				$ownerId,
+			);
+		}
+
+		$createdAt = $this->timestamp($createdValue, $record, 'created_at', $violations);
+		$updatedAt = $this->timestamp($updatedValue, $record, 'updated_at', $violations);
+		if ($createdAt !== null && $updatedAt !== null && $updatedAt < $createdAt) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'updated_at',
+				'A collection cannot be updated before it was created.',
+				'updated_at >= created_at',
+				$updatedValue . ' < ' . $createdValue,
+			);
+		}
+
+		if (array_key_exists($id, $collectionIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'id',
+				'Duplicate media collection id in the export.',
+				'unique collection id',
+				$id,
+			);
+		}
+		$collectionIds[$id] = true;
+		$collectionOwners[$id] = $ownerId;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $postIds
+	 * @param array<string, string> $collectionOwners
+	 * @param array<string, string> $postAuthors
+	 * @param array<string, true> $archivedPosts
+	 * @param array<string, true> $postsWithMedia
+	 * @param array<string, true> $itemPairs
+	 * @param array<string, true> $itemPositions
+	 * @param array<string, int> $itemCounts
+	 */
+	private function validateMediaCollectionItem(
+		array $row,
+		string $record,
+		array &$violations,
+		array $postIds,
+		array $collectionOwners,
+		array $postAuthors,
+		array $archivedPosts,
+		array $postsWithMedia,
+		array &$itemPairs,
+		array &$itemPositions,
+		array &$itemCounts,
+	): void
+	{
+		$collectionId = $this->requiredString($row, 'collection_id', $record);
+		$postId = $this->requiredString($row, 'post_id', $record);
+		$position = $this->requiredInt($row, 'position', $record);
+		$addedValue = $this->requiredString($row, 'added_at', $record);
+
+		$this->checkLength($record, 'post_id', $postId, 64, $violations);
+
+		if (!array_key_exists($collectionId, $collectionOwners)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'collection_id',
+				'Collection item points at a collection that is not in the export.',
+				'a known collection id',
+				$collectionId,
+			);
+		}
+
+		if (!array_key_exists($postId, $postIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'post_id',
+				'Collection item points at a post that is not in the export.',
+				'a known post id',
+				$postId,
+			);
+		} else {
+			$ownerId = $collectionOwners[$collectionId] ?? null;
+			if ($ownerId !== null && ($postAuthors[$postId] ?? null) !== $ownerId) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'post_id',
+					'A collection can only contain the owner\'s own posts.',
+					'a post by the collection owner',
+					$postId,
+				);
+			}
+			if (isset($archivedPosts[$postId])) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'post_id',
+					'An archived post cannot be in a collection.',
+					'a non-archived post',
+					$postId,
+				);
+			}
+			if (!isset($postsWithMedia[$postId])) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'post_id',
+					'A collection item needs an image or video attachment.',
+					'a post with media attachments',
+					$postId,
+				);
+			}
+		}
+
+		if ($position < 1) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'position',
+				'A collection item position starts at one.',
+				'>= 1',
+				$position,
+			);
+		}
+
+		$this->timestamp($addedValue, $record, 'added_at', $violations);
+
+		$pair = $collectionId . "\0" . $postId;
+		if (array_key_exists($pair, $itemPairs)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'post_id',
+				'The same post is already in this collection in the export.',
+				'one membership per collection and post',
+				$collectionId . ' -> ' . $postId,
+			);
+		}
+		$itemPairs[$pair] = true;
+
+		$positionKey = $collectionId . "\0" . $position;
+		if (array_key_exists($positionKey, $itemPositions)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'position',
+				'Two items share one position in this collection in the export.',
+				'unique position per collection',
+				$collectionId . '#' . $position,
+			);
+		}
+		$itemPositions[$positionKey] = true;
+		$itemCounts[$collectionId] = ($itemCounts[$collectionId] ?? 0) + 1;
 	}
 
 	/**

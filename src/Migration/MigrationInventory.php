@@ -42,9 +42,10 @@ use const JSON_UNESCAPED_UNICODE;
  * (blocks, mutes), `v6` by the version-6 sections (account lists,
  * followed hashtags), `v7` by the version-7 sections (notifications),
  * `v8` by the version-8 sections (scheduled_posts), `v9` by the
- * version-9 sections (stories with views/reactions/replies),
- * `inventory-only` by none of them (the host still has to preserve it,
- * but the neutral validator cannot see it yet).
+ * version-9 sections (stories with views/reactions/replies), `v10` by
+ * the version-10 sections (media collections), `inventory-only` by
+ * none of them (the host still has to preserve it, but the neutral
+ * validator cannot see it yet).
  */
 final class MigrationInventory
 {
@@ -324,7 +325,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_media_collection and social_media_collection_item with audience, order and per-item post references; member posts stay in posts',
 				self::STATUS_SUPPORTED,
-				'inventory-only',
+				'v10',
 			),
 			self::entry(
 				'moderation',
