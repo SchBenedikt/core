@@ -354,4 +354,61 @@ describe('PostDetail', () => {
 		expect(bridge.calls.filter((call) => call.method === 'POST')).toHaveLength(0);
 	});
 
+	it('votes in the main post poll and reloads the detail', async () => {
+		const pollPost = post('one', {
+			poll: {
+				options: [
+					{ title: 'Yes', votes_count: 0 },
+					{ title: 'No', votes_count: 0 },
+				],
+				multiple: false,
+				hide_totals: false,
+				expires_at: '2999-01-01T00:00:00Z',
+				votes_count: 0,
+				voters_count: 0,
+			},
+		});
+		const bridge = new FakeHostBridge({
+			user: { id: 'bob', handle: 'bob' },
+			responses: {
+				'GET /api/v1/capabilities': capabilitiesResponse(),
+				'GET /api/v1/posts/one': {
+					status: 200,
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ post: pollPost }),
+				},
+				'GET /api/v1/posts/one/replies': repliesResponse([]),
+				'POST /api/v1/posts/one/poll/votes': {
+					status: 200,
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({
+						poll: {
+							...pollPost.poll,
+							options: [
+								{ title: 'Yes', votes_count: 1 },
+								{ title: 'No', votes_count: 0 },
+							],
+							votes_count: 1,
+							voters_count: 1,
+							voted: true,
+							own_votes: [0],
+						},
+					}),
+				},
+			},
+		});
+		const wrapper = mountDetail(bridge);
+		await flushPromises();
+
+		await wrapper.findAll('input[type="radio"]')[0]!.setValue(true);
+		await wrapper.get('.aloha-post-card__poll-vote').trigger('click');
+		await flushPromises();
+
+		const votes = bridge.calls.filter((call) => call.path === '/api/v1/posts/one/poll/votes');
+		expect(votes).toHaveLength(1);
+		expect(votes[0]?.body).toEqual({ choices: [0] });
+		const postReads = bridge.calls.filter((call) => call.path === '/api/v1/posts/one' && call.method === 'GET');
+		expect(postReads.length).toBeGreaterThanOrEqual(2);
+	});
+
 });

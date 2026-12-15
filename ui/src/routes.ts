@@ -20,6 +20,8 @@ export const coreRoutes = {
 	post: (id: string): string => `${apiBase}/posts/${encodeURIComponent(id)}`,
 	postRepliesPattern: `${apiBase}/posts/{id}/replies`,
 	postReplies: (id: string): string => `${apiBase}/posts/${encodeURIComponent(id)}/replies`,
+	postPollVotesPattern: `${apiBase}/posts/{id}/poll/votes`,
+	postPollVotes: (id: string): string => `${apiBase}/posts/${encodeURIComponent(id)}/poll/votes`,
 	accountPattern: `${apiBase}/accounts/{id}`,
 	account: (id: string): string => `${apiBase}/accounts/${encodeURIComponent(id)}`,
 	accountFollowPattern: `${apiBase}/accounts/{id}/follow`,

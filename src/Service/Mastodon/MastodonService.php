@@ -39,6 +39,7 @@ use AlohaSocial\Core\Domain\Timeline\FollowedHashtagRepository;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Config\Config;
 use AlohaSocial\Core\Service\AccountListService;
+use AlohaSocial\Core\Service\PollVotingService;
 use AlohaSocial\Core\Service\AccountNoteService;
 use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\BlockService;
@@ -207,11 +208,10 @@ final class MastodonService
 		);
 		$this->pollsEndpoint = new MastodonPolls(
 			$this->support,
-			$this->posts,
 			$this->presenter,
-			$this->pollVotes,
 			$this->remotePolls,
 			$this->followingRepository,
+			new PollVotingService($this->postService, $this->pollVotes, $this->clock),
 		);
 		$this->listsEndpoint = new MastodonLists(
 			$this->support,

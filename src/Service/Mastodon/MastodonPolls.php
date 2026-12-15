@@ -13,14 +13,13 @@ use AlohaSocial\Core\Domain\Federation\FollowState;
 use AlohaSocial\Core\Domain\Federation\FollowingRepository;
 use AlohaSocial\Core\Domain\Post\Poll;
 use AlohaSocial\Core\Domain\Post\PollOption;
-use AlohaSocial\Core\Domain\Post\PollVote;
-use AlohaSocial\Core\Domain\Post\PollVoteRepository;
 use AlohaSocial\Core\Domain\Post\Post;
-use AlohaSocial\Core\Domain\Post\PostRepository;
+use AlohaSocial\Core\Domain\Post\PostNotFoundException;
 use AlohaSocial\Core\Domain\Scheduling\ScheduledPoll;
-use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Service\Federation\RemotePollException;
 use AlohaSocial\Core\Service\Federation\RemotePollService;
+use AlohaSocial\Core\Service\PollVoteException;
+use AlohaSocial\Core\Service\PollVotingService;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use InvalidArgumentException;
@@ -37,11 +36,10 @@ final class MastodonPolls
 {
 	public function __construct(
 		private readonly MastodonSupport $support,
-		private readonly PostRepository $posts,
 		private readonly MastodonPresenter $presenter,
-		private readonly ?PollVoteRepository $pollVotes,
 		private readonly ?RemotePollService $remotePolls,
 		private readonly ?FollowingRepository $followingRepository,
+		private readonly PollVotingService $pollVoting,
 	) {
 	}
 
@@ -107,62 +105,23 @@ final class MastodonPolls
 			}
 		}
 
+		// Keep pollPost() for the established error messages (malformed
+		// id, invisible status, poll-less post); the vote itself is the
+		// shared neutral service, reasons forwarded verbatim.
 		$post = $this->pollPost($pollId, $userId);
-		$poll = $post->poll;
-		if ($poll === null) {
+		if ($post->poll === null) {
 			throw new MastodonRequestException(404, 'not_found', 'Poll not found.');
 		}
-
-		if ($poll->isExpired($this->support->now())) {
-			throw new MastodonRequestException(422, 'poll_ended', 'This poll has ended.');
-		}
-
-		$positions = $this->pollChoices($choices, $poll);
-		$votes = $this->requirePollVotes();
-		$existing = $this->findPollVote($votes, $post->id, $userId);
-		if ($existing !== null) {
-			if ($existing->positions === $positions) {
-				return $this->presenter->poll($post, $userId, $existing, true) ?? [];
-			}
-
-			throw new MastodonRequestException(422, 'already_voted', 'You have already voted in this poll.');
-		}
-
-		$vote = new PollVote(
-			postId: $post->id,
-			userId: $userId,
-			positions: $positions,
-			createdAt: $this->support->now(),
-		);
 
 		try {
-			$votes->insert($vote);
-		} catch (DatabaseException $exception) {
-			// Another request may have inserted the same row between the read
-			// above and this insert. Return the winner for an identical retry;
-			// anything else is either a real conflict or a missing table.
-			$existing = $this->findPollVote($votes, $post->id, $userId);
-			if ($existing !== null && $existing->positions === $positions) {
-				return $this->presenter->poll($post, $userId, $existing, true) ?? [];
-			}
-
-			if ($existing !== null) {
-				throw new MastodonRequestException(422, 'already_voted', 'You have already voted in this poll.');
-			}
-
-			throw new MastodonRequestException(
-				503,
-				'polls_not_configured',
-				'Poll voting storage is not configured.',
-			);
-		}
-
-		$updated = $this->posts->find($post->id);
-		if ($updated === null || $updated->poll === null) {
+			$result = $this->pollVoting->vote($userId, $post->id, $choices);
+		} catch (PostNotFoundException) {
 			throw new MastodonRequestException(404, 'not_found', 'Poll not found.');
+		} catch (PollVoteException $exception) {
+			throw new MastodonRequestException($exception->status, $exception->reason, $exception->getMessage());
 		}
 
-		return $this->presenter->poll($updated, $userId, $vote, true) ?? [];
+		return $this->presenter->poll($result['post'], $userId, $result['vote'], true) ?? [];
 	}
 
 	/**
@@ -224,87 +183,6 @@ final class MastodonPolls
 			// expose them through this compatibility endpoint to accepted followers.
 			throw new MastodonRequestException(404, 'not_found', 'Poll not found.');
 		}
-	}
-
-	/**
-	 * Validates the Mastodon `choices[]` payload against the stored poll.
-	 *
-	 * Positions are zero-based and must be unique. A single-choice poll accepts
-	 * exactly one; a multiple-choice poll accepts one or more up to the option
-	 * count. Unknown, duplicate and non-numeric choices are validation errors.
-	 *
-	 * @param array<mixed> $choices
-	 *
-	 * @return list<int>
-	 */
-	private function pollChoices(array $choices, Poll $poll): array
-	{
-		if (!array_is_list($choices) || $choices === []) {
-			throw new MastodonRequestException(
-				422,
-				'validation_failed',
-				'choices must be a non-empty list of poll option positions.',
-			);
-		}
-
-		$positions = [];
-		foreach ($choices as $choice) {
-			if (is_int($choice)) {
-				$position = $choice;
-			} elseif (is_string($choice) && preg_match('/^\d+$/', trim($choice)) === 1) {
-				$position = (int) $choice;
-			} else {
-				throw new MastodonRequestException(
-					422,
-					'validation_failed',
-					'choices must contain poll option positions.',
-				);
-			}
-
-			if (!isset($poll->options[$position])) {
-				throw new MastodonRequestException(422, 'validation_failed', 'A poll option does not exist.');
-			}
-
-			if (in_array($position, $positions, true)) {
-				throw new MastodonRequestException(422, 'validation_failed', 'A poll option cannot be selected twice.');
-			}
-
-			$positions[] = $position;
-		}
-
-		if (!$poll->multiple && count($positions) !== 1) {
-			throw new MastodonRequestException(422, 'validation_failed', 'This poll accepts exactly one choice.');
-		}
-
-		sort($positions);
-
-		return $positions;
-	}
-
-	private function findPollVote(PollVoteRepository $votes, string $postId, string $userId): ?PollVote
-	{
-		try {
-			return $votes->find($postId, $userId);
-		} catch (DatabaseException $exception) {
-			throw new MastodonRequestException(
-				503,
-				'polls_not_configured',
-				'Poll voting storage is not configured.',
-			);
-		}
-	}
-
-	private function requirePollVotes(): PollVoteRepository
-	{
-		if ($this->pollVotes === null) {
-			throw new MastodonRequestException(
-				503,
-				'polls_not_configured',
-				'Poll voting storage is not configured.',
-			);
-		}
-
-		return $this->pollVotes;
 	}
 
 	/**

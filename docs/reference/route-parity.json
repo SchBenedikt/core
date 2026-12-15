@@ -673,7 +673,7 @@
         "PUT /api/{path}"
     ],
     "expected": {
-        "core_count": 384,
+        "core_count": 385,
         "nextcloud_count": 668,
         "intersection_verbatim": [
             "DELETE /api/v1/collections/{id}",
@@ -1209,6 +1209,7 @@
             "POST /api/v1/posts/{id}/archive",
             "POST /api/v1/posts/{id}/atproto",
             "POST /api/v1/posts/{id}/boost",
+            "POST /api/v1/posts/{id}/poll/votes",
             "POST /api/v1/remote-polls/{id}/votes",
             "POST /api/v1/remote-posts/{id}/like",
             "POST /api/v1/remote-posts/{id}/reactions",

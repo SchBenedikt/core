@@ -488,6 +488,51 @@ describe('CoreApi local interactions', () => {
 		expect(bridge.calls[1]?.body).not.toHaveProperty('attachment_ids');
 	});
 
+	it('votes in a poll and returns the updated projection', async () => {
+		const bridge = new FakeHostBridge({
+			responses: {
+				'POST /api/v1/posts/one/poll/votes': {
+					status: 200,
+					body: JSON.stringify({
+						poll: {
+							options: [
+								{ title: 'Yes', votes_count: 0 },
+								{ title: 'No', votes_count: 1 },
+							],
+							multiple: false,
+							hide_totals: false,
+							expires_at: '2026-11-12T10:00:00Z',
+							votes_count: 1,
+							voters_count: 1,
+							voted: true,
+							own_votes: [1],
+						},
+					}),
+				},
+			},
+		});
+
+		const poll = await new CoreApi(bridge).votePoll('one', [1]);
+
+		expect(poll.voted).toBe(true);
+		expect(poll.own_votes).toEqual([1]);
+		expect(bridge.calls[0]).toMatchObject({
+			method: 'POST',
+			path: '/api/v1/posts/one/poll/votes',
+			body: { choices: [1] },
+		});
+	});
+
+	it('rejects an empty or invalid poll vote before asking the bridge', async () => {
+		const bridge = new FakeHostBridge();
+		const api = new CoreApi(bridge);
+
+		await expect(api.votePoll('one', [])).rejects.toMatchObject({ status: 400, code: 'invalid_post' });
+		await expect(api.votePoll('one', [-1])).rejects.toMatchObject({ status: 400, code: 'invalid_post' });
+		await expect(api.votePoll('  ', [0])).rejects.toMatchObject({ status: 400, code: 'invalid_post' });
+		expect(bridge.calls).toHaveLength(0);
+	});
+
 	it('rejects an empty or over-limit post before asking the bridge', async () => {
 		const bridge = new FakeHostBridge();
 		const api = new CoreApi(bridge);
