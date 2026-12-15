@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Migration;
 
+use AlohaSocial\Core\Domain\Atproto\AtprotoIdentifiers;
 use AlohaSocial\Core\Domain\Federation\FollowedActor;
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Post\Post;
@@ -223,6 +224,14 @@ use function trim;
  * published record under a colliding key. Version-16 exports
  * validate exactly as before.
  *
+ * Version 18 adds `atproto_sync_checkpoints`,
+ * `atproto_remote_records` and `atproto_remote_accounts`: source
+ * cursors and sequences, record URIs that must equal their
+ * DID/collection/rkey triple, tombstone bodies, and account
+ * availability consistent with its status — relay/Jetstream
+ * sync resumes after the move instead of replaying or skipping
+ * history. Version-17 exports validate exactly as before.
+ *
  * Version 4 adds `polls` (one poll per known post, with the domain's
  * option-count/title/count rules) and `post_pins` (known user and
  * post per pin, explicit positions contiguous from one per user, so
@@ -254,7 +263,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -501,6 +510,10 @@ final class CutoverValidator
 
 			if ($version >= 17) {
 				$this->validateVersionSeventeen($dataset, $violations, $postIds, $accountKeys, $counts);
+			}
+
+			if ($version >= 18) {
+				$this->validateVersionEighteen($dataset, $violations, $counts);
 			}
 
 			$this->validateCounts($dataset, $violations, $counts);
@@ -5229,6 +5242,435 @@ final class CutoverValidator
 			);
 		}
 		$publicationRecordKeys[$recordKey] = true;
+	}
+
+	/**
+	 * Version 18 sections: inbound AT Protocol sync state. One
+	 * checkpoint per source, remote records keyed by (source, URI)
+	 * with the URI derived from its DID/collection/rkey (the domain
+	 * object's own rule), and one remote account row per (source,
+	 * DID) whose active flag must match its availability status.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, int> $counts
+	 */
+	private function validateVersionEighteen(
+		array $dataset,
+		array &$violations,
+		array &$counts,
+	): void
+	{
+		/** @var array<string, true> $checkpointSources */
+		$checkpointSources = [];
+		$checkpointRows = 0;
+		foreach ($this->optionalRecords($dataset, 'atproto_sync_checkpoints') as $index => $entry) {
+			$checkpointRows++;
+			$this->validateSyncCheckpoint(
+				$this->record($entry, 'atproto_sync_checkpoints[' . $index . ']'),
+				'atproto_sync_checkpoints[' . $index . ']',
+				$violations,
+				$checkpointSources,
+			);
+		}
+
+		/** @var array<string, true> $remoteRecordKeys */
+		$remoteRecordKeys = [];
+		$remoteRecordRows = 0;
+		foreach ($this->optionalRecords($dataset, 'atproto_remote_records') as $index => $entry) {
+			$remoteRecordRows++;
+			$this->validateRemoteRecord(
+				$this->record($entry, 'atproto_remote_records[' . $index . ']'),
+				'atproto_remote_records[' . $index . ']',
+				$violations,
+				$remoteRecordKeys,
+			);
+		}
+
+		/** @var array<string, true> $remoteAccountKeys */
+		$remoteAccountKeys = [];
+		/** @var array<string, true> $remoteHandles */
+		$remoteHandles = [];
+		$remoteAccountRows = 0;
+		foreach ($this->optionalRecords($dataset, 'atproto_remote_accounts') as $index => $entry) {
+			$remoteAccountRows++;
+			$this->validateRemoteAccount(
+				$this->record($entry, 'atproto_remote_accounts[' . $index . ']'),
+				'atproto_remote_accounts[' . $index . ']',
+				$violations,
+				$remoteAccountKeys,
+				$remoteHandles,
+			);
+		}
+
+		$counts['atproto_sync_checkpoints'] = $checkpointRows;
+		$counts['atproto_remote_records'] = $remoteRecordRows;
+		$counts['atproto_remote_accounts'] = $remoteAccountRows;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $checkpointSources
+	 */
+	private function validateSyncCheckpoint(
+		array $row,
+		string $record,
+		array &$violations,
+		array &$checkpointSources,
+	): void
+	{
+		$source = $this->requiredString($row, 'source', $record);
+		$cursor = $this->nullableString($row, 'cursor', $record);
+		$lastSequence = $row['last_sequence'] ?? null;
+		$lastEventValue = $this->nullableString($row, 'last_event_at', $record);
+		$lastAttemptValue = $this->requiredString($row, 'last_attempt_at', $record);
+		$lastError = $this->nullableString($row, 'last_error', $record);
+		$stale = $row['stale'] ?? null;
+		$reconcileRequired = $row['reconcile_required'] ?? null;
+
+		$this->checkLength($record, 'source', $source, 64, $violations);
+		if ($cursor !== null && ($cursor === '' || mb_strlen($cursor) > 2048)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'cursor',
+				'A sync cursor is invalid.',
+				'null or a bounded non-empty cursor',
+				$cursor === '' ? '(empty)' : mb_strlen($cursor) . ' characters',
+			);
+		}
+		if ($lastError !== null && ($lastError === '' || mb_strlen($lastError) > 500)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'last_error',
+				'A sync error message is invalid.',
+				'null or a bounded non-empty message',
+				$lastError === '' ? '(empty)' : mb_strlen($lastError) . ' characters',
+			);
+		}
+		if ($lastSequence !== null && (!is_int($lastSequence) || $lastSequence < 0)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'last_sequence',
+				'A sync sequence cannot be negative.',
+				'>= 0 or null',
+				is_int($lastSequence) ? $lastSequence : gettype($lastSequence),
+			);
+		}
+
+		foreach (['stale' => $stale, 'reconcile_required' => $reconcileRequired] as $flag => $value) {
+			if (!is_bool($value)) {
+				$violations[] = new MigrationViolation(
+					$record,
+					$flag,
+					'The checkpoint flag must be a boolean.',
+					'true or false',
+					gettype($value),
+				);
+			}
+		}
+
+		if ($lastEventValue !== null) {
+			$this->timestamp($lastEventValue, $record, 'last_event_at', $violations);
+		}
+		$this->timestamp($lastAttemptValue, $record, 'last_attempt_at', $violations);
+
+		if (array_key_exists($source, $checkpointSources)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'source',
+				'Duplicate sync checkpoint source in the export.',
+				'one checkpoint per source',
+				$source,
+			);
+		}
+		$checkpointSources[$source] = true;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $remoteRecordKeys
+	 */
+	private function validateRemoteRecord(
+		array $row,
+		string $record,
+		array &$violations,
+		array &$remoteRecordKeys,
+	): void
+	{
+		$source = $this->requiredString($row, 'source', $record);
+		$did = $this->requiredString($row, 'did', $record);
+		$collection = $this->requiredString($row, 'collection', $record);
+		$rkey = $this->requiredString($row, 'rkey', $record);
+		$uri = $this->requiredString($row, 'uri', $record);
+		$cid = $this->nullableString($row, 'cid', $record);
+		$rev = $this->nullableString($row, 'rev', $record);
+		$sequence = $row['sequence'] ?? null;
+		$recordBody = $row['record'] ?? null;
+		$deleted = $row['deleted'] ?? null;
+		$publishedValue = $this->nullableString($row, 'published_at', $record);
+		$receivedValue = $this->requiredString($row, 'received_at', $record);
+		$updatedValue = $this->requiredString($row, 'updated_at', $record);
+		$labels = $row['labels'] ?? [];
+
+		$this->checkLength($record, 'source', $source, 64, $violations);
+		$this->checkLength($record, 'did', $did, 512, $violations);
+		$this->checkLength($record, 'collection', $collection, 128, $violations);
+		$this->checkLength($record, 'rkey', $rkey, 512, $violations);
+		$this->checkLength($record, 'uri', $uri, 512, $violations);
+
+		if (!AtprotoIdentifiers::isDid($did)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'did',
+				'A remote record needs a valid DID.',
+				'a did:method:identifier value',
+				$did,
+			);
+		}
+		if (!AtprotoIdentifiers::isCollection($collection)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'collection',
+				'A remote record needs a valid collection.',
+				'a dotted collection NSID',
+				$collection,
+			);
+		}
+		if (!AtprotoIdentifiers::isRkey($rkey)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'rkey',
+				'A remote record needs a valid record key.',
+				'a bounded record key',
+				$rkey,
+			);
+		}
+		if ($uri !== AtprotoIdentifiers::uri($did, $collection, $rkey)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'uri',
+				'A remote record URI must match its repository identifiers.',
+				AtprotoIdentifiers::uri($did, $collection, $rkey),
+				$uri,
+			);
+		}
+
+		if ($cid !== null && ($cid === '' || trim($cid) !== $cid || mb_strlen($cid) > 256)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'cid',
+				'A remote record CID is invalid.',
+				'null or a bounded CID without surrounding whitespace',
+				$cid,
+			);
+		}
+		if ($rev !== null) {
+			$this->checkLength($record, 'rev', $rev, 64, $violations);
+		}
+		if ($sequence !== null && (!is_int($sequence) || $sequence < 0)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'sequence',
+				'A remote record sequence cannot be negative.',
+				'>= 0 or null',
+				is_int($sequence) ? $sequence : gettype($sequence),
+			);
+		}
+
+		if (!is_bool($deleted)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'deleted',
+				'The deleted flag must be a boolean.',
+				'true or false',
+				gettype($deleted),
+			);
+		} elseif (!$deleted && (!is_array($recordBody) || $recordBody === [])) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'record',
+				'A live remote record needs a body.',
+				'a non-empty record object unless deleted',
+				is_array($recordBody) ? '(empty)' : gettype($recordBody),
+			);
+		}
+
+		if (!is_array($labels) || !array_is_list($labels)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'labels',
+				'Remote record labels must be a list.',
+				'a list of labels',
+				is_array($labels) ? 'not a list' : gettype($labels),
+			);
+		} else {
+			foreach ($labels as $labelIndex => $labelEntry) {
+				$labelRecord = $record . '.labels[' . $labelIndex . ']';
+				$labelRow = $this->record($labelEntry, $labelRecord);
+				$labelValue = trim($this->stringValue($labelRow, 'value', $labelRecord));
+				$labelerDid = $this->requiredString($labelRow, 'labeler_did', $labelRecord);
+				if ($labelValue === '' || mb_strlen($labelValue) > 64) {
+					$violations[] = new MigrationViolation(
+						$labelRecord,
+						'value',
+						'An AT Protocol label needs a bounded value.',
+						'a non-empty value up to 64 characters',
+						$labelValue === '' ? '(empty)' : mb_strlen($labelValue) . ' characters',
+					);
+				}
+				if (!AtprotoIdentifiers::isDid($labelerDid)) {
+					$violations[] = new MigrationViolation(
+						$labelRecord,
+						'labeler_did',
+						'An AT Protocol label needs a valid labeler DID.',
+						'a did:method:identifier value',
+						$labelerDid,
+					);
+				}
+				$subject = $this->nullableString($labelRow, 'subject', $labelRecord);
+				if ($subject !== null && !AtprotoIdentifiers::isAtUri($subject) && !AtprotoIdentifiers::isDid($subject)) {
+					$violations[] = new MigrationViolation(
+						$labelRecord,
+						'subject',
+						'An AT Protocol label subject must be an AT URI or a DID.',
+						'an AT URI or DID',
+						$subject,
+					);
+				}
+				$negated = $labelRow['negated'] ?? false;
+				if (!is_bool($negated)) {
+					$violations[] = new MigrationViolation(
+						$labelRecord,
+						'negated',
+						'The negated flag must be a boolean.',
+						'true or false',
+						gettype($negated),
+					);
+				}
+				$labelExpires = $this->nullableString($labelRow, 'expires_at', $labelRecord);
+				if ($labelExpires !== null) {
+					$this->timestamp($labelExpires, $labelRecord, 'expires_at', $violations);
+				}
+			}
+		}
+
+		if ($publishedValue !== null) {
+			$this->timestamp($publishedValue, $record, 'published_at', $violations);
+		}
+		$this->timestamp($receivedValue, $record, 'received_at', $violations);
+		$this->timestamp($updatedValue, $record, 'updated_at', $violations);
+
+		$key = $source . "\0" . $uri;
+		if (array_key_exists($key, $remoteRecordKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'uri',
+				'Duplicate remote record for this source and URI in the export.',
+				'one record per source and URI',
+				$source . ' ' . $uri,
+			);
+		}
+		$remoteRecordKeys[$key] = true;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $remoteAccountKeys
+	 * @param array<string, true> $remoteHandles
+	 */
+	private function validateRemoteAccount(
+		array $row,
+		string $record,
+		array &$violations,
+		array &$remoteAccountKeys,
+		array &$remoteHandles,
+	): void
+	{
+		$source = $this->requiredString($row, 'source', $record);
+		$did = $this->requiredString($row, 'did', $record);
+		$handle = $this->nullableString($row, 'handle', $record);
+		$status = $this->requiredString($row, 'status', $record);
+		$active = $row['active'] ?? null;
+		$updatedValue = $this->requiredString($row, 'updated_at', $record);
+
+		$this->checkLength($record, 'source', $source, 64, $violations);
+		$this->checkLength($record, 'did', $did, 512, $violations);
+
+		if (!AtprotoIdentifiers::isDid($did)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'did',
+				'A remote account needs a valid DID.',
+				'a did:method:identifier value',
+				$did,
+			);
+		}
+		if ($handle !== null && !AtprotoIdentifiers::isHandle($handle)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'handle',
+				'A remote account handle is invalid.',
+				'a dotted handle of at most 253 characters',
+				$handle,
+			);
+		}
+
+		if (!in_array($status, ['active', 'deactivated', 'suspended', 'deleted', 'takedown'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'status',
+				'Unsupported remote account status.',
+				'active, deactivated, suspended, deleted or takedown',
+				$status,
+			);
+		} elseif (!is_bool($active)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'active',
+				'The active flag must be a boolean.',
+				'true or false',
+				gettype($active),
+			);
+		} elseif ($active !== ($status === 'active')) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'active',
+				'A remote account active flag must match its status.',
+				'active exactly when status is active',
+				$status . ' / ' . ($active ? 'true' : 'false'),
+			);
+		}
+
+		$this->timestamp($updatedValue, $record, 'updated_at', $violations);
+
+		$key = $source . "\0" . $did;
+		if (array_key_exists($key, $remoteAccountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'did',
+				'Duplicate remote account for this source and DID in the export.',
+				'one account row per source and DID',
+				$source . ' ' . $did,
+			);
+		}
+		$remoteAccountKeys[$key] = true;
+
+		if ($handle !== null) {
+			$handleKey = $source . "\0" . $handle;
+			if (array_key_exists($handleKey, $remoteHandles)) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'handle',
+					'Two remote accounts share one handle for this source in the export.',
+					'one account per source and handle',
+					$source . ' ' . $handle,
+				);
+			}
+			$remoteHandles[$handleKey] = true;
+		}
 	}
 
 	/**
