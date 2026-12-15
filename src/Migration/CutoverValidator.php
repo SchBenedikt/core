@@ -138,6 +138,12 @@ use function trim;
  * the derived featured collection survives the move unchanged).
  * Version-3 exports validate exactly as before.
  *
+ * Version 5 adds `blocks` and `mutes`: per-account rows whose
+ * (user, actor) pair is the identity, so duplicates, unknown owners
+ * and malformed actor URLs are cutover failures instead of silent
+ * timeline-policy losses. Version-4 exports validate exactly as
+ * before.
+ *
  * Findings are categorized: a `fail` blocks the cutover, a `warn` records a
  * semantic difference the export cannot resolve (a dead-lettered job, media
  * without a checksum) without blocking. Version 1 never produces warnings.
@@ -157,7 +163,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2, 3, 4];
+	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -352,6 +358,10 @@ final class CutoverValidator
 
 			if ($version >= 4) {
 				$this->validateVersionFour($dataset, $violations, $postIds, $accountKeys, $counts);
+			}
+
+			if ($version >= 5) {
+				$this->validateVersionFive($dataset, $violations, $accountKeys, $counts);
 			}
 
 			$this->validateCounts($dataset, $violations, $counts);
@@ -1618,6 +1628,194 @@ final class CutoverValidator
 				);
 			}
 		}
+	}
+
+	/**
+	 * Version 5 sections: blocks and mutes. Both are per-account rows
+	 * keyed by the (user, actor) pair — the schemas enforce it with a
+	 * unique index / primary key — so duplicates, unknown owners and
+	 * non-URL actors are failures here rather than silent policy loss
+	 * after the move.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, int> $counts
+	 */
+	private function validateVersionFive(
+		array $dataset,
+		array &$violations,
+		array $accountKeys,
+		array &$counts,
+	): void
+	{
+		/** @var array<string, true> $blockIds */
+		$blockIds = [];
+		/** @var array<string, true> $blockPairs */
+		$blockPairs = [];
+		$blockRows = 0;
+		foreach ($this->optionalRecords($dataset, 'blocks') as $index => $entry) {
+			$blockRows++;
+			$this->validateBlock(
+				$this->record($entry, 'blocks[' . $index . ']'),
+				'blocks[' . $index . ']',
+				$violations,
+				$accountKeys,
+				$blockIds,
+				$blockPairs,
+			);
+		}
+
+		/** @var array<string, true> $mutePairs */
+		$mutePairs = [];
+		$muteRows = 0;
+		foreach ($this->optionalRecords($dataset, 'mutes') as $index => $entry) {
+			$muteRows++;
+			$this->validateMute(
+				$this->record($entry, 'mutes[' . $index . ']'),
+				'mutes[' . $index . ']',
+				$violations,
+				$accountKeys,
+				$mutePairs,
+			);
+		}
+
+		$counts['blocks'] = $blockRows;
+		$counts['mutes'] = $muteRows;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, true> $blockIds
+	 * @param array<string, true> $blockPairs
+	 */
+	private function validateBlock(
+		array $row,
+		string $record,
+		array &$violations,
+		array $accountKeys,
+		array &$blockIds,
+		array &$blockPairs,
+	): void
+	{
+		$id = $this->requiredString($row, 'id', $record);
+		$userId = $this->requiredString($row, 'local_user_id', $record);
+		$actorId = $this->requiredString($row, 'actor_id', $record);
+		$blockedValue = $this->requiredString($row, 'blocked_at', $record);
+
+		$this->checkLength($record, 'id', $id, 64, $violations);
+		$this->checkLength($record, 'local_user_id', $userId, 255, $violations);
+		$this->checkLength($record, 'actor_id', $actorId, 255, $violations);
+		$this->requireHttpUrl($record, 'actor_id', $actorId, $violations);
+
+		if (!array_key_exists($userId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'local_user_id',
+				'Block points at an account that is not in the export.',
+				'a known local_user_id',
+				$userId,
+			);
+		}
+
+		$this->timestamp($blockedValue, $record, 'blocked_at', $violations);
+
+		if (array_key_exists($id, $blockIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'id',
+				'Duplicate block row id in the export.',
+				'unique block id',
+				$id,
+			);
+		}
+
+		$pair = $userId . "\0" . $actorId;
+		if (array_key_exists($pair, $blockPairs)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'actor_id',
+				'The same account already blocks this actor in the export.',
+				'one block per account and actor',
+				$userId . ' -> ' . $actorId,
+			);
+		}
+
+		$blockIds[$id] = true;
+		$blockPairs[$pair] = true;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, true> $mutePairs
+	 */
+	private function validateMute(
+		array $row,
+		string $record,
+		array &$violations,
+		array $accountKeys,
+		array &$mutePairs,
+	): void
+	{
+		$userId = $this->requiredString($row, 'user_id', $record);
+		$actorId = $this->requiredString($row, 'actor_id', $record);
+		$notifications = $row['notifications'] ?? null;
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+		$expiresValue = $this->nullableString($row, 'expires_at', $record);
+
+		$this->checkLength($record, 'user_id', $userId, 255, $violations);
+		$this->checkLength($record, 'actor_id', $actorId, 512, $violations);
+		$this->requireHttpUrl($record, 'actor_id', $actorId, $violations);
+
+		if (!array_key_exists($userId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'user_id',
+				'Mute points at an account that is not in the export.',
+				'a known local_user_id',
+				$userId,
+			);
+		}
+
+		if (!is_bool($notifications)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'notifications',
+				'The notifications flag must be a boolean.',
+				'true or false',
+				gettype($notifications),
+			);
+		}
+
+		$createdAt = $this->timestamp($createdValue, $record, 'created_at', $violations);
+		$expiresAt = $expiresValue === null ? null : $this->timestamp($expiresValue, $record, 'expires_at', $violations);
+
+		if ($createdAt !== null && $expiresAt !== null && $expiresAt < $createdAt) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'expires_at',
+				'A mute cannot expire before it was created.',
+				'expires_at >= created_at',
+				$expiresValue . ' < ' . $createdValue,
+			);
+		}
+
+		$pair = $userId . "\0" . $actorId;
+		if (array_key_exists($pair, $mutePairs)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'actor_id',
+				'The same account already mutes this actor in the export.',
+				'one mute per account and actor',
+				$userId . ' -> ' . $actorId,
+			);
+		}
+
+		$mutePairs[$pair] = true;
 	}
 
 	/**
