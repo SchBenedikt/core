@@ -40,6 +40,12 @@ use AlohaSocial\Core\Domain\Scheduling\PdoScheduledPostRepository;
 use AlohaSocial\Core\Domain\Scheduling\ScheduledPost;
 use AlohaSocial\Core\Domain\Scheduling\ScheduledPostRepository;
 use AlohaSocial\Core\Domain\Scheduling\ScheduledPostSchema;
+use AlohaSocial\Core\Domain\Collection\InMemoryMediaCollectionRepository;
+use AlohaSocial\Core\Domain\Collection\MediaCollection;
+use AlohaSocial\Core\Domain\Collection\MediaCollectionItem;
+use AlohaSocial\Core\Domain\Collection\MediaCollectionRepository;
+use AlohaSocial\Core\Domain\Collection\MediaCollectionSchema;
+use AlohaSocial\Core\Domain\Collection\PdoMediaCollectionRepository;
 use AlohaSocial\Core\Domain\Story\InMemoryStoryRepository;
 use AlohaSocial\Core\Domain\Story\PdoStoryRepository;
 use AlohaSocial\Core\Domain\Story\Story;
@@ -690,7 +696,7 @@ final class CutoverImporterTest extends TestCase
 		return $dataset;
 	}
 
-	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository, NotificationRepository, ScheduledPostRepository, StoryRepository}> */
+	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository, NotificationRepository, ScheduledPostRepository, StoryRepository, MediaCollectionRepository}> */
 	public static function v2Worlds(): array
 	{
 		$pdo = new PDO('sqlite::memory:');
@@ -716,6 +722,7 @@ final class CutoverImporterTest extends TestCase
 		NotificationSchema::create($connection);
 		ScheduledPostSchema::create($connection);
 		StorySchema::create($connection);
+		MediaCollectionSchema::create($connection);
 		$clock = new FrozenClock(new DateTimeImmutable('2026-11-11T10:00:00Z'));
 
 		return [
@@ -741,6 +748,7 @@ final class CutoverImporterTest extends TestCase
 				new InMemoryNotificationRepository(),
 				new InMemoryScheduledPostRepository(),
 				new InMemoryStoryRepository(),
+				new InMemoryMediaCollectionRepository(),
 			],
 			'pdo' => [
 				new PdoPdsRepository($connection),
@@ -764,6 +772,7 @@ final class CutoverImporterTest extends TestCase
 				new PdoNotificationRepository($connection),
 				new PdoScheduledPostRepository($connection),
 				new PdoStoryRepository($connection),
+				new PdoMediaCollectionRepository($connection),
 			],
 		];
 	}
@@ -1587,6 +1596,103 @@ final class CutoverImporterTest extends TestCase
 		$dataset['counts']['story_views'] = 1;
 		$dataset['counts']['story_reactions'] = 1;
 		$dataset['counts']['story_replies'] = 1;
+
+		return $dataset;
+	}
+
+	#[DataProvider('v2Worlds')]
+	public function testV10SectionsImportThroughTheirPorts(PdsRepository $pds, ?Connection $connection, PostRepository $posts, FollowerRepository $followers, FollowingRepository $following, ActivityLog $activityLog, JobQueue $queue, PostRevisionRepository $revisions, AttachmentRepository $media, ReactionRepository $reactions, FavouriteRepository $favourites, BoostRepository $boosts, BookmarkRepository $bookmarks, PostPinRepository $postPins, BlockRepository $blocks, MuteRepository $mutes, AccountListRepository $accountLists, FollowedHashtagRepository $followedHashtags, NotificationRepository $notifications, ScheduledPostRepository $scheduledPosts, StoryRepository $stories, MediaCollectionRepository $mediaCollections): void
+	{
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections);
+		$dataset = $this->v10Dataset();
+
+		$report = $importer->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted(), json_encode($report->conflicts));
+		self::assertSame(1, $report->imported['media_collections'] ?? null);
+		self::assertSame(1, $report->imported['media_collection_items'] ?? null);
+		self::assertNotNull($mediaCollections->find('collection-1'));
+		self::assertSame(1, $mediaCollections->countItems('collection-1'));
+		self::assertSame('post-1', $mediaCollections->items('collection-1', 10, 0)[0]->postId);
+
+		$second = $importer->importJson($this->encode($dataset));
+		self::assertTrue($second->accepted());
+		self::assertSame(1, $second->skipped['media_collections'] ?? null);
+		self::assertSame(1, $second->skipped['media_collection_items'] ?? null);
+	}
+
+	public function testV10SectionsStayDeferredWithoutPorts(): void
+	{
+		$report = $this->importer(new InMemoryPdsRepository(), null)->importJson($this->encode($this->v10Dataset()));
+
+		self::assertTrue($report->accepted());
+		self::assertContains('media_collections', $report->deferredSections);
+		self::assertContains('media_collection_items', $report->deferredSections);
+	}
+
+	public function testAConflictingMediaCollectionRollsBackWithARunner(): void
+	{
+		[$pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections] = self::v2Worlds()['pdo'];
+		assert($connection instanceof Connection);
+		$now = Time::parse('2026-11-11T13:30:00Z');
+		$mediaCollections->insert(new MediaCollection('collection-1', 'alice', 'A different title', 'Sunset series', Visibility::Followers, $now, $now));
+		$updated = Time::parse('2026-11-11T13:31:00Z');
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections);
+
+		$report = $importer->importJson($this->encode($this->v10Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertTrue($report->rolledBack);
+		self::assertNull($posts->find('post-1'));
+		self::assertSame('A different title', $mediaCollections->find('collection-1')?->title);
+		self::assertSame(0, $mediaCollections->countItems('collection-1'));
+		self::assertNotNull($updated);
+	}
+
+	public function testAPositionClashIsReportedWithoutARunner(): void
+	{
+		$mediaCollections = new InMemoryMediaCollectionRepository();
+		$now = Time::parse('2026-11-11T13:30:00Z');
+		$mediaCollections->insert(new MediaCollection('collection-1', 'alice', 'Harbour shots', 'Sunset series', Visibility::Followers, $now, Time::parse('2026-11-11T13:31:00Z')));
+		$mediaCollections->addItem(new MediaCollectionItem('collection-1', 'other-post', 1, Time::parse('2026-11-11T13:31:00Z')));
+		$stories = new InMemoryStoryRepository();
+		$importer = new CutoverImporter(new CutoverValidator(), new InMemoryPdsRepository(), null, new InMemoryPostRepository(), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, $stories, $mediaCollections);
+
+		$report = $importer->importJson($this->encode($this->v10Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertSame(CutoverImportReport::STATUS_CONFLICT, $report->status());
+		self::assertNotNull($stories->find('story-1'));
+		self::assertSame(1, $mediaCollections->countItems('collection-1'));
+	}
+
+	/**
+	 * The v9 dataset extended with one media collection and its
+	 * single item.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function v10Dataset(): array
+	{
+		$dataset = $this->v9Dataset();
+		$dataset['posts'][0]['attachment_ids'] = ['att-1'];
+		$dataset['media_collections'] = [[
+			'id' => 'collection-1',
+			'owner_id' => 'alice',
+			'title' => 'Harbour shots',
+			'description' => 'Sunset series',
+			'audience' => 'followers',
+			'created_at' => '2026-11-11T13:30:00Z',
+			'updated_at' => '2026-11-11T13:31:00Z',
+		]];
+		$dataset['media_collection_items'] = [[
+			'collection_id' => 'collection-1',
+			'post_id' => 'post-1',
+			'position' => 1,
+			'added_at' => '2026-11-11T13:32:00Z',
+		]];
+		$dataset['counts']['media_collections'] = 1;
+		$dataset['counts']['media_collection_items'] = 1;
 
 		return $dataset;
 	}

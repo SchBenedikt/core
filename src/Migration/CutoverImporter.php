@@ -39,6 +39,9 @@ use AlohaSocial\Core\Domain\Post\Boost;
 use AlohaSocial\Core\Domain\Post\BoostRepository;
 use AlohaSocial\Core\Domain\Post\Favourite;
 use AlohaSocial\Core\Domain\Post\FavouriteRepository;
+use AlohaSocial\Core\Domain\Collection\MediaCollection;
+use AlohaSocial\Core\Domain\Collection\MediaCollectionItem;
+use AlohaSocial\Core\Domain\Collection\MediaCollectionRepository;
 use AlohaSocial\Core\Domain\Story\Story;
 use AlohaSocial\Core\Domain\Story\StoryReaction;
 use AlohaSocial\Core\Domain\Story\StoryReply;
@@ -179,6 +182,8 @@ final class CutoverImporter
 		'story_views',
 		'story_reactions',
 		'story_replies',
+		'media_collections',
+		'media_collection_items',
 	];
 
 	public function __construct(
@@ -204,6 +209,7 @@ final class CutoverImporter
 		private readonly ?NotificationRepository $notifications = null,
 		private readonly ?ScheduledPostRepository $scheduledPosts = null,
 		private readonly ?StoryRepository $stories = null,
+		private readonly ?MediaCollectionRepository $mediaCollections = null,
 	) {
 	}
 
@@ -284,6 +290,8 @@ final class CutoverImporter
 			'story_views',
 			'story_reactions',
 			'story_replies',
+			'media_collections',
+			'media_collection_items',
 		];
 		$imported = array_fill_keys($sections, 0);
 		$skipped = array_fill_keys($sections, 0);
@@ -393,6 +401,8 @@ final class CutoverImporter
 		$storyViewsDeferred = $this->importStoryViews($dataset, $imported, $skipped, $conflicts);
 		$storyReactionsDeferred = $this->importStoryReactions($dataset, $imported, $skipped, $conflicts);
 		$storyRepliesDeferred = $this->importStoryReplies($dataset, $imported, $skipped, $conflicts);
+		$mediaCollectionsDeferred = $this->importMediaCollections($dataset, $imported, $skipped, $conflicts);
+		$mediaCollectionItemsDeferred = $this->importMediaCollectionItems($dataset, $imported, $skipped, $conflicts);
 
 		$extraDeferred = [];
 		if ($identityDeferred) {
@@ -489,6 +499,12 @@ final class CutoverImporter
 		}
 		if ($storyRepliesDeferred && array_key_exists('story_replies', $dataset)) {
 			$extraDeferred[] = 'story_replies';
+		}
+		if ($mediaCollectionsDeferred && array_key_exists('media_collections', $dataset)) {
+			$extraDeferred[] = 'media_collections';
+		}
+		if ($mediaCollectionItemsDeferred && array_key_exists('media_collection_items', $dataset)) {
+			$extraDeferred[] = 'media_collection_items';
 		}
 
 		$report = new CutoverImportReport(
@@ -2669,6 +2685,136 @@ final class CutoverImporter
 			} else {
 				$conflicts[] = 'Story reply ' . $reply->id . ' already exists with different content.';
 			}
+		}
+
+		return $deferred;
+	}
+
+	/**
+	 * Import media collections. The export row is the domain shape;
+	 * a stored collection with different fields conflicts instead
+	 * of being overwritten through update().
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importMediaCollections(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'media_collections');
+		if ($this->mediaCollections === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$audience = Visibility::tryFrom((string) ($row['audience'] ?? ''));
+			if ($audience === null) {
+				$conflicts[] = 'Media collection ' . (string) ($row['id'] ?? '?') . ' has an unknown audience.';
+
+				continue;
+			}
+			try {
+				$collection = new MediaCollection(
+					(string) $row['id'],
+					(string) $row['owner_id'],
+					(string) $row['title'],
+					(string) ($row['description'] ?? ''),
+					$audience,
+					Time::parse((string) $row['created_at']),
+					Time::parse((string) $row['updated_at']),
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = $this->mediaCollections->find($collection->id);
+			if ($existing === null) {
+				$this->mediaCollections->insert($collection);
+				$imported['media_collections']++;
+			} elseif (
+				$existing->ownerId === $collection->ownerId
+				&& $existing->title === $collection->title
+				&& $existing->description === $collection->description
+				&& $existing->audience === $collection->audience
+				&& Time::format($existing->createdAt) === Time::format($collection->createdAt)
+				&& Time::format($existing->updatedAt) === Time::format($collection->updatedAt)
+			) {
+				$skipped['media_collections']++;
+			} else {
+				$conflicts[] = 'Media collection ' . $collection->id . ' already exists with different fields.';
+			}
+		}
+
+		return $deferred;
+	}
+
+	/**
+	 * Import media collection items. Both the (collection, post)
+	 * pair and the (collection, position) slot are guarded: the
+	 * port throws on either clash, so a diverged destination is a
+	 * conflict here instead. Items of collections that did not
+	 * land stay deferred with their collection.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importMediaCollectionItems(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'media_collection_items');
+		if ($this->mediaCollections === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$collectionId = (string) $row['collection_id'];
+			if ($this->mediaCollections->find($collectionId) === null) {
+				$deferred = true;
+
+				continue;
+			}
+			try {
+				$item = new MediaCollectionItem(
+					$collectionId,
+					(string) $row['post_id'],
+					(int) $row['position'],
+					Time::parse((string) $row['added_at']),
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = $this->mediaCollections->findItem($item->collectionId, $item->postId);
+			if ($existing !== null) {
+				if ($existing->position === $item->position && Time::format($existing->addedAt) === Time::format($item->addedAt)) {
+					$skipped['media_collection_items']++;
+				} else {
+					$conflicts[] = 'Media collection item ' . $item->collectionId . ' -> ' . $item->postId . ' already exists with different state.';
+				}
+
+				continue;
+			}
+			$positionTaken = false;
+			foreach ($this->mediaCollections->items($collectionId, 1000000, 0) as $storedItem) {
+				if ($storedItem->position === $item->position) {
+					$positionTaken = true;
+
+					break;
+				}
+			}
+			if ($positionTaken) {
+				$conflicts[] = 'Media collection item position ' . $item->position . ' in ' . $collectionId . ' is already taken in the destination.';
+
+				continue;
+			}
+			$this->mediaCollections->addItem($item);
+			$imported['media_collection_items']++;
 		}
 
 		return $deferred;
