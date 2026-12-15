@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Migration;
 
+use AlohaSocial\Core\Domain\Atproto\AtprotoPublication;
+use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationRepository;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsBlob;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsCommit;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsEvent;
@@ -228,6 +230,7 @@ final class CutoverImporter
 		'recommendation_preferences',
 		'recommendation_feedback',
 		'recommendation_signals',
+		'atproto_publications',
 	];
 
 	public function __construct(
@@ -262,6 +265,7 @@ final class CutoverImporter
 		private readonly ?LocalActorProfileProvider $profileProvider = null,
 		private readonly ?LocalActorProfileWriter $profileWriter = null,
 		private readonly ?RecommendationRepository $recommendations = null,
+		private readonly ?AtprotoPublicationRepository $atprotoPublications = null,
 	) {
 	}
 
@@ -354,6 +358,7 @@ final class CutoverImporter
 			'recommendation_preferences',
 			'recommendation_feedback',
 			'recommendation_signals',
+			'atproto_publications',
 		];
 		$imported = array_fill_keys($sections, 0);
 		$skipped = array_fill_keys($sections, 0);
@@ -451,6 +456,7 @@ final class CutoverImporter
 		$recommendationPreferencesDeferred = $this->importRecommendationPreferences($dataset, $imported, $skipped, $conflicts);
 		$recommendationFeedbackDeferred = $this->importRecommendationFeedback($dataset, $imported, $skipped, $conflicts);
 		$recommendationSignalsDeferred = $this->importRecommendationSignals($dataset, $imported, $skipped, $conflicts);
+		$atprotoPublicationsDeferred = $this->importAtprotoPublications($dataset, $imported, $skipped, $conflicts);
 		$reactionsDeferred = $this->importReactions($dataset, $imported, $skipped);
 		$favouritesDeferred = $this->importFavourites($dataset, $imported, $skipped);
 		$boostsDeferred = $this->importBoosts($dataset, $imported, $skipped, $conflicts);
@@ -532,6 +538,9 @@ final class CutoverImporter
 		}
 		if ($recommendationSignalsDeferred && array_key_exists('recommendation_signals', $dataset)) {
 			$extraDeferred[] = 'recommendation_signals';
+		}
+		if ($atprotoPublicationsDeferred && array_key_exists('atproto_publications', $dataset)) {
+			$extraDeferred[] = 'atproto_publications';
 		}
 		if ($reactionsDeferred && array_key_exists('reactions', $dataset)) {
 			$extraDeferred[] = 'reactions';
@@ -3630,6 +3639,64 @@ final class CutoverImporter
 				$skipped['recommendation_signals']++;
 			} else {
 				$conflicts[] = 'Recommendation signal ' . $signal->id . ' already exists with different fields.';
+			}
+		}
+
+		return $deferred;
+	}
+
+	/**
+	 * Import ATProto publication rows (local post -> remote PDS
+	 * record). The (user, post, DID) triple is the identity the
+	 * port guards on; a stored row with different record fields
+	 * conflicts instead of being overwritten through update().
+	 * Empty cid/pds_url strings normalize to null, matching the
+	 * domain's toArray() round-trip.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importAtprotoPublications(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'atproto_publications');
+		if ($this->atprotoPublications === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			try {
+				$publication = new AtprotoPublication(
+					(string) $row['local_user_id'],
+					(string) $row['post_id'],
+					(string) $row['rkey'],
+					(string) $row['uri'],
+					Time::parse((string) $row['published_at']),
+					pdsUrl: isset($row['pds_url']) && is_string($row['pds_url']) && $row['pds_url'] !== '' ? $row['pds_url'] : null,
+					cid: isset($row['cid']) && is_string($row['cid']) && $row['cid'] !== '' ? $row['cid'] : null,
+					accountDid: isset($row['account_did']) && is_string($row['account_did']) && $row['account_did'] !== '' ? $row['account_did'] : null,
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = $this->atprotoPublications->findForPost($publication->localUserId, $publication->postId, $publication->accountDid);
+			if ($existing === null) {
+				$this->atprotoPublications->insert($publication);
+				$imported['atproto_publications']++;
+			} elseif (
+				$existing->rkey === $publication->rkey
+				&& $existing->uri === $publication->uri
+				&& $existing->pdsUrl === $publication->pdsUrl
+				&& $existing->cid === $publication->cid
+				&& Time::format($existing->publishedAt) === Time::format($publication->publishedAt)
+			) {
+				$skipped['atproto_publications']++;
+			} else {
+				$conflicts[] = 'ATProto publication ' . $publication->localUserId . ' -> ' . $publication->postId . ' already exists with different fields.';
 			}
 		}
 
