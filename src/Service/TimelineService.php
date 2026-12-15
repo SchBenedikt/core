@@ -450,14 +450,24 @@ final class TimelineService
 			? array_fill_keys($this->mutes->actorIds($viewerId), true)
 			: [];
 
+		$actorIds = [];
+		foreach ($local as $post) {
+			$actorIds[] = $post->authorId;
+		}
+		foreach ($remote as $post) {
+			$actorIds[] = $post->actorId;
+			$actorIds[] = $post->objectAuthorId ?? $post->actorId;
+		}
+		$allowedActors = $this->batchAllowsForIds($actorIds);
+
 		$rows = [];
 		foreach ($local as $post) {
-			if ($this->postAllowed($post, $hidden)) {
+			if ($this->postAllowed($post, $hidden, $allowedActors)) {
 				$rows[] = ['at' => $post->publishedAt, 'key' => $post->id, 'row' => $post];
 			}
 		}
 		foreach ($remote as $post) {
-			if ($this->remoteAllowed($post, $viewerId, $hidden, $muted)) {
+			if ($this->remoteAllowed($post, $viewerId, $hidden, $muted, $allowedActors)) {
 				$rows[] = ['at' => $post->publishedAt, 'key' => $post->activityId, 'row' => $post];
 			}
 		}
@@ -479,10 +489,11 @@ final class TimelineService
 	 * assemblies without a hide store, matching the previous behaviour.
 	 *
 	 * @param list<string> $hidden
+	 * @param array<string, bool>|null $allowedActors precomputed batch decisions, null = per-actor checks
 	 */
-	private function postAllowed(Post $post, array $hidden): bool
+	private function postAllowed(Post $post, array $hidden, ?array $allowedActors = null): bool
 	{
-		if ($this->moderation?->allowsActor($post->authorId) === false) {
+		if (!$this->entryActorAllowed($allowedActors, $post->authorId)) {
 			return false;
 		}
 
@@ -501,13 +512,14 @@ final class TimelineService
 	 *
 	 * @param list<string>          $hidden
 	 * @param array<string, true>   $muted
+	 * @param array<string, bool>|null $allowedActors precomputed batch decisions, null = per-actor checks
 	 */
-	private function remoteAllowed(RemotePost $post, ?string $viewerId, array $hidden, array $muted): bool
+	private function remoteAllowed(RemotePost $post, ?string $viewerId, array $hidden, array $muted, ?array $allowedActors = null): bool
 	{
 		$authorId = $post->objectAuthorId ?? $post->actorId;
 
-		if ($this->moderation?->allowsActor($authorId) === false
-			|| $this->moderation?->allowsActor($post->actorId) === false
+		if (!$this->entryActorAllowed($allowedActors, $authorId)
+			|| !$this->entryActorAllowed($allowedActors, $post->actorId)
 		) {
 			return false;
 		}
@@ -592,11 +604,26 @@ final class TimelineService
 	private function onlyAllowedForViewer(array $posts, ?string $viewerId): array
 	{
 		$hidden = $viewerId === null ? [] : ($this->hiddenDomains?->domainsFor($viewerId) ?? []);
+		$allowedActors = $this->batchAllowsForIds(array_map(
+			static fn (Post $post): string => $post->authorId,
+			$posts,
+		));
 
 		return array_values(array_filter(
 			$posts,
-			fn (Post $post): bool => $this->postAllowed($post, $hidden),
+			fn (Post $post): bool => $this->postAllowed($post, $hidden, $allowedActors),
 		));
+	}
+
+	/**
+	 * @param list<string> $actorIds
+	 * @return array<string, bool>|null
+	 */
+	private function batchAllowsForIds(array $actorIds): ?array
+	{
+		return $this->moderation instanceof BatchModerationPolicy
+			? $this->moderation->allowsActors($actorIds)
+			: null;
 	}
 
 	public function clamp(int $limit): int
