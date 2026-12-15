@@ -558,6 +558,35 @@ describe('CoreApi local interactions', () => {
 		]);
 	});
 
+	it('boosts and unboosts a post', async () => {
+		const bridge = new FakeHostBridge({
+			responses: {
+				'POST /api/v1/posts/one/boost': {
+					status: 201,
+					body: JSON.stringify({
+						boost: {
+							id: 'boost-1',
+							user_id: 'alice',
+							post_id: 'one',
+							created_at: '2026-11-11T10:00:00Z',
+						},
+					}),
+				},
+				'DELETE /api/v1/posts/one/boost': { status: 204, body: '' },
+			},
+		});
+		const api = new CoreApi(bridge);
+
+		const boost = await api.boostPost('one');
+		expect(boost.id).toBe('boost-1');
+		expect(boost.post_id).toBe('one');
+		await expect(api.unboostPost('one')).resolves.toBeUndefined();
+		expect(bridge.calls.map((call) => `${call.method} ${call.path}`)).toEqual([
+			'POST /api/v1/posts/one/boost',
+			'DELETE /api/v1/posts/one/boost',
+		]);
+	});
+
 	it('rejects an empty or invalid poll vote before asking the bridge', async () => {
 		const bridge = new FakeHostBridge();
 		const api = new CoreApi(bridge);

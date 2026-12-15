@@ -10,6 +10,7 @@ import type {
 	AtprotoFeedGenerator,
 	AtprotoFeedPage,
 	AtprotoFeedSubscription,
+	Boost,
 	CreatePostInput,
 	Notification,
 	NotificationPage,
@@ -482,6 +483,25 @@ export class CoreApi {
 	/** Remove the viewer's bookmark from a post (no-op when absent). */
 	async unbookmarkPost(postId: string): Promise<Post> {
 		return this.engagementPost('DELETE', coreRoutes.postBookmark(postId));
+	}
+
+	/** Boost (share) a post; answers the created or stored boost. */
+	async boostPost(postId: string): Promise<Boost> {
+		const data = await this.request<{ boost?: unknown }>({
+			method: 'POST',
+			path: coreRoutes.postBoost(postId),
+		});
+
+		if (!isRecord(data) || !isRecord(data.boost)) {
+			throw new UiApiError(502, 'invalid_response', 'The boost response has no boost object.');
+		}
+
+		return data.boost as unknown as Boost;
+	}
+
+	/** Remove the viewer's boost from a post (no-op when absent). */
+	async unboostPost(postId: string): Promise<void> {
+		await this.request({ method: 'DELETE', path: coreRoutes.postBoost(postId) });
 	}
 
 	private async engagementPost(method: 'POST' | 'DELETE', path: string): Promise<Post> {

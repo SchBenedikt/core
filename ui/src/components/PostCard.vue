@@ -17,6 +17,7 @@ const emit = defineEmits<{
 	vote: [postId: string, choices: number[]];
 	favourite: [postId: string];
 	bookmark: [postId: string];
+	boost: [postId: string];
 }>();
 
 const selected = ref<number[]>([]);
@@ -222,6 +223,13 @@ function formatDate(value: string): string {
 				@click="emit('bookmark', post.id)"
 			>
 				{{ post.bookmarked ? 'Bookmarked' : 'Bookmark' }}
+			</button>
+			<button
+				type="button"
+				:aria-pressed="post.boosted === true"
+				@click="emit('boost', post.id)"
+			>
+				{{ post.boosted ? 'Boosted' : 'Boost' }}
 			</button>
 		</div>
 	</article>

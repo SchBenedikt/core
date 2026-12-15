@@ -179,6 +179,16 @@ export interface Post {
 	/** Viewer-scoped engagement flags, present on engagement responses. */
 	favourited?: boolean;
 	bookmarked?: boolean;
+	/** Set locally by hosts after a boost toggle; projections omit it. */
+	boosted?: boolean;
+}
+
+/** A boost (share) of a post, as the boost route answers it. */
+export interface Boost {
+	id: string;
+	user_id: string;
+	post_id: string;
+	created_at: string;
 }
 
 /**

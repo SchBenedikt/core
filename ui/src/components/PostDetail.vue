@@ -38,6 +38,25 @@ async function onBookmarkToggle(postId: string): Promise<void> {
 	}
 }
 
+async function onBoostToggle(postId: string): Promise<void> {
+	actionError.value = null;
+	const current = post.value;
+	if (current === null) {
+		return;
+	}
+	try {
+		if (current.boosted === true) {
+			await api.unboostPost(postId);
+			post.value = { ...current, boosted: false };
+		} else {
+			await api.boostPost(postId);
+			post.value = { ...current, boosted: true };
+		}
+	} catch (failure) {
+		actionError.value = toUiFailure(failure).message;
+	}
+}
+
 async function onVote(postId: string, choices: number[]): Promise<void> {
 	actionError.value = null;
 	try {
@@ -74,7 +93,7 @@ async function onComposerCreated(): Promise<void> {
 		</p>
 
 		<template v-else>
-			<PostCard :post="post" allow-voting allow-actions @vote="onVote" @favourite="onFavouriteToggle" @bookmark="onBookmarkToggle" />
+			<PostCard :post="post" allow-voting allow-actions @vote="onVote" @favourite="onFavouriteToggle" @bookmark="onBookmarkToggle" @boost="onBoostToggle" />
 			<p v-if="actionError" class="aloha-post-detail__error" role="alert">
 				{{ actionError }}
 			</p>
