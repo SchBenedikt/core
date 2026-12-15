@@ -53,6 +53,11 @@ use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\PostRepository;
 use AlohaSocial\Core\Domain\Post\PdoBookmarkRepository;
 use AlohaSocial\Core\Domain\Post\PdoBoostRepository;
+use AlohaSocial\Core\Domain\Post\InMemoryPostPinRepository;
+use AlohaSocial\Core\Domain\Post\PdoPostPinRepository;
+use AlohaSocial\Core\Domain\Post\PostPin;
+use AlohaSocial\Core\Domain\Post\PostPinRepository;
+use AlohaSocial\Core\Domain\Post\PostPinSchema;
 use AlohaSocial\Core\Domain\Post\PdoFavouriteRepository;
 use AlohaSocial\Core\Domain\Post\PdoPostRevisionRepository;
 use AlohaSocial\Core\Domain\Post\PostRevision;
@@ -645,7 +650,7 @@ final class CutoverImporterTest extends TestCase
 		return $dataset;
 	}
 
-	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository}> */
+	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository}> */
 	public static function v2Worlds(): array
 	{
 		$pdo = new PDO('sqlite::memory:');
@@ -663,6 +668,7 @@ final class CutoverImporterTest extends TestCase
 		FavouriteSchema::create($connection);
 		BoostSchema::create($connection);
 		BookmarkSchema::create($connection);
+		PostPinSchema::create($connection);
 		$clock = new FrozenClock(new DateTimeImmutable('2026-11-11T10:00:00Z'));
 
 		return [
@@ -680,6 +686,7 @@ final class CutoverImporterTest extends TestCase
 				new InMemoryFavouriteRepository(),
 				new InMemoryBoostRepository(),
 				new InMemoryBookmarkRepository(),
+				new InMemoryPostPinRepository(),
 			],
 			'pdo' => [
 				new PdoPdsRepository($connection),
@@ -695,6 +702,7 @@ final class CutoverImporterTest extends TestCase
 				new PdoFavouriteRepository($connection),
 				new PdoBoostRepository($connection),
 				new PdoBookmarkRepository($connection),
+				new PdoPostPinRepository($connection),
 			],
 		];
 	}
@@ -940,6 +948,105 @@ final class CutoverImporterTest extends TestCase
 		]];
 		$dataset['counts']['boosts'] = 1;
 		$dataset['counts']['bookmarks'] = 1;
+
+		return $dataset;
+	}
+
+	#[DataProvider('v2Worlds')]
+	public function testV4SectionsImportThroughTheirPorts(PdsRepository $pds, ?Connection $connection, PostRepository $posts, FollowerRepository $followers, FollowingRepository $following, ActivityLog $activityLog, JobQueue $queue, PostRevisionRepository $revisions, AttachmentRepository $media, ReactionRepository $reactions, FavouriteRepository $favourites, BoostRepository $boosts, BookmarkRepository $bookmarks, PostPinRepository $postPins): void
+	{
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins);
+		$dataset = $this->v4Dataset();
+
+		$report = $importer->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted(), json_encode($report->conflicts));
+		self::assertSame(1, $report->imported['polls'] ?? null);
+		self::assertSame(1, $report->imported['post_pins'] ?? null);
+		$post = $posts->find('post-1');
+		self::assertNotNull($post);
+		self::assertNotNull($post->poll);
+		self::assertSame(4, $post->poll->votesCount);
+		self::assertSame(4, $post->poll->votersCount);
+		self::assertSame('Yes', $post->poll->options[0]->title);
+		self::assertSame(3, $post->poll->options[0]->votesCount);
+		$pins = $postPins->forOwner('alice');
+		self::assertCount(1, $pins);
+		self::assertSame(1, $pins[0]->position);
+
+		$second = $importer->importJson($this->encode($dataset));
+		self::assertTrue($second->accepted());
+		self::assertSame(1, $second->skipped['polls'] ?? null);
+		self::assertSame(1, $second->skipped['post_pins'] ?? null);
+	}
+
+	public function testV4SectionsStayDeferredWithoutPorts(): void
+	{
+		$report = $this->importer(new InMemoryPdsRepository(), null)->importJson($this->encode($this->v4Dataset()));
+
+		self::assertTrue($report->accepted());
+		self::assertContains('polls', $report->deferredSections);
+		self::assertContains('post_pins', $report->deferredSections);
+	}
+
+	public function testAConflictingPinRollsBackWithARunner(): void
+	{
+		[$pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins] = self::v2Worlds()['pdo'];
+		assert($connection instanceof Connection);
+		$postPins->insert(new PostPin('alice', 'post-1', 2, Time::parse('2026-11-11T12:24:00Z')));
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins);
+
+		$report = $importer->importJson($this->encode($this->v4Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertTrue($report->rolledBack);
+		self::assertNull($posts->find('post-1'));
+		self::assertCount(1, $postPins->forOwner('alice'));
+	}
+
+	public function testAPinPositionClashIsReportedWithoutARunner(): void
+	{
+		$postPins = new InMemoryPostPinRepository();
+		$postPins->insert(new PostPin('alice', 'other-post', 1, Time::parse('2026-11-11T12:24:00Z')));
+		$posts = new InMemoryPostRepository();
+		$importer = new CutoverImporter(new CutoverValidator(), new InMemoryPdsRepository(), null, $posts, null, null, null, null, null, null, null, null, null, null, $postPins);
+
+		$report = $importer->importJson($this->encode($this->v4Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertSame(CutoverImportReport::STATUS_CONFLICT, $report->status());
+		self::assertNotEmpty($report->conflicts);
+		self::assertNotNull($posts->find('post-1')?->poll);
+	}
+
+	/**
+	 * The v3 dataset extended with a poll on post-1 and one pin.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function v4Dataset(): array
+	{
+		$dataset = $this->v3Dataset();
+		$dataset['polls'] = [[
+			'post_id' => 'post-1',
+			'options' => [
+				['title' => 'Yes', 'votes_count' => 3],
+				['title' => 'No', 'votes_count' => 1],
+			],
+			'multiple' => false,
+			'hide_totals' => false,
+			'expires_at' => '2026-11-18T10:00:00Z',
+			'votes_count' => 4,
+			'voters_count' => 4,
+		]];
+		$dataset['post_pins'] = [[
+			'user_id' => 'alice',
+			'post_id' => 'post-1',
+			'position' => 1,
+			'pinned_at' => '2026-11-11T12:25:00Z',
+		]];
+		$dataset['counts']['polls'] = 1;
+		$dataset['counts']['post_pins'] = 1;
 
 		return $dataset;
 	}

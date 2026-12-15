@@ -35,7 +35,11 @@ use AlohaSocial\Core\Domain\Post\Boost;
 use AlohaSocial\Core\Domain\Post\BoostRepository;
 use AlohaSocial\Core\Domain\Post\Favourite;
 use AlohaSocial\Core\Domain\Post\FavouriteRepository;
+use AlohaSocial\Core\Domain\Post\Poll;
+use AlohaSocial\Core\Domain\Post\PollOption;
 use AlohaSocial\Core\Domain\Post\Post;
+use AlohaSocial\Core\Domain\Post\PostPin;
+use AlohaSocial\Core\Domain\Post\PostPinRepository;
 use AlohaSocial\Core\Domain\Post\PostRepository;
 use AlohaSocial\Core\Domain\Post\PostRevision;
 use AlohaSocial\Core\Domain\Post\PostRevisionRepository;
@@ -140,6 +144,8 @@ final class CutoverImporter
 		'favourites',
 		'boosts',
 		'bookmarks',
+		'polls',
+		'post_pins',
 	];
 
 	public function __construct(
@@ -157,6 +163,7 @@ final class CutoverImporter
 		private readonly ?FavouriteRepository $favourites = null,
 		private readonly ?BoostRepository $boosts = null,
 		private readonly ?BookmarkRepository $bookmarks = null,
+		private readonly ?PostPinRepository $postPins = null,
 	) {
 	}
 
@@ -224,6 +231,8 @@ final class CutoverImporter
 			'favourites',
 			'boosts',
 			'bookmarks',
+			'polls',
+			'post_pins',
 		];
 		$imported = array_fill_keys($sections, 0);
 		$skipped = array_fill_keys($sections, 0);
@@ -310,6 +319,7 @@ final class CutoverImporter
 		$postImport = $this->importPosts($dataset, $imported, $skipped, $conflicts);
 		$postsDeferred = $postImport['posts'];
 		$quotesDeferred = $postImport['quotes'];
+		$pollsDeferred = $postImport['polls'];
 		$followersDeferred = $this->importFollowers($dataset, $imported, $skipped, $conflicts);
 		$followingDeferred = $this->importFollowing($dataset, $imported, $skipped, $conflicts);
 		$activityLogDeferred = $this->importActivityLog($dataset, $imported, $skipped);
@@ -320,6 +330,7 @@ final class CutoverImporter
 		$favouritesDeferred = $this->importFavourites($dataset, $imported, $skipped);
 		$boostsDeferred = $this->importBoosts($dataset, $imported, $skipped, $conflicts);
 		$bookmarksDeferred = $this->importBookmarks($dataset, $imported, $skipped, $conflicts);
+		$postPinsDeferred = $this->importPostPins($dataset, $imported, $skipped, $conflicts);
 
 		$extraDeferred = [];
 		if ($identityDeferred) {
@@ -377,6 +388,12 @@ final class CutoverImporter
 		}
 		if ($bookmarksDeferred && array_key_exists('bookmarks', $dataset)) {
 			$extraDeferred[] = 'bookmarks';
+		}
+		if ($pollsDeferred && array_key_exists('polls', $dataset)) {
+			$extraDeferred[] = 'polls';
+		}
+		if ($postPinsDeferred && array_key_exists('post_pins', $dataset)) {
+			$extraDeferred[] = 'post_pins';
 		}
 
 		$report = new CutoverImportReport(
@@ -1077,14 +1094,15 @@ final class CutoverImporter
 	 * @param array<string, int> $imported
 	 * @param array<string, int> $skipped
 	 * @param list<string> $conflicts
-	 * @return array{posts: bool, quotes: bool} deferred flags per section
+	 * @return array{posts: bool, quotes: bool, polls: bool} deferred flags per section
 	 */
 	private function importPosts(array $dataset, array &$imported, array &$skipped, array &$conflicts): array
 	{
 		$rows = $this->rows($dataset, 'posts');
 		$quoteRows = $this->rows($dataset, 'quotes');
+		$pollRows = $this->rows($dataset, 'polls');
 		if ($this->posts === null) {
-			return ['posts' => $rows !== [], 'quotes' => $quoteRows !== []];
+			return ['posts' => $rows !== [], 'quotes' => $quoteRows !== [], 'polls' => $pollRows !== []];
 		}
 
 		$quotesByPost = [];
@@ -1092,8 +1110,15 @@ final class CutoverImporter
 			$quotesByPost[(string) ($quoteRow['post_id'] ?? '')] = $quoteRow;
 		}
 
+		$pollsByPost = [];
+		foreach ($pollRows as $pollRow) {
+			$pollsByPost[(string) ($pollRow['post_id'] ?? '')] = $pollRow;
+		}
+
 		$deferred = false;
+		$pollsDeferred = false;
 		$quotedPostIds = [];
+		$polledPostIds = [];
 		foreach ($rows as $row) {
 			$visibility = Visibility::tryFrom((string) ($row['visibility'] ?? ''));
 			if ($visibility === null) {
@@ -1129,6 +1154,36 @@ final class CutoverImporter
 					$authorization = null;
 				}
 			}
+			// Polls fold into the post like quotes. The export carries
+			// aggregate counts only (option votes and totals), so the
+			// per-voter vote rows themselves are not reconstructable
+			// and stay behind on the source instance.
+			$poll = null;
+			$pollRow = $pollsByPost[(string) $row['id']] ?? null;
+			if ($pollRow !== null) {
+				$polledPostIds[(string) $row['id']] = true;
+				try {
+					$options = [];
+					if (is_array($pollRow['options'] ?? null)) {
+						foreach ($pollRow['options'] as $optionRow) {
+							if (is_array($optionRow)) {
+								$options[] = new PollOption((string) ($optionRow['title'] ?? ''), (int) ($optionRow['votes_count'] ?? 0));
+							}
+						}
+					}
+					$poll = new Poll(
+						$options,
+						(bool) ($pollRow['multiple'] ?? false),
+						(bool) ($pollRow['hide_totals'] ?? false),
+						Time::parse((string) $pollRow['expires_at']),
+						(int) ($pollRow['votes_count'] ?? 0),
+						(int) ($pollRow['voters_count'] ?? 0),
+					);
+				} catch (Throwable) {
+					$pollsDeferred = true;
+					$poll = null;
+				}
+			}
 			$post = new Post(
 				(string) $row['id'],
 				(string) $row['author_id'],
@@ -1140,6 +1195,7 @@ final class CutoverImporter
 				attachmentIds: $attachmentIds,
 				editedAt: isset($row['edited_at']) && is_string($row['edited_at']) ? Time::parse($row['edited_at']) : null,
 				revision: (int) ($row['revision'] ?? 1),
+				poll: $poll,
 				quotedObjectId: $quoteRow !== null ? (string) $quoteRow['quoted_url'] : null,
 				quoteState: $quoteState,
 				quoteAuthorizationId: $authorization,
@@ -1151,10 +1207,16 @@ final class CutoverImporter
 				if ($quoteRow !== null) {
 					$imported['quotes']++;
 				}
+				if ($poll !== null) {
+					$imported['polls']++;
+				}
 			} elseif ($this->samePost($existing, $post)) {
 				$skipped['posts']++;
 				if ($quoteRow !== null) {
 					$skipped['quotes']++;
+				}
+				if ($poll !== null) {
+					$skipped['polls']++;
 				}
 			} else {
 				$conflicts[] = 'Post ' . $post->id . ' already exists with different content.';
@@ -1169,8 +1231,15 @@ final class CutoverImporter
 				break;
 			}
 		}
+		foreach ($pollsByPost as $polledPostId => $pollRow) {
+			if (!isset($polledPostIds[$polledPostId])) {
+				$pollsDeferred = true;
 
-		return ['posts' => $deferred, 'quotes' => $quotesDeferred];
+				break;
+			}
+		}
+
+		return ['posts' => $deferred, 'quotes' => $quotesDeferred, 'polls' => $pollsDeferred];
 	}
 
 	private function samePost(Post $a, Post $b): bool
@@ -1186,7 +1255,33 @@ final class CutoverImporter
 			&& $a->attachmentIds === $b->attachmentIds
 			&& $a->quotedObjectId === $b->quotedObjectId
 			&& $a->quoteState === $b->quoteState
-			&& $a->quoteAuthorizationId === $b->quoteAuthorizationId;
+			&& $a->quoteAuthorizationId === $b->quoteAuthorizationId
+			&& $this->samePoll($a->poll, $b->poll);
+	}
+
+	private function samePoll(?Poll $a, ?Poll $b): bool
+	{
+		if ($a === null || $b === null) {
+			return $a === $b;
+		}
+		if (
+			$a->multiple !== $b->multiple
+			|| $a->hideTotals !== $b->hideTotals
+			|| $a->votesCount !== $b->votesCount
+			|| $a->votersCount !== $b->votersCount
+			|| Time::format($a->expiresAt) !== Time::format($b->expiresAt)
+			|| count($a->options) !== count($b->options)
+		) {
+			return false;
+		}
+		foreach ($a->options as $index => $option) {
+			$other = $b->options[$index];
+			if ($option->title !== $other->title || $option->votesCount !== $other->votesCount) {
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	private function sameNullableTime(?DateTimeImmutable $a, ?DateTimeImmutable $b): bool
@@ -1729,6 +1824,67 @@ final class CutoverImporter
 		}
 
 		return false;
+	}
+
+	/**
+	 * Import owner-scoped profile pins. Both the (owner, post) pair
+	 * and the (owner, position) slot are identities: a stored row
+	 * matching either with different remaining fields conflicts.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importPostPins(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'post_pins');
+		if ($this->postPins === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			try {
+				$pin = new PostPin(
+					(string) $row['user_id'],
+					(string) $row['post_id'],
+					(int) $row['position'],
+					Time::parse((string) $row['pinned_at']),
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = $this->postPins->find($pin->ownerId, $pin->postId);
+			if ($existing !== null) {
+				if ($existing->position === $pin->position && Time::format($existing->pinnedAt) === Time::format($pin->pinnedAt)) {
+					$skipped['post_pins']++;
+				} else {
+					$conflicts[] = 'Post pin ' . $pin->ownerId . ' -> ' . $pin->postId . ' already exists with different state.';
+				}
+
+			continue;
+			}
+			$positionTaken = false;
+			foreach ($this->postPins->forOwner($pin->ownerId) as $storedPin) {
+				if ($storedPin->position === $pin->position) {
+					$positionTaken = true;
+
+					break;
+				}
+			}
+			if ($positionTaken) {
+				$conflicts[] = 'Pin position ' . $pin->position . ' for ' . $pin->ownerId . ' is already taken in the destination.';
+
+				continue;
+			}
+			$this->postPins->insert($pin);
+			$imported['post_pins']++;
+		}
+
+		return $deferred;
 	}
 
 	/**
