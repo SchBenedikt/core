@@ -217,7 +217,11 @@ Remote poll reads and votes are supported for cached Questions when the local
 account follows the author and the poll has not expired. They use the shared
 ActivityPub poll lifecycle and signed delivery. A host without remote actor
 lookup or delivery configured returns `503` rather than reporting a vote as
-successful. Poll creation still does not federate ActivityPub Questions.
+successful. Locally created polls federate as ActivityPub `Question`
+objects (`oneOf`/`anyOf` options with reply-count totals, `endTime`,
+`votersCount`), and signed inbound vote replies on them are recorded
+idempotently against the local poll after audience, expiry and option
+checks.
 
 The follow/unfollow routes also accept a remote actor URL. The host must
 provide the guarded remote actor fetcher and signed federation delivery; a new
@@ -753,10 +757,9 @@ an accepted follow of the Question author; other requests receive `404`.
 Remote votes use the existing signed ActivityPub `Create(Note)` delivery. A
 host without remote actor lookup/delivery configured receives `503
 delivery_unavailable` instead of a successful-looking vote. This endpoint
-does not fetch Questions itself, and poll creation still does not federate a
-Question.
-
-Poll creation does not federate an ActivityPub `Question` in this slice.
+does not fetch Questions itself. Locally created polls do federate: the
+`Create` activity carries a `Question` object, and signed vote replies on
+it are recorded against the local poll.
 
 `DELETE /statuses/{id}` soft-deletes the caller's status and returns `204`.
 Another account's status, a missing status or an already deleted status is
