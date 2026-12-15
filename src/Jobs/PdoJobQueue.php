@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Jobs;
 
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Db\Connection;
+use AlohaSocial\Core\Support\ErrorRedactor;
 use AlohaSocial\Core\Support\IdGenerator;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
@@ -21,10 +22,6 @@ use UnexpectedValueException;
 use function get_class;
 use function is_array;
 use function is_string;
-use function parse_url;
-use function preg_replace;
-use function preg_replace_callback;
-use function strtolower;
 use function substr;
 
 /**
@@ -399,31 +396,7 @@ final class PdoJobQueue implements ImportableJobQueue, LeaseRenewableJobQueue
 	 */
 	private static function errorLabel(Throwable $error): string
 	{
-		$message = preg_replace_callback(
-			'~[a-z][a-z0-9+.-]*://[^\s<>"\']+~i',
-			static function (array $match): string {
-				$parts = parse_url($match[0]);
-				if (!is_array($parts) || !isset($parts['scheme'], $parts['host'])) {
-					return '[redacted]';
-				}
-				$path = $parts['path'] ?? '';
-
-				return strtolower((string) $parts['scheme']) . '://' . strtolower((string) $parts['host']) . $path;
-			},
-			$error->getMessage(),
-		) ?? $error->getMessage();
-		$message = preg_replace(
-			'/(authorization|cookie|set-cookie|x-api-key)\s*[:=]\s*[^\r\n,;]+/i',
-			'$1: [redacted]',
-			$message,
-		) ?? $message;
-		$message = preg_replace('/\bBearer\s+[A-Za-z0-9._~+\/=-]+/i', 'Bearer [redacted]', $message) ?? $message;
-		$message = preg_replace(
-			'/(["\']?(?:password|passwd|secret|client_secret|access_token|refresh_token|api_key|apikey|private_key|token)["\']?\s*[:=]\s*)["\']?[^"\'\s,;&}]+/i',
-			'$1[redacted]',
-			$message,
-		) ?? $message;
-		$message = preg_replace('/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/', '[redacted]', $message) ?? $message;
+		$message = ErrorRedactor::text($error->getMessage(), 200);
 
 		return substr(get_class($error) . ': ' . $message, 0, 200);
 	}

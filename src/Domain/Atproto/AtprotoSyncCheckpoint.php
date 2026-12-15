@@ -9,11 +9,11 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Domain\Atproto;
 
+use AlohaSocial\Core\Support\ErrorRedactor;
 use DateTimeImmutable;
 use InvalidArgumentException;
 
 use function mb_strlen;
-use function mb_substr;
 use function trim;
 
 /**
@@ -112,11 +112,14 @@ final readonly class AtprotoSyncCheckpoint
 
 	private static function boundedError(string $error): string
 	{
-		$error = trim($error);
+		// The stored error is displayed by host diagnostics and metrics, so
+		// credential-shaped material is scrubbed here — the value object is
+		// the one boundary every writer passes through.
+		$error = ErrorRedactor::text(trim($error), self::MAX_ERROR_LENGTH);
 		if ($error === '') {
 			$error = 'The AT Protocol source failed.';
 		}
 
-		return mb_substr($error, 0, self::MAX_ERROR_LENGTH);
+		return $error;
 	}
 }
