@@ -252,6 +252,12 @@ use function trim;
  * importer can recreate identities and replay commits from the
  * export alone. Version-19 exports validate exactly as before.
  *
+ * Version 21 adds the optional full `payload` on `queue` rows: the
+ * flattened v1 fields (activity type/id, inbox, key id) cannot
+ * reconstruct a runnable delivery job, so an importer can only
+ * restore queue rows that carry their payload. Version-20 exports
+ * validate exactly as before.
+ *
  * Version 4 adds `polls` (one poll per known post, with the domain's
  * option-count/title/count rules) and `post_pins` (known user and
  * post per pin, explicit positions contiguous from one per user, so
@@ -283,7 +289,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -542,6 +548,10 @@ final class CutoverValidator
 
 			if ($version >= 20) {
 				$this->validateVersionTwenty($dataset, $violations, $counts);
+			}
+
+			if ($version >= 21) {
+				$this->validateVersionTwentyOne($dataset, $violations);
 			}
 
 			$this->validateCounts($dataset, $violations, $counts);
@@ -6981,6 +6991,37 @@ final class CutoverValidator
 			);
 		}
 		$blockKeys[$key] = true;
+	}
+
+	/**
+	 * Version 21 section: the optional full job payload on queue rows.
+	 * The flattened v1 fields cannot reconstruct a runnable job, so
+	 * an importer restores only rows that carry their payload; when
+	 * present it must be an array (its contents are the queue's own
+	 * contract, validated again by the job handler at run time).
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param list<MigrationViolation> $violations
+	 */
+	private function validateVersionTwentyOne(array $dataset, array &$violations): void
+	{
+		foreach ($this->optionalRecords($dataset, 'queue') as $index => $entry) {
+			$record = 'queue[' . $index . ']';
+			$row = $this->record($entry, $record);
+			if (!array_key_exists('payload', $row)) {
+				continue;
+			}
+			if (!is_array($row['payload'])) {
+				$payloadType = gettype($row['payload']);
+				$violations[] = new MigrationViolation(
+					$record,
+					'payload',
+					'A queued job payload must be an array when present.',
+					'an array payload',
+					$payloadType,
+				);
+			}
+		}
 	}
 
 	/**
