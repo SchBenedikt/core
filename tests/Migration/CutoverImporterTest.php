@@ -16,6 +16,16 @@ use AlohaSocial\Core\Domain\Atproto\Pds\PdsRepository;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsSchema;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdoPdsRepository;
 use AlohaSocial\Core\Domain\Federation\ActivityLog;
+use AlohaSocial\Core\Domain\Federation\Block;
+use AlohaSocial\Core\Domain\Federation\BlockRepository;
+use AlohaSocial\Core\Domain\Federation\BlockSchema;
+use AlohaSocial\Core\Domain\Federation\InMemoryBlockRepository;
+use AlohaSocial\Core\Domain\Federation\InMemoryMuteRepository;
+use AlohaSocial\Core\Domain\Federation\Mute;
+use AlohaSocial\Core\Domain\Federation\MuteRepository;
+use AlohaSocial\Core\Domain\Federation\MuteSchema;
+use AlohaSocial\Core\Domain\Federation\PdoBlockRepository;
+use AlohaSocial\Core\Domain\Federation\PdoMuteRepository;
 use AlohaSocial\Core\Domain\Federation\ActivityLogSchema;
 use AlohaSocial\Core\Domain\Federation\FollowerRepository;
 use AlohaSocial\Core\Domain\Federation\FollowerSchema;
@@ -650,7 +660,7 @@ final class CutoverImporterTest extends TestCase
 		return $dataset;
 	}
 
-	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository}> */
+	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository}> */
 	public static function v2Worlds(): array
 	{
 		$pdo = new PDO('sqlite::memory:');
@@ -669,6 +679,8 @@ final class CutoverImporterTest extends TestCase
 		BoostSchema::create($connection);
 		BookmarkSchema::create($connection);
 		PostPinSchema::create($connection);
+		BlockSchema::create($connection);
+		MuteSchema::create($connection);
 		$clock = new FrozenClock(new DateTimeImmutable('2026-11-11T10:00:00Z'));
 
 		return [
@@ -687,6 +699,8 @@ final class CutoverImporterTest extends TestCase
 				new InMemoryBoostRepository(),
 				new InMemoryBookmarkRepository(),
 				new InMemoryPostPinRepository(),
+				new InMemoryBlockRepository(),
+				new InMemoryMuteRepository(),
 			],
 			'pdo' => [
 				new PdoPdsRepository($connection),
@@ -703,6 +717,8 @@ final class CutoverImporterTest extends TestCase
 				new PdoBoostRepository($connection),
 				new PdoBookmarkRepository($connection),
 				new PdoPostPinRepository($connection),
+				new PdoBlockRepository($connection),
+				new PdoMuteRepository($connection),
 			],
 		];
 	}
@@ -1047,6 +1063,95 @@ final class CutoverImporterTest extends TestCase
 		]];
 		$dataset['counts']['polls'] = 1;
 		$dataset['counts']['post_pins'] = 1;
+
+		return $dataset;
+	}
+
+	#[DataProvider('v2Worlds')]
+	public function testV5SectionsImportThroughTheirPorts(PdsRepository $pds, ?Connection $connection, PostRepository $posts, FollowerRepository $followers, FollowingRepository $following, ActivityLog $activityLog, JobQueue $queue, PostRevisionRepository $revisions, AttachmentRepository $media, ReactionRepository $reactions, FavouriteRepository $favourites, BoostRepository $boosts, BookmarkRepository $bookmarks, PostPinRepository $postPins, BlockRepository $blocks, MuteRepository $mutes): void
+	{
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes);
+		$dataset = $this->v5Dataset();
+
+		$report = $importer->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted(), json_encode($report->conflicts));
+		self::assertSame(1, $report->imported['blocks'] ?? null);
+		self::assertSame(1, $report->imported['mutes'] ?? null);
+		self::assertNotNull($blocks->findByActor('alice', 'https://remote.example/users/bob'));
+		$mute = $mutes->find('alice', 'https://remote.example/users/carol');
+		self::assertNotNull($mute);
+		self::assertTrue($mute->notifications);
+		self::assertNotNull($mute->expiresAt);
+
+		$second = $importer->importJson($this->encode($dataset));
+		self::assertTrue($second->accepted());
+		self::assertSame(1, $second->skipped['blocks'] ?? null);
+		self::assertSame(1, $second->skipped['mutes'] ?? null);
+	}
+
+	public function testV5SectionsStayDeferredWithoutPorts(): void
+	{
+		$report = $this->importer(new InMemoryPdsRepository(), null)->importJson($this->encode($this->v5Dataset()));
+
+		self::assertTrue($report->accepted());
+		self::assertContains('blocks', $report->deferredSections);
+		self::assertContains('mutes', $report->deferredSections);
+	}
+
+	public function testAConflictingBlockRollsBackWithARunner(): void
+	{
+		[$pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes] = self::v2Worlds()['pdo'];
+		assert($connection instanceof Connection);
+		$blocks->insert(new Block('block-other', 'alice', 'https://remote.example/users/bob', Time::parse('2026-11-11T12:29:00Z')));
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes);
+
+		$report = $importer->importJson($this->encode($this->v5Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertTrue($report->rolledBack);
+		self::assertNull($posts->find('post-1'));
+		self::assertSame(1, $blocks->count('alice'));
+	}
+
+	public function testAConflictingMuteIsReportedWithoutARunner(): void
+	{
+		$mutes = new InMemoryMuteRepository();
+		$mutes->save(new Mute('alice', 'https://remote.example/users/carol', false, Time::parse('2026-11-11T12:35:00Z')));
+		$blocks = new InMemoryBlockRepository();
+		$importer = new CutoverImporter(new CutoverValidator(), new InMemoryPdsRepository(), null, new InMemoryPostRepository(), null, null, null, null, null, null, null, null, null, null, null, $blocks, $mutes);
+
+		$report = $importer->importJson($this->encode($this->v5Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertSame(CutoverImportReport::STATUS_CONFLICT, $report->status());
+		self::assertNotNull($blocks->findByActor('alice', 'https://remote.example/users/bob'));
+		self::assertFalse($mutes->find('alice', 'https://remote.example/users/carol')?->notifications);
+	}
+
+	/**
+	 * The v4 dataset extended with one block and one mute.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function v5Dataset(): array
+	{
+		$dataset = $this->v4Dataset();
+		$dataset['blocks'] = [[
+			'id' => 'block-1',
+			'local_user_id' => 'alice',
+			'actor_id' => 'https://remote.example/users/bob',
+			'blocked_at' => '2026-11-11T12:30:00Z',
+		]];
+		$dataset['mutes'] = [[
+			'user_id' => 'alice',
+			'actor_id' => 'https://remote.example/users/carol',
+			'notifications' => true,
+			'created_at' => '2026-11-11T12:35:00Z',
+			'expires_at' => '2026-12-11T12:35:00Z',
+		]];
+		$dataset['counts']['blocks'] = 1;
+		$dataset['counts']['mutes'] = 1;
 
 		return $dataset;
 	}

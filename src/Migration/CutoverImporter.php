@@ -18,6 +18,10 @@ use AlohaSocial\Core\Domain\Atproto\Pds\PdsPlcOperation;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRecord;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRepository;
 use AlohaSocial\Core\Domain\Federation\ActivityLog;
+use AlohaSocial\Core\Domain\Federation\Block;
+use AlohaSocial\Core\Domain\Federation\BlockRepository;
+use AlohaSocial\Core\Domain\Federation\Mute;
+use AlohaSocial\Core\Domain\Federation\MuteRepository;
 use AlohaSocial\Core\Domain\Federation\FollowedActor;
 use AlohaSocial\Core\Domain\Federation\Follower;
 use AlohaSocial\Core\Domain\Federation\FollowerRepository;
@@ -146,6 +150,8 @@ final class CutoverImporter
 		'bookmarks',
 		'polls',
 		'post_pins',
+		'blocks',
+		'mutes',
 	];
 
 	public function __construct(
@@ -164,6 +170,8 @@ final class CutoverImporter
 		private readonly ?BoostRepository $boosts = null,
 		private readonly ?BookmarkRepository $bookmarks = null,
 		private readonly ?PostPinRepository $postPins = null,
+		private readonly ?BlockRepository $blocks = null,
+		private readonly ?MuteRepository $mutes = null,
 	) {
 	}
 
@@ -233,6 +241,8 @@ final class CutoverImporter
 			'bookmarks',
 			'polls',
 			'post_pins',
+			'blocks',
+			'mutes',
 		];
 		$imported = array_fill_keys($sections, 0);
 		$skipped = array_fill_keys($sections, 0);
@@ -331,6 +341,8 @@ final class CutoverImporter
 		$boostsDeferred = $this->importBoosts($dataset, $imported, $skipped, $conflicts);
 		$bookmarksDeferred = $this->importBookmarks($dataset, $imported, $skipped, $conflicts);
 		$postPinsDeferred = $this->importPostPins($dataset, $imported, $skipped, $conflicts);
+		$blocksDeferred = $this->importBlocks($dataset, $imported, $skipped, $conflicts);
+		$mutesDeferred = $this->importMutes($dataset, $imported, $skipped, $conflicts);
 
 		$extraDeferred = [];
 		if ($identityDeferred) {
@@ -394,6 +406,12 @@ final class CutoverImporter
 		}
 		if ($postPinsDeferred && array_key_exists('post_pins', $dataset)) {
 			$extraDeferred[] = 'post_pins';
+		}
+		if ($blocksDeferred && array_key_exists('blocks', $dataset)) {
+			$extraDeferred[] = 'blocks';
+		}
+		if ($mutesDeferred && array_key_exists('mutes', $dataset)) {
+			$extraDeferred[] = 'mutes';
 		}
 
 		$report = new CutoverImportReport(
@@ -1885,6 +1903,93 @@ final class CutoverImporter
 		}
 
 		return $deferred;
+	}
+
+	/**
+	 * Import per-user actor blocks. The (user, actor) pair and the
+	 * block id are both identities in the export; a stored row
+	 * matching either with different remaining fields conflicts.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importBlocks(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'blocks');
+		if ($this->blocks === null) {
+			return $rows !== [];
+		}
+
+		foreach ($rows as $row) {
+			$block = new Block(
+				(string) $row['id'],
+				(string) $row['local_user_id'],
+				(string) $row['actor_id'],
+				Time::parse((string) $row['blocked_at']),
+			);
+			$existing = $this->blocks->findByActor($block->localUserId, $block->actorId)
+				?? $this->blocks->findById($block->id);
+			if ($existing === null) {
+				$this->blocks->insert($block);
+				$imported['blocks']++;
+			} elseif (
+				$existing->id === $block->id
+				&& $existing->localUserId === $block->localUserId
+				&& $existing->actorId === $block->actorId
+				&& Time::format($existing->blockedAt) === Time::format($block->blockedAt)
+			) {
+				$skipped['blocks']++;
+			} else {
+				$conflicts[] = 'Block ' . $block->localUserId . ' -> ' . $block->actorId . ' already exists with different state.';
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Import per-user mutes. `save()` is an upsert in the port, so
+	 * the equality guard runs first: a stored pair with different
+	 * settings conflicts instead of being silently overwritten.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importMutes(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'mutes');
+		if ($this->mutes === null) {
+			return $rows !== [];
+		}
+
+		foreach ($rows as $row) {
+			$mute = new Mute(
+				(string) $row['user_id'],
+				(string) $row['actor_id'],
+				(bool) ($row['notifications'] ?? false),
+				Time::parse((string) $row['created_at']),
+				isset($row['expires_at']) && is_string($row['expires_at']) ? Time::parse($row['expires_at']) : null,
+			);
+			$existing = $this->mutes->find($mute->userId, $mute->actorId);
+			if ($existing === null) {
+				$this->mutes->save($mute);
+				$imported['mutes']++;
+			} elseif (
+				$existing->notifications === $mute->notifications
+				&& Time::format($existing->createdAt) === Time::format($mute->createdAt)
+				&& $this->sameNullableTime($existing->expiresAt, $mute->expiresAt)
+			) {
+				$skipped['mutes']++;
+			} else {
+				$conflicts[] = 'Mute ' . $mute->userId . ' -> ' . $mute->actorId . ' already exists with different settings.';
+			}
+		}
+
+		return false;
 	}
 
 	/**
