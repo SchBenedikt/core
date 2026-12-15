@@ -40,8 +40,9 @@ use const JSON_UNESCAPED_UNICODE;
  * `v3` by the version-3 sections (boosts, bookmarks), `v4` by the
  * version-4 sections (polls, post_pins), `v5` by the version-5 sections
  * (blocks, mutes), `v6` by the version-6 sections (account lists,
- * followed hashtags), `inventory-only` by none of them (the host still
- * has to preserve it, but the neutral validator cannot see it yet).
+ * followed hashtags), `v7` by the version-7 sections (notifications),
+ * `inventory-only` by none of them (the host still has to preserve it,
+ * but the neutral validator cannot see it yet).
  */
 final class MigrationInventory
 {
@@ -273,7 +274,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_notification, social_notification_policy, social_notification_sender and social_conversation_mute',
 				self::STATUS_SUPPORTED,
-				'inventory-only',
+				'v7',
 			),
 			self::entry(
 				'polls',
