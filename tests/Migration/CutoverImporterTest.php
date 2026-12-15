@@ -113,7 +113,9 @@ use AlohaSocial\Core\Domain\Interaction\InMemoryReactionRepository;
 use AlohaSocial\Core\Domain\Interaction\PdoReactionRepository;
 use AlohaSocial\Core\Domain\Interaction\ReactionRepository;
 use AlohaSocial\Core\Domain\Interaction\ReactionSchema;
+use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Media\AttachmentRepository;
+use AlohaSocial\Core\Domain\Media\MediaProcessingState;
 use AlohaSocial\Core\Domain\Media\AttachmentSchema;
 use AlohaSocial\Core\Domain\Media\InMemoryAttachmentRepository;
 use AlohaSocial\Core\Domain\Media\PdoAttachmentRepository;
@@ -2132,6 +2134,83 @@ final class CutoverImporterTest extends TestCase
 			'created_at' => '2026-11-01T09:00:00Z',
 		]];
 		$dataset['counts']['profile_metadata'] = 1;
+
+		return $dataset;
+	}
+
+	#[DataProvider('v2Worlds')]
+	public function testV15SectionsImportThroughTheirPorts(PdsRepository $pds, ?Connection $connection, PostRepository $posts, FollowerRepository $followers, FollowingRepository $following, ActivityLog $activityLog, JobQueue $queue, PostRevisionRepository $revisions, AttachmentRepository $media, ReactionRepository $reactions, FavouriteRepository $favourites, BoostRepository $boosts, BookmarkRepository $bookmarks, PostPinRepository $postPins, BlockRepository $blocks, MuteRepository $mutes, AccountListRepository $accountLists, FollowedHashtagRepository $followedHashtags, NotificationRepository $notifications, ScheduledPostRepository $scheduledPosts, StoryRepository $stories, MediaCollectionRepository $mediaCollections, FilterRuleRepository $filterRules, AccountMoveRepository $accountMoves, ReportRepository $reports, ModerationActionRepository $moderationActions, HeldPostRepository $heldPosts, LocalActorProfileProvider $profileProvider, LocalActorProfileWriter $profileWriter): void
+	{
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules, $accountMoves, $reports, $moderationActions, $heldPosts, $profileProvider, $profileWriter);
+		$dataset = $this->v15Dataset();
+
+		$report = $importer->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted(), json_encode($report->conflicts));
+		self::assertSame(1, $report->imported['media_processing'] ?? null);
+		$stored = $media->find('att-1');
+		self::assertNotNull($stored);
+		self::assertSame(MediaProcessingState::Failed, $stored->processingState);
+		self::assertSame(2, $stored->processingAttempts);
+		self::assertSame('transcode exploded', $stored->processingError);
+
+		$second = $importer->importJson($this->encode($dataset));
+		self::assertTrue($second->accepted());
+		self::assertSame(1, $second->skipped['media_processing'] ?? null);
+	}
+
+	public function testV15SectionsStayDeferredWithoutPorts(): void
+	{
+		$report = $this->importer(new InMemoryPdsRepository(), null)->importJson($this->encode($this->v15Dataset()));
+
+		self::assertTrue($report->accepted());
+		self::assertContains('media_processing', $report->deferredSections);
+	}
+
+	public function testAMediaConflictRollsBackProcessingWithARunner(): void
+	{
+		[$pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules, $accountMoves, $reports, $moderationActions, $heldPosts, $profileProvider, $profileWriter] = self::v2Worlds()['pdo'];
+		assert($connection instanceof Connection);
+		$media->insert(new Attachment('att-1', 'alice', 'attachments/other.webp', 'media/att-1/thumbnail.webp', 'image/webp', 800, 600, 1024, 'A sunset over the harbour', Time::parse('2026-11-11T10:05:00Z')));
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules, $accountMoves, $reports, $moderationActions, $heldPosts, $profileProvider, $profileWriter);
+
+		$report = $importer->importJson($this->encode($this->v15Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertTrue($report->rolledBack);
+		self::assertNull($posts->find('post-1'));
+		self::assertSame(MediaProcessingState::Ready, $media->find('att-1')?->processingState);
+	}
+
+	public function testAMediaConflictLeavesProcessingAppliedWithoutARunner(): void
+	{
+		$media = new InMemoryAttachmentRepository();
+		$media->insert(new Attachment('att-1', 'alice', 'attachments/other.webp', 'media/att-1/thumbnail.webp', 'image/webp', 800, 600, 1024, 'A sunset over the harbour', Time::parse('2026-11-11T10:05:00Z')));
+		$importer = new CutoverImporter(new CutoverValidator(), new InMemoryPdsRepository(), null, new InMemoryPostRepository(), null, null, null, null, null, $media);
+
+		$report = $importer->importJson($this->encode($this->v15Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertSame(CutoverImportReport::STATUS_CONFLICT, $report->status());
+		self::assertSame(MediaProcessingState::Failed, $media->find('att-1')?->processingState);
+	}
+
+	/**
+	 * The v14 dataset extended with the exported processing state
+	 * of att-1 (failed after two attempts).
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function v15Dataset(): array
+	{
+		$dataset = $this->v14Dataset();
+		$dataset['media_processing'] = [[
+			'attachment_id' => 'att-1',
+			'state' => 'failed',
+			'attempts' => 2,
+			'error' => 'transcode exploded',
+		]];
+		$dataset['counts']['media_processing'] = 1;
 
 		return $dataset;
 	}
