@@ -336,6 +336,71 @@ final class CutoverImporterTest extends TestCase
 		return $dataset;
 	}
 
+	#[DataProvider('repositories')]
+	public function testADeletionEventTearsDownTheImportedIdentity(PdsRepository $repository, ?Connection $connection): void
+	{
+		$dataset = $this->replayDataset();
+		$dataset['atproto_pds_events'][] = [
+			'seq' => 4,
+			'did' => 'did:plc:alice',
+			'commit_cid' => '',
+			'rev' => '',
+			'since_rev' => 'deleted',
+			'ops' => [],
+			'blocks' => '',
+			'blobs' => [],
+			'created_at' => '2026-11-11T14:47:00Z',
+		];
+		$dataset['counts']['atproto_pds_events'] = 3;
+
+		$report = $this->importer($repository, $connection)->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted());
+		self::assertSame(3, $report->imported['atproto_pds_events'] ?? null);
+		self::assertNull($repository->identityByDid('did:plc:alice'));
+		self::assertSame([], $repository->keys('did:plc:alice'));
+		self::assertSame(0, $repository->countRecords('did:plc:alice'));
+		self::assertSame([], $repository->commits('did:plc:alice'));
+		self::assertNull($repository->blob('did:plc:alice', $this->blobCid()));
+		// PLC directory history survives the teardown, like the events.
+		self::assertCount(1, $repository->plcOperations('did:plc:alice'));
+		$events = $repository->eventsAfter(0, 100);
+		$last = $events[array_key_last($events)];
+		self::assertSame('', $last->rev);
+		self::assertSame('deleted', $last->sinceRev);
+
+		// A re-import replays the same lifecycle and converges to the
+		// same final state: no identity, PLC history intact.
+		$second = $this->importer($repository, $connection)->importJson($this->encode($dataset));
+		self::assertTrue($second->accepted());
+		self::assertNull($repository->identityByDid('did:plc:alice'));
+		self::assertCount(1, $repository->plcOperations('did:plc:alice'));
+	}
+
+	#[DataProvider('repositories')]
+	public function testADeletionIsDeferredWhenTheCommitReplayStopped(PdsRepository $repository, ?Connection $connection): void
+	{
+		$dataset = $this->replayDataset();
+		$dataset['atproto_pds_events'] = [[
+			'seq' => 4,
+			'did' => 'did:plc:alice',
+			'commit_cid' => '',
+			'rev' => '',
+			'since_rev' => 'deleted',
+			'ops' => [],
+			'blocks' => '',
+			'blobs' => [],
+			'created_at' => '2026-11-11T14:47:00Z',
+		]];
+		$dataset['counts']['atproto_pds_events'] = 1;
+
+		$report = $this->importer($repository, $connection)->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted());
+		self::assertContains('atproto_pds_events', $report->deferredSections);
+		self::assertNotNull($repository->identityByDid('did:plc:alice'));
+	}
+
 	private function importer(PdsRepository $repository, ?Connection $connection): CutoverImporter
 	{
 		return new CutoverImporter(new CutoverValidator(), $repository, $connection);

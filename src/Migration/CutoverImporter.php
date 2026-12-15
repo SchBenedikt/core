@@ -66,9 +66,10 @@ use const JSON_THROW_ON_ERROR;
  * event, a record block) stops that DID's import at a consistent
  * boundary and is reported deferred, never silently skipped:
  * every section present in the export is either imported or named
- * in the report. Account-deletion events and firehose sequences
- * are not replayed yet. Accounts are host-owned (ADR 0006) and
- * never written by the core importer.
+ * in the report. Account-deletion events replay last, tearing
+ * the identity down through the repository port after its
+ * commits, blobs and references landed. Accounts are host-owned
+ * (ADR 0006) and never written by the core importer.
  */
 final class CutoverImporter
 {
@@ -157,7 +158,6 @@ final class CutoverImporter
 		$replay = $this->replayCommits($dataset, $imported, $skipped, $conflicts);
 		$replayDeferred = $replay['deferred'];
 		$blobReferencesDeferred = $this->reconcileBlobReferences($dataset, $imported, $skipped, $conflicts, $replay['byDid']);
-		$this->importSequences($dataset, $imported, $skipped);
 
 		$operations = [];
 		foreach ($this->rows($dataset, 'atproto_pds_plc_operations') as $row) {
@@ -223,6 +223,12 @@ final class CutoverImporter
 			$imported['atproto_pds_blobs']++;
 		}
 
+		// Deletions replay after every other write for the DID (commits,
+		// references, PLC operations, blobs), so the teardown removes
+		// the final state; sequences restore last of all.
+		$deletionDeferred = $this->replayDeletions($dataset, $imported, $skipped, $replay['byDid']);
+		$this->importSequences($dataset, $imported, $skipped);
+
 		$extraDeferred = [];
 		if ($identityDeferred) {
 			foreach (['atproto_pds_identities', 'atproto_pds_keys', 'atproto_pds_commits', 'atproto_pds_blocks'] as $section) {
@@ -240,6 +246,9 @@ final class CutoverImporter
 		}
 		if ($blobReferencesDeferred && array_key_exists('atproto_pds_blob_refs', $dataset)) {
 			$extraDeferred[] = 'atproto_pds_blob_refs';
+		}
+		if ($deletionDeferred && array_key_exists('atproto_pds_events', $dataset) && !in_array('atproto_pds_events', $extraDeferred, true)) {
+			$extraDeferred[] = 'atproto_pds_events';
 		}
 
 		$report = new CutoverImportReport(
@@ -411,6 +420,7 @@ final class CutoverImporter
 			$imported['atproto_pds_identities']++;
 			$imported['atproto_pds_keys'] += 2;
 			$imported['atproto_pds_commits']++;
+
 			$imported['atproto_pds_blocks'] += count($blocks);
 		}
 
@@ -446,12 +456,6 @@ final class CutoverImporter
 		}
 
 		$deferred = false;
-		$deletedDids = [];
-		foreach ($eventRows as $eventRow) {
-			if ((string) ($eventRow['rev'] ?? '') === '') {
-				$deletedDids[(string) ($eventRow['did'] ?? '')] = true;
-			}
-		}
 
 		$blocksByDid = [];
 		foreach ($this->rows($dataset, 'atproto_pds_blocks') as $blockRow) {
@@ -496,7 +500,7 @@ final class CutoverImporter
 
 		$deferredByDid = [];
 		foreach ($commitsByDid as $did => $commitsForDid) {
-			$deferredByDid[$did] = isset($deletedDids[$did]);
+			$deferredByDid[$did] = false;
 			$identity = $this->pds->identityByDid($did);
 			if ($identity === null) {
 				$deferred = true;
@@ -521,6 +525,9 @@ final class CutoverImporter
 				$eventRow = $eventsByCommit[$cid] ?? null;
 				if (isset($existingCids[$cid])) {
 					$skipped['atproto_pds_commits']++;
+					if ($eventRow !== null) {
+						$skipped['atproto_pds_events']++;
+					}
 					if ($eventRow !== null && is_array($eventRow['ops'] ?? null)) {
 						foreach ($eventRow['ops'] as $op) {
 							if (is_array($op) && (($op['action'] ?? null) === 'create' || ($op['action'] ?? null) === 'update')) {
@@ -557,6 +564,7 @@ final class CutoverImporter
 			$updated = $identity->withHead(Cid::fromString($cid), (string) $commitRow['rev'], (int) $commitRow['seq'], (string) $commitRow['created_at']);
 			$this->pds->applyCommit($updated, $commitObject, $blocks, $puts, $deletes, $event, $this->blobReferencesOfPuts($puts));
 			$imported['atproto_pds_commits']++;
+			$imported['atproto_pds_events']++;
 			$imported['atproto_pds_records'] += count($puts);
 			$identity = $this->pds->identityByDid($did) ?? $updated;
 			$expectedPrev = $cid;
@@ -868,6 +876,66 @@ final class CutoverImporter
 				$skipped['atproto_pds_sequences']++;
 			}
 		}
+	}
+
+	/**
+	 * Replay account-deletion events (rev '') last, after the DID's
+	 * commits, references, PLC operations and blobs have landed:
+	 * the teardown removes that final state and appends the
+	 * deletion event to the firehose. A DID whose replay is
+	 * incomplete, or that the export carries as an identity but
+	 * the repository does not hold, stays deferred — deleting a
+	 * never-imported identity would silently drop the difference.
+	 * A DID the repository already no longer holds (re-import)
+	 * counts as skipped.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param array<string, bool> $replayDeferredByDid
+	 * @return bool true when any deletion remains deferred
+	 */
+	private function replayDeletions(array $dataset, array &$imported, array &$skipped, array $replayDeferredByDid): bool
+	{
+		$deletionsByDid = [];
+		foreach ($this->rows($dataset, 'atproto_pds_events') as $eventRow) {
+			if ((string) ($eventRow['rev'] ?? '') === '' && (string) ($eventRow['did'] ?? '') !== '') {
+				$deletionsByDid[(string) $eventRow['did']][] = $eventRow;
+			}
+		}
+		if ($deletionsByDid === []) {
+			return false;
+		}
+
+		$exportedIdentityDids = [];
+		foreach ($this->rows($dataset, 'atproto_pds_identities') as $identityRow) {
+			$exportedIdentityDids[(string) ($identityRow['did'] ?? '')] = true;
+		}
+
+		$deferred = false;
+		foreach ($deletionsByDid as $did => $deletionRows) {
+			usort(
+				$deletionRows,
+				static fn (array $a, array $b): int => ((int) ($a['seq'] ?? 0)) <=> ((int) ($b['seq'] ?? 0)),
+			);
+			foreach ($deletionRows as $eventRow) {
+				if ($replayDeferredByDid[$did] ?? false) {
+					$deferred = true;
+
+					continue;
+				}
+				if ($this->pds->identityByDid($did) !== null) {
+					$this->pds->deleteIdentity($did, PdsEvent::accountDeleted(0, $did, (string) ($eventRow['created_at'] ?? '')));
+					$imported['atproto_pds_events']++;
+				} elseif (array_key_exists($did, $exportedIdentityDids)) {
+					$deferred = true;
+				} else {
+					$skipped['atproto_pds_events']++;
+				}
+			}
+		}
+
+		return $deferred;
 	}
 
 	/**
