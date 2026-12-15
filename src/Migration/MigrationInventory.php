@@ -41,9 +41,10 @@ use const JSON_UNESCAPED_UNICODE;
  * version-4 sections (polls, post_pins), `v5` by the version-5 sections
  * (blocks, mutes), `v6` by the version-6 sections (account lists,
  * followed hashtags), `v7` by the version-7 sections (notifications),
- * `v8` by the version-8 sections (scheduled_posts), `inventory-only` by
- * none of them (the host still has to preserve it, but the neutral
- * validator cannot see it yet).
+ * `v8` by the version-8 sections (scheduled_posts), `v9` by the
+ * version-9 sections (stories with views/reactions/replies),
+ * `inventory-only` by none of them (the host still has to preserve it,
+ * but the neutral validator cannot see it yet).
  */
 final class MigrationInventory
 {
@@ -307,7 +308,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_story, social_story_view, social_story_reaction, social_story_reply and social_story_tombstone with expiry, private receipts and Pixelfed Add/Delete',
 				self::STATUS_SUPPORTED,
-				'v2',
+				'v9',
 			),
 			self::entry(
 				'post_pins',

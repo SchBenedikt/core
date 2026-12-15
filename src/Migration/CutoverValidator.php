@@ -154,6 +154,15 @@ use function trim;
  * queued publisher cannot lose or double-fire a schedule.
  * Version-7 exports validate exactly as before.
  *
+ * Version 9 adds `stories` with `story_views`, `story_reactions`
+ * and `story_replies`: local stories resolve their owner against
+ * the exported accounts, object ids stay unique (they are the
+ * stable federation identity behind incoming Deletes), expiry and
+ * caption rules mirror the domain object, and audience rows pair
+ * uniquely per schema. Tombstones are derived from deleted story
+ * rows, so they need no section of their own. Version-8 exports
+ * validate exactly as before.
+ *
  * Version 4 adds `polls` (one poll per known post, with the domain's
  * option-count/title/count rules) and `post_pins` (known user and
  * post per pin, explicit positions contiguous from one per user, so
@@ -185,7 +194,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8];
+	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -396,6 +405,10 @@ final class CutoverValidator
 
 			if ($version >= 8) {
 				$this->validateVersionEight($dataset, $violations, $postIds, $accountKeys, $counts);
+			}
+
+			if ($version >= 9) {
+				$this->validateVersionNine($dataset, $violations, $accountKeys, $counts);
 			}
 
 			$this->validateCounts($dataset, $violations, $counts);
@@ -2662,6 +2675,389 @@ final class CutoverValidator
 				$this->timestamp($expiresAt, $record, 'expires_at', $violations);
 			}
 		}
+	}
+
+	/**
+	 * Version 9 sections: stories with their private audience rows
+	 * (views, reactions, replies). A local story's owner must be an
+	 * exported account; a remote story's owner is an actor URL. Object
+	 * ids are unique (schema UNIQUE) because peers address Deletes by
+	 * them. Audience rows reference exported stories only; viewer and
+	 * author ids may be local ids or remote actor URLs, so only shape
+	 * and pair uniqueness are checked.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, int> $counts
+	 */
+	private function validateVersionNine(
+		array $dataset,
+		array &$violations,
+		array $accountKeys,
+		array &$counts,
+	): void
+	{
+		$mediaIds = null;
+		if (array_key_exists('media', $dataset)) {
+			$mediaIds = [];
+			foreach ($this->optionalRecords($dataset, 'media') as $entry) {
+				if (is_array($entry) && is_string($entry['attachment_id'] ?? null)) {
+					$mediaIds[$entry['attachment_id']] = true;
+				}
+			}
+		}
+
+		/** @var array<string, true> $storyIds */
+		$storyIds = [];
+		/** @var array<string, true> $storyObjectIds */
+		$storyObjectIds = [];
+		$storyRows = 0;
+		foreach ($this->optionalRecords($dataset, 'stories') as $index => $entry) {
+			$storyRows++;
+			$this->validateStory(
+				$this->record($entry, 'stories[' . $index . ']'),
+				'stories[' . $index . ']',
+				$violations,
+				$accountKeys,
+				$mediaIds,
+				$storyIds,
+				$storyObjectIds,
+			);
+		}
+
+		/** @var array<string, true> $viewPairs */
+		$viewPairs = [];
+		$viewRows = 0;
+		foreach ($this->optionalRecords($dataset, 'story_views') as $index => $entry) {
+			$viewRows++;
+			$this->validateStoryView(
+				$this->record($entry, 'story_views[' . $index . ']'),
+				'story_views[' . $index . ']',
+				$violations,
+				$storyIds,
+				$viewPairs,
+			);
+		}
+
+		/** @var array<string, true> $reactionKeys */
+		$reactionKeys = [];
+		$reactionRows = 0;
+		foreach ($this->optionalRecords($dataset, 'story_reactions') as $index => $entry) {
+			$reactionRows++;
+			$this->validateStoryReaction(
+				$this->record($entry, 'story_reactions[' . $index . ']'),
+				'story_reactions[' . $index . ']',
+				$violations,
+				$storyIds,
+				$reactionKeys,
+			);
+		}
+
+		/** @var array<string, true> $replyIds */
+		$replyIds = [];
+		$replyRows = 0;
+		foreach ($this->optionalRecords($dataset, 'story_replies') as $index => $entry) {
+			$replyRows++;
+			$this->validateStoryReply(
+				$this->record($entry, 'story_replies[' . $index . ']'),
+				'story_replies[' . $index . ']',
+				$violations,
+				$storyIds,
+				$replyIds,
+			);
+		}
+
+		$counts['stories'] = $storyRows;
+		$counts['story_views'] = $viewRows;
+		$counts['story_reactions'] = $reactionRows;
+		$counts['story_replies'] = $replyRows;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, true>|null $mediaIds
+	 * @param array<string, true> $storyIds
+	 * @param array<string, true> $storyObjectIds
+	 */
+	private function validateStory(
+		array $row,
+		string $record,
+		array &$violations,
+		array $accountKeys,
+		?array $mediaIds,
+		array &$storyIds,
+		array &$storyObjectIds,
+	): void
+	{
+		$id = $this->requiredString($row, 'id', $record);
+		$ownerId = $this->requiredString($row, 'owner_id', $record);
+		$local = $row['local'] ?? null;
+		$objectId = $this->requiredString($row, 'object_id', $record);
+		$caption = $this->stringValue($row, 'caption', $record);
+		$publishedValue = $this->requiredString($row, 'published_at', $record);
+		$expiresValue = $this->requiredString($row, 'expires_at', $record);
+		$deletedValue = $this->nullableString($row, 'deleted_at', $record);
+		$attachmentId = $this->nullableString($row, 'attachment_id', $record);
+		$remoteMediaUrl = $this->nullableString($row, 'remote_media_url', $record);
+
+		$this->checkLength($record, 'id', $id, 512, $violations);
+		$this->checkLength($record, 'owner_id', $ownerId, 512, $violations);
+		$this->checkLength($record, 'object_id', $objectId, 512, $violations);
+		$this->checkLength($record, 'caption', $caption, 2000, $violations);
+
+		if (!is_bool($local)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'local',
+				'The local flag must be a boolean.',
+				'true or false',
+				gettype($local),
+			);
+		} elseif ($local && !array_key_exists($ownerId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'owner_id',
+				'Local story points at an account that is not in the export.',
+				'a known local_user_id',
+				$ownerId,
+			);
+		} elseif (!$local) {
+			$this->requireHttpUrl($record, 'owner_id', $ownerId, $violations);
+		}
+
+		if (($attachmentId === null) === ($remoteMediaUrl === null)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'attachment_id',
+				'A story needs exactly one media reference.',
+				'exactly one of attachment_id or remote_media_url',
+				($attachmentId === null ? 'remote_media_url' : 'attachment_id') . ' set',
+			);
+		}
+		if ($attachmentId !== null) {
+			$this->checkLength($record, 'attachment_id', $attachmentId, 64, $violations);
+			if ($mediaIds !== null && !array_key_exists($attachmentId, $mediaIds)) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'attachment_id',
+					'Story attachment is not in the exported media section.',
+					'a known media attachment id',
+					$attachmentId,
+				);
+			}
+		}
+		if ($remoteMediaUrl !== null) {
+			$this->checkLength($record, 'remote_media_url', $remoteMediaUrl, 2048, $violations);
+			$this->requireHttpUrl($record, 'remote_media_url', $remoteMediaUrl, $violations);
+		}
+
+		$publishedAt = $this->timestamp($publishedValue, $record, 'published_at', $violations);
+		$expiresAt = $this->timestamp($expiresValue, $record, 'expires_at', $violations);
+		if ($publishedAt !== null && $expiresAt !== null && $expiresAt <= $publishedAt) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'expires_at',
+				'A story must expire after it was published.',
+				'expires_at after published_at',
+				$expiresValue . ' <= ' . $publishedValue,
+			);
+		}
+
+		if ($deletedValue !== null) {
+			$deletedAt = $this->timestamp($deletedValue, $record, 'deleted_at', $violations);
+			if ($deletedAt !== null && $publishedAt !== null && $deletedAt < $publishedAt) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'deleted_at',
+					'A story cannot be deleted before it was published.',
+					'deleted_at >= published_at',
+					$deletedValue . ' < ' . $publishedValue,
+				);
+			}
+		}
+
+		if (array_key_exists($id, $storyIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'id',
+				'Duplicate story id in the export.',
+				'unique story id',
+				$id,
+			);
+		}
+		$storyIds[$id] = true;
+
+		if (array_key_exists($objectId, $storyObjectIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'object_id',
+				'Duplicate story object id in the export.',
+				'unique object id',
+				$objectId,
+			);
+		}
+		$storyObjectIds[$objectId] = true;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $storyIds
+	 * @param array<string, true> $viewPairs
+	 */
+	private function validateStoryView(
+		array $row,
+		string $record,
+		array &$violations,
+		array $storyIds,
+		array &$viewPairs,
+	): void
+	{
+		$storyId = $this->requiredString($row, 'story_id', $record);
+		$viewerId = $this->requiredString($row, 'viewer_id', $record);
+		$viewedValue = $this->requiredString($row, 'viewed_at', $record);
+
+		$this->checkLength($record, 'viewer_id', $viewerId, 512, $violations);
+
+		if (!array_key_exists($storyId, $storyIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'story_id',
+				'Story view points at a story that is not in the export.',
+				'a known story id',
+				$storyId,
+			);
+		}
+
+		$this->timestamp($viewedValue, $record, 'viewed_at', $violations);
+
+		$pair = $storyId . "\0" . $viewerId;
+		if (array_key_exists($pair, $viewPairs)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'viewer_id',
+				'The same viewer already viewed this story in the export.',
+				'one view receipt per story and viewer',
+				$storyId . ' -> ' . $viewerId,
+			);
+		}
+		$viewPairs[$pair] = true;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $storyIds
+	 * @param array<string, true> $reactionKeys
+	 */
+	private function validateStoryReaction(
+		array $row,
+		string $record,
+		array &$violations,
+		array $storyIds,
+		array &$reactionKeys,
+	): void
+	{
+		$storyId = $this->requiredString($row, 'story_id', $record);
+		$userId = $this->requiredString($row, 'user_id', $record);
+		$emoji = $this->stringValue($row, 'emoji', $record);
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+
+		$this->checkLength($record, 'user_id', $userId, 512, $violations);
+
+		if (!array_key_exists($storyId, $storyIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'story_id',
+				'Story reaction points at a story that is not in the export.',
+				'a known story id',
+				$storyId,
+			);
+		}
+
+		if ($emoji === '' || mb_strlen($emoji) > 64) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'emoji',
+				'A story reaction emoji is invalid.',
+				'a non-empty emoji of at most 64 characters',
+				$emoji === '' ? '(empty)' : mb_strlen($emoji) . ' characters',
+			);
+		}
+
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+
+		$key = $storyId . "\0" . $userId . "\0" . $emoji;
+		if (array_key_exists($key, $reactionKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'emoji',
+				'The same user already reacted to this story with this emoji in the export.',
+				'one reaction per story, user and emoji',
+				$storyId . ' -> ' . $userId . ' ' . $emoji,
+			);
+		}
+		$reactionKeys[$key] = true;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $storyIds
+	 * @param array<string, true> $replyIds
+	 */
+	private function validateStoryReply(
+		array $row,
+		string $record,
+		array &$violations,
+		array $storyIds,
+		array &$replyIds,
+	): void
+	{
+		$id = $this->requiredString($row, 'id', $record);
+		$storyId = $this->requiredString($row, 'story_id', $record);
+		$authorId = $this->requiredString($row, 'author_id', $record);
+		$content = $this->stringValue($row, 'content', $record);
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+
+		$this->checkLength($record, 'id', $id, 64, $violations);
+		$this->checkLength($record, 'author_id', $authorId, 512, $violations);
+
+		if (!array_key_exists($storyId, $storyIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'story_id',
+				'Story reply points at a story that is not in the export.',
+				'a known story id',
+				$storyId,
+			);
+		}
+
+		if ($content === '' || mb_strlen($content) > 2000) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'content',
+				'A story reply content is invalid.',
+				'1..2000 characters',
+				$content === '' ? '(empty)' : mb_strlen($content) . ' characters',
+			);
+		}
+
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+
+		if (array_key_exists($id, $replyIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'id',
+				'Duplicate story reply id in the export.',
+				'unique reply id',
+				$id,
+			);
+		}
+		$replyIds[$id] = true;
 	}
 
 	/**
