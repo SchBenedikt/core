@@ -173,6 +173,146 @@ final class CutoverImporterTest extends TestCase
 		self::assertCount(1, $repository->plcOperations('did:plc:alice'));
 	}
 
+	#[DataProvider('repositories')]
+	public function testReplayAppliesPostGenesisCommitsInOrder(PdsRepository $repository, ?Connection $connection): void
+	{
+		$dataset = $this->replayDataset();
+		$finalCommitCid = $dataset['atproto_pds_commits'][2]['cid'];
+
+		$report = $this->importer($repository, $connection)->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted());
+		self::assertSame(3, $report->imported['atproto_pds_commits'] ?? null);
+		self::assertSame(2, $report->imported['atproto_pds_records'] ?? null);
+		self::assertNotContains('atproto_pds_commits', $report->deferredSections);
+		self::assertNotContains('atproto_pds_events', $report->deferredSections);
+
+		$identity = $repository->identityByDid('did:plc:alice');
+		self::assertNotNull($identity);
+		self::assertSame($finalCommitCid, $identity->head?->toString());
+		self::assertSame('rev3', $identity->headRev);
+		self::assertCount(3, $repository->commits('did:plc:alice'));
+		self::assertNotNull($repository->record('did:plc:alice', 'app.bsky.feed.post', '3kbbb'));
+		self::assertNull($repository->record('did:plc:alice', 'app.bsky.feed.post', '3kaaa'));
+
+		// Re-import converges: every commit is already applied.
+		$second = $this->importer($repository, $connection)->importJson($this->encode($dataset));
+		self::assertTrue($second->accepted());
+		self::assertSame(0, $second->imported['atproto_pds_commits'] ?? null);
+		self::assertSame(3, $second->skipped['atproto_pds_commits'] ?? null);
+		self::assertCount(3, $repository->commits('did:plc:alice'));
+	}
+
+	#[DataProvider('repositories')]
+	public function testAMissingCommitEventStopsTheReplay(PdsRepository $repository, ?Connection $connection): void
+	{
+		$dataset = $this->replayDataset();
+		unset($dataset['atproto_pds_events'], $dataset['counts']['atproto_pds_events']);
+
+		$report = $this->importer($repository, $connection)->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted());
+		self::assertContains('atproto_pds_commits', $report->deferredSections);
+		$identity = $repository->identityByDid('did:plc:alice');
+		self::assertNotNull($identity);
+		self::assertSame($dataset['atproto_pds_commits'][0]['cid'], $identity->head?->toString());
+		self::assertCount(1, $repository->commits('did:plc:alice'));
+		self::assertNull($repository->record('did:plc:alice', 'app.bsky.feed.post', '3kbbb'));
+	}
+
+	/**
+	 * The genesis dataset extended with two post-genesis commits: the
+	 * first creates record A, the second deletes A and creates B.
+	 * Final record state is B only; both record blocks are exported.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function replayDataset(): array
+	{
+		$dataset = $this->dataset();
+		$genesisCid = $dataset['atproto_pds_commits'][0]['cid'];
+		$recordABytes = DagCbor::encode(['$type' => 'app.bsky.feed.post', 'text' => 'first', 'createdAt' => '2026-11-11T14:45:00Z']);
+		$recordACid = Cid::forData($recordABytes)->toString();
+		$recordBBytes = DagCbor::encode(['$type' => 'app.bsky.feed.post', 'text' => 'second', 'createdAt' => '2026-11-11T14:46:00Z']);
+		$recordBCid = Cid::forData($recordBBytes)->toString();
+		$data2Cid = Cid::forData('data-blocks-2')->toString();
+		$commit2Bytes = DagCbor::encode(['did' => 'did:plc:alice', 'version' => 3, 'prev' => $genesisCid, 'rev' => 'rev2', 'data' => $data2Cid]);
+		$commit2Cid = Cid::forData($commit2Bytes)->toString();
+		$data3Cid = Cid::forData('data-blocks-3')->toString();
+		$commit3Bytes = DagCbor::encode(['did' => 'did:plc:alice', 'version' => 3, 'prev' => $commit2Cid, 'rev' => 'rev3', 'data' => $data3Cid]);
+		$commit3Cid = Cid::forData($commit3Bytes)->toString();
+
+		$dataset['atproto_pds_identities'][0]['head_cid'] = $commit3Cid;
+		$dataset['atproto_pds_identities'][0]['head_rev'] = 'rev3';
+		$dataset['atproto_pds_identities'][0]['seq'] = 2;
+		$dataset['atproto_pds_commits'][] = [
+			'did' => 'did:plc:alice',
+			'cid' => $commit2Cid,
+			'seq' => 1,
+			'rev' => 'rev2',
+			'data_cid' => $data2Cid,
+			'prev_cid' => $genesisCid,
+			'signing_key_id' => 'key-1',
+			'commit_cbor' => base64_encode($commit2Bytes),
+			'created_at' => '2026-11-11T14:45:00Z',
+		];
+		$dataset['atproto_pds_commits'][] = [
+			'did' => 'did:plc:alice',
+			'cid' => $commit3Cid,
+			'seq' => 2,
+			'rev' => 'rev3',
+			'data_cid' => $data3Cid,
+			'prev_cid' => $commit2Cid,
+			'signing_key_id' => 'key-1',
+			'commit_cbor' => base64_encode($commit3Bytes),
+			'created_at' => '2026-11-11T14:46:00Z',
+		];
+		$dataset['atproto_pds_blocks'][] = ['did' => 'did:plc:alice', 'cid' => $recordACid, 'block_cbor' => base64_encode($recordABytes)];
+		$dataset['atproto_pds_blocks'][] = ['did' => 'did:plc:alice', 'cid' => $recordBCid, 'block_cbor' => base64_encode($recordBBytes)];
+		$dataset['atproto_pds_records'] = [[
+			'did' => 'did:plc:alice',
+			'collection' => 'app.bsky.feed.post',
+			'rkey' => '3kbbb',
+			'cid' => $recordBCid,
+			'record_cbor' => base64_encode($recordBBytes),
+			'created_at' => '2026-11-11T14:46:00Z',
+			'updated_at' => '2026-11-11T14:46:00Z',
+		]];
+		$dataset['atproto_pds_events'] = [
+			[
+				'seq' => 2,
+				'did' => 'did:plc:alice',
+				'commit_cid' => $commit2Cid,
+				'rev' => 'rev2',
+				'since_rev' => 'rev1',
+				'ops' => [['action' => 'create', 'path' => 'app.bsky.feed.post/3kaaa', 'cid' => $recordACid]],
+				'blocks' => base64_encode('car-2'),
+				'blobs' => [],
+				'created_at' => '2026-11-11T14:45:00Z',
+			],
+			[
+				'seq' => 3,
+				'did' => 'did:plc:alice',
+				'commit_cid' => $commit3Cid,
+				'rev' => 'rev3',
+				'since_rev' => 'rev2',
+				'ops' => [
+					['action' => 'delete', 'path' => 'app.bsky.feed.post/3kaaa'],
+					['action' => 'create', 'path' => 'app.bsky.feed.post/3kbbb', 'cid' => $recordBCid],
+				],
+				'blocks' => base64_encode('car-3'),
+				'blobs' => [],
+				'created_at' => '2026-11-11T14:46:00Z',
+			],
+		];
+		$dataset['counts']['atproto_pds_commits'] = 3;
+		$dataset['counts']['atproto_pds_blocks'] = 3;
+		$dataset['counts']['atproto_pds_records'] = 1;
+		$dataset['counts']['atproto_pds_events'] = 2;
+
+		return $dataset;
+	}
+
 	private function importer(PdsRepository $repository, ?Connection $connection): CutoverImporter
 	{
 		return new CutoverImporter(new CutoverValidator(), $repository, $connection);
