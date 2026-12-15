@@ -565,6 +565,7 @@ final class ApplicationAssembler
 		$blobStore = $ports->repositoryPorts->blobStore;
 		$imageProcessor = $ports->runtimePorts->imageProcessor;
 		$hostResolver = $ports->runtimePorts->hostResolver;
+		$resolver = $hostResolver ?? new DnsHostResolver();
 		$atprotoPublications = $ports->repositoryPorts->atprotoPublications;
 		$atprotoInteractionRepository = $ports->repositoryPorts->atprotoInteractionRepository;
 		$atprotoAccounts = $ports->atprotoPorts->atprotoAccounts;
@@ -999,6 +1000,10 @@ final class ApplicationAssembler
 			$followers,
 			new RemotePostAccess($followingRepository, $blockRepository, $inboundBlocks),
 			moderation: $moderationPolicy,
+			fetcher: $httpClient instanceof BoundedHttpClient
+				? new RemoteFetcher($httpClient, $resolver)
+				: null,
+			config: $config,
 		);
 		$quotePolicy ??= new AcceptAllQuotes();
 		$quoteService = new QuoteService(
@@ -1319,7 +1324,6 @@ final class ApplicationAssembler
 		$translationService = new TranslationService($postService, $translationProvider);
 		// Remote actor lookup and media fetching require the bounded client and
 		// the host resolver. An unbounded HTTP client is never used for these.
-		$resolver = $hostResolver ?? new DnsHostResolver();
 		$remoteActorSearch ??= $httpClient instanceof BoundedHttpClient
 			? new WebFingerRemoteActorSearch(new RemoteFetcher($httpClient, $resolver), $clock)
 			: null;
