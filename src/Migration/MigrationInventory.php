@@ -38,9 +38,9 @@ use const JSON_UNESCAPED_UNICODE;
  * The export validators consume the same target names: `v1` marks a feature
  * covered by the version-1 parity checks, `v2` by the version-2 sections,
  * `v3` by the version-3 sections (boosts, bookmarks), `v4` by the
- * version-4 sections (polls, post_pins), `inventory-only` by none of
- * them (the host still has to preserve it, but the neutral validator
- * cannot see it yet).
+ * version-4 sections (polls, post_pins), `v5` by the version-5 sections
+ * (blocks, mutes), `inventory-only` by none of them (the host still has
+ * to preserve it, but the neutral validator cannot see it yet).
  */
 final class MigrationInventory
 {
@@ -232,7 +232,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_block rows',
 				self::STATUS_SUPPORTED,
-				'inventory-only',
+				'v5',
 			),
 			self::entry(
 				'mutes',
@@ -240,7 +240,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_mute rows with their expiry',
 				self::STATUS_SUPPORTED,
-				'inventory-only',
+				'v5',
 			),
 			self::entry(
 				'account_lists',
