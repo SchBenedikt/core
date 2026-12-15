@@ -18,6 +18,10 @@ use AlohaSocial\Core\Domain\Atproto\Pds\PdsPlcOperation;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRecord;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRepository;
 use AlohaSocial\Core\Domain\Federation\ActivityLog;
+use AlohaSocial\Core\Domain\Federation\LocalActorProfile;
+use AlohaSocial\Core\Domain\Federation\LocalActorProfileField;
+use AlohaSocial\Core\Domain\Federation\LocalActorProfileProvider;
+use AlohaSocial\Core\Domain\Federation\LocalActorProfileWriter;
 use AlohaSocial\Core\Domain\Moderation\HeldPost;
 use AlohaSocial\Core\Domain\Moderation\HeldPostRepository;
 use AlohaSocial\Core\Domain\Moderation\HeldPostStatus;
@@ -212,6 +216,7 @@ final class CutoverImporter
 		'reports',
 		'moderation_actions',
 		'held_posts',
+		'profile_metadata',
 	];
 
 	public function __construct(
@@ -243,6 +248,8 @@ final class CutoverImporter
 		private readonly ?ReportRepository $reports = null,
 		private readonly ?ModerationActionRepository $moderationActions = null,
 		private readonly ?HeldPostRepository $heldPosts = null,
+		private readonly ?LocalActorProfileProvider $profileProvider = null,
+		private readonly ?LocalActorProfileWriter $profileWriter = null,
 	) {
 	}
 
@@ -330,6 +337,7 @@ final class CutoverImporter
 			'reports',
 			'moderation_actions',
 			'held_posts',
+			'profile_metadata',
 		];
 		$imported = array_fill_keys($sections, 0);
 		$skipped = array_fill_keys($sections, 0);
@@ -446,6 +454,7 @@ final class CutoverImporter
 		$reportsDeferred = $this->importReports($dataset, $imported, $skipped, $conflicts);
 		$moderationActionsDeferred = $this->importModerationActions($dataset, $imported, $skipped, $conflicts);
 		$heldPostsDeferred = $this->importHeldPosts($dataset, $imported, $skipped, $conflicts);
+		$profileMetadataDeferred = $this->importProfileMetadata($dataset, $imported, $skipped, $conflicts);
 
 		$extraDeferred = [];
 		if ($identityDeferred) {
@@ -563,6 +572,9 @@ final class CutoverImporter
 		}
 		if ($heldPostsDeferred && array_key_exists('held_posts', $dataset)) {
 			$extraDeferred[] = 'held_posts';
+		}
+		if ($profileMetadataDeferred && array_key_exists('profile_metadata', $dataset)) {
+			$extraDeferred[] = 'profile_metadata';
 		}
 
 		$report = new CutoverImportReport(
@@ -3274,6 +3286,99 @@ final class CutoverImporter
 		}
 
 		return $deferred;
+	}
+
+	/**
+	 * Import per-account profile metadata through the host-owned
+	 * profile ports. The writer replaces wholesale, so the read
+	 * guard runs first: a stored profile with different fields
+	 * conflicts instead of being overwritten. Without a provider
+	 * the destination state cannot be verified and the section
+	 * stays deferred.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importProfileMetadata(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'profile_metadata');
+		if ($rows === [] || $this->profileProvider === null || $this->profileWriter === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$fields = [];
+			if (is_array($row['fields'] ?? null)) {
+				foreach ($row['fields'] as $fieldRow) {
+					if (is_array($fieldRow)) {
+						$fields[] = new LocalActorProfileField(
+							(string) ($fieldRow['name'] ?? ''),
+							(string) ($fieldRow['value'] ?? ''),
+							(bool) ($fieldRow['verified'] ?? false),
+						);
+					}
+				}
+			}
+			try {
+				$profile = new LocalActorProfile(
+					(string) $row['user_id'],
+					(string) $row['display_name'],
+					(string) ($row['summary'] ?? ''),
+					isset($row['avatar']) && is_string($row['avatar']) ? $row['avatar'] : null,
+					isset($row['header']) && is_string($row['header']) ? $row['header'] : null,
+					$this->stringList($row['attachments'] ?? null),
+					$fields,
+					(bool) ($row['locked'] ?? false),
+					(bool) ($row['hide_collections'] ?? false),
+					Time::parse((string) $row['updated_at']),
+					createdAt: isset($row['created_at']) && is_string($row['created_at']) ? Time::parse($row['created_at']) : null,
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = $this->profileProvider->profile($profile->userId);
+			if ($existing === null) {
+				$this->profileWriter->save($profile);
+				$imported['profile_metadata']++;
+			} elseif ($this->sameProfile($existing, $profile)) {
+				$skipped['profile_metadata']++;
+			} else {
+				$conflicts[] = 'Profile metadata for ' . $profile->userId . ' already exists with different fields.';
+			}
+		}
+
+		return $deferred;
+	}
+
+	private function sameProfile(LocalActorProfile $a, LocalActorProfile $b): bool
+	{
+		if (
+			$a->displayName !== $b->displayName
+			|| $a->summary !== $b->summary
+			|| $a->avatarUrl !== $b->avatarUrl
+			|| $a->headerUrl !== $b->headerUrl
+			|| $a->attachmentUrls !== $b->attachmentUrls
+			|| $a->locked !== $b->locked
+			|| $a->hideCollections !== $b->hideCollections
+			|| Time::format($a->updatedAt) !== Time::format($b->updatedAt)
+			|| !$this->sameNullableTime($a->createdAt, $b->createdAt)
+			|| count($a->fields) !== count($b->fields)
+		) {
+			return false;
+		}
+		foreach ($a->fields as $index => $field) {
+			$other = $b->fields[$index];
+			if ($field->name !== $other->name || $field->value !== $other->value || $field->verified !== $other->verified) {
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	/**

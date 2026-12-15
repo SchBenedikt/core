@@ -23,6 +23,11 @@ use AlohaSocial\Core\Domain\Federation\AccountMoveSchema;
 use AlohaSocial\Core\Domain\Federation\AccountMoveState;
 use AlohaSocial\Core\Domain\Federation\InMemoryAccountMoveRepository;
 use AlohaSocial\Core\Domain\Federation\PdoAccountMoveRepository;
+use AlohaSocial\Core\Domain\Federation\InMemoryLocalActorProfileProvider;
+use AlohaSocial\Core\Domain\Federation\LocalActorProfile;
+use AlohaSocial\Core\Domain\Federation\LocalActorProfileField;
+use AlohaSocial\Core\Domain\Federation\LocalActorProfileProvider;
+use AlohaSocial\Core\Domain\Federation\LocalActorProfileWriter;
 use AlohaSocial\Core\Domain\Moderation\HeldPost;
 use AlohaSocial\Core\Domain\Moderation\HeldPostRepository;
 use AlohaSocial\Core\Domain\Moderation\HeldPostSchema;
@@ -730,7 +735,7 @@ final class CutoverImporterTest extends TestCase
 		return $dataset;
 	}
 
-	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository, NotificationRepository, ScheduledPostRepository, StoryRepository, MediaCollectionRepository, FilterRuleRepository, AccountMoveRepository, ReportRepository, ModerationActionRepository, HeldPostRepository}> */
+	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository, NotificationRepository, ScheduledPostRepository, StoryRepository, MediaCollectionRepository, FilterRuleRepository, AccountMoveRepository, ReportRepository, ModerationActionRepository, HeldPostRepository, LocalActorProfileProvider, LocalActorProfileWriter}> */
 	public static function v2Worlds(): array
 	{
 		$pdo = new PDO('sqlite::memory:');
@@ -763,6 +768,10 @@ final class CutoverImporterTest extends TestCase
 		ModerationActionSchema::create($connection);
 		HeldPostSchema::create($connection);
 		$clock = new FrozenClock(new DateTimeImmutable('2026-11-11T10:00:00Z'));
+		// Profile storage is host-owned (no core PDO store); both datasets
+		// use an in-memory store for the provider/writer pair.
+		$profileStoreInMemory = new InMemoryLocalActorProfileProvider();
+		$profileStorePdo = new InMemoryLocalActorProfileProvider();
 
 		return [
 			'in-memory' => [
@@ -793,6 +802,8 @@ final class CutoverImporterTest extends TestCase
 				new InMemoryReportRepository(),
 				new InMemoryModerationActionRepository(),
 				new InMemoryHeldPostRepository(),
+				$profileStoreInMemory,
+				$profileStoreInMemory,
 			],
 			'pdo' => [
 				new PdoPdsRepository($connection),
@@ -822,6 +833,8 @@ final class CutoverImporterTest extends TestCase
 				new PdoReportRepository($connection),
 				new PdoModerationActionRepository($connection),
 				new PdoHeldPostRepository($connection),
+				$profileStorePdo,
+				$profileStorePdo,
 			],
 		];
 	}
@@ -2032,6 +2045,93 @@ final class CutoverImporterTest extends TestCase
 		$dataset['counts']['reports'] = 1;
 		$dataset['counts']['moderation_actions'] = 1;
 		$dataset['counts']['held_posts'] = 1;
+
+		return $dataset;
+	}
+
+	#[DataProvider('v2Worlds')]
+	public function testV14SectionsImportThroughTheirPorts(PdsRepository $pds, ?Connection $connection, PostRepository $posts, FollowerRepository $followers, FollowingRepository $following, ActivityLog $activityLog, JobQueue $queue, PostRevisionRepository $revisions, AttachmentRepository $media, ReactionRepository $reactions, FavouriteRepository $favourites, BoostRepository $boosts, BookmarkRepository $bookmarks, PostPinRepository $postPins, BlockRepository $blocks, MuteRepository $mutes, AccountListRepository $accountLists, FollowedHashtagRepository $followedHashtags, NotificationRepository $notifications, ScheduledPostRepository $scheduledPosts, StoryRepository $stories, MediaCollectionRepository $mediaCollections, FilterRuleRepository $filterRules, AccountMoveRepository $accountMoves, ReportRepository $reports, ModerationActionRepository $moderationActions, HeldPostRepository $heldPosts, LocalActorProfileProvider $profileProvider, LocalActorProfileWriter $profileWriter): void
+	{
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules, $accountMoves, $reports, $moderationActions, $heldPosts, $profileProvider, $profileWriter);
+		$dataset = $this->v14Dataset();
+
+		$report = $importer->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted(), json_encode($report->conflicts));
+		self::assertSame(1, $report->imported['profile_metadata'] ?? null);
+		$stored = $profileProvider->profile('alice');
+		self::assertNotNull($stored);
+		self::assertSame('Alice Example', $stored->displayName);
+		self::assertSame('Website', $stored->fields[0]->name);
+		self::assertTrue($stored->fields[0]->verified);
+
+		$second = $importer->importJson($this->encode($dataset));
+		self::assertTrue($second->accepted());
+		self::assertSame(1, $second->skipped['profile_metadata'] ?? null);
+	}
+
+	public function testV14SectionsStayDeferredWithoutPorts(): void
+	{
+		$report = $this->importer(new InMemoryPdsRepository(), null)->importJson($this->encode($this->v14Dataset()));
+
+		self::assertTrue($report->accepted());
+		self::assertContains('profile_metadata', $report->deferredSections);
+	}
+
+	public function testAConflictingProfileRollsBackWithARunner(): void
+	{
+		[$pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules, $accountMoves, $reports, $moderationActions, $heldPosts, $profileProvider, $profileWriter] = self::v2Worlds()['pdo'];
+		assert($connection instanceof Connection);
+		$profileWriter->save(new LocalActorProfile('alice', 'A Different Name', 'Writes about harbour light.', 'https://social.example/avatars/alice.png', null, [], [new LocalActorProfileField('Website', 'https://alice.example', true)], false, false, Time::parse('2026-11-11T14:15:00Z'), Time::parse('2026-11-01T09:00:00Z')));
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules, $accountMoves, $reports, $moderationActions, $heldPosts, $profileProvider, $profileWriter);
+
+		$report = $importer->importJson($this->encode($this->v14Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertTrue($report->rolledBack);
+		self::assertNull($posts->find('post-1'));
+		self::assertSame('A Different Name', $profileProvider->profile('alice')?->displayName);
+	}
+
+	public function testAConflictingProfileIsReportedWithoutARunner(): void
+	{
+		$profileStore = new InMemoryLocalActorProfileProvider();
+		$profileStore->save(new LocalActorProfile('alice', 'Alice Example', 'A different summary.', null, null, [], [], false, false, Time::parse('2026-11-11T14:15:00Z')));
+		$heldPosts = new InMemoryHeldPostRepository();
+		$importer = new CutoverImporter(new CutoverValidator(), new InMemoryPdsRepository(), null, new InMemoryPostRepository(), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, $heldPosts, $profileStore, $profileStore);
+
+		$report = $importer->importJson($this->encode($this->v14Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertSame(CutoverImportReport::STATUS_CONFLICT, $report->status());
+		self::assertNotNull($heldPosts->find('held-1'));
+		self::assertSame('A different summary.', $profileStore->profile('alice')?->summary);
+	}
+
+	/**
+	 * The v13 dataset extended with alice's profile metadata.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function v14Dataset(): array
+	{
+		$dataset = $this->v13Dataset();
+		$dataset['profile_metadata'] = [[
+			'user_id' => 'alice',
+			'display_name' => 'Alice Example',
+			'summary' => 'Writes about harbour light.',
+			'avatar' => 'https://social.example/avatars/alice.png',
+			'header' => null,
+			'attachments' => [],
+			'fields' => [
+				['name' => 'Website', 'value' => 'https://alice.example', 'verified' => true],
+			],
+			'locked' => false,
+			'hide_collections' => false,
+			'updated_at' => '2026-11-11T14:15:00Z',
+			'created_at' => '2026-11-01T09:00:00Z',
+		]];
+		$dataset['counts']['profile_metadata'] = 1;
 
 		return $dataset;
 	}
