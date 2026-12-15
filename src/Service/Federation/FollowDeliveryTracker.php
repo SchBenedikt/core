@@ -15,12 +15,11 @@ use AlohaSocial\Core\Jobs\Job;
 use AlohaSocial\Core\Jobs\JobLifecycleObserver;
 use AlohaSocial\Core\Jobs\JobType;
 use AlohaSocial\Core\Platform\Clock\Clock;
+use AlohaSocial\Core\Support\ErrorRedactor;
 use DateTimeImmutable;
 use Throwable;
 
 use function is_string;
-use function mb_strlen;
-use function mb_substr;
 
 /**
  * Advances the delivery diagnostics of outgoing Follow edges from worker
@@ -87,9 +86,9 @@ final class FollowDeliveryTracker implements JobLifecycleObserver
 	 */
 	private function reason(Throwable $error): string
 	{
-		$message = $error->getMessage();
-
-		return mb_strlen($message) > 255 ? mb_substr($message, 0, 255) : $message;
+		// Mirrors the queue's sanitized-label rule (see the docblock): the
+		// raw message can carry a response body or a credentialed URL.
+		return ErrorRedactor::text($error->getMessage(), 255);
 	}
 
 	private function now(): DateTimeImmutable
