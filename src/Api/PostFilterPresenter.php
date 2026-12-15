@@ -66,6 +66,8 @@ final class PostFilterPresenter
 		}
 
 		$altTexts = $this->media?->altTextsForPosts($localPosts) ?? [];
+		// One rules/preference load for the whole page instead of per post.
+		$localMatches = $this->filters->matchPosts($userId, $context, $localPosts, $altTexts);
 		$remoteRules = null;
 
 		// One slot per input row, in input order: the kept local and remote
@@ -75,7 +77,7 @@ final class PostFilterPresenter
 		$keptRemote = [];
 		foreach ($posts as $post) {
 			if ($post instanceof Post) {
-				$match = $this->filters->matchPost($userId, $context, $post, $altTexts[$post->id] ?? []);
+				$match = $localMatches[$post->id] ?? null;
 				if ($match?->action === FilterAction::Hide) {
 					continue;
 				}

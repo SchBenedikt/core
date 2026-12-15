@@ -155,6 +155,9 @@ final class HomeTimelineHandler implements Handler
 					$fetchBeforeId = $scanBeforeId;
 				}
 
+				// One rules/preference load for the whole scanned page; the
+				// per-entry loop below only reads the resulting map.
+				$entryMatches = $this->filters?->matchEntries($userId, FilterContext::Home, $page->entries) ?? [];
 				foreach ($page->entries as $entry) {
 					if ($followedReplies !== null
 						&& ReplyAudienceService::isHiddenReply($entry, $followedReplies)
@@ -166,7 +169,7 @@ final class HomeTimelineHandler implements Handler
 						continue;
 					}
 
-					$match = $this->filters?->matchEntry($userId, FilterContext::Home, $entry);
+					$match = $entryMatches[$entry->id] ?? null;
 					if ($match?->action === FilterAction::Hide) {
 						continue;
 					}
