@@ -15,6 +15,7 @@ use AlohaSocial\Core\Api\ActorHandler;
 use AlohaSocial\Core\Api\AttachGifHandler;
 use AlohaSocial\Core\Api\BlockActorHandler;
 use AlohaSocial\Core\Api\BoostPostHandler;
+use AlohaSocial\Core\Api\VoteLocalPollHandler;
 use AlohaSocial\Core\Api\BlocksHandler;
 use AlohaSocial\Core\Api\CapabilitiesHandler;
 use AlohaSocial\Core\Api\ClearNotificationsHandler;
@@ -495,6 +496,7 @@ use AlohaSocial\Core\Service\Moderation\HeldPostService;
 use AlohaSocial\Core\Service\Moderation\ModerationService;
 use AlohaSocial\Core\Service\PhotoTagService;
 use AlohaSocial\Core\Service\PostEngagementService;
+use AlohaSocial\Core\Service\PollVotingService;
 use AlohaSocial\Core\Service\PostService;
 use AlohaSocial\Core\Service\QuoteService;
 use AlohaSocial\Core\Service\TimelinePageBudget;
@@ -1749,6 +1751,7 @@ final class ApplicationAssembler
 			->with(AddCollectionItemHandler::class, static fn (): AddCollectionItemHandler => new AddCollectionItemHandler($mediaCollectionService))
 			->with(RemoveCollectionItemHandler::class, static fn (): RemoveCollectionItemHandler => new RemoveCollectionItemHandler($mediaCollectionService))
 			->with(BoostPostHandler::class, static fn (): BoostPostHandler => new BoostPostHandler($boostService))
+			->with(VoteLocalPollHandler::class, static fn (): VoteLocalPollHandler => new VoteLocalPollHandler(new PollVotingService($postService, $pollVoteRepository, $clock), $mediaService))
 			->with(UnboostPostHandler::class, static fn (): UnboostPostHandler => new UnboostPostHandler($boostService))
 			->with(PublicTimelineHandler::class, static fn (): PublicTimelineHandler => new PublicTimelineHandler($timelines, $mediaService, $filterService, $feedPreferenceService, $feedMarkerService, $timelinePageBudget, $aiContentService, $replyAudience))
 			->with(AccountStatusesHandler::class, static fn (): AccountStatusesHandler => new AccountStatusesHandler($posts, $postService, $mediaService, $userPreferenceService, $aiContentService))

@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { computed, ref } from 'vue';
 import { usePostDetail } from '../composables/use-post-detail.js';
+import { useCoreApi } from '../composables/use-core-api.js';
+import { toUiFailure } from '../failures.js';
 import PostCard from './PostCard.vue';
 import PostComposer from './PostComposer.vue';
 
@@ -11,6 +13,18 @@ const detail = usePostDetail(computed(() => props.postId));
 const { post, loading, error, reload, replies, repliesLoading, repliesError, hasMoreReplies, reloadReplies, loadMoreReplies } = detail;
 const replying = ref(false);
 const quoting = ref(false);
+const api = useCoreApi();
+const voteError = ref<string | null>(null);
+
+async function onVote(postId: string, choices: number[]): Promise<void> {
+	voteError.value = null;
+	try {
+		await api.votePoll(postId, choices);
+		await reload();
+	} catch (failure) {
+		voteError.value = toUiFailure(failure).message;
+	}
+}
 
 async function onComposerCreated(): Promise<void> {
 	const wasReply = replying.value;
@@ -38,7 +52,10 @@ async function onComposerCreated(): Promise<void> {
 		</p>
 
 		<template v-else>
-			<PostCard :post="post" />
+			<PostCard :post="post" allow-voting @vote="onVote" />
+			<p v-if="voteError" class="aloha-post-detail__error" role="alert">
+				{{ voteError }}
+			</p>
 
 			<div v-if="!replying && !quoting" class="aloha-post-detail__actions">
 				<button

@@ -1,10 +1,52 @@
 <script setup lang="ts">
 // SPDX-FileCopyrightText: 2026 Aloha Social contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { Post } from '../types.js';
 
-const props = defineProps<{ post: Post }>();
+// Voting is opt-in: read-only hosts (public timelines, signed-out
+// readers) get the plain projection, while a signed-in host surface
+// passes allowVoting and handles the emitted vote itself.
+const props = withDefaults(defineProps<{ post: Post; allowVoting?: boolean }>(), {
+	allowVoting: false,
+});
+
+const emit = defineEmits<{ vote: [postId: string, choices: number[]] }>();
+
+const selected = ref<number[]>([]);
+
+watch(() => props.post.id, () => {
+	selected.value = [];
+});
+
+const canVote = computed(() => (
+	props.allowVoting
+	&& props.post.poll !== undefined
+	&& props.post.poll !== null
+	&& props.post.poll.voted !== true
+));
+
+const votedLabels = computed(() => {
+	const poll = props.post.poll;
+	if (!poll || poll.voted !== true || !poll.own_votes || poll.own_votes.length === 0) {
+		return null;
+	}
+	const titles = poll.own_votes
+		.map((position) => poll.options[position]?.title)
+		.filter((title): title is string => title !== undefined);
+
+	return titles.length > 0 ? titles.join(', ') : null;
+});
+
+function toggleOption(index: number, checked: boolean): void {
+	if (props.post.poll?.multiple) {
+		selected.value = checked
+			? [...new Set([...selected.value, index])].sort((a, b) => a - b)
+			: selected.value.filter((position) => position !== index);
+	} else {
+		selected.value = checked ? [index] : [];
+	}
+}
 
 const formattedDate = computed(() => formatDate(props.post.published_at));
 
@@ -94,7 +136,17 @@ function formatDate(value: string): string {
 			</legend>
 			<ul>
 				<li v-for="(option, index) in post.poll.options" :key="index">
-					{{ option.title }}
+					<label v-if="canVote && !pollEnded" class="aloha-post-card__poll-option">
+						<input
+							:type="post.poll.multiple ? 'checkbox' : 'radio'"
+							:name="`aloha-poll-${post.id}`"
+							:value="index"
+							:checked="selected.includes(index)"
+							@change="toggleOption(index, ($event.target as HTMLInputElement).checked)"
+						/>
+						{{ option.title }}
+					</label>
+					<template v-else>{{ option.title }}</template>
 					<template v-if="showPollTotals">
 						<span>({{ option.votes_count }} votes, {{ pollPercent(option.votes_count) }}%)</span>
 						<span
@@ -109,6 +161,18 @@ function formatDate(value: string): string {
 			<p v-if="showPollTotals" class="aloha-post-card__poll-total">
 				{{ post.poll.votes_count }} votes · {{ post.poll.voters_count }} voters
 			</p>
+			<p v-if="votedLabels" class="aloha-post-card__poll-voted">
+				You voted for: {{ votedLabels }}
+			</p>
+			<button
+				v-if="canVote && !pollEnded"
+				type="button"
+				class="aloha-post-card__poll-vote"
+				:disabled="selected.length === 0"
+				@click="emit('vote', post.id, [...selected].sort((a, b) => a - b))"
+			>
+				Vote
+			</button>
 		</fieldset>
 
 		<ul v-if="post.attachments?.length" class="aloha-post-card__attachments" aria-label="Attachments">
@@ -234,6 +298,34 @@ function formatDate(value: string): string {
 	margin-top: 0.25rem;
 	border-radius: 999px;
 	background: var(--aloha-accent-color, #2457a6);
+}
+
+.aloha-post-card__poll-option {
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
+	cursor: pointer;
+}
+
+.aloha-post-card__poll-vote {
+	margin-top: 0.6rem;
+	padding: 0.4rem 0.9rem;
+	border: 1px solid var(--aloha-border-color, #d9dee7);
+	border-radius: 0.5rem;
+	background: var(--aloha-button-background, transparent);
+	color: inherit;
+	cursor: pointer;
+}
+
+.aloha-post-card__poll-vote:disabled {
+	cursor: not-allowed;
+	opacity: 0.6;
+}
+
+.aloha-post-card__poll-voted {
+	margin: 0.5rem 0 0;
+	color: var(--aloha-muted-text, #5f6b7a);
+	font-size: 0.875rem;
 }
 
 .aloha-post-card__poll-total {

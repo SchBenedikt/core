@@ -13,6 +13,7 @@ import type {
 	CreatePostInput,
 	Notification,
 	NotificationPage,
+	Poll,
 	Post,
 	Relationship,
 	TimelinePage,
@@ -426,6 +427,41 @@ export class CoreApi {
 		}
 
 		return data.post as unknown as Post;
+	}
+
+	/**
+	 * Vote in a local poll. The core validates the positions (range,
+	 * duplicates, single vs multiple choice) and answers the updated
+	 * poll projection with `voted`/`own_votes` merged in; an identical
+	 * retry is idempotent there, so callers may simply retry.
+	 */
+	async votePoll(postId: string, choices: number[]): Promise<Poll> {
+		if (postId.trim() === '') {
+			throw new UiApiError(400, 'invalid_post', 'A poll vote needs a post id.');
+		}
+		if (
+			choices.length === 0
+			|| choices.some((choice) => !Number.isInteger(choice) || choice < 0)
+		) {
+			throw new UiApiError(
+				400,
+				'invalid_post',
+				'choices must be a non-empty list of poll option positions.',
+				{ choices: 'choices must be a non-empty list of poll option positions.' },
+			);
+		}
+
+		const data = await this.request<{ poll?: unknown }>({
+			method: 'POST',
+			path: coreRoutes.postPollVotes(postId),
+			body: { choices },
+		});
+
+		if (!isRecord(data) || !isRecord(data.poll)) {
+			throw new UiApiError(502, 'invalid_response', 'The poll vote response has no poll object.');
+		}
+
+		return data.poll as unknown as Poll;
 	}
 
 	/**

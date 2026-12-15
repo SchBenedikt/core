@@ -6,7 +6,7 @@
             "repository": "SchBenedikt/core",
             "package_version": "0.8.0",
             "method": "derived: Routes::manifest() and the CapabilityManifest of Application::inMemory() at generation time",
-            "route_manifest_sha256": "61b38bf34bc8dc1355dba918cad02f51397c8e21bf00418a5ab23ea147da73b1",
+            "route_manifest_sha256": "93ba0cdbb92e99cd5f83d3aa457ecc84d9a4b2032cabd263bbc9a21e1e142b03",
             "capability_manifest_sha256": "7093c27e7217513bd2f1a3ddbd7b7553c4681db777b16d8bcbee9e83cc1fbdee"
         },
         "nextcloud": {
@@ -821,6 +821,16 @@
                         "summary": "Remove the signed-in account's share of a post."
                     },
                     {
+                        "name": "posts.poll_vote",
+                        "method": "POST",
+                        "path": "/api/v1/posts/{id}/poll/votes",
+                        "handler": "AlohaSocial\\Core\\Api\\VoteLocalPollHandler",
+                        "requires_auth": true,
+                        "rate_limit": "30/900",
+                        "required_scopes": [],
+                        "summary": "Vote in a visible local poll; an identical retry returns the stored vote."
+                    },
+                    {
                         "name": "quote-authorizations.get",
                         "method": "GET",
                         "path": "/api/v1/quote-authorizations/{id}",
@@ -871,7 +881,7 @@
                         "summary": "Take the viewer's own name off a photo post."
                     }
                 ],
-                "route_count": 21,
+                "route_count": 22,
                 "verbs": [
                     "DELETE",
                     "GET",

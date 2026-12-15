@@ -28,6 +28,7 @@ use AlohaSocial\Core\Api\HideDomainHandler;
 use AlohaSocial\Core\Api\MarkConversationReadHandler;
 use AlohaSocial\Core\Api\ReadAllConversationsHandler;
 use AlohaSocial\Core\Api\BoostPostHandler;
+use AlohaSocial\Core\Api\VoteLocalPollHandler;
 use AlohaSocial\Core\Api\ActorCollectionsHandler;
 use AlohaSocial\Core\Api\ActorFeaturedHandler;
 use AlohaSocial\Core\Api\AddCollectionItemHandler;
@@ -1022,6 +1023,15 @@ final class Routes
 				requiresAuth: true,
 				rateLimit: '60/900',
 				summary: 'Remove the signed-in account\'s share of a post.',
+			),
+			new Route(
+				name: 'posts.poll_vote',
+				method: 'POST',
+				path: $base . '/posts/{id}/poll/votes',
+				handler: VoteLocalPollHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				summary: 'Vote in a visible local poll; an identical retry returns the stored vote.',
 			),
 			new Route(
 				name: 'media.upload',

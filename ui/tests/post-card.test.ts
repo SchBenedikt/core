@@ -167,3 +167,66 @@ describe('PostCard quote reference', () => {
 		expect(wrapper.find('.aloha-post-card__quote').exists()).toBe(false);
 	});
 });
+
+describe('PostCard poll voting', () => {
+	it('shows no voting controls by default', () => {
+		const wrapper = mount(PostCard, { props: { post: post('one', { poll: poll() }) } });
+
+		expect(wrapper.find('.aloha-post-card__poll-vote').exists()).toBe(false);
+		expect(wrapper.findAll('input[type="radio"], input[type="checkbox"]')).toHaveLength(0);
+	});
+
+	it('emits the chosen single option when voting is allowed', async () => {
+		const wrapper = mount(PostCard, {
+			props: { post: post('one', { poll: poll() }), allowVoting: true },
+		});
+
+		const radios = wrapper.findAll('input[type="radio"]');
+		expect(radios).toHaveLength(2);
+		expect(wrapper.get('.aloha-post-card__poll-vote').attributes('disabled')).toBeDefined();
+
+		await radios[1]!.setValue(true);
+		await wrapper.get('.aloha-post-card__poll-vote').trigger('click');
+
+		expect(wrapper.emitted('vote')?.[0]).toEqual(['one', [1]]);
+	});
+
+	it('collects several choices for a multiple poll', async () => {
+		const wrapper = mount(PostCard, {
+			props: { post: post('one', { poll: poll({ multiple: true }) }), allowVoting: true },
+		});
+
+		const checkboxes = wrapper.findAll('input[type="checkbox"]');
+		await checkboxes[0]!.setValue(true);
+		await checkboxes[1]!.setValue(true);
+		await wrapper.get('.aloha-post-card__poll-vote').trigger('click');
+
+		expect(wrapper.emitted('vote')?.[0]).toEqual(['one', [0, 1]]);
+	});
+
+	it('shows the voters own choices instead of controls after voting', () => {
+		const wrapper = mount(PostCard, {
+			props: {
+				post: post('one', { poll: poll({ voted: true, own_votes: [1] }) }),
+				allowVoting: true,
+			},
+		});
+
+		expect(wrapper.text()).toContain('You voted for: No');
+		expect(wrapper.find('.aloha-post-card__poll-vote').exists()).toBe(false);
+		expect(wrapper.findAll('input[type="radio"]')).toHaveLength(0);
+	});
+
+	it('offers no voting on an ended poll', () => {
+		const wrapper = mount(PostCard, {
+			props: {
+				post: post('one', { poll: poll({ expires_at: '2020-01-01T00:00:00Z' }) }),
+				allowVoting: true,
+			},
+		});
+
+		expect(wrapper.text()).toContain('(ended)');
+		expect(wrapper.find('.aloha-post-card__poll-vote').exists()).toBe(false);
+		expect(wrapper.findAll('input[type="radio"]')).toHaveLength(0);
+	});
+});
