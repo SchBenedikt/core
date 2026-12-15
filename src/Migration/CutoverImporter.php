@@ -29,6 +29,10 @@ use AlohaSocial\Core\Domain\Interaction\ReactionRepository;
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Media\AttachmentRepository;
 use AlohaSocial\Core\Domain\Media\MediaKind;
+use AlohaSocial\Core\Domain\Post\Bookmark;
+use AlohaSocial\Core\Domain\Post\BookmarkRepository;
+use AlohaSocial\Core\Domain\Post\Boost;
+use AlohaSocial\Core\Domain\Post\BoostRepository;
 use AlohaSocial\Core\Domain\Post\Favourite;
 use AlohaSocial\Core\Domain\Post\FavouriteRepository;
 use AlohaSocial\Core\Domain\Post\Post;
@@ -134,6 +138,8 @@ final class CutoverImporter
 		'reactions',
 		'quotes',
 		'favourites',
+		'boosts',
+		'bookmarks',
 	];
 
 	public function __construct(
@@ -149,6 +155,8 @@ final class CutoverImporter
 		private readonly ?AttachmentRepository $media = null,
 		private readonly ?ReactionRepository $reactions = null,
 		private readonly ?FavouriteRepository $favourites = null,
+		private readonly ?BoostRepository $boosts = null,
+		private readonly ?BookmarkRepository $bookmarks = null,
 	) {
 	}
 
@@ -214,6 +222,8 @@ final class CutoverImporter
 			'reactions',
 			'quotes',
 			'favourites',
+			'boosts',
+			'bookmarks',
 		];
 		$imported = array_fill_keys($sections, 0);
 		$skipped = array_fill_keys($sections, 0);
@@ -308,6 +318,8 @@ final class CutoverImporter
 		$mediaDeferred = $this->importMedia($dataset, $imported, $skipped, $conflicts);
 		$reactionsDeferred = $this->importReactions($dataset, $imported, $skipped);
 		$favouritesDeferred = $this->importFavourites($dataset, $imported, $skipped);
+		$boostsDeferred = $this->importBoosts($dataset, $imported, $skipped, $conflicts);
+		$bookmarksDeferred = $this->importBookmarks($dataset, $imported, $skipped, $conflicts);
 
 		$extraDeferred = [];
 		if ($identityDeferred) {
@@ -359,6 +371,12 @@ final class CutoverImporter
 		}
 		if ($favouritesDeferred && array_key_exists('favourites', $dataset)) {
 			$extraDeferred[] = 'favourites';
+		}
+		if ($boostsDeferred && array_key_exists('boosts', $dataset)) {
+			$extraDeferred[] = 'boosts';
+		}
+		if ($bookmarksDeferred && array_key_exists('bookmarks', $dataset)) {
+			$extraDeferred[] = 'bookmarks';
 		}
 
 		$report = new CutoverImportReport(
@@ -1626,6 +1644,87 @@ final class CutoverImporter
 			} else {
 				$this->favourites->insert($favourite);
 				$imported['favourites']++;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Import local boosts. The (user, post) pair and the Announce id
+	 * are both identities in the export; a stored row matching
+	 * either but differing in the other fields is a conflict.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importBoosts(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'boosts');
+		if ($this->boosts === null) {
+			return $rows !== [];
+		}
+
+		foreach ($rows as $row) {
+			$boost = new Boost(
+				(string) $row['id'],
+				(string) $row['user_id'],
+				(string) $row['post_id'],
+				Time::parse((string) $row['created_at']),
+			);
+			$existing = $this->boosts->findByUserAndPost($boost->userId, $boost->postId)
+				?? $this->boosts->find($boost->id);
+			if ($existing === null) {
+				$this->boosts->insert($boost);
+				$imported['boosts']++;
+			} elseif (
+				$existing->id === $boost->id
+				&& $existing->userId === $boost->userId
+				&& $existing->postId === $boost->postId
+				&& Time::format($existing->createdAt) === Time::format($boost->createdAt)
+			) {
+				$skipped['boosts']++;
+			} else {
+				$conflicts[] = 'Boost ' . $boost->userId . ' -> ' . $boost->postId . ' already exists with different state.';
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Import private bookmarks. The (user, post) pair is the
+	 * identity; a stored pair at a different creation time is a
+	 * conflict (the row would silently move in the owner's list).
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importBookmarks(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'bookmarks');
+		if ($this->bookmarks === null) {
+			return $rows !== [];
+		}
+
+		foreach ($rows as $row) {
+			$bookmark = new Bookmark(
+				(string) $row['user_id'],
+				(string) $row['post_id'],
+				Time::parse((string) $row['created_at']),
+			);
+			$existing = $this->bookmarks->find($bookmark->userId, $bookmark->postId);
+			if ($existing === null) {
+				$this->bookmarks->insert($bookmark);
+				$imported['bookmarks']++;
+			} elseif (Time::format($existing->createdAt) === Time::format($bookmark->createdAt)) {
+				$skipped['bookmarks']++;
+			} else {
+				$conflicts[] = 'Bookmark ' . $bookmark->userId . ' -> ' . $bookmark->postId . ' already exists with a different creation time.';
 			}
 		}
 

@@ -35,14 +35,24 @@ use AlohaSocial\Core\Domain\Media\PdoAttachmentRepository;
 use AlohaSocial\Core\Domain\Federation\PdoActivityLog;
 use AlohaSocial\Core\Domain\Federation\PdoFollowerRepository;
 use AlohaSocial\Core\Domain\Federation\PdoFollowingRepository;
+use AlohaSocial\Core\Domain\Post\Bookmark;
+use AlohaSocial\Core\Domain\Post\BookmarkRepository;
+use AlohaSocial\Core\Domain\Post\BookmarkSchema;
+use AlohaSocial\Core\Domain\Post\Boost;
+use AlohaSocial\Core\Domain\Post\BoostRepository;
+use AlohaSocial\Core\Domain\Post\BoostSchema;
 use AlohaSocial\Core\Domain\Post\FavouriteRepository;
 use AlohaSocial\Core\Domain\Post\FavouriteSchema;
+use AlohaSocial\Core\Domain\Post\InMemoryBookmarkRepository;
+use AlohaSocial\Core\Domain\Post\InMemoryBoostRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryFavouriteRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryPostRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryPostRevisionRepository;
 use AlohaSocial\Core\Domain\Post\PdoPostRepository;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\PostRepository;
+use AlohaSocial\Core\Domain\Post\PdoBookmarkRepository;
+use AlohaSocial\Core\Domain\Post\PdoBoostRepository;
 use AlohaSocial\Core\Domain\Post\PdoFavouriteRepository;
 use AlohaSocial\Core\Domain\Post\PdoPostRevisionRepository;
 use AlohaSocial\Core\Domain\Post\PostRevision;
@@ -635,7 +645,7 @@ final class CutoverImporterTest extends TestCase
 		return $dataset;
 	}
 
-	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository}> */
+	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository}> */
 	public static function v2Worlds(): array
 	{
 		$pdo = new PDO('sqlite::memory:');
@@ -651,6 +661,8 @@ final class CutoverImporterTest extends TestCase
 		AttachmentSchema::create($connection);
 		ReactionSchema::create($connection);
 		FavouriteSchema::create($connection);
+		BoostSchema::create($connection);
+		BookmarkSchema::create($connection);
 		$clock = new FrozenClock(new DateTimeImmutable('2026-11-11T10:00:00Z'));
 
 		return [
@@ -666,6 +678,8 @@ final class CutoverImporterTest extends TestCase
 				new InMemoryAttachmentRepository(),
 				new InMemoryReactionRepository(),
 				new InMemoryFavouriteRepository(),
+				new InMemoryBoostRepository(),
+				new InMemoryBookmarkRepository(),
 			],
 			'pdo' => [
 				new PdoPdsRepository($connection),
@@ -679,6 +693,8 @@ final class CutoverImporterTest extends TestCase
 				new PdoAttachmentRepository($connection),
 				new PdoReactionRepository($connection),
 				new PdoFavouriteRepository($connection),
+				new PdoBoostRepository($connection),
+				new PdoBookmarkRepository($connection),
 			],
 		];
 	}
@@ -839,6 +855,91 @@ final class CutoverImporterTest extends TestCase
 		$dataset['counts']['reactions'] = 2;
 		$dataset['counts']['quotes'] = 1;
 		$dataset['counts']['favourites'] = 1;
+
+		return $dataset;
+	}
+
+	#[DataProvider('v2Worlds')]
+	public function testV3SectionsImportThroughTheirPorts(PdsRepository $pds, ?Connection $connection, PostRepository $posts, FollowerRepository $followers, FollowingRepository $following, ActivityLog $activityLog, JobQueue $queue, PostRevisionRepository $revisions, AttachmentRepository $media, ReactionRepository $reactions, FavouriteRepository $favourites, BoostRepository $boosts, BookmarkRepository $bookmarks): void
+	{
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks);
+		$dataset = $this->v3Dataset();
+
+		$report = $importer->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted(), json_encode($report->conflicts));
+		self::assertSame(1, $report->imported['boosts'] ?? null);
+		self::assertSame(1, $report->imported['bookmarks'] ?? null);
+		self::assertSame(1, $boosts->countForPost('post-1'));
+		self::assertNotNull($boosts->findByUserAndPost('alice', 'post-1'));
+		self::assertNotNull($bookmarks->find('alice', 'post-1'));
+
+		$second = $importer->importJson($this->encode($dataset));
+		self::assertTrue($second->accepted());
+		self::assertSame(1, $second->skipped['boosts'] ?? null);
+		self::assertSame(1, $second->skipped['bookmarks'] ?? null);
+		self::assertSame(1, $boosts->countForPost('post-1'));
+	}
+
+	public function testV3SectionsStayDeferredWithoutPorts(): void
+	{
+		$report = $this->importer(new InMemoryPdsRepository(), null)->importJson($this->encode($this->v3Dataset()));
+
+		self::assertTrue($report->accepted());
+		self::assertContains('boosts', $report->deferredSections);
+		self::assertContains('bookmarks', $report->deferredSections);
+	}
+
+	public function testAConflictingBoostRollsBackWithARunner(): void
+	{
+		[$pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks] = self::v2Worlds()['pdo'];
+		assert($connection instanceof Connection);
+		$boosts->insert(new Boost('https://social.example/api/v1/boosts/other', 'alice', 'post-1', Time::parse('2026-11-11T12:14:00Z')));
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks);
+
+		$report = $importer->importJson($this->encode($this->v3Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertTrue($report->rolledBack);
+		self::assertNull($posts->find('post-1'));
+		self::assertSame(1, $boosts->countForPost('post-1'));
+	}
+
+	public function testAConflictingBookmarkIsReportedWithoutARunner(): void
+	{
+		$bookmarks = new InMemoryBookmarkRepository();
+		$bookmarks->insert(new Bookmark('alice', 'post-1', Time::parse('2026-11-11T09:00:00Z')));
+		$boosts = new InMemoryBoostRepository();
+		$importer = new CutoverImporter(new CutoverValidator(), new InMemoryPdsRepository(), null, new InMemoryPostRepository(), null, null, null, null, null, null, null, null, $boosts, $bookmarks);
+
+		$report = $importer->importJson($this->encode($this->v3Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertSame(CutoverImportReport::STATUS_CONFLICT, $report->status());
+		self::assertSame(1, $boosts->countForPost('post-1'));
+	}
+
+	/**
+	 * The v2 dataset extended with boosts and bookmarks.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function v3Dataset(): array
+	{
+		$dataset = $this->v2Dataset();
+		$dataset['boosts'] = [[
+			'id' => 'https://social.example/api/v1/boosts/boost-1',
+			'user_id' => 'alice',
+			'post_id' => 'post-1',
+			'created_at' => '2026-11-11T12:15:00Z',
+		]];
+		$dataset['bookmarks'] = [[
+			'user_id' => 'alice',
+			'post_id' => 'post-1',
+			'created_at' => '2026-11-11T12:20:00Z',
+		]];
+		$dataset['counts']['boosts'] = 1;
+		$dataset['counts']['bookmarks'] = 1;
 
 		return $dataset;
 	}
