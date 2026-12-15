@@ -28,6 +28,8 @@ the database — the core does not care.
 | `social` | `media.max_attachments` | no | Attachments accepted on one local or scheduled post and imported from one remote post; defaults to 10, clamped to 1–`Post::MAX_ATTACHMENTS` |
 | `social` | `media.owner_video_quota_bytes` | no | Total stored video bytes one account may own; `0` (the default) means unlimited. Uploads beyond the quota answer `422 validation_failed` on the `file` field |
 | `social` | `media.thumbnail_max_dimension` | no | Longest thumbnail side in pixels; defaults to 640, clamped to 1–2000 |
+| `social` | `media.max_dimension` | no | Per-side decode ceiling for uploaded images in pixels; defaults to `Attachment::MAX_DIMENSION` (10000) and can only lower it. Enforced by upload validation and the GD decode guard alike |
+| `social` | `media.max_pixels` | no | Total-pixel decode ceiling for uploaded images; defaults to `Attachment::MAX_PIXELS` (40 MP) and can only lower it. Lower it on small hosts: a 40 MP decode costs ~160 MB of bitmap per image |
 | `social` | `media.remote_fetch` | no | Enables fetching images advertised by incoming federated posts and historical posts processed by the outbox backfill; defaults to `true`. Set `false`/`0`/`off`/`no` to disable all remote media requests |
 | `social` | `media.remote_max_bytes` | no | Hard per-response body limit for a remote image; defaults to 5 MiB, clamped to 1 byte–`Attachment::MAX_BYTES` |
 | `social` | `media.remote_timeout_seconds` | no | Per-hop remote fetch timeout; defaults to 10, clamped to 1–30 |

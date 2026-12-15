@@ -590,7 +590,7 @@ final readonly class Application
 		$remotePollVoteRepository ??= new InMemoryRemotePollVoteRepository();
 		$quoteGrantRepository ??= new InMemoryQuoteGrantRepository();
 		$replyGrantRepository ??= new InMemoryReplyGrantRepository();
-		$imageProcessor ??= new GdImageProcessor();
+		$imageProcessor ??= new GdImageProcessor(MediaService::configuredMaxDimension($config), MediaService::configuredMaxPixels($config));
 		$homeTimeline = new InMemoryHomeTimelineRepository(
 			$posts,
 			$remotePostRepository,
@@ -1034,7 +1034,7 @@ final readonly class Application
 				mediaProbe: $mediaProbe,
 				mediaTranscoder: $mediaTranscoder,
 				mediaProcessor: $mediaProcessor,
-				imageProcessor: $imageProcessor ?? new GdImageProcessor(),
+				imageProcessor: $imageProcessor ?? new GdImageProcessor(MediaService::configuredMaxDimension($config), MediaService::configuredMaxPixels($config)),
 				hostResolver: $hostResolver,
 				eventBroker: $eventBroker,
 				inboxResolver: $inboxResolver,

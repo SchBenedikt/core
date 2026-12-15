@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Tests\Platform\Image;
 
+use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Platform\Image\GdImageProcessor;
 use AlohaSocial\Core\Platform\Image\ImageProcessingException;
 use PHPUnit\Framework\TestCase;
@@ -49,5 +50,34 @@ final class GdImageProcessorTest extends TestCase
 		$this->expectException(ImageProcessingException::class);
 
 		(new GdImageProcessor())->thumbnail(ImageFixture::png(10, 10), 0, 640);
+	}
+
+	public function testConfiguredPixelLimitRejectsOversizedImages(): void
+	{
+		$processor = new GdImageProcessor(Attachment::MAX_DIMENSION, 4_000);
+
+		$this->expectException(ImageProcessingException::class);
+
+		$processor->thumbnail(ImageFixture::png(100, 50), 640, 640);
+	}
+
+	public function testConfiguredDimensionLimitRejectsOversizedImages(): void
+	{
+		$processor = new GdImageProcessor(90, Attachment::MAX_PIXELS);
+
+		$this->expectException(ImageProcessingException::class);
+
+		$processor->thumbnail(ImageFixture::png(100, 50), 640, 640);
+	}
+
+	public function testLimitsAreClampedToTheDomainMaximum(): void
+	{
+		// Even an inflated configured limit must not exceed the domain
+		// ceiling the Attachment invariant enforces.
+		$processor = new GdImageProcessor(20_000, 80_000_000);
+
+		$this->expectException(ImageProcessingException::class);
+
+		$processor->thumbnail(ImageFixture::png(Attachment::MAX_DIMENSION + 1, 2), 640, 640);
 	}
 }
