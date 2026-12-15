@@ -40,6 +40,12 @@ use AlohaSocial\Core\Domain\Scheduling\PdoScheduledPostRepository;
 use AlohaSocial\Core\Domain\Scheduling\ScheduledPost;
 use AlohaSocial\Core\Domain\Scheduling\ScheduledPostRepository;
 use AlohaSocial\Core\Domain\Scheduling\ScheduledPostSchema;
+use AlohaSocial\Core\Domain\Story\InMemoryStoryRepository;
+use AlohaSocial\Core\Domain\Story\PdoStoryRepository;
+use AlohaSocial\Core\Domain\Story\Story;
+use AlohaSocial\Core\Domain\Story\StoryReply;
+use AlohaSocial\Core\Domain\Story\StoryRepository;
+use AlohaSocial\Core\Domain\Story\StorySchema;
 use AlohaSocial\Core\Domain\Timeline\AccountList;
 use AlohaSocial\Core\Domain\Timeline\AccountListRepository;
 use AlohaSocial\Core\Domain\Timeline\AccountListSchema;
@@ -684,7 +690,7 @@ final class CutoverImporterTest extends TestCase
 		return $dataset;
 	}
 
-	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository, NotificationRepository, ScheduledPostRepository}> */
+	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository, NotificationRepository, ScheduledPostRepository, StoryRepository}> */
 	public static function v2Worlds(): array
 	{
 		$pdo = new PDO('sqlite::memory:');
@@ -709,6 +715,7 @@ final class CutoverImporterTest extends TestCase
 		FollowedHashtagSchema::create($connection);
 		NotificationSchema::create($connection);
 		ScheduledPostSchema::create($connection);
+		StorySchema::create($connection);
 		$clock = new FrozenClock(new DateTimeImmutable('2026-11-11T10:00:00Z'));
 
 		return [
@@ -733,6 +740,7 @@ final class CutoverImporterTest extends TestCase
 				new InMemoryFollowedHashtagRepository(),
 				new InMemoryNotificationRepository(),
 				new InMemoryScheduledPostRepository(),
+				new InMemoryStoryRepository(),
 			],
 			'pdo' => [
 				new PdoPdsRepository($connection),
@@ -755,6 +763,7 @@ final class CutoverImporterTest extends TestCase
 				new PdoFollowedHashtagRepository($connection),
 				new PdoNotificationRepository($connection),
 				new PdoScheduledPostRepository($connection),
+				new PdoStoryRepository($connection),
 			],
 		];
 	}
@@ -1466,6 +1475,118 @@ final class CutoverImporterTest extends TestCase
 			'poll' => ['options' => ['Yes', 'No'], 'multiple' => false, 'hide_totals' => false, 'expires_in' => 86400, 'expires_at' => null],
 		]];
 		$dataset['counts']['scheduled_posts'] = 1;
+
+		return $dataset;
+	}
+
+	#[DataProvider('v2Worlds')]
+	public function testV9SectionsImportThroughTheirPorts(PdsRepository $pds, ?Connection $connection, PostRepository $posts, FollowerRepository $followers, FollowingRepository $following, ActivityLog $activityLog, JobQueue $queue, PostRevisionRepository $revisions, AttachmentRepository $media, ReactionRepository $reactions, FavouriteRepository $favourites, BoostRepository $boosts, BookmarkRepository $bookmarks, PostPinRepository $postPins, BlockRepository $blocks, MuteRepository $mutes, AccountListRepository $accountLists, FollowedHashtagRepository $followedHashtags, NotificationRepository $notifications, ScheduledPostRepository $scheduledPosts, StoryRepository $stories): void
+	{
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories);
+		$dataset = $this->v9Dataset();
+
+		$report = $importer->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted(), json_encode($report->conflicts));
+		foreach (['stories', 'story_views', 'story_reactions', 'story_replies'] as $section) {
+			self::assertSame(1, $report->imported[$section] ?? null, $section);
+		}
+		self::assertNotNull($stories->find('story-1'));
+		self::assertCount(1, $stories->viewers('story-1'));
+		self::assertCount(1, $stories->reactions('story-1'));
+		self::assertCount(1, $stories->replies('story-1', 10));
+
+		$second = $importer->importJson($this->encode($dataset));
+		self::assertTrue($second->accepted());
+		foreach (['stories', 'story_views', 'story_reactions', 'story_replies'] as $section) {
+			self::assertSame(1, $second->skipped[$section] ?? null, $section);
+		}
+		self::assertCount(1, $stories->replies('story-1', 10));
+	}
+
+	public function testV9SectionsStayDeferredWithoutPorts(): void
+	{
+		$report = $this->importer(new InMemoryPdsRepository(), null)->importJson($this->encode($this->v9Dataset()));
+
+		self::assertTrue($report->accepted());
+		foreach (['stories', 'story_views', 'story_reactions', 'story_replies'] as $section) {
+			self::assertContains($section, $report->deferredSections, $section);
+		}
+	}
+
+	public function testAConflictingStoryRollsBackWithARunner(): void
+	{
+		[$pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories] = self::v2Worlds()['pdo'];
+		assert($connection instanceof Connection);
+		$stories->insert(new Story('story-1', 'alice', true, 'https://social.example/stories/story-1', 'A different caption', Time::parse('2026-11-11T13:10:00Z'), Time::parse('2026-11-12T13:10:00Z'), attachmentId: 'att-1'));
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories);
+
+		$report = $importer->importJson($this->encode($this->v9Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertTrue($report->rolledBack);
+		self::assertNull($posts->find('post-1'));
+		self::assertSame('A different caption', $stories->find('story-1')?->caption);
+	}
+
+	public function testAConflictingStoryReplyIsReportedWithoutARunner(): void
+	{
+		$stories = new InMemoryStoryRepository();
+		$stories->saveReply(new StoryReply('reply-1', 'story-1', 'https://remote.example/users/bob', 'A different reply', Time::parse('2026-11-11T13:22:00Z')));
+		$notifications = new InMemoryNotificationRepository();
+		$importer = new CutoverImporter(new CutoverValidator(), new InMemoryPdsRepository(), null, new InMemoryPostRepository(), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, $notifications, null, $stories);
+
+		$report = $importer->importJson($this->encode($this->v9Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertSame(CutoverImportReport::STATUS_CONFLICT, $report->status());
+		self::assertNotNull($notifications->find('notif-1'));
+		self::assertSame('A different reply', $stories->replies('story-1', 10)[0]->content);
+	}
+
+	/**
+	 * The v8 dataset extended with one story and its view,
+	 * reaction and reply.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function v9Dataset(): array
+	{
+		$dataset = $this->v8Dataset();
+		$dataset['stories'] = [[
+			'id' => 'story-1',
+			'owner_id' => 'alice',
+			'local' => true,
+			'object_id' => 'https://social.example/stories/story-1',
+			'caption' => 'Harbour at dusk',
+			'published_at' => '2026-11-11T13:10:00Z',
+			'expires_at' => '2026-11-12T13:10:00Z',
+			'deleted_at' => null,
+			'attachment_id' => 'att-1',
+			'remote_media_url' => null,
+		]];
+		$dataset['story_views'] = [[
+			'story_id' => 'story-1',
+			'viewer_id' => 'https://remote.example/users/bob',
+			'viewed_at' => '2026-11-11T13:20:00Z',
+		]];
+		$dataset['story_reactions'] = [[
+			'story_id' => 'story-1',
+			'user_id' => 'https://remote.example/users/bob',
+			'emoji' => "\u{2764}\u{FE0F}",
+			'created_at' => '2026-11-11T13:21:00Z',
+		]];
+		$dataset['story_replies'] = [[
+			'id' => 'reply-1',
+			'story_id' => 'story-1',
+			'author_id' => 'https://remote.example/users/bob',
+			'content' => 'Beautiful light',
+			'created_at' => '2026-11-11T13:22:00Z',
+		]];
+		$dataset['counts']['stories'] = 1;
+		$dataset['counts']['story_views'] = 1;
+		$dataset['counts']['story_reactions'] = 1;
+		$dataset['counts']['story_replies'] = 1;
 
 		return $dataset;
 	}
