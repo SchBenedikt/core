@@ -66,6 +66,11 @@ async function openPost(notification: Notification): Promise<void> {
 	emit('open-post', notification.post_id);
 }
 
+async function openActor(notification: Notification): Promise<void> {
+	await dismiss(notification.id);
+	emit('open-actor', notification.actor_id);
+}
+
 function formatDate(value: string): string {
 	const date = new Date(value);
 	if (Number.isNaN(date.getTime())) {
@@ -127,7 +132,7 @@ function currentPath(): string {
 						<button
 							class="aloha-notifications__actor"
 							type="button"
-							@click="emit('open-actor', notification.actor_id)"
+							@click="openActor(notification)"
 						>
 							@{{ notification.actor_id }}
 						</button>
