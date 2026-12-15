@@ -24,14 +24,31 @@ use AlohaSocial\Core\Domain\Federation\FollowingSchema;
 use AlohaSocial\Core\Domain\Federation\InMemoryActivityLog;
 use AlohaSocial\Core\Domain\Federation\InMemoryFollowerRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryFollowingRepository;
+use AlohaSocial\Core\Domain\Interaction\InMemoryReactionRepository;
+use AlohaSocial\Core\Domain\Interaction\PdoReactionRepository;
+use AlohaSocial\Core\Domain\Interaction\ReactionRepository;
+use AlohaSocial\Core\Domain\Interaction\ReactionSchema;
+use AlohaSocial\Core\Domain\Media\AttachmentRepository;
+use AlohaSocial\Core\Domain\Media\AttachmentSchema;
+use AlohaSocial\Core\Domain\Media\InMemoryAttachmentRepository;
+use AlohaSocial\Core\Domain\Media\PdoAttachmentRepository;
 use AlohaSocial\Core\Domain\Federation\PdoActivityLog;
 use AlohaSocial\Core\Domain\Federation\PdoFollowerRepository;
 use AlohaSocial\Core\Domain\Federation\PdoFollowingRepository;
+use AlohaSocial\Core\Domain\Post\FavouriteRepository;
+use AlohaSocial\Core\Domain\Post\FavouriteSchema;
+use AlohaSocial\Core\Domain\Post\InMemoryFavouriteRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryPostRepository;
+use AlohaSocial\Core\Domain\Post\InMemoryPostRevisionRepository;
 use AlohaSocial\Core\Domain\Post\PdoPostRepository;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\PostRepository;
+use AlohaSocial\Core\Domain\Post\PdoFavouriteRepository;
+use AlohaSocial\Core\Domain\Post\PdoPostRevisionRepository;
+use AlohaSocial\Core\Domain\Post\PostRevision;
+use AlohaSocial\Core\Domain\Post\PostRevisionRepository;
 use AlohaSocial\Core\Domain\Post\PostSchema;
+use AlohaSocial\Core\Domain\Post\QuoteState;
 use AlohaSocial\Core\Domain\Post\PollSchema;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Jobs\ImportableJobQueue;
@@ -56,6 +73,7 @@ use PHPUnit\Framework\TestCase;
 
 use function base64_encode;
 use function json_encode;
+use function str_repeat;
 
 use const JSON_THROW_ON_ERROR;
 
@@ -613,6 +631,214 @@ final class CutoverImporterTest extends TestCase
 		$dataset['counts']['following'] = 1;
 		$dataset['counts']['queue'] = 1;
 		$dataset['counts']['activity_log'] = 1;
+
+		return $dataset;
+	}
+
+	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository}> */
+	public static function v2Worlds(): array
+	{
+		$pdo = new PDO('sqlite::memory:');
+		$pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+		$connection = new PdoConnection($pdo);
+		PdsSchema::create($connection);
+		PostSchema::create($connection);
+		PollSchema::create($connection);
+		FollowerSchema::create($connection);
+		FollowingSchema::create($connection);
+		ActivityLogSchema::create($connection);
+		JobSchema::create($connection);
+		AttachmentSchema::create($connection);
+		ReactionSchema::create($connection);
+		FavouriteSchema::create($connection);
+		$clock = new FrozenClock(new DateTimeImmutable('2026-11-11T10:00:00Z'));
+
+		return [
+			'in-memory' => [
+				new InMemoryPdsRepository(),
+				null,
+				new InMemoryPostRepository(),
+				new InMemoryFollowerRepository(),
+				new InMemoryFollowingRepository(),
+				new InMemoryActivityLog(),
+				new InMemoryJobQueue($clock, new SequenceIdGenerator('job-')),
+				new InMemoryPostRevisionRepository(),
+				new InMemoryAttachmentRepository(),
+				new InMemoryReactionRepository(),
+				new InMemoryFavouriteRepository(),
+			],
+			'pdo' => [
+				new PdoPdsRepository($connection),
+				$connection,
+				new PdoPostRepository($connection),
+				new PdoFollowerRepository($connection),
+				new PdoFollowingRepository($connection),
+				new PdoActivityLog($connection),
+				new PdoJobQueue($connection, $clock, new SequenceIdGenerator('job-')),
+				new PdoPostRevisionRepository($connection),
+				new PdoAttachmentRepository($connection),
+				new PdoReactionRepository($connection),
+				new PdoFavouriteRepository($connection),
+			],
+		];
+	}
+
+	#[DataProvider('v2Worlds')]
+	public function testV2SectionsImportThroughTheirPorts(PdsRepository $pds, ?Connection $connection, PostRepository $posts, FollowerRepository $followers, FollowingRepository $following, ActivityLog $activityLog, JobQueue $queue, PostRevisionRepository $revisions, AttachmentRepository $media, ReactionRepository $reactions, FavouriteRepository $favourites): void
+	{
+		$importer = $this->v2Importer($pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites);
+		$dataset = $this->v2Dataset();
+
+		$report = $importer->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted(), json_encode($report->conflicts));
+		self::assertSame(1, $report->imported['revisions'] ?? null);
+		self::assertSame(1, $report->imported['media'] ?? null);
+		self::assertSame(2, $report->imported['reactions'] ?? null);
+		self::assertSame(1, $report->imported['quotes'] ?? null);
+		self::assertSame(1, $report->imported['favourites'] ?? null);
+
+		$post = $posts->find('post-1');
+		self::assertNotNull($post);
+		self::assertSame('https://remote.example/notes/9', $post->quotedObjectId);
+		self::assertSame(QuoteState::Accepted, $post->quoteState);
+		$storedRevisions = $revisions->forPost('post-1');
+		self::assertCount(1, $storedRevisions);
+		self::assertSame('en', $storedRevisions[0]->language);
+		$attachment = $media->find('att-1');
+		self::assertNotNull($attachment);
+		self::assertSame('alice', $attachment->ownerId);
+		self::assertSame(800, $attachment->width);
+		$counts = $reactions->countsForPosts(['post-1']);
+		self::assertSame(1, $counts['post-1']['likes'] ?? null);
+		self::assertSame(1, $counts['post-1']['emojis']["\u{2764}\u{FE0F}"] ?? null);
+		self::assertTrue($favourites->exists('alice', 'post-1'));
+
+		// Re-import skips every v2 row.
+		$second = $importer->importJson($this->encode($dataset));
+		self::assertTrue($second->accepted());
+		self::assertSame(1, $second->skipped['revisions'] ?? null);
+		self::assertSame(1, $second->skipped['media'] ?? null);
+		self::assertSame(2, $second->skipped['reactions'] ?? null);
+		self::assertSame(1, $second->skipped['quotes'] ?? null);
+		self::assertSame(1, $second->skipped['favourites'] ?? null);
+	}
+
+	public function testV2SectionsStayDeferredWithoutPorts(): void
+	{
+		$report = $this->importer(new InMemoryPdsRepository(), null)->importJson($this->encode($this->v2Dataset()));
+
+		self::assertTrue($report->accepted());
+		foreach (['revisions', 'media', 'reactions', 'quotes', 'favourites'] as $section) {
+			self::assertContains($section, $report->deferredSections, $section);
+		}
+	}
+
+	public function testAConflictingRevisionRollsBackWithARunner(): void
+	{
+		[$pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites] = self::v2Worlds()['pdo'];
+		assert($connection instanceof Connection);
+		$revisions->add(new PostRevision('post-1', 1, 'pre-existing different revision', null, Visibility::Public, [], Time::parse('2026-11-11T10:30:00Z')));
+		$importer = $this->v2Importer($pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites);
+
+		$report = $importer->importJson($this->encode($this->v2Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertTrue($report->rolledBack);
+		self::assertSame('pre-existing different revision', $revisions->forPost('post-1')[0]->content);
+		self::assertNull($posts->find('post-1'));
+		self::assertNull($media->find('att-1'));
+	}
+
+	public function testAConflictingRevisionIsReportedWithoutARunner(): void
+	{
+		$posts = new InMemoryPostRepository();
+		$revisions = new InMemoryPostRevisionRepository();
+		$revisions->add(new PostRevision('post-1', 1, 'pre-existing different revision', null, Visibility::Public, [], Time::parse('2026-11-11T10:30:00Z')));
+		$media = new InMemoryAttachmentRepository();
+		$importer = new CutoverImporter(new CutoverValidator(), new InMemoryPdsRepository(), null, $posts, null, null, null, null, $revisions, $media);
+
+		$report = $importer->importJson($this->encode($this->v2Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertSame(CutoverImportReport::STATUS_CONFLICT, $report->status());
+		self::assertNotEmpty($report->conflicts);
+		self::assertNotNull($media->find('att-1'));
+	}
+
+	private function v2Importer(PdsRepository $pds, ?Connection $connection, PostRepository $posts, FollowerRepository $followers, FollowingRepository $following, ActivityLog $activityLog, JobQueue $queue, PostRevisionRepository $revisions, AttachmentRepository $media, ReactionRepository $reactions, FavouriteRepository $favourites): CutoverImporter
+	{
+		return new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites);
+	}
+
+	/**
+	 * The social dataset extended with the v2 sections (revisions,
+	 * media, reactions, quotes, favourites) at format v22.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function v2Dataset(): array
+	{
+		$dataset = $this->socialDataset();
+		$dataset['version'] = 22;
+		$dataset['revisions'] = [[
+			'post_id' => 'post-1',
+			'revision' => 1,
+			'content' => 'Hello from the old instance',
+			'content_warning' => null,
+			'edited_at' => '2026-11-11T10:30:00Z',
+			'visibility' => 'public',
+			'attachment_ids' => ['att-1'],
+			'language' => 'en',
+		]];
+		$dataset['media'] = [[
+			'attachment_id' => 'att-1',
+			'post_id' => 'post-1',
+			'storage_key' => 'attachments/att-1.webp',
+			'mime_type' => 'image/webp',
+			'alt_text' => 'A sunset over the harbour',
+			'byte_size' => 1024,
+			'checksum_sha256' => str_repeat('a', 64),
+			'owner_id' => 'alice',
+			'thumbnail_key' => 'media/att-1/thumbnail.webp',
+			'width' => 800,
+			'height' => 600,
+			'created_at' => '2026-11-11T10:05:00Z',
+		]];
+		$dataset['reactions'] = [
+			[
+				'activity_id' => 'https://remote.example/activities/like-1',
+				'actor_id' => 'https://remote.example/users/bob',
+				'object_id' => 'https://social.example/api/v1/posts/post-1',
+				'kind' => 'like',
+				'emoji' => null,
+				'created_at' => '2026-11-11T12:00:00Z',
+			],
+			[
+				'activity_id' => 'https://remote.example/activities/emoji-1',
+				'actor_id' => 'https://remote.example/users/carol',
+				'object_id' => 'https://social.example/api/v1/posts/post-1',
+				'kind' => 'emoji',
+				'emoji' => "\u{2764}\u{FE0F}",
+				'created_at' => '2026-11-11T12:05:00Z',
+			],
+		];
+		$dataset['quotes'] = [[
+			'post_id' => 'post-1',
+			'quoted_url' => 'https://remote.example/notes/9',
+			'authorization' => null,
+			'state' => 'accepted',
+		]];
+		$dataset['favourites'] = [[
+			'user_id' => 'alice',
+			'post_id' => 'post-1',
+			'created_at' => '2026-11-11T13:00:00Z',
+		]];
+		$dataset['counts']['revisions'] = 1;
+		$dataset['counts']['media'] = 1;
+		$dataset['counts']['reactions'] = 2;
+		$dataset['counts']['quotes'] = 1;
+		$dataset['counts']['favourites'] = 1;
 
 		return $dataset;
 	}

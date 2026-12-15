@@ -22,8 +22,20 @@ use AlohaSocial\Core\Domain\Federation\FollowedActor;
 use AlohaSocial\Core\Domain\Federation\Follower;
 use AlohaSocial\Core\Domain\Federation\FollowerRepository;
 use AlohaSocial\Core\Domain\Federation\FollowingRepository;
+use AlohaSocial\Core\Domain\Interaction\Reaction;
+use AlohaSocial\Core\Domain\Interaction\ReactionDirection;
+use AlohaSocial\Core\Domain\Interaction\ReactionKind;
+use AlohaSocial\Core\Domain\Interaction\ReactionRepository;
+use AlohaSocial\Core\Domain\Media\Attachment;
+use AlohaSocial\Core\Domain\Media\AttachmentRepository;
+use AlohaSocial\Core\Domain\Media\MediaKind;
+use AlohaSocial\Core\Domain\Post\Favourite;
+use AlohaSocial\Core\Domain\Post\FavouriteRepository;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\PostRepository;
+use AlohaSocial\Core\Domain\Post\PostRevision;
+use AlohaSocial\Core\Domain\Post\PostRevisionRepository;
+use AlohaSocial\Core\Domain\Post\QuoteState;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Jobs\ImportableJobQueue;
 use AlohaSocial\Core\Jobs\Job;
@@ -86,7 +98,15 @@ use const JSON_THROW_ON_ERROR;
  * (posts, followers, following, activity log, queue) import
  * through their own ports when the host provides them; without a
  * port (or, for the queue, without an importable queue or a full
- * job payload on the row) they are reported deferred. Accounts
+ * job payload on the row) they are reported deferred. The v2
+ * sections (revisions, media, reactions, quotes, favourites)
+ * follow the same rule; quotes fold into the post import (the
+ * domain stores the quote on the post), and rows the export
+ * describes too thinly to construct domain objects (a revision
+ * without a live post to borrow visibility from is still
+ * importable with defaults, but a media row with no owner,
+ * dimensions or creation time anywhere) stay deferred per row.
+ * Accounts
  * are host-owned (ADR 0006) and never written by the core
  * importer.
  */
@@ -109,6 +129,11 @@ final class CutoverImporter
 		'following',
 		'queue',
 		'activity_log',
+		'revisions',
+		'media',
+		'reactions',
+		'quotes',
+		'favourites',
 	];
 
 	public function __construct(
@@ -120,6 +145,10 @@ final class CutoverImporter
 		private readonly ?FollowingRepository $following = null,
 		private readonly ?ActivityLog $activityLog = null,
 		private readonly ?JobQueue $queue = null,
+		private readonly ?PostRevisionRepository $revisions = null,
+		private readonly ?AttachmentRepository $media = null,
+		private readonly ?ReactionRepository $reactions = null,
+		private readonly ?FavouriteRepository $favourites = null,
 	) {
 	}
 
@@ -180,6 +209,11 @@ final class CutoverImporter
 			'following',
 			'queue',
 			'activity_log',
+			'revisions',
+			'media',
+			'reactions',
+			'quotes',
+			'favourites',
 		];
 		$imported = array_fill_keys($sections, 0);
 		$skipped = array_fill_keys($sections, 0);
@@ -263,11 +297,17 @@ final class CutoverImporter
 		$deletionDeferred = $this->replayDeletions($dataset, $imported, $skipped, $replay['byDid']);
 		$this->importSequences($dataset, $imported, $skipped);
 
-		$postsDeferred = $this->importPosts($dataset, $imported, $skipped, $conflicts);
+		$postImport = $this->importPosts($dataset, $imported, $skipped, $conflicts);
+		$postsDeferred = $postImport['posts'];
+		$quotesDeferred = $postImport['quotes'];
 		$followersDeferred = $this->importFollowers($dataset, $imported, $skipped, $conflicts);
 		$followingDeferred = $this->importFollowing($dataset, $imported, $skipped, $conflicts);
 		$activityLogDeferred = $this->importActivityLog($dataset, $imported, $skipped);
 		$queueDeferred = $this->importQueue($dataset, $imported, $skipped);
+		$revisionsDeferred = $this->importRevisions($dataset, $imported, $skipped, $conflicts);
+		$mediaDeferred = $this->importMedia($dataset, $imported, $skipped, $conflicts);
+		$reactionsDeferred = $this->importReactions($dataset, $imported, $skipped);
+		$favouritesDeferred = $this->importFavourites($dataset, $imported, $skipped);
 
 		$extraDeferred = [];
 		if ($identityDeferred) {
@@ -304,6 +344,21 @@ final class CutoverImporter
 		}
 		if ($queueDeferred && array_key_exists('queue', $dataset)) {
 			$extraDeferred[] = 'queue';
+		}
+		if ($quotesDeferred && array_key_exists('quotes', $dataset)) {
+			$extraDeferred[] = 'quotes';
+		}
+		if ($revisionsDeferred && array_key_exists('revisions', $dataset)) {
+			$extraDeferred[] = 'revisions';
+		}
+		if ($mediaDeferred && array_key_exists('media', $dataset)) {
+			$extraDeferred[] = 'media';
+		}
+		if ($reactionsDeferred && array_key_exists('reactions', $dataset)) {
+			$extraDeferred[] = 'reactions';
+		}
+		if ($favouritesDeferred && array_key_exists('favourites', $dataset)) {
+			$extraDeferred[] = 'favourites';
 		}
 
 		$report = new CutoverImportReport(
@@ -1004,16 +1059,23 @@ final class CutoverImporter
 	 * @param array<string, int> $imported
 	 * @param array<string, int> $skipped
 	 * @param list<string> $conflicts
-	 * @return bool true when the section remains deferred (no port)
+	 * @return array{posts: bool, quotes: bool} deferred flags per section
 	 */
-	private function importPosts(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	private function importPosts(array $dataset, array &$imported, array &$skipped, array &$conflicts): array
 	{
 		$rows = $this->rows($dataset, 'posts');
+		$quoteRows = $this->rows($dataset, 'quotes');
 		if ($this->posts === null) {
-			return $rows !== [];
+			return ['posts' => $rows !== [], 'quotes' => $quoteRows !== []];
+		}
+
+		$quotesByPost = [];
+		foreach ($quoteRows as $quoteRow) {
+			$quotesByPost[(string) ($quoteRow['post_id'] ?? '')] = $quoteRow;
 		}
 
 		$deferred = false;
+		$quotedPostIds = [];
 		foreach ($rows as $row) {
 			$visibility = Visibility::tryFrom((string) ($row['visibility'] ?? ''));
 			if ($visibility === null) {
@@ -1029,6 +1091,26 @@ final class CutoverImporter
 					}
 				}
 			}
+			// Quotes live on the post row in the domain, so they fold
+			// into the post construction (one quote per post, as the
+			// validator enforces). An explicit state wins; otherwise
+			// an authorization means Accepted, its absence Pending.
+			$quoteRow = $quotesByPost[(string) $row['id']] ?? null;
+			$authorization = $quoteRow !== null && isset($quoteRow['authorization']) && is_string($quoteRow['authorization'])
+				? $quoteRow['authorization']
+				: null;
+			$quoteState = null;
+			if ($quoteRow !== null) {
+				$quotedPostIds[(string) $row['id']] = true;
+				$rawState = $quoteRow['state'] ?? null;
+				$quoteState = is_string($rawState) ? QuoteState::tryFrom($rawState) : null;
+				$quoteState ??= $authorization !== null ? QuoteState::Accepted : QuoteState::Pending;
+				if ($quoteState !== QuoteState::Accepted) {
+					// The domain only carries an authorization id on an
+					// accepted quote; keep the state, drop the id.
+					$authorization = null;
+				}
+			}
 			$post = new Post(
 				(string) $row['id'],
 				(string) $row['author_id'],
@@ -1040,19 +1122,37 @@ final class CutoverImporter
 				attachmentIds: $attachmentIds,
 				editedAt: isset($row['edited_at']) && is_string($row['edited_at']) ? Time::parse($row['edited_at']) : null,
 				revision: (int) ($row['revision'] ?? 1),
+				quotedObjectId: $quoteRow !== null ? (string) $quoteRow['quoted_url'] : null,
+				quoteState: $quoteState,
+				quoteAuthorizationId: $authorization,
 			);
 			$existing = $this->posts->find($post->id);
 			if ($existing === null) {
 				$this->posts->insert($post);
 				$imported['posts']++;
+				if ($quoteRow !== null) {
+					$imported['quotes']++;
+				}
 			} elseif ($this->samePost($existing, $post)) {
 				$skipped['posts']++;
+				if ($quoteRow !== null) {
+					$skipped['quotes']++;
+				}
 			} else {
 				$conflicts[] = 'Post ' . $post->id . ' already exists with different content.';
 			}
 		}
 
-		return $deferred;
+		$quotesDeferred = false;
+		foreach ($quotesByPost as $quotedPostId => $quoteRow) {
+			if (!isset($quotedPostIds[$quotedPostId])) {
+				$quotesDeferred = true;
+
+				break;
+			}
+		}
+
+		return ['posts' => $deferred, 'quotes' => $quotesDeferred];
 	}
 
 	private function samePost(Post $a, Post $b): bool
@@ -1065,7 +1165,10 @@ final class CutoverImporter
 			&& $this->sameNullableTime($a->deletedAt, $b->deletedAt)
 			&& $this->sameNullableTime($a->editedAt, $b->editedAt)
 			&& $a->revision === $b->revision
-			&& $a->attachmentIds === $b->attachmentIds;
+			&& $a->attachmentIds === $b->attachmentIds
+			&& $a->quotedObjectId === $b->quotedObjectId
+			&& $a->quoteState === $b->quoteState
+			&& $a->quoteAuthorizationId === $b->quoteAuthorizationId;
 	}
 
 	private function sameNullableTime(?DateTimeImmutable $a, ?DateTimeImmutable $b): bool
@@ -1241,6 +1344,292 @@ final class CutoverImporter
 		}
 
 		return $deferred;
+	}
+
+	/**
+	 * Import stored post revisions. The v2 export rows carry no
+	 * visibility/attachments/language; v22 rows may. Without them
+	 * the live post's values are borrowed (the best available
+	 * approximation, documented rather than invented silently).
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importRevisions(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'revisions');
+		if ($this->revisions === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$postId = (string) $row['post_id'];
+			$livePost = $this->posts?->find($postId);
+			$visibility = isset($row['visibility']) && is_string($row['visibility'])
+				? Visibility::tryFrom($row['visibility'])
+				: $livePost?->visibility;
+			$attachmentIds = [];
+			if ($livePost !== null) {
+				$attachmentIds = $livePost->attachmentIds;
+			}
+			if (is_array($row['attachment_ids'] ?? null)) {
+				$attachmentIds = [];
+				foreach ($row['attachment_ids'] as $attachmentId) {
+					if (is_string($attachmentId)) {
+						$attachmentIds[] = $attachmentId;
+					}
+				}
+			}
+			$language = isset($row['language']) && is_string($row['language']) ? $row['language'] : $livePost?->language;
+			try {
+				$revision = new PostRevision(
+					$postId,
+					(int) $row['revision'],
+					(string) $row['content'],
+					isset($row['content_warning']) && is_string($row['content_warning']) ? $row['content_warning'] : null,
+					$visibility ?? Visibility::Public,
+					$attachmentIds,
+					Time::parse((string) $row['edited_at']),
+					$language,
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = null;
+			foreach ($this->revisions->forPost($postId) as $stored) {
+				if ($stored->revision === $revision->revision) {
+					$existing = $stored;
+
+					break;
+				}
+			}
+			if ($existing === null) {
+				$this->revisions->add($revision);
+				$imported['revisions']++;
+			} elseif (
+				$existing->content === $revision->content
+				&& $existing->contentWarning === $revision->contentWarning
+				&& $existing->visibility === $revision->visibility
+				&& $existing->attachmentIds === $revision->attachmentIds
+				&& $existing->language === $revision->language
+				&& Time::format($existing->editedAt) === Time::format($revision->editedAt)
+			) {
+				$skipped['revisions']++;
+			} else {
+				$conflicts[] = 'Post revision ' . $postId . '#' . $revision->revision . ' already exists with different content.';
+			}
+		}
+
+		return $deferred;
+	}
+
+	/**
+	 * Import attachment metadata rows. The bytes themselves are
+	 * copied by the host (the core importer only writes rows);
+	 * the export checksum stays a validator concern. Fields the
+	 * v2 format lacks (owner, thumbnail, dimensions, created_at)
+	 * derive from the imported post and the media-service key
+	 * convention when v22 rows do not carry them; rows that still
+	 * cannot form a domain Attachment stay deferred per row.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importMedia(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'media');
+		if ($this->media === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$mimeType = (string) $row['mime_type'];
+			$kind = MediaKind::fromMimeType($mimeType);
+			if ($kind === null) {
+				$deferred = true;
+
+				continue;
+			}
+			$post = $this->posts?->find((string) $row['post_id']);
+			$ownerId = isset($row['owner_id']) && is_string($row['owner_id']) && $row['owner_id'] !== ''
+				? $row['owner_id']
+				: $post?->authorId;
+			$width = isset($row['width']) && is_int($row['width']) ? $row['width'] : null;
+			$height = isset($row['height']) && is_int($row['height']) ? $row['height'] : null;
+			$thumbnailKey = isset($row['thumbnail_key']) && is_string($row['thumbnail_key'])
+				? $row['thumbnail_key']
+				: ($kind->needsThumbnail() ? 'media/' . (string) $row['attachment_id'] . '/thumbnail.' . (Attachment::EXTENSIONS[$mimeType] ?? 'bin') : '');
+			$createdAt = isset($row['created_at']) && is_string($row['created_at'])
+				? Time::parse($row['created_at'])
+				: $post?->publishedAt;
+			if ($ownerId === null || $createdAt === null || ($kind->needsThumbnail() && ($width === null || $height === null))) {
+				$deferred = true;
+
+				continue;
+			}
+			try {
+				$attachment = new Attachment(
+					(string) $row['attachment_id'],
+					$ownerId,
+					(string) $row['storage_key'],
+					$thumbnailKey,
+					$mimeType,
+					$width ?? 0,
+					$height ?? 0,
+					(int) $row['byte_size'],
+					isset($row['alt_text']) && is_string($row['alt_text']) ? $row['alt_text'] : null,
+					$createdAt,
+					sourceUrl: isset($row['source_url']) && is_string($row['source_url']) ? $row['source_url'] : null,
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = $this->media->find($attachment->id);
+			if ($existing === null) {
+				$this->media->insert($attachment);
+				$imported['media']++;
+			} elseif (
+				$existing->ownerId === $attachment->ownerId
+				&& $existing->storageKey === $attachment->storageKey
+				&& $existing->thumbnailKey === $attachment->thumbnailKey
+				&& $existing->mimeType === $attachment->mimeType
+				&& $existing->width === $attachment->width
+				&& $existing->height === $attachment->height
+				&& $existing->byteSize === $attachment->byteSize
+				&& $existing->altText === $attachment->altText
+				&& $existing->sourceUrl === $attachment->sourceUrl
+				&& Time::format($existing->createdAt) === Time::format($attachment->createdAt)
+			) {
+				$skipped['media']++;
+			} else {
+				$conflicts[] = 'Attachment ' . $attachment->id . ' already exists with different metadata.';
+			}
+		}
+
+		return $deferred;
+	}
+
+	/**
+	 * Import inbound reactions. The local post id derives from the
+	 * object URL tail (the canonical post URL convention) when
+	 * the post port can resolve it; unresolvable rows stay
+	 * deferred. Reaction identity is the domain key, so a stored
+	 * row under a different activity id still counts as skipped.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 */
+	private function importReactions(array $dataset, array &$imported, array &$skipped): bool
+	{
+		$rows = $this->rows($dataset, 'reactions');
+		if ($this->reactions === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$kind = ($row['kind'] ?? null) === 'emoji' ? ReactionKind::Emoji : ReactionKind::Like;
+			$objectId = (string) $row['object_id'];
+			$localPostId = $this->localPostIdFromObjectUrl($objectId);
+			if ($localPostId === null) {
+				$deferred = true;
+
+				continue;
+			}
+			$emoji = $kind === ReactionKind::Emoji && isset($row['emoji']) && is_string($row['emoji']) ? $row['emoji'] : null;
+			try {
+				$reaction = new Reaction(
+					ReactionDirection::In,
+					(string) $row['actor_id'],
+					$objectId,
+					$localPostId,
+					$kind,
+					$emoji,
+					null,
+					(string) $row['activity_id'],
+					Time::parse((string) $row['created_at']),
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = $this->reactions->find(ReactionDirection::In, $reaction->subjectId, $reaction->objectId, $kind, $emoji);
+			if ($existing === null) {
+				$this->reactions->insert($reaction);
+				$imported['reactions']++;
+			} else {
+				$skipped['reactions']++;
+			}
+		}
+
+		return $deferred;
+	}
+
+	/**
+	 * The local post id for a canonical post object URL: its last
+	 * path segment, resolved through the post port. Null when the
+	 * port is absent or the post is unknown.
+	 */
+	private function localPostIdFromObjectUrl(string $objectId): ?string
+	{
+		if ($this->posts === null) {
+			return null;
+		}
+		$path = parse_url($objectId, PHP_URL_PATH);
+		if (!is_string($path) || $path === '') {
+			return null;
+		}
+		$segment = basename($path);
+		if ($segment === '' || $segment === '.' || $segment === '/') {
+			return null;
+		}
+
+		return $this->posts->find($segment) !== null ? $segment : null;
+	}
+
+	/**
+	 * Import local favourites (v22 section). The (user, post) pair
+	 * is the identity; the repository has no read side for the
+	 * timestamp, so an existing pair counts as skipped.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 */
+	private function importFavourites(array $dataset, array &$imported, array &$skipped): bool
+	{
+		$rows = $this->rows($dataset, 'favourites');
+		if ($this->favourites === null) {
+			return $rows !== [];
+		}
+
+		foreach ($rows as $row) {
+			$favourite = new Favourite(
+				(string) $row['user_id'],
+				(string) $row['post_id'],
+				Time::parse((string) $row['created_at']),
+			);
+			if ($this->favourites->exists($favourite->userId, $favourite->postId)) {
+				$skipped['favourites']++;
+			} else {
+				$this->favourites->insert($favourite);
+				$imported['favourites']++;
+			}
+		}
+
+		return false;
 	}
 
 	/**
