@@ -408,6 +408,12 @@ export class CoreApi {
 		if (pollBody !== null) {
 			body.poll = pollBody;
 		}
+		const attachmentIds = [...new Set(
+			(input.attachmentIds ?? []).map((attachmentId) => attachmentId.trim()).filter((attachmentId) => attachmentId !== ''),
+		)];
+		if (attachmentIds.length > 0) {
+			body.attachment_ids = attachmentIds;
+		}
 
 		const data = await this.request<{ post?: unknown }>({
 			method: 'POST',

@@ -11,18 +11,22 @@ import { useCapabilities } from '../composables/use-capabilities.js';
 import { useComposer } from '../composables/use-composer.js';
 import { MAX_CONTENT_WARNING_LENGTH, MAX_POST_LENGTH } from '../core-api.js';
 import { useHostBridge } from '../plugin.js';
-import type { Post, PostVisibility } from '../types.js';
+import type { Attachment, Post, PostVisibility } from '../types.js';
 
 const props = withDefaults(defineProps<{
 	inReplyToId?: string | null;
 	quotedPostId?: string | null;
 	defaultVisibility?: PostVisibility;
 	defaultRecipientIds?: string[];
+	// Media the host already uploaded (its picker/bridge owns the
+	// multipart upload); the composer only carries and can drop them.
+	defaultAttachments?: Attachment[];
 }>(), {
 	inReplyToId: null,
 	quotedPostId: null,
 	defaultVisibility: 'public',
 	defaultRecipientIds: () => [],
+	defaultAttachments: () => [],
 });
 
 const emit = defineEmits<{ created: [post: Post]; cancelReply: []; cancelQuote: [] }>();
@@ -38,6 +42,7 @@ const contentWarning = ref('');
 const showWarning = ref(false);
 const visibility = ref<PostVisibility>(props.defaultVisibility);
 const recipients = ref(props.defaultRecipientIds.join(', '));
+const attachments = ref<Attachment[]>([...props.defaultAttachments]);
 const showPoll = ref(false);
 const pollOptions = ref<string[]>(['', '']);
 const pollMultiple = ref(false);
@@ -91,6 +96,10 @@ function addPollOption(): void {
 	if (pollOptions.value.length < 4) {
 		pollOptions.value = [...pollOptions.value, ''];
 	}
+}
+
+function removeAttachment(attachmentId: string): void {
+	attachments.value = attachments.value.filter((attachment) => attachment.id !== attachmentId);
 }
 
 function removePollOption(index: number): void {
@@ -160,6 +169,7 @@ async function onSubmit(): Promise<void> {
 				expiresInSeconds: pollExpiresInSeconds.value,
 			}
 			: undefined,
+		attachmentIds: attachments.value.map((attachment) => attachment.id),
 	});
 
 	if (post === null) {
@@ -169,6 +179,7 @@ async function onSubmit(): Promise<void> {
 	content.value = '';
 	contentWarning.value = '';
 	recipients.value = '';
+	attachments.value = [];
 	showPoll.value = false;
 	pollOptions.value = ['', ''];
 	pollMultiple.value = false;
@@ -233,6 +244,24 @@ function currentPath(): string {
 			>
 				{{ contentLength }} / {{ MAX_POST_LENGTH }}
 			</p>
+
+			<ul v-if="attachments.length > 0" class="aloha-composer__attachments" aria-label="Attached media">
+				<li v-for="attachment in attachments" :key="attachment.id" class="aloha-composer__attachment">
+					<img
+						v-if="attachment.media_type === 'image'"
+						:src="attachment.thumbnail_url ?? attachment.url"
+						:alt="attachment.alt_text ?? ''"
+					/>
+					<span v-else class="aloha-composer__attachment-kind">{{ attachment.media_type }}</span>
+					<button
+						type="button"
+						:aria-label="`Remove attachment ${attachment.alt_text ?? attachment.id}`"
+						@click="removeAttachment(attachment.id)"
+					>
+						Remove
+					</button>
+				</li>
+			</ul>
 
 			<label class="aloha-composer__toggle">
 				<input v-model="showWarning" type="checkbox" />
@@ -452,6 +481,41 @@ function currentPath(): string {
 .aloha-composer__field {
 	display: grid;
 	gap: 0.35rem;
+}
+
+.aloha-composer__attachments {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+.aloha-composer__attachment {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	padding: 0.35rem 0.35rem 0.35rem 0.6rem;
+	border: 1px solid var(--aloha-border-color, #d9dee7);
+	border-radius: 0.5rem;
+}
+
+.aloha-composer__attachment img {
+	display: block;
+	width: 3rem;
+	height: 3rem;
+	object-fit: cover;
+	border-radius: 0.35rem;
+}
+
+.aloha-composer__attachment button {
+	padding: 0.25rem 0.6rem;
+	border: 1px solid var(--aloha-border-color, #d9dee7);
+	border-radius: 0.5rem;
+	background: var(--aloha-button-background, transparent);
+	color: inherit;
+	cursor: pointer;
 }
 
 .aloha-composer__poll {
