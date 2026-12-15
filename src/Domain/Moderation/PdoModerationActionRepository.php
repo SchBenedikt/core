@@ -98,6 +98,15 @@ final class PdoModerationActionRepository implements ModerationActionRepository
 		return array_map(fn (array $row): ModerationAction => $this->hydrate($row), $rows);
 	}
 
+	public function allActions(): array
+	{
+		$rows = $this->db->fetchAll(
+			'SELECT ' . self::COLUMNS . ' FROM ' . ModerationActionSchema::TABLE . ' ORDER BY created_at ASC, id ASC',
+		);
+
+		return array_map($this->hydrate(...), $rows);
+	}
+
 	public function reverse(string $id, string $moderatorId, string $note, DateTimeImmutable $at): bool
 	{
 		return $this->db->execute(

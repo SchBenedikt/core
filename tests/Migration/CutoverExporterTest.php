@@ -242,7 +242,7 @@ final class CutoverExporterTest extends TestCase
 		self::assertSame(1, $report->counts()['account_moves'] ?? null);
 		self::assertSame(22, $report->dataset['version']);
 		self::assertSame(1, $report->counts()['posts'] ?? null);
-		self::assertSame(1, $report->counts()['stories'] ?? null);
+		self::assertSame(2, $report->counts()['stories'] ?? null);
 
 		$json = $exporter->exportJson(Time::parse('2026-11-11T15:00:00Z'));
 		$validation = (new CutoverValidator())->validateJson($json, 'roundtrip.json');
@@ -278,6 +278,10 @@ final class CutoverExporterTest extends TestCase
 		self::assertSame(1, $destination['collections']->countItems('collection-1'));
 		self::assertNotNull($destination['filters']->find('filter-1'));
 		self::assertNotNull($destination['reports']->find('report-1'));
+		self::assertSame(\AlohaSocial\Core\Domain\Moderation\ReportStatus::Resolved, $destination['reports']->find('report-1')?->status);
+		self::assertNotNull($destination['moderationActions']->find('action-1')?->reversedAt);
+		self::assertNotNull($destination['stories']->find('story-2'));
+		self::assertSame(\AlohaSocial\Core\Domain\Moderation\HeldPostStatus::Rejected, $destination['heldPosts']->find('held-1')?->status);
 		self::assertNotNull($destination['moderationActions']->find('action-1'));
 		self::assertNotNull($destination['heldPosts']->find('held-1'));
 		self::assertSame('Alice Example', $destination['profiles']->profile('alice')?->displayName);
@@ -571,14 +575,15 @@ final class CutoverExporterTest extends TestCase
 		));
 		$w['stories']->insert(new Story('story-1', 'alice', true, 'https://social.example/stories/story-1', 'Harbour at dusk', Time::parse('2026-11-11T13:10:00Z'), Time::parse('2026-11-12T13:10:00Z'), attachmentId: 'att-1'));
 		$w['stories']->recordView('story-1', 'https://remote.example/users/bob', Time::parse('2026-11-11T13:20:00Z'));
+		$w['stories']->insert(new Story('story-2', 'alice', true, 'https://social.example/stories/story-2', 'An expired tale', Time::parse('2026-11-10T13:10:00Z'), Time::parse('2026-11-11T13:10:00Z'), remoteMediaUrl: 'https://social.example/media/story-2.webp'));
 		$w['stories']->saveReaction(new StoryReaction('story-1', 'https://remote.example/users/bob', "\u{2764}\u{FE0F}", Time::parse('2026-11-11T13:21:00Z')));
 		$w['stories']->saveReply(new StoryReply('reply-1', 'story-1', 'https://remote.example/users/bob', 'Beautiful light', Time::parse('2026-11-11T13:22:00Z')));
 		$w['collections']->insert(new MediaCollection('collection-1', 'alice', 'Harbour shots', 'Sunset series', Visibility::Followers, Time::parse('2026-11-11T13:30:00Z'), Time::parse('2026-11-11T13:31:00Z')));
 		$w['collections']->addItem(new MediaCollectionItem('collection-1', 'post-1', 1, Time::parse('2026-11-11T13:32:00Z')));
 		$w['filters']->insert(new FilterRule('filter-1', 'alice', 'Spoilers', FilterAction::Hide, [FilterContext::Home, FilterContext::Public], [new FilterKeyword('spoiler', true), new FilterKeyword('ending', false)], Time::parse('2026-11-11T13:40:00Z')));
-		$w['reports']->insert(new Report('report-1', 'bob', ReportTargetType::Post, 'post-1', ReportReason::Spam, 'spammy', [], ReportStatus::Pending, null, null, null, Time::parse('2026-11-11T14:00:00Z'), Time::parse('2026-11-11T14:00:00Z')));
-		$w['moderationActions']->insert(new ModerationAction('action-1', ModerationActionKind::SilenceActor, 'https://remote.example/users/bob', 'report-1', 'alice', null, Time::parse('2026-11-11T14:05:00Z')));
-		$w['heldPosts']->insert(new HeldPost('held-1', 'alice', ['content' => 'Hello held world'], 'new account link', HeldPostStatus::Pending, null, Time::parse('2026-11-11T14:10:00Z')));
+		$w['reports']->insert(new Report('report-1', 'bob', ReportTargetType::Post, 'post-1', ReportReason::Spam, 'spammy', [], ReportStatus::Resolved, \AlohaSocial\Core\Domain\Moderation\ModerationDecision::SilenceActor, 'alice', 'Silenced for 30 days', Time::parse('2026-11-11T14:00:00Z'), Time::parse('2026-11-11T14:05:00Z')));
+		$w['moderationActions']->insert(new ModerationAction('action-1', ModerationActionKind::SilenceActor, 'https://remote.example/users/bob', 'report-1', 'alice', null, Time::parse('2026-11-11T14:05:00Z'), reversedAt: Time::parse('2026-11-12T09:00:00Z'), reversedBy: 'alice', reversalNote: 'Appeal accepted'));
+		$w['heldPosts']->insert(new HeldPost('held-1', 'alice', ['content' => 'Hello held world'], 'new account link', HeldPostStatus::Rejected, null, Time::parse('2026-11-11T14:10:00Z'), reviewedBy: 'alice', reviewedAt: Time::parse('2026-11-11T14:12:00Z'), reviewNote: 'Contains a prohibited link'));
 		$w['profiles']->save(new LocalActorProfile('alice', 'Alice Example', 'Writes about harbour light.', 'https://social.example/avatars/alice.png', null, [], [new LocalActorProfileField('Website', 'https://alice.example', true)], false, false, Time::parse('2026-11-11T14:15:00Z'), Time::parse('2026-11-01T09:00:00Z')));
 		$w['recommendations']->savePreference(new RecommendationPreference('alice', true, true, ['indieweb'], ['en'], Time::parse('2026-11-11T14:20:00Z')));
 		$w['recommendations']->saveFeedback(new RecommendationFeedback('alice', 'https://social.example/api/v1/posts/post-1', RecommendationFeedbackKind::Hide, Time::parse('2026-11-11T14:21:00Z')));

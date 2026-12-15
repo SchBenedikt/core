@@ -38,6 +38,16 @@ interface ModerationActionRepository
 	public function historyFor(string $target, int $limit = 100): array;
 
 	/**
+	 * Every stored action (including reversed ones), oldest
+	 * first — the audit trail a cutover must not drop. This is
+	 * the cutover-export enumeration; active() stays the policy
+	 * read.
+	 *
+	 * @return list<ModerationAction>
+	 */
+	public function allActions(): array;
+
+	/**
 	 * active -> reversed. False when it was already reversed or is missing.
 	 */
 	public function reverse(string $id, string $moderatorId, string $note, \DateTimeImmutable $at): bool;

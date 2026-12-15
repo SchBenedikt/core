@@ -75,6 +75,14 @@ final class InMemoryModerationActionRepository implements ModerationActionReposi
 		return array_slice($actions, 0, max(1, $limit));
 	}
 
+	public function allActions(): array
+	{
+		$actions = array_values($this->actions);
+		usort($actions, static fn (ModerationAction $a, ModerationAction $b): int => [$a->createdAt, $a->id] <=> [$b->createdAt, $b->id]);
+
+		return $actions;
+	}
+
 	public function reverse(string $id, string $moderatorId, string $note, DateTimeImmutable $at): bool
 	{
 		$action = $this->actions[$id] ?? null;

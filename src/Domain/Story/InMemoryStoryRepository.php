@@ -57,6 +57,14 @@ final class InMemoryStoryRepository implements StoryRepository
 	{
 		return $this->stories[$id] ?? null;
 	}
+	public function allStories(): array
+	{
+		$stories = array_values($this->stories);
+		usort($stories, static fn (Story $a, Story $b): int => [$a->createdAt, $a->id] <=> [$b->createdAt, $b->id]);
+
+		return $stories;
+	}
+
 
 	public function findByObjectId(string $objectId): ?Story
 	{

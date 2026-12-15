@@ -55,6 +55,15 @@ final class PdoStoryRepository implements StoryRepository
 		}
 	}
 
+	public function allStories(): array
+	{
+		$rows = $this->db->fetchAll(
+			'SELECT ' . self::COLUMNS . ' FROM ' . StorySchema::TABLE . ' ORDER BY created_at ASC, id ASC',
+		);
+
+		return array_map($this->hydrate(...), $rows);
+	}
+
 	public function find(string $id): ?Story
 	{
 		$row = $this->db->fetchOne(

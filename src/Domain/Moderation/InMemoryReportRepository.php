@@ -10,6 +10,8 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Domain\Moderation;
 
 use DateTimeImmutable;
+use function array_values;
+use function usort;
 
 /**
  * Report storage for tests and the in-memory assembly.
@@ -167,6 +169,14 @@ final class InMemoryReportRepository implements ReportRepository
 			updatedAt: $report->updatedAt,
 		);
 	}
+	public function allReports(): array
+	{
+		$reports = array_values($this->reports);
+		usort($reports, static fn (Report $a, Report $b): int => [$a->createdAt, $a->id] <=> [$b->createdAt, $b->id]);
+
+		return $reports;
+	}
+
 
 	public function countOpen(): int
 	{
