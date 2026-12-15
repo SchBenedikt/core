@@ -116,6 +116,21 @@ final class PostPollVoteTest extends TestCase
 		self::assertArrayHasKey('choices', $fields);
 	}
 
+	public function testTheHomeTimelineCarriesThePoll(): void
+	{
+		$id = $this->pollPost(multiple: true);
+
+		$response = $this->app->handle(new Request('GET', '/api/v1/timelines/home?limit=5', [], userId: 'alice'));
+
+		self::assertSame(200, $response->status);
+		$items = $response->decodedBody()['posts'];
+		$item = array_values(array_filter($items, static fn (array $row): bool => $row['id'] === $id))[0] ?? null;
+		self::assertNotNull($item);
+		self::assertSame(['Yes', 'No'], array_column($item['poll']['options'], 'title'));
+		self::assertTrue($item['poll']['multiple']);
+		self::assertSame('2026-11-11T11:00:00Z', $item['poll']['expires_at']);
+	}
+
 	public function testUnknownAndPollLessPostsAnswerNotFound(): void
 	{
 		self::assertSame(404, $this->vote('does-not-exist', [0])->status);
