@@ -14,6 +14,7 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationRepository;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRepository;
 use AlohaSocial\Core\Domain\Collection\MediaCollectionRepository;
 use AlohaSocial\Core\Domain\Federation\ActivityLog;
+use AlohaSocial\Core\Domain\Federation\AccountMoveRepository;
 use AlohaSocial\Core\Domain\Federation\BlockRepository;
 use AlohaSocial\Core\Domain\Federation\FollowerRepository;
 use AlohaSocial\Core\Domain\Federation\FollowingRepository;
@@ -68,9 +69,8 @@ use const JSON_THROW_ON_ERROR;
  *
  * Sections the ports cannot enumerate are omitted and named in the
  * report instead of being silently dropped: the delivery queue and
- * the activity replay log have no read side, account moves have no
- * list operation, and remote ATProto records/accounts cannot be
- * enumerated by DID/collection. Within enumerated sections the
+ * the activity replay log have no read side, and remote ATProto
+ * records/accounts cannot be enumerated by DID/collection. Within enumerated sections the
  * export is best-effort by port semantics: reports/held posts come
  * from their pending queues, moderation actions are the active
  * ones, stories are the currently active ones, and blob references
@@ -121,6 +121,7 @@ final class CutoverExporter
 		private readonly ?AtprotoPublicationRepository $atprotoPublications = null,
 		private readonly ?PdsRepository $pds = null,
 		private readonly ?AtprotoInboundRepository $atprotoInbound = null,
+		private readonly ?AccountMoveRepository $accountMoves = null,
 	) {
 		$this->localUserIds = $localUserIds ?? array_map(
 			static fn (array $row): string => (string) ($row['local_user_id'] ?? ''),
@@ -139,7 +140,7 @@ final class CutoverExporter
 	public function export(DateTimeImmutable $now): CutoverExportReport
 	{
 		$instanceUrl = rtrim($this->instanceUrl, '/');
-		$omitted = ['queue', 'activity_log', 'account_moves', 'atproto_remote_records', 'atproto_remote_accounts'];
+		$omitted = ['queue', 'activity_log', 'atproto_remote_records', 'atproto_remote_accounts'];
 		$dataset = [
 			'format' => CutoverValidator::FORMAT,
 			'version' => 22,
@@ -227,6 +228,8 @@ final class CutoverExporter
 		$counts['moderation_actions'] = count($dataset['moderation_actions']);
 		$dataset['held_posts'] = $this->exportHeldPosts($omitted);
 		$counts['held_posts'] = count($dataset['held_posts']);
+		$dataset['account_moves'] = $this->exportAccountMoves($omitted);
+		$counts['account_moves'] = count($dataset['account_moves']);
 		$dataset['profile_metadata'] = $this->exportProfileMetadata($omitted);
 		$counts['profile_metadata'] = count($dataset['profile_metadata']);
 
@@ -1058,6 +1061,25 @@ final class CutoverExporter
 		$rows = [];
 		foreach ($this->heldPosts->queue(1000000) as $held) {
 			$rows[] = $held->toArray();
+		}
+
+		return $rows;
+	}
+
+	/**
+	 * @param list<string> $omitted
+	 * @return list<array<string, mixed>>
+	 */
+	private function exportAccountMoves(array &$omitted): array
+	{
+		if ($this->accountMoves === null) {
+			$omitted[] = 'account_moves';
+
+			return [];
+		}
+		$rows = [];
+		foreach ($this->accountMoves->all() as $move) {
+			$rows[] = $move->toArray();
 		}
 
 		return $rows;

@@ -26,4 +26,13 @@ interface AccountMoveRepository
 	public function findOutboundByOrigin(string $originActorId): ?AccountMove;
 
 	public function save(AccountMove $move): void;
+
+	/**
+	 * Every stored move, oldest first (event id tie-break). This is
+	 * the cutover-export enumeration; the lookups above stay the
+	 * runtime paths.
+	 *
+	 * @return list<AccountMove>
+	 */
+	public function all(): array;
 }

@@ -41,6 +41,25 @@ abstract class AccountMoveRepositoryTestCase extends TestCase
 		self::assertSame('pending', $loaded?->toArray()['state']);
 	}
 
+	public function testAllListsEveryMoveOldestFirst(): void
+	{
+		$repository = $this->repository();
+		self::assertSame([], $repository->all());
+
+		$later = $this->move('https://remote.example/moves/2');
+		$earlier = $this->move('https://remote.example/moves/1')
+			->withOutgoingProcessed('follow-1', Time::parse('2026-11-14T10:01:00Z'));
+		$repository->insert($later);
+		$repository->insert($earlier);
+
+		$all = $repository->all();
+		self::assertCount(2, $all);
+		self::assertSame(
+			['https://remote.example/moves/1', 'https://remote.example/moves/2'],
+			array_map(static fn (AccountMove $m): string => $m->eventId, $all),
+		);
+	}
+
 	public function testADuplicateEventIdIsRefused(): void
 	{
 		$repository = $this->repository();
