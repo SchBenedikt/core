@@ -20,6 +20,15 @@ use DateTimeImmutable;
  */
 interface RemotePollVoteRepository
 {
+	/**
+	 * Every local vote on one poll, by voter id. This is the
+	 * cutover-export enumeration; countsFor() stays the
+	 * projection read.
+	 *
+	 * @return list<RemotePollVote>
+	 */
+	public function votesForExport(string $objectId): array;
+
 	public function find(string $objectId, string $userId): ?RemotePollVote;
 
 	/**

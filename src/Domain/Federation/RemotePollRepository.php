@@ -22,6 +22,14 @@ interface RemotePollRepository
 	 */
 	public function upsert(RemotePoll $poll): void;
 
+	/**
+	 * Every stored remote poll, oldest update first (object id
+	 * tie-break). This is the cutover-export enumeration.
+	 *
+	 * @return list<RemotePoll>
+	 */
+	public function allForExport(): array;
+
 	public function find(string $objectId): ?RemotePoll;
 
 	/**

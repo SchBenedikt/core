@@ -278,6 +278,12 @@ use function trim;
  * (or lost for peers that no longer answer). Version-23 exports
  * validate exactly as before.
  *
+ * Version 25 adds `remote_polls` and `remote_poll_votes`: the
+ * federated Questions and this instance's optimistic votes on
+ * them, which the v24 remote-posts rows reference by object id
+ * but never carried. Version-24 exports validate exactly as
+ * before.
+ *
  * Version 4 adds `polls` (one poll per known post, with the domain's
  * option-count/title/count rules) and `post_pins` (known user and
  * post per pin, explicit positions contiguous from one per user, so
@@ -309,7 +315,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24];
+	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -580,6 +586,10 @@ final class CutoverValidator
 
 			if ($version >= 24) {
 				$this->validateVersionTwentyFour($dataset, $violations, $counts);
+			}
+
+			if ($version >= 25) {
+				$this->validateVersionTwentyFive($dataset, $violations, $accountKeys, $counts);
 			}
 
 			$this->validateCounts($dataset, $violations, $counts);
@@ -7438,6 +7448,310 @@ final class CutoverValidator
 			);
 		}
 		$activityIds[$activityId] = true;
+	}
+
+	/**
+	 * Version 25 sections: remote polls (federated Questions) and
+	 * this instance's optimistic votes on them. Poll identity is
+	 * the object id (the remote post row references it); votes are
+	 * unique per (poll, voter) like the schema primary key. Peer
+	 * option counts are the peer's numbers and are not reconciled
+	 * against local votes here.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, int> $counts
+	 */
+	private function validateVersionTwentyFive(
+		array $dataset,
+		array &$violations,
+		array $accountKeys,
+		array &$counts,
+	): void
+	{
+		/** @var array<string, true> $pollObjects */
+		$pollObjects = [];
+		$remotePollRows = 0;
+		foreach ($this->optionalRecords($dataset, 'remote_polls') as $index => $entry) {
+			$remotePollRows++;
+			$this->validateRemotePoll(
+				$this->record($entry, 'remote_polls[' . $index . ']'),
+				'remote_polls[' . $index . ']',
+				$violations,
+				$pollObjects,
+			);
+		}
+
+		/** @var array<string, true> $votePairs */
+		$votePairs = [];
+		$remoteVoteRows = 0;
+		foreach ($this->optionalRecords($dataset, 'remote_poll_votes') as $index => $entry) {
+			$remoteVoteRows++;
+			$this->validateRemotePollVote(
+				$this->record($entry, 'remote_poll_votes[' . $index . ']'),
+				'remote_poll_votes[' . $index . ']',
+				$violations,
+				$accountKeys,
+				$pollObjects,
+				array_key_exists('remote_polls', $dataset),
+				$votePairs,
+			);
+		}
+
+		$counts['remote_polls'] = $remotePollRows;
+		$counts['remote_poll_votes'] = $remoteVoteRows;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $pollObjects
+	 */
+	private function validateRemotePoll(
+		array $row,
+		string $record,
+		array &$violations,
+		array &$pollObjects,
+	): void
+	{
+		$objectId = $this->requiredString($row, 'object_id', $record);
+		$actorId = $this->requiredString($row, 'actor_id', $record);
+		$activityId = $this->requiredString($row, 'activity_id', $record);
+		$title = $this->nullableString($row, 'title', $record);
+		$options = $row['options'] ?? null;
+		$multiple = $row['multiple'] ?? null;
+		$endsValue = $this->nullableString($row, 'ends_at', $record);
+		$closedValue = $this->nullableString($row, 'closed_at', $record);
+		$votersCount = $this->requiredInt($row, 'voters_count', $record);
+		$audience = $this->nullableString($row, 'audience', $record);
+		$updatedValue = $this->requiredString($row, 'updated_at', $record);
+
+		$this->checkLength($record, 'object_id', $objectId, 512, $violations);
+		$this->checkLength($record, 'actor_id', $actorId, 512, $violations);
+		$this->checkLength($record, 'activity_id', $activityId, 512, $violations);
+		if ($title !== null && (trim($title) === '' || mb_strlen($title) > 255)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'title',
+				'A remote poll title must be blank-free and bounded.',
+				'a title of at most 255 characters',
+				trim($title) === '' ? '(empty)' : mb_strlen($title) . ' characters',
+			);
+		}
+		if (!is_array($options) || !array_is_list($options)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'options',
+				'A remote poll needs a list of options.',
+				'a list of 2..10 options',
+				is_array($options) ? 'not a list' : gettype($options),
+			);
+		} else {
+			$seenTitles = [];
+			[$optionMin, $optionMax] = [2, 10];
+			if (count($options) < $optionMin || count($options) > $optionMax) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'options',
+					'A remote poll needs between 2 and 10 options.',
+					'2..10 options',
+					count($options) . ' options',
+				);
+			}
+			foreach ($options as $optionIndex => $optionEntry) {
+				$optionRecord = $record . '.options[' . $optionIndex . ']';
+				$optionRow = $this->record($optionEntry, $optionRecord);
+				$optionTitle = trim($this->stringValue($optionRow, 'title', $optionRecord));
+				if ($optionTitle === '' || mb_strlen($optionTitle) > 255) {
+					$violations[] = new MigrationViolation(
+						$optionRecord,
+						'title',
+						'A remote poll option needs a bounded title.',
+						'a non-empty title up to 255 characters',
+						$optionTitle === '' ? '(empty)' : mb_strlen($optionTitle) . ' characters',
+					);
+				}
+				$optionVotes = $this->requiredInt($optionRow, 'votes_count', $optionRecord);
+				if ($optionVotes < 0) {
+					$violations[] = new MigrationViolation(
+						$optionRecord,
+						'votes_count',
+						'A remote poll option count cannot be negative.',
+						'>= 0',
+						$optionVotes,
+					);
+				}
+				if (isset($seenTitles[$optionTitle])) {
+					$violations[] = new MigrationViolation(
+						$optionRecord,
+						'title',
+						'A remote poll cannot repeat an option title.',
+						'unique titles',
+						$optionTitle,
+					);
+				}
+				$seenTitles[$optionTitle] = true;
+			}
+		}
+		if (!is_bool($multiple)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'multiple',
+				'The remote poll multiple flag must be a boolean.',
+				'true or false',
+				gettype($multiple),
+			);
+		}
+		if ($endsValue !== null) {
+			$this->timestamp($endsValue, $record, 'ends_at', $violations);
+		}
+		if ($closedValue !== null) {
+			$this->timestamp($closedValue, $record, 'closed_at', $violations);
+		}
+		$this->timestamp($updatedValue, $record, 'updated_at', $violations);
+		if ($votersCount < 0) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'voters_count',
+				'A remote poll voter count cannot be negative.',
+				'>= 0',
+				$votersCount,
+			);
+		}
+		if ($audience !== null && !in_array($audience, ['public', 'unlisted', 'followers', 'direct'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'audience',
+				'Unsupported remote poll audience.',
+				'public, unlisted, followers or direct',
+				$audience,
+			);
+		}
+
+		if (array_key_exists($objectId, $pollObjects)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'object_id',
+				'Duplicate remote poll object id in the export.',
+				'one poll per object id',
+				$objectId,
+			);
+		}
+		$pollObjects[$objectId] = true;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, true> $pollObjects
+	 * @param array<string, true> $votePairs
+	 */
+	private function validateRemotePollVote(
+		array $row,
+		string $record,
+		array &$violations,
+		array $accountKeys,
+		array $pollObjects,
+		bool $pollsPresent,
+		array &$votePairs,
+	): void
+	{
+		$objectId = $this->requiredString($row, 'object_id', $record);
+		$userId = $this->requiredString($row, 'user_id', $record);
+		$positions = $row['positions'] ?? null;
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+		$queued = $row['queued'] ?? null;
+
+		$this->checkLength($record, 'object_id', $objectId, 512, $violations);
+		$this->checkLength($record, 'user_id', $userId, 255, $violations);
+
+		if (!array_key_exists($userId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'user_id',
+				'Remote poll vote points at an account that is not in the export.',
+				'a known local_user_id',
+				$userId,
+			);
+		}
+		if ($pollsPresent && !array_key_exists($objectId, $pollObjects)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'object_id',
+				'Remote poll vote points at a poll that is not in the export.',
+				'an exported remote poll object id',
+				$objectId,
+			);
+		}
+
+		if (!is_array($positions) || !array_is_list($positions) || $positions === []) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'positions',
+				'A remote poll vote needs at least one selected option.',
+				'a non-empty list of option positions',
+				is_array($positions) ? count($positions) . ' positions' : gettype($positions),
+			);
+		} else {
+			if (count($positions) > 10) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'positions',
+					'A remote poll vote selects too many options.',
+					'<= 10 positions',
+					count($positions) . ' positions',
+				);
+			}
+			$seenPositions = [];
+			foreach ($positions as $positionIndex => $position) {
+				$positionRecord = $record . '.positions[' . $positionIndex . ']';
+				if (!is_int($position) || $position < 0 || $position >= 10) {
+					$violations[] = new MigrationViolation(
+						$positionRecord,
+						'positions',
+						'A remote poll vote position is invalid.',
+						'an integer position below 10',
+						is_int($position) ? (string) $position : gettype($position),
+					);
+					continue;
+				}
+				if (isset($seenPositions[$position])) {
+					$violations[] = new MigrationViolation(
+						$positionRecord,
+						'positions',
+						'A remote poll vote cannot select one option twice.',
+						'unique positions',
+						(string) $position,
+					);
+				}
+				$seenPositions[$position] = true;
+			}
+		}
+		if ($queued !== null && !is_bool($queued)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'queued',
+				'The remote poll vote queued flag must be a boolean.',
+				'true or false',
+				gettype($queued),
+			);
+		}
+
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+
+		$pair = $objectId . "\0" . $userId;
+		if (array_key_exists($pair, $votePairs)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'object_id',
+				'Duplicate remote poll vote for this poll and voter in the export.',
+				'one vote per poll and voter',
+				$objectId . ' <- ' . $userId,
+			);
+		}
+		$votePairs[$pair] = true;
 	}
 
 	/**

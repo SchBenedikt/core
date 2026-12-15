@@ -50,6 +50,16 @@ use AlohaSocial\Core\Domain\Federation\InMemoryAccountMoveRepository;
 use AlohaSocial\Core\Domain\Federation\InMemoryRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\PdoRemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
+use AlohaSocial\Core\Domain\Federation\InMemoryRemotePollRepository;
+use AlohaSocial\Core\Domain\Federation\InMemoryRemotePollVoteRepository;
+use AlohaSocial\Core\Domain\Federation\PdoRemotePollRepository;
+use AlohaSocial\Core\Domain\Federation\PdoRemotePollVoteRepository;
+use AlohaSocial\Core\Domain\Federation\RemotePoll;
+use AlohaSocial\Core\Domain\Federation\RemotePollOption;
+use AlohaSocial\Core\Domain\Federation\RemotePollRepository;
+use AlohaSocial\Core\Domain\Federation\RemotePollSchema;
+use AlohaSocial\Core\Domain\Federation\RemotePollVote;
+use AlohaSocial\Core\Domain\Federation\RemotePollVoteRepository;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
@@ -248,7 +258,7 @@ final class CutoverExporterTest extends TestCase
 		self::assertSame(1, $report->counts()['activity_log'] ?? null);
 		self::assertSame(2, $report->counts()['remote_posts'] ?? null);
 		self::assertSame(1, $report->counts()['account_moves'] ?? null);
-		self::assertSame(24, $report->dataset['version']);
+		self::assertSame(25, $report->dataset['version']);
 		self::assertSame(5, $report->counts()['posts'] ?? null);
 		self::assertSame(2, $report->counts()['stories'] ?? null);
 
@@ -322,6 +332,10 @@ final class CutoverExporterTest extends TestCase
 		self::assertSame(['att-1'], $destination['remotePosts']->attachmentIdsFor(['https://remote.example/activities/rp-1'])['https://remote.example/activities/rp-1'] ?? null);
 		self::assertSame(['https://remote.example/media/x.webp'], $destination['remotePosts']->mediaUrlsFor(['https://remote.example/activities/rp-1'])['https://remote.example/activities/rp-1'] ?? null);
 		self::assertSame(RemotePostKind::Boost, $destination['remotePosts']->findByActivityId('https://remote.example/activities/rp-2')?->kind);
+		self::assertSame(1, $report->counts()['remote_polls'] ?? null);
+		self::assertSame(1, $report->counts()['remote_poll_votes'] ?? null);
+		self::assertSame(4, $destination['remotePolls']->find('https://remote.example/questions/q1')?->votersCount);
+		self::assertSame([0], $destination['remotePollVotes']->find('https://remote.example/questions/q1', 'alice')?->positions);
 	}
 
 	public function testExportWithoutPortsReportsEverythingOmitted(): void
@@ -388,6 +402,8 @@ final class CutoverExporterTest extends TestCase
 				'queue' => new InMemoryJobQueue(new FrozenClock(Time::parse('2026-11-11T10:00:00Z')), new SequenceIdGenerator('job-')),
 				'activityLog' => new InMemoryActivityLog(),
 				'remotePosts' => new InMemoryRemotePostRepository(),
+				'remotePolls' => new InMemoryRemotePollRepository(),
+				'remotePollVotes' => new InMemoryRemotePollVoteRepository(),
 				'connection' => null,
 			];
 		}
@@ -424,6 +440,7 @@ final class CutoverExporterTest extends TestCase
 		\AlohaSocial\Core\Domain\Atproto\AtprotoInboundSchema::create($connection);
 		AccountMoveSchema::create($connection);
 		RemotePostSchema::create($connection);
+		RemotePollSchema::create($connection);
 		JobSchema::create($connection);
 
 		return [
@@ -458,6 +475,8 @@ final class CutoverExporterTest extends TestCase
 			'queue' => new PdoJobQueue($connection, new FrozenClock(Time::parse('2026-11-11T10:00:00Z')), new SequenceIdGenerator('job-')),
 			'activityLog' => new PdoActivityLog($connection),
 			'remotePosts' => new PdoRemotePostRepository($connection),
+			'remotePolls' => new PdoRemotePollRepository($connection),
+			'remotePollVotes' => new PdoRemotePollVoteRepository($connection),
 			'connection' => $connection,
 		];
 	}
@@ -503,6 +522,8 @@ final class CutoverExporterTest extends TestCase
 			$w['activityLog'],
 			$w['queue'],
 			$w['remotePosts'],
+			$w['remotePolls'],
+			$w['remotePollVotes'],
 		);
 	}
 
@@ -548,6 +569,8 @@ final class CutoverExporterTest extends TestCase
 			$w['publications'],
 			$w['inbound'],
 			$w['remotePosts'],
+			$w['remotePolls'],
+			$w['remotePollVotes'],
 		);
 	}
 
@@ -635,6 +658,21 @@ final class CutoverExporterTest extends TestCase
 		$w['remotePosts']->linkAttachments('https://remote.example/activities/rp-1', ['att-1'], ['att-1' => 'A sunset']);
 		$w['remotePosts']->setMediaUrls('https://remote.example/activities/rp-1', ['https://remote.example/media/x.webp']);
 		$w['remotePosts']->insert(new RemotePost('https://remote.example/activities/rp-2', 'https://social.example/api/v1/posts/post-1', 'https://remote.example/users/carol', RemotePostKind::Boost, '', null, Time::parse('2026-11-11T14:33:00Z'), objectAuthorId: 'alice'));
+
+		$w['remotePolls']->upsert(new RemotePoll(
+			objectId: 'https://remote.example/questions/q1',
+			actorId: 'https://remote.example/users/bob',
+			activityId: 'https://remote.example/activities/q1',
+			title: 'Which one?',
+			options: [new RemotePollOption('One', 3), new RemotePollOption('Two', 1)],
+			multiple: false,
+			endsAt: Time::parse('2026-12-01T12:00:00Z'),
+			closedAt: null,
+			votersCount: 4,
+			updatedAt: Time::parse('2026-11-11T14:40:00Z'),
+			audience: Visibility::Public,
+		));
+		$w['remotePollVotes']->insert(new RemotePollVote('https://remote.example/questions/q1', 'alice', [0], Time::parse('2026-11-11T14:41:00Z'), queued: true));
 
 		$this->seedPds($w['pds']);
 	}

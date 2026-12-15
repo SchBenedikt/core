@@ -32,6 +32,16 @@ final class PdoRemotePollVoteRepository implements RemotePollVoteRepository
 	) {
 	}
 
+	public function votesForExport(string $objectId): array
+	{
+		$rows = $this->db->fetchAll(
+			'SELECT * FROM ' . RemotePollSchema::VOTE_TABLE . ' WHERE object_id = :object ORDER BY user_id ASC',
+			['object' => $objectId],
+		);
+
+		return array_map($this->hydrate(...), $rows);
+	}
+
 	public function find(string $objectId, string $userId): ?RemotePollVote
 	{
 		$row = $this->db->fetchOne(

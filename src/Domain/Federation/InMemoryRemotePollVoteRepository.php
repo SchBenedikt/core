@@ -20,6 +20,17 @@ final class InMemoryRemotePollVoteRepository implements RemotePollVoteRepository
 	 */
 	private array $votes = [];
 
+	public function votesForExport(string $objectId): array
+	{
+		$votes = array_values(array_filter(
+			$this->votes,
+			static fn (RemotePollVote $vote): bool => $vote->objectId === $objectId,
+		));
+		usort($votes, static fn (RemotePollVote $a, RemotePollVote $b): int => strcmp($a->userId, $b->userId));
+
+		return $votes;
+	}
+
 	public function find(string $objectId, string $userId): ?RemotePollVote
 	{
 		return $this->votes[$objectId . "\n" . $userId] ?? null;

@@ -14,6 +14,8 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationRepository;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRepository;
 use AlohaSocial\Core\Domain\Collection\MediaCollectionRepository;
 use AlohaSocial\Core\Domain\Federation\ActivityLog;
+use AlohaSocial\Core\Domain\Federation\RemotePollRepository;
+use AlohaSocial\Core\Domain\Federation\RemotePollVoteRepository;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\AccountMoveRepository;
 use AlohaSocial\Core\Jobs\ImportableJobQueue;
@@ -129,6 +131,8 @@ final class CutoverExporter
 		private readonly ?ActivityLog $activityLog = null,
 		private readonly ?JobQueue $queue = null,
 		private readonly ?RemotePostRepository $remotePosts = null,
+		private readonly ?RemotePollRepository $remotePolls = null,
+		private readonly ?RemotePollVoteRepository $remotePollVotes = null,
 	) {
 		$this->localUserIds = $localUserIds ?? array_map(
 			static fn (array $row): string => (string) ($row['local_user_id'] ?? ''),
@@ -150,7 +154,7 @@ final class CutoverExporter
 		$omitted = [];
 		$dataset = [
 			'format' => CutoverValidator::FORMAT,
-			'version' => 24,
+			'version' => 25,
 			'instance_url' => $instanceUrl,
 			'accounts' => $this->accounts,
 		];
@@ -265,6 +269,11 @@ final class CutoverExporter
 		$counts['atproto_remote_accounts'] = count($dataset['atproto_remote_accounts']);
 		$dataset['remote_posts'] = $this->exportRemotePosts($omitted);
 		$counts['remote_posts'] = count($dataset['remote_posts']);
+		$remotePolls = $this->exportRemotePolls($omitted);
+		$dataset['remote_polls'] = $remotePolls['polls'];
+		$counts['remote_polls'] = count($remotePolls['polls']);
+		$dataset['remote_poll_votes'] = $remotePolls['votes'];
+		$counts['remote_poll_votes'] = count($remotePolls['votes']);
 		if ($this->atprotoInbound === null) {
 			$omitted[] = 'atproto_sync_checkpoints';
 		}
@@ -1610,6 +1619,37 @@ final class CutoverExporter
 		}
 
 		return $rows;
+	}
+
+	/**
+	 * @param list<string> $omitted
+	 * @return array{polls: list<array<string, mixed>>, votes: list<array<string, mixed>>}
+	 */
+	private function exportRemotePolls(array &$omitted): array
+	{
+		if ($this->remotePolls === null) {
+			$omitted[] = 'remote_polls';
+			$omitted[] = 'remote_poll_votes';
+
+			return ['polls' => [], 'votes' => []];
+		}
+		$polls = [];
+		$votes = [];
+		foreach ($this->remotePolls->allForExport() as $poll) {
+			$row = $poll->toArray();
+			$row['activity_id'] = $poll->activityId;
+			$polls[] = $row;
+			if ($this->remotePollVotes !== null) {
+				foreach ($this->remotePollVotes->votesForExport($poll->objectId) as $vote) {
+					$votes[] = $vote->toArray();
+				}
+			}
+		}
+		if ($this->remotePollVotes === null) {
+			$omitted[] = 'remote_poll_votes';
+		}
+
+		return ['polls' => $polls, 'votes' => $votes];
 	}
 
 	/**

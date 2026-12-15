@@ -16,6 +16,8 @@ use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Support\Time;
 use PHPUnit\Framework\TestCase;
 
+use function array_map;
+
 /**
  * The contract both remote poll stores share.
  */
@@ -39,6 +41,31 @@ abstract class RemotePollRepositoryTestCase extends TestCase
 		self::assertSame('2026-12-01T12:00:00Z', Time::format($found->endsAt));
 		self::assertNull($found->closedAt);
 		self::assertNull($repository->find('missing'));
+	}
+
+	public function testAllForExportListsEveryPollOldestUpdateFirst(): void
+	{
+		$repository = $this->repository();
+		self::assertSame([], $repository->allForExport());
+
+		$repository->upsert($this->poll());
+		$repository->upsert(new RemotePoll(
+			objectId: 'https://remote.example/questions/2',
+			actorId: 'https://remote.example/users/bob',
+			activityId: 'https://remote.example/activities/2',
+			title: 'Earlier?',
+			options: [new RemotePollOption('A'), new RemotePollOption('B')],
+			multiple: false,
+			endsAt: null,
+			closedAt: null,
+			votersCount: 0,
+			updatedAt: Time::parse('2026-11-11T09:00:00Z'),
+		));
+
+		self::assertSame(
+			['https://remote.example/questions/2', 'https://remote.example/questions/1'],
+			array_map(static fn (RemotePoll $poll): string => $poll->objectId, $repository->allForExport()),
+		);
 	}
 
 	public function testAnUpsertReplacesThePeerView(): void
