@@ -133,6 +133,22 @@ final class RemoteEngagementTotalsRefresherTest extends TestCase
 		self::assertNull($this->totals->find(self::OBJECT));
 	}
 
+	public function testADocumentForAnotherObjectStoresNothing(): void
+	{
+		$this->http->queueResponse(new HttpResponse(200, [], (string) json_encode([
+			'id' => 'https://peer.example/statuses/43',
+			'type' => 'Note',
+			'like' => ['type' => 'Collection', 'totalItems' => 7],
+			'shares' => ['type' => 'Collection', 'totalItems' => 3],
+		])));
+
+		$refresher = $this->refresher();
+
+		self::assertFalse($refresher->refresh($this->post()));
+		self::assertNull($this->totals->find(self::OBJECT));
+		self::assertNull($this->totals->find('https://peer.example/statuses/43'));
+	}
+
 	public function testAMalformedBodyStoresNothing(): void
 	{
 		$this->http->queueResponse(new HttpResponse(200, [], 'not json'));
