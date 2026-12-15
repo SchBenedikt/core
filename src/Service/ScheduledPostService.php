@@ -28,6 +28,7 @@ use AlohaSocial\Core\Platform\Config\Config;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Platform\Db\TransactionRunner;
 use AlohaSocial\Core\Service\Scheduling\ScheduledPublicationException;
+use AlohaSocial\Core\Support\ErrorRedactor;
 use AlohaSocial\Core\Support\IdGenerator;
 use AlohaSocial\Core\Support\TextLength;
 use AlohaSocial\Core\Support\Time;
@@ -423,11 +424,11 @@ final class ScheduledPostService
 
 			throw new ScheduledPublicationException('The scheduled post could not be stored.', 'storage_failed', $exception);
 		} catch (ValidationException $exception) {
-			$this->scheduled->markFailed($id, $exception->getMessage(), $now);
+			$this->scheduled->markFailed($id, ErrorRedactor::text($exception->getMessage(), 500), $now);
 
 			throw new ScheduledPublicationException($exception->getMessage(), 'validation_failed', $exception);
 		} catch (ConfigurationException $exception) {
-			$this->scheduled->markFailed($id, $exception->getMessage(), $now);
+			$this->scheduled->markFailed($id, ErrorRedactor::text($exception->getMessage(), 500), $now);
 
 			throw new ScheduledPublicationException($exception->getMessage(), 'configuration_failed', $exception);
 		} catch (Throwable $exception) {
