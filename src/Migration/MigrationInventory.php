@@ -52,7 +52,8 @@ use const JSON_UNESCAPED_UNICODE;
  * signals), `v17` by the version-17 sections (atproto publications),
  * `v18` by the version-18 sections (atproto inbound sync), `v19` by
  * the version-19 sections (native PDS state), `v20` by the version-20
- * sections (PDS blocks), `inventory-only` by none of them (the host
+ * sections (PDS blocks), `v21` by the version-21 sections (queue job
+ * payloads), `inventory-only` by none of them (the host
  * still has to preserve it, but the neutral validator cannot see it yet).
  */
 final class MigrationInventory
@@ -398,7 +399,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_job rows with type, key id, attempts and dead_at',
 				self::STATUS_SUPPORTED,
-				'v1',
+				'v21',
 			),
 			self::entry(
 				'activity_log',
