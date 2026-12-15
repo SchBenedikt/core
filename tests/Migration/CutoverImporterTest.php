@@ -10,7 +10,14 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Tests\Migration;
 
 use AlohaSocial\Core\Domain\Atproto\Pds\InMemoryPdsRepository;
+use AlohaSocial\Core\Domain\Atproto\AtprotoAccountStatus;
+use AlohaSocial\Core\Domain\Atproto\AtprotoInboundRepository;
+use AlohaSocial\Core\Domain\Atproto\AtprotoInboundSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublication;
+use AlohaSocial\Core\Domain\Atproto\AtprotoRemoteAccount;
+use AlohaSocial\Core\Domain\Atproto\AtprotoSyncCheckpoint;
+use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoInboundRepository;
+use AlohaSocial\Core\Domain\Atproto\PdoAtprotoInboundRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationSchema;
 use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoPublicationRepository;
@@ -750,7 +757,7 @@ final class CutoverImporterTest extends TestCase
 		return $dataset;
 	}
 
-	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository, NotificationRepository, ScheduledPostRepository, StoryRepository, MediaCollectionRepository, FilterRuleRepository, AccountMoveRepository, ReportRepository, ModerationActionRepository, HeldPostRepository, LocalActorProfileProvider, LocalActorProfileWriter, RecommendationRepository, AtprotoPublicationRepository}> */
+	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository, NotificationRepository, ScheduledPostRepository, StoryRepository, MediaCollectionRepository, FilterRuleRepository, AccountMoveRepository, ReportRepository, ModerationActionRepository, HeldPostRepository, LocalActorProfileProvider, LocalActorProfileWriter, RecommendationRepository, AtprotoPublicationRepository, AtprotoInboundRepository}> */
 	public static function v2Worlds(): array
 	{
 		$pdo = new PDO('sqlite::memory:');
@@ -777,6 +784,7 @@ final class CutoverImporterTest extends TestCase
 		ScheduledPostSchema::create($connection);
 		RecommendationSchema::create($connection);
 		AtprotoPublicationSchema::create($connection);
+		AtprotoInboundSchema::create($connection);
 		StorySchema::create($connection);
 		MediaCollectionSchema::create($connection);
 		FilterSchema::create($connection);
@@ -823,6 +831,7 @@ final class CutoverImporterTest extends TestCase
 				$profileStoreInMemory,
 				new InMemoryRecommendationRepository(),
 				new InMemoryAtprotoPublicationRepository(),
+				new InMemoryAtprotoInboundRepository(),
 			],
 			'pdo' => [
 				new PdoPdsRepository($connection),
@@ -856,6 +865,7 @@ final class CutoverImporterTest extends TestCase
 				$profileStorePdo,
 				new PdoRecommendationRepository($connection),
 				new PdoAtprotoPublicationRepository($connection),
+				new PdoAtprotoInboundRepository($connection),
 			],
 		];
 	}
@@ -2416,6 +2426,121 @@ final class CutoverImporterTest extends TestCase
 			'published_at' => '2026-11-11T14:30:00Z',
 		]];
 		$dataset['counts']['atproto_publications'] = 1;
+
+		return $dataset;
+	}
+
+	#[DataProvider('v2Worlds')]
+	public function testV18SectionsImportThroughTheirPorts(PdsRepository $pds, ?Connection $connection, PostRepository $posts, FollowerRepository $followers, FollowingRepository $following, ActivityLog $activityLog, JobQueue $queue, PostRevisionRepository $revisions, AttachmentRepository $media, ReactionRepository $reactions, FavouriteRepository $favourites, BoostRepository $boosts, BookmarkRepository $bookmarks, PostPinRepository $postPins, BlockRepository $blocks, MuteRepository $mutes, AccountListRepository $accountLists, FollowedHashtagRepository $followedHashtags, NotificationRepository $notifications, ScheduledPostRepository $scheduledPosts, StoryRepository $stories, MediaCollectionRepository $mediaCollections, FilterRuleRepository $filterRules, AccountMoveRepository $accountMoves, ReportRepository $reports, ModerationActionRepository $moderationActions, HeldPostRepository $heldPosts, LocalActorProfileProvider $profileProvider, LocalActorProfileWriter $profileWriter, RecommendationRepository $recommendations, AtprotoPublicationRepository $atprotoPublications, AtprotoInboundRepository $atprotoInbound): void
+	{
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules, $accountMoves, $reports, $moderationActions, $heldPosts, $profileProvider, $profileWriter, $recommendations, $atprotoPublications, $atprotoInbound);
+		$dataset = $this->v18Dataset();
+
+		$report = $importer->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted(), json_encode($report->conflicts));
+		foreach (['atproto_sync_checkpoints', 'atproto_remote_records', 'atproto_remote_accounts'] as $section) {
+			self::assertSame(1, $report->imported[$section] ?? null, $section);
+		}
+		$checkpoint = $atprotoInbound->checkpoint('relay');
+		self::assertNotNull($checkpoint);
+		self::assertSame(42, $checkpoint->lastSequence);
+		self::assertNotNull($atprotoInbound->record('relay', 'at://did:plc:bob/app.bsky.feed.post/3kxyzremote1'));
+		self::assertNotNull($atprotoInbound->account('relay', 'did:plc:bob'));
+
+		$second = $importer->importJson($this->encode($dataset));
+		self::assertTrue($second->accepted());
+		foreach (['atproto_sync_checkpoints', 'atproto_remote_records', 'atproto_remote_accounts'] as $section) {
+			self::assertSame(1, $second->skipped[$section] ?? null, $section);
+		}
+	}
+
+	public function testV18SectionsStayDeferredWithoutPorts(): void
+	{
+		$report = $this->importer(new InMemoryPdsRepository(), null)->importJson($this->encode($this->v18Dataset()));
+
+		self::assertTrue($report->accepted());
+		foreach (['atproto_sync_checkpoints', 'atproto_remote_records', 'atproto_remote_accounts'] as $section) {
+			self::assertContains($section, $report->deferredSections, $section);
+		}
+	}
+
+	public function testAConflictingCheckpointRollsBackWithARunner(): void
+	{
+		[$pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules, $accountMoves, $reports, $moderationActions, $heldPosts, $profileProvider, $profileWriter, $recommendations, $atprotoPublications, $atprotoInbound] = self::v2Worlds()['pdo'];
+		assert($connection instanceof Connection);
+		$atprotoInbound->saveCheckpoint(new AtprotoSyncCheckpoint('relay', 'other-cursor', 1, Time::parse('2026-11-11T14:35:00Z'), Time::parse('2026-11-11T14:36:00Z'), null, false, false));
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules, $accountMoves, $reports, $moderationActions, $heldPosts, $profileProvider, $profileWriter, $recommendations, $atprotoPublications, $atprotoInbound);
+
+		$report = $importer->importJson($this->encode($this->v18Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertTrue($report->rolledBack);
+		self::assertNull($posts->find('post-1'));
+		self::assertSame('other-cursor', $atprotoInbound->checkpoint('relay')?->cursor);
+	}
+
+	public function testAConflictingRemoteAccountIsReportedWithoutARunner(): void
+	{
+		$atprotoInbound = new InMemoryAtprotoInboundRepository();
+		$atprotoInbound->saveAccount(new AtprotoRemoteAccount('relay', 'did:plc:bob', 'robert.example', AtprotoAccountStatus::Active, true, Time::parse('2026-11-11T14:34:00Z')));
+		$atprotoPublications = new InMemoryAtprotoPublicationRepository();
+		$importer = new CutoverImporter(new CutoverValidator(), new InMemoryPdsRepository(), null, new InMemoryPostRepository(), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, $atprotoPublications, $atprotoInbound);
+
+		$report = $importer->importJson($this->encode($this->v18Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertSame(CutoverImportReport::STATUS_CONFLICT, $report->status());
+		self::assertNotNull($atprotoPublications->findForPost('alice', 'post-1', 'did:plc:alice'));
+		self::assertSame('robert.example', $atprotoInbound->account('relay', 'did:plc:bob')?->handle);
+	}
+
+	/**
+	 * The v17 dataset extended with bob's inbound sync state:
+	 * one checkpoint, one remote record, one remote account.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function v18Dataset(): array
+	{
+		$dataset = $this->v17Dataset();
+		$dataset['atproto_sync_checkpoints'] = [[
+			'source' => 'relay',
+			'cursor' => '3abc-cursor',
+			'last_sequence' => 42,
+			'last_event_at' => '2026-11-11T14:35:00Z',
+			'last_attempt_at' => '2026-11-11T14:36:00Z',
+			'last_error' => null,
+			'stale' => false,
+			'reconcile_required' => false,
+		]];
+		$dataset['atproto_remote_records'] = [[
+			'source' => 'relay',
+			'did' => 'did:plc:bob',
+			'collection' => 'app.bsky.feed.post',
+			'rkey' => '3kxyzremote1',
+			'uri' => 'at://did:plc:bob/app.bsky.feed.post/3kxyzremote1',
+			'cid' => 'bafy-remote-cid',
+			'rev' => 'rev1',
+			'sequence' => 7,
+			'record' => ['text' => 'hi from bob'],
+			'deleted' => false,
+			'published_at' => '2026-11-11T14:32:00Z',
+			'received_at' => '2026-11-11T14:33:00Z',
+			'updated_at' => '2026-11-11T14:33:00Z',
+			'labels' => [],
+		]];
+		$dataset['atproto_remote_accounts'] = [[
+			'source' => 'relay',
+			'did' => 'did:plc:bob',
+			'handle' => 'bob.example',
+			'status' => 'active',
+			'active' => true,
+			'updated_at' => '2026-11-11T14:34:00Z',
+		]];
+		$dataset['counts']['atproto_sync_checkpoints'] = 1;
+		$dataset['counts']['atproto_remote_records'] = 1;
+		$dataset['counts']['atproto_remote_accounts'] = 1;
 
 		return $dataset;
 	}
