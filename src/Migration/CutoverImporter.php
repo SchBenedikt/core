@@ -17,9 +17,22 @@ use AlohaSocial\Core\Domain\Atproto\Pds\PdsKey;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsPlcOperation;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRecord;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRepository;
+use AlohaSocial\Core\Domain\Federation\ActivityLog;
+use AlohaSocial\Core\Domain\Federation\FollowedActor;
+use AlohaSocial\Core\Domain\Federation\Follower;
+use AlohaSocial\Core\Domain\Federation\FollowerRepository;
+use AlohaSocial\Core\Domain\Federation\FollowingRepository;
+use AlohaSocial\Core\Domain\Post\Post;
+use AlohaSocial\Core\Domain\Post\PostRepository;
+use AlohaSocial\Core\Domain\Post\Visibility;
+use AlohaSocial\Core\Jobs\ImportableJobQueue;
+use AlohaSocial\Core\Jobs\Job;
+use AlohaSocial\Core\Jobs\JobQueue;
 use AlohaSocial\Core\Platform\Db\TransactionRunner;
 use AlohaSocial\Core\Protocol\Atproto\Repository\Cid;
 use AlohaSocial\Core\Protocol\Atproto\Repository\DagCbor;
+use AlohaSocial\Core\Support\Time;
+use DateTimeImmutable;
 use JsonException;
 use Throwable;
 
@@ -35,6 +48,7 @@ use function explode;
 use function in_array;
 use function is_array;
 use function is_string;
+use function array_filter;
 use function json_decode;
 use function sort;
 use function usort;
@@ -68,8 +82,13 @@ use const JSON_THROW_ON_ERROR;
  * every section present in the export is either imported or named
  * in the report. Account-deletion events replay last, tearing
  * the identity down through the repository port after its
- * commits, blobs and references landed. Accounts are host-owned
- * (ADR 0006) and never written by the core importer.
+ * commits, blobs and references landed. The social v1 sections
+ * (posts, followers, following, activity log, queue) import
+ * through their own ports when the host provides them; without a
+ * port (or, for the queue, without an importable queue or a full
+ * job payload on the row) they are reported deferred. Accounts
+ * are host-owned (ADR 0006) and never written by the core
+ * importer.
  */
 final class CutoverImporter
 {
@@ -85,12 +104,22 @@ final class CutoverImporter
 		'atproto_pds_sequences',
 		'atproto_pds_plc_operations',
 		'atproto_pds_blobs',
+		'posts',
+		'followers',
+		'following',
+		'queue',
+		'activity_log',
 	];
 
 	public function __construct(
 		private readonly CutoverValidator $validator,
 		private readonly PdsRepository $pds,
 		private readonly ?TransactionRunner $transactions = null,
+		private readonly ?PostRepository $posts = null,
+		private readonly ?FollowerRepository $followers = null,
+		private readonly ?FollowingRepository $following = null,
+		private readonly ?ActivityLog $activityLog = null,
+		private readonly ?JobQueue $queue = null,
 	) {
 	}
 
@@ -146,6 +175,11 @@ final class CutoverImporter
 			'atproto_pds_sequences',
 			'atproto_pds_plc_operations',
 			'atproto_pds_blobs',
+			'posts',
+			'followers',
+			'following',
+			'queue',
+			'activity_log',
 		];
 		$imported = array_fill_keys($sections, 0);
 		$skipped = array_fill_keys($sections, 0);
@@ -229,6 +263,12 @@ final class CutoverImporter
 		$deletionDeferred = $this->replayDeletions($dataset, $imported, $skipped, $replay['byDid']);
 		$this->importSequences($dataset, $imported, $skipped);
 
+		$postsDeferred = $this->importPosts($dataset, $imported, $skipped, $conflicts);
+		$followersDeferred = $this->importFollowers($dataset, $imported, $skipped, $conflicts);
+		$followingDeferred = $this->importFollowing($dataset, $imported, $skipped, $conflicts);
+		$activityLogDeferred = $this->importActivityLog($dataset, $imported, $skipped);
+		$queueDeferred = $this->importQueue($dataset, $imported, $skipped);
+
 		$extraDeferred = [];
 		if ($identityDeferred) {
 			foreach (['atproto_pds_identities', 'atproto_pds_keys', 'atproto_pds_commits', 'atproto_pds_blocks'] as $section) {
@@ -249,6 +289,21 @@ final class CutoverImporter
 		}
 		if ($deletionDeferred && array_key_exists('atproto_pds_events', $dataset) && !in_array('atproto_pds_events', $extraDeferred, true)) {
 			$extraDeferred[] = 'atproto_pds_events';
+		}
+		if ($postsDeferred && array_key_exists('posts', $dataset)) {
+			$extraDeferred[] = 'posts';
+		}
+		if ($followersDeferred && array_key_exists('followers', $dataset)) {
+			$extraDeferred[] = 'followers';
+		}
+		if ($followingDeferred && array_key_exists('following', $dataset)) {
+			$extraDeferred[] = 'following';
+		}
+		if ($activityLogDeferred && array_key_exists('activity_log', $dataset)) {
+			$extraDeferred[] = 'activity_log';
+		}
+		if ($queueDeferred && array_key_exists('queue', $dataset)) {
+			$extraDeferred[] = 'queue';
 		}
 
 		$report = new CutoverImportReport(
@@ -932,6 +987,256 @@ final class CutoverImporter
 				} else {
 					$skipped['atproto_pds_events']++;
 				}
+			}
+		}
+
+		return $deferred;
+	}
+
+	/**
+	 * Import the v1 posts section through the post port. The export
+	 * carries the post fields the domain stores; ActivityPub ids
+	 * (note_url/create_id/delete_id) are derived by the protocol
+	 * layer from the instance URL and are not stored. Attachment
+	 * ids, revision and edited_at ride along when present (v2+).
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 * @return bool true when the section remains deferred (no port)
+	 */
+	private function importPosts(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'posts');
+		if ($this->posts === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$visibility = Visibility::tryFrom((string) ($row['visibility'] ?? ''));
+			if ($visibility === null) {
+				$deferred = true;
+
+				continue;
+			}
+			$attachmentIds = [];
+			if (is_array($row['attachment_ids'] ?? null)) {
+				foreach ($row['attachment_ids'] as $attachmentId) {
+					if (is_string($attachmentId)) {
+						$attachmentIds[] = $attachmentId;
+					}
+				}
+			}
+			$post = new Post(
+				(string) $row['id'],
+				(string) $row['author_id'],
+				(string) $row['content'],
+				$visibility,
+				Time::parse((string) $row['published_at']),
+				contentWarning: isset($row['content_warning']) && is_string($row['content_warning']) ? $row['content_warning'] : null,
+				deletedAt: isset($row['deleted_at']) && is_string($row['deleted_at']) ? Time::parse($row['deleted_at']) : null,
+				attachmentIds: $attachmentIds,
+				editedAt: isset($row['edited_at']) && is_string($row['edited_at']) ? Time::parse($row['edited_at']) : null,
+				revision: (int) ($row['revision'] ?? 1),
+			);
+			$existing = $this->posts->find($post->id);
+			if ($existing === null) {
+				$this->posts->insert($post);
+				$imported['posts']++;
+			} elseif ($this->samePost($existing, $post)) {
+				$skipped['posts']++;
+			} else {
+				$conflicts[] = 'Post ' . $post->id . ' already exists with different content.';
+			}
+		}
+
+		return $deferred;
+	}
+
+	private function samePost(Post $a, Post $b): bool
+	{
+		return $a->authorId === $b->authorId
+			&& $a->content === $b->content
+			&& $a->contentWarning === $b->contentWarning
+			&& $a->visibility === $b->visibility
+			&& Time::format($a->publishedAt) === Time::format($b->publishedAt)
+			&& $this->sameNullableTime($a->deletedAt, $b->deletedAt)
+			&& $this->sameNullableTime($a->editedAt, $b->editedAt)
+			&& $a->revision === $b->revision
+			&& $a->attachmentIds === $b->attachmentIds;
+	}
+
+	private function sameNullableTime(?DateTimeImmutable $a, ?DateTimeImmutable $b): bool
+	{
+		if ($a === null || $b === null) {
+			return $a === $b;
+		}
+
+		return Time::format($a) === Time::format($b);
+	}
+
+	/**
+	 * Import inbound followers (remote actors following local users).
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importFollowers(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'followers');
+		if ($this->followers === null) {
+			return $rows !== [];
+		}
+
+		foreach ($rows as $row) {
+			$follower = new Follower(
+				(string) $row['id'],
+				(string) $row['local_user_id'],
+				(string) $row['actor_id'],
+				(string) $row['inbox_url'],
+				Time::parse((string) $row['followed_at']),
+			);
+			$existing = $this->followers->findByActor($follower->localUserId, $follower->actorId)
+				?? $this->followers->find($follower->id);
+			if ($existing === null) {
+				$this->followers->insert($follower);
+				$imported['followers']++;
+			} elseif (
+				$existing->id === $follower->id
+				&& $existing->inboxUrl === $follower->inboxUrl
+				&& Time::format($existing->followedAt) === Time::format($follower->followedAt)
+			) {
+				$skipped['followers']++;
+			} else {
+				$conflicts[] = 'Follower ' . $follower->localUserId . ' <- ' . $follower->actorId . ' already exists with different state.';
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Import outbound following edges (local users following actors).
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importFollowing(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'following');
+		if ($this->following === null) {
+			return $rows !== [];
+		}
+
+		foreach ($rows as $row) {
+			$actor = new FollowedActor(
+				(string) $row['id'],
+				(string) $row['local_user_id'],
+				(string) $row['actor_id'],
+				(string) $row['inbox_url'],
+				Time::parse((string) $row['followed_at']),
+				followActivityId: isset($row['follow_id']) && is_string($row['follow_id']) ? $row['follow_id'] : null,
+			);
+			$existing = $this->following->find($actor->localUserId, $actor->actorId)
+				?? $this->following->findById($actor->id);
+			if ($existing === null) {
+				$this->following->insert($actor);
+				$imported['following']++;
+			} elseif (
+				$existing->id === $actor->id
+				&& $existing->inboxUrl === $actor->inboxUrl
+				&& $existing->followActivityId === $actor->followActivityId
+				&& Time::format($existing->followedAt) === Time::format($actor->followedAt)
+			) {
+				$skipped['following']++;
+			} else {
+				$conflicts[] = 'Following ' . $actor->localUserId . ' -> ' . $actor->actorId . ' already exists with different state.';
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Import the inbound activity replay log by claiming each exported
+	 * activity id. The export carries no payload digest, so a claim
+	 * that is already taken counts as skipped: identical and
+	 * conflicting reuse cannot be told apart from the export alone.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 */
+	private function importActivityLog(array $dataset, array &$imported, array &$skipped): bool
+	{
+		$rows = $this->rows($dataset, 'activity_log');
+		if ($this->activityLog === null) {
+			return $rows !== [];
+		}
+
+		foreach ($rows as $row) {
+			if ($this->activityLog->claim((string) $row['activity_id'], Time::parse((string) $row['seen_at']))) {
+				$imported['activity_log']++;
+			} else {
+				$skipped['activity_log']++;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Restore queued jobs exactly as exported, through the importable
+	 * queue capability. Rows without a full payload (the flattened
+	 * v1 fields cannot reconstruct a runnable job) stay deferred, as
+	 * does the whole section on queues without the capability.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 */
+	private function importQueue(array $dataset, array &$imported, array &$skipped): bool
+	{
+		$rows = $this->rows($dataset, 'queue');
+		if ($rows === []) {
+			return false;
+		}
+		if (!$this->queue instanceof ImportableJobQueue) {
+			return true;
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$rawPayload = $row['payload'] ?? null;
+			if (!is_array($rawPayload)) {
+				$deferred = true;
+
+				continue;
+			}
+			$payload = [];
+			foreach ($rawPayload as $key => $value) {
+				if (is_string($key)) {
+					$payload[$key] = $value;
+				}
+			}
+			$job = new Job(
+				(string) $row['id'],
+				(string) $row['type'],
+				$payload,
+				Time::parse((string) $row['available_at']),
+				(int) ($row['attempts'] ?? 0),
+			);
+			$deadAt = isset($row['dead_at']) && is_string($row['dead_at']) ? Time::parse($row['dead_at']) : null;
+			if ($this->queue->pushImported($job, $deadAt)) {
+				$imported['queue']++;
+			} else {
+				$skipped['queue']++;
 			}
 		}
 

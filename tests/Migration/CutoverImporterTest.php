@@ -15,6 +15,33 @@ use AlohaSocial\Core\Domain\Atproto\Pds\PdsPlcOperation;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRepository;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsSchema;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdoPdsRepository;
+use AlohaSocial\Core\Domain\Federation\ActivityLog;
+use AlohaSocial\Core\Domain\Federation\ActivityLogSchema;
+use AlohaSocial\Core\Domain\Federation\FollowerRepository;
+use AlohaSocial\Core\Domain\Federation\FollowerSchema;
+use AlohaSocial\Core\Domain\Federation\FollowingRepository;
+use AlohaSocial\Core\Domain\Federation\FollowingSchema;
+use AlohaSocial\Core\Domain\Federation\InMemoryActivityLog;
+use AlohaSocial\Core\Domain\Federation\InMemoryFollowerRepository;
+use AlohaSocial\Core\Domain\Federation\InMemoryFollowingRepository;
+use AlohaSocial\Core\Domain\Federation\PdoActivityLog;
+use AlohaSocial\Core\Domain\Federation\PdoFollowerRepository;
+use AlohaSocial\Core\Domain\Federation\PdoFollowingRepository;
+use AlohaSocial\Core\Domain\Post\InMemoryPostRepository;
+use AlohaSocial\Core\Domain\Post\PdoPostRepository;
+use AlohaSocial\Core\Domain\Post\Post;
+use AlohaSocial\Core\Domain\Post\PostRepository;
+use AlohaSocial\Core\Domain\Post\PostSchema;
+use AlohaSocial\Core\Domain\Post\PollSchema;
+use AlohaSocial\Core\Domain\Post\Visibility;
+use AlohaSocial\Core\Jobs\ImportableJobQueue;
+use AlohaSocial\Core\Jobs\InMemoryJobQueue;
+use AlohaSocial\Core\Jobs\JobQueue;
+use AlohaSocial\Core\Jobs\JobSchema;
+use AlohaSocial\Core\Jobs\PdoJobQueue;
+use AlohaSocial\Core\Platform\Clock\FrozenClock;
+use AlohaSocial\Core\Support\Time;
+use AlohaSocial\Core\Tests\Support\SequenceIdGenerator;
 use AlohaSocial\Core\Migration\CutoverImportReport;
 use AlohaSocial\Core\Migration\CutoverImporter;
 use AlohaSocial\Core\Migration\CutoverValidator;
@@ -22,6 +49,7 @@ use AlohaSocial\Core\Platform\Db\Connection;
 use AlohaSocial\Core\Platform\Db\PdoConnection;
 use AlohaSocial\Core\Protocol\Atproto\Repository\Cid;
 use AlohaSocial\Core\Protocol\Atproto\Repository\DagCbor;
+use DateTimeImmutable;
 use PDO;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -399,6 +427,194 @@ final class CutoverImporterTest extends TestCase
 		self::assertTrue($report->accepted());
 		self::assertContains('atproto_pds_events', $report->deferredSections);
 		self::assertNotNull($repository->identityByDid('did:plc:alice'));
+	}
+
+	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue}> */
+	public static function socialWorlds(): array
+	{
+		$pdo = new PDO('sqlite::memory:');
+		$pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+		$connection = new PdoConnection($pdo);
+		PdsSchema::create($connection);
+		PostSchema::create($connection);
+		PollSchema::create($connection);
+		FollowerSchema::create($connection);
+		FollowingSchema::create($connection);
+		ActivityLogSchema::create($connection);
+		JobSchema::create($connection);
+		$clock = new FrozenClock(new DateTimeImmutable('2026-11-11T10:00:00Z'));
+
+		return [
+			'in-memory' => [
+				new InMemoryPdsRepository(),
+				null,
+				new InMemoryPostRepository(),
+				new InMemoryFollowerRepository(),
+				new InMemoryFollowingRepository(),
+				new InMemoryActivityLog(),
+				new InMemoryJobQueue($clock, new SequenceIdGenerator('job-')),
+			],
+			'pdo' => [
+				new PdoPdsRepository($connection),
+				$connection,
+				new PdoPostRepository($connection),
+				new PdoFollowerRepository($connection),
+				new PdoFollowingRepository($connection),
+				new PdoActivityLog($connection),
+				new PdoJobQueue($connection, $clock, new SequenceIdGenerator('job-')),
+			],
+		];
+	}
+
+	#[DataProvider('socialWorlds')]
+	public function testSocialV1SectionsImportThroughTheirPorts(PdsRepository $pds, ?Connection $connection, PostRepository $posts, FollowerRepository $followers, FollowingRepository $following, ActivityLog $activityLog, JobQueue $queue): void
+	{
+		$importer = $this->socialImporter($pds, $connection, $posts, $followers, $following, $activityLog, $queue);
+		$dataset = $this->socialDataset();
+
+		$report = $importer->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted(), json_encode($report->conflicts));
+		foreach (['posts', 'followers', 'following', 'activity_log', 'queue'] as $section) {
+			self::assertSame(1, $report->imported[$section] ?? null, $section);
+		}
+		$post = $posts->find('post-1');
+		self::assertNotNull($post);
+		self::assertSame('Hello from the old instance', $post->content);
+		self::assertNotNull($followers->findByActor('alice', 'https://remote.example/users/bob'));
+		$edge = $following->find('alice', 'https://remote.example/users/bob');
+		self::assertNotNull($edge);
+		self::assertSame('https://social.example/api/v1/following/follow-1/follow', $edge->followActivityId);
+		self::assertFalse($activityLog->claim('https://remote.example/activities/1', new DateTimeImmutable('2026-11-11T12:00:00Z')));
+		self::assertSame(1, $queue->pendingCount());
+		$reserved = $queue->reserve(1, new DateTimeImmutable('2026-11-11T10:00:00Z'));
+		self::assertCount(1, $reserved);
+		self::assertSame('job-1', $reserved[0]->id);
+
+		// Re-import: every social row is already-present and skipped.
+		$second = $importer->importJson($this->encode($dataset));
+		self::assertTrue($second->accepted());
+		foreach (['posts', 'followers', 'following', 'activity_log', 'queue'] as $section) {
+			self::assertSame(0, $second->imported[$section] ?? null, $section);
+			self::assertSame(1, $second->skipped[$section] ?? null, $section);
+		}
+	}
+
+	public function testSocialSectionsStayDeferredWithoutPorts(): void
+	{
+		$repository = new InMemoryPdsRepository();
+
+		$report = $this->importer($repository, null)->importJson($this->encode($this->socialDataset()));
+
+		self::assertTrue($report->accepted());
+		foreach (['posts', 'followers', 'following', 'activity_log', 'queue'] as $section) {
+			self::assertContains($section, $report->deferredSections, $section);
+		}
+	}
+
+	#[DataProvider('socialWorlds')]
+	public function testAQueueRowWithoutAPayloadStaysDeferred(PdsRepository $pds, ?Connection $connection, PostRepository $posts, FollowerRepository $followers, FollowingRepository $following, ActivityLog $activityLog, JobQueue $queue): void
+	{
+		$dataset = $this->socialDataset();
+		unset($dataset['queue'][0]['payload']);
+		$importer = $this->socialImporter($pds, $connection, $posts, $followers, $following, $activityLog, $queue);
+
+		$report = $importer->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted());
+		self::assertContains('queue', $report->deferredSections);
+		self::assertSame(0, $queue->pendingCount());
+		self::assertNotNull($posts->find('post-1'));
+	}
+
+	public function testAConflictingPostRollsBackTheWholeImportWithARunner(): void
+	{
+		[, $connection, $posts] = self::socialWorlds()['pdo'];
+		assert($connection instanceof Connection);
+		$pds = new PdoPdsRepository($connection);
+		$posts->insert(new Post('post-1', 'alice', 'pre-existing different content', Visibility::Public, Time::parse('2026-11-11T09:00:00Z')));
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts);
+
+		$report = $importer->importJson($this->encode($this->socialDataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertTrue($report->rolledBack);
+		self::assertSame('pre-existing different content', $posts->find('post-1')?->content);
+		self::assertNull($pds->plcOperationByCid('did:plc:alice', $this->plcCid()));
+		self::assertSame(0, $pds->sequenceValue('firehose'));
+	}
+
+	public function testAConflictingPostIsReportedWithoutARunner(): void
+	{
+		$posts = new InMemoryPostRepository();
+		$posts->insert(new Post('post-1', 'alice', 'pre-existing different content', Visibility::Public, Time::parse('2026-11-11T09:00:00Z')));
+		$followers = new InMemoryFollowerRepository();
+		$repository = new InMemoryPdsRepository();
+		$importer = new CutoverImporter(new CutoverValidator(), $repository, null, $posts, $followers);
+
+		$report = $importer->importJson($this->encode($this->socialDataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertSame(CutoverImportReport::STATUS_CONFLICT, $report->status());
+		self::assertNotEmpty($report->conflicts);
+		self::assertNotNull($followers->findByActor('alice', 'https://remote.example/users/bob'));
+	}
+
+	private function socialImporter(PdsRepository $pds, ?Connection $connection, PostRepository $posts, FollowerRepository $followers, FollowingRepository $following, ActivityLog $activityLog, JobQueue $queue): CutoverImporter
+	{
+		return new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue);
+	}
+
+	/**
+	 * The base dataset extended with the v1 social sections (following
+	 * the validator's v1 field shapes) and a full queue payload.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function socialDataset(): array
+	{
+		$dataset = $this->dataset();
+		$dataset['version'] = 21;
+		$dataset['followers'] = [[
+			'legacy_id' => 'follower-1',
+			'id' => 'follower-1',
+			'local_user_id' => 'alice',
+			'actor_id' => 'https://remote.example/users/bob',
+			'inbox_url' => 'https://remote.example/users/bob/inbox',
+			'followed_at' => '2026-11-11T10:00:00Z',
+		]];
+		$dataset['following'] = [[
+			'legacy_id' => 'follow-1',
+			'id' => 'follow-1',
+			'local_user_id' => 'alice',
+			'actor_id' => 'https://remote.example/users/bob',
+			'inbox_url' => 'https://remote.example/users/bob/inbox',
+			'followed_at' => '2026-11-11T10:00:00Z',
+			'follow_id' => 'https://social.example/api/v1/following/follow-1/follow',
+			'undo_id' => 'https://social.example/api/v1/following/follow-1/follow/undo',
+		]];
+		$dataset['queue'] = [[
+			'id' => 'job-1',
+			'type' => 'federation.deliver',
+			'activity_type' => 'Create',
+			'activity_id' => 'https://social.example/api/v1/posts/post-1/activity',
+			'inbox' => 'https://remote.example/users/bob/inbox',
+			'key_id' => 'https://social.example/@alice#main-key',
+			'available_at' => '2026-11-11T10:00:00Z',
+			'attempts' => 0,
+			'dead_at' => null,
+			'payload' => ['activity' => ['id' => 'https://social.example/api/v1/posts/post-1/activity', 'type' => 'Create'], 'inbox' => 'https://remote.example/users/bob/inbox', 'key_id' => 'https://social.example/@alice#main-key'],
+		]];
+		$dataset['activity_log'] = [[
+			'activity_id' => 'https://remote.example/activities/1',
+			'seen_at' => '2026-11-11T10:00:00Z',
+		]];
+		$dataset['counts']['followers'] = 1;
+		$dataset['counts']['following'] = 1;
+		$dataset['counts']['queue'] = 1;
+		$dataset['counts']['activity_log'] = 1;
+
+		return $dataset;
 	}
 
 	private function importer(PdsRepository $repository, ?Connection $connection): CutoverImporter
