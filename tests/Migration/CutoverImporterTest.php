@@ -35,6 +35,11 @@ use AlohaSocial\Core\Domain\Notification\NotificationSchema;
 use AlohaSocial\Core\Domain\Notification\NotificationSenderCategory;
 use AlohaSocial\Core\Domain\Notification\NotificationType;
 use AlohaSocial\Core\Domain\Notification\PdoNotificationRepository;
+use AlohaSocial\Core\Domain\Scheduling\InMemoryScheduledPostRepository;
+use AlohaSocial\Core\Domain\Scheduling\PdoScheduledPostRepository;
+use AlohaSocial\Core\Domain\Scheduling\ScheduledPost;
+use AlohaSocial\Core\Domain\Scheduling\ScheduledPostRepository;
+use AlohaSocial\Core\Domain\Scheduling\ScheduledPostSchema;
 use AlohaSocial\Core\Domain\Timeline\AccountList;
 use AlohaSocial\Core\Domain\Timeline\AccountListRepository;
 use AlohaSocial\Core\Domain\Timeline\AccountListSchema;
@@ -679,7 +684,7 @@ final class CutoverImporterTest extends TestCase
 		return $dataset;
 	}
 
-	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository, NotificationRepository}> */
+	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository, NotificationRepository, ScheduledPostRepository}> */
 	public static function v2Worlds(): array
 	{
 		$pdo = new PDO('sqlite::memory:');
@@ -703,6 +708,7 @@ final class CutoverImporterTest extends TestCase
 		AccountListSchema::create($connection);
 		FollowedHashtagSchema::create($connection);
 		NotificationSchema::create($connection);
+		ScheduledPostSchema::create($connection);
 		$clock = new FrozenClock(new DateTimeImmutable('2026-11-11T10:00:00Z'));
 
 		return [
@@ -726,6 +732,7 @@ final class CutoverImporterTest extends TestCase
 				new InMemoryAccountListRepository(),
 				new InMemoryFollowedHashtagRepository(),
 				new InMemoryNotificationRepository(),
+				new InMemoryScheduledPostRepository(),
 			],
 			'pdo' => [
 				new PdoPdsRepository($connection),
@@ -747,6 +754,7 @@ final class CutoverImporterTest extends TestCase
 				new PdoAccountListRepository($connection),
 				new PdoFollowedHashtagRepository($connection),
 				new PdoNotificationRepository($connection),
+				new PdoScheduledPostRepository($connection),
 			],
 		];
 	}
@@ -1365,6 +1373,99 @@ final class CutoverImporterTest extends TestCase
 			'policy_action' => 'allow',
 		]];
 		$dataset['counts']['notifications'] = 1;
+
+		return $dataset;
+	}
+
+	#[DataProvider('v2Worlds')]
+	public function testV8SectionsImportThroughTheirPorts(PdsRepository $pds, ?Connection $connection, PostRepository $posts, FollowerRepository $followers, FollowingRepository $following, ActivityLog $activityLog, JobQueue $queue, PostRevisionRepository $revisions, AttachmentRepository $media, ReactionRepository $reactions, FavouriteRepository $favourites, BoostRepository $boosts, BookmarkRepository $bookmarks, PostPinRepository $postPins, BlockRepository $blocks, MuteRepository $mutes, AccountListRepository $accountLists, FollowedHashtagRepository $followedHashtags, NotificationRepository $notifications, ScheduledPostRepository $scheduledPosts): void
+	{
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts);
+		$dataset = $this->v8Dataset();
+
+		$report = $importer->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted(), json_encode($report->conflicts));
+		self::assertSame(1, $report->imported['scheduled_posts'] ?? null);
+		$stored = $scheduledPosts->find('schedule-1');
+		self::assertNotNull($stored);
+		self::assertSame('post-2', $stored->postId);
+		self::assertNotNull($stored->poll);
+		self::assertSame(86400, $stored->poll->expiresInSeconds);
+		self::assertSame('Yes', $stored->poll->options[0]->title);
+
+		$second = $importer->importJson($this->encode($dataset));
+		self::assertTrue($second->accepted());
+		self::assertSame(1, $second->skipped['scheduled_posts'] ?? null);
+	}
+
+	public function testV8SectionsStayDeferredWithoutPorts(): void
+	{
+		$report = $this->importer(new InMemoryPdsRepository(), null)->importJson($this->encode($this->v8Dataset()));
+
+		self::assertTrue($report->accepted());
+		self::assertContains('scheduled_posts', $report->deferredSections);
+	}
+
+	public function testAConflictingScheduledPostRollsBackWithARunner(): void
+	{
+		[$pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts] = self::v2Worlds()['pdo'];
+		assert($connection instanceof Connection);
+		$scheduledPosts->insert(new ScheduledPost('schedule-1', 'alice', 'post-2', 'A different scheduled text', Visibility::Public, Time::parse('2026-11-12T10:00:00Z'), Time::parse('2026-11-11T13:05:00Z')));
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts);
+
+		$report = $importer->importJson($this->encode($this->v8Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertTrue($report->rolledBack);
+		self::assertNull($posts->find('post-1'));
+		self::assertSame('A different scheduled text', $scheduledPosts->find('schedule-1')?->content);
+	}
+
+	public function testAConflictingScheduledPostIsReportedWithoutARunner(): void
+	{
+		$scheduledPosts = new InMemoryScheduledPostRepository();
+		$scheduledPosts->insert(new ScheduledPost('schedule-1', 'alice', 'post-2', 'Scheduled hello', Visibility::Public, Time::parse('2026-11-13T10:00:00Z'), Time::parse('2026-11-11T13:05:00Z')));
+		$notifications = new InMemoryNotificationRepository();
+		$importer = new CutoverImporter(new CutoverValidator(), new InMemoryPdsRepository(), null, new InMemoryPostRepository(), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, $notifications, $scheduledPosts);
+
+		$report = $importer->importJson($this->encode($this->v8Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertSame(CutoverImportReport::STATUS_CONFLICT, $report->status());
+		self::assertNotNull($notifications->find('notif-1'));
+		self::assertSame('2026-11-13T10:00:00Z', Time::format($scheduledPosts->find('schedule-1')->scheduledAt));
+	}
+
+	/**
+	 * The v7 dataset extended with one scheduled post (with a
+	 * relative poll spec).
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function v8Dataset(): array
+	{
+		$dataset = $this->v7Dataset();
+		$dataset['scheduled_posts'] = [[
+			'id' => 'schedule-1',
+			'author_id' => 'alice',
+			'post_id' => 'post-2',
+			'content' => 'Scheduled hello',
+			'content_warning' => null,
+			'language' => null,
+			'visibility' => 'public',
+			'attachment_ids' => ['att-1'],
+			'recipient_ids' => [],
+			'in_reply_to_id' => null,
+			'scheduled_at' => '2026-11-12T10:00:00Z',
+			'created_at' => '2026-11-11T13:05:00Z',
+			'state' => 'scheduled',
+			'published_at' => null,
+			'failure_reason' => null,
+			'lease_until' => null,
+			'poll' => ['options' => ['Yes', 'No'], 'multiple' => false, 'hide_totals' => false, 'expires_in' => 86400, 'expires_at' => null],
+		]];
+		$dataset['counts']['scheduled_posts'] = 1;
 
 		return $dataset;
 	}

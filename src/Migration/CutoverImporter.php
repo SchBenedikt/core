@@ -39,6 +39,10 @@ use AlohaSocial\Core\Domain\Post\Boost;
 use AlohaSocial\Core\Domain\Post\BoostRepository;
 use AlohaSocial\Core\Domain\Post\Favourite;
 use AlohaSocial\Core\Domain\Post\FavouriteRepository;
+use AlohaSocial\Core\Domain\Scheduling\ScheduledPoll;
+use AlohaSocial\Core\Domain\Scheduling\ScheduledPost;
+use AlohaSocial\Core\Domain\Scheduling\ScheduledPostRepository;
+use AlohaSocial\Core\Domain\Scheduling\ScheduledPostState;
 use AlohaSocial\Core\Domain\Post\Poll;
 use AlohaSocial\Core\Domain\Post\PollOption;
 use AlohaSocial\Core\Domain\Notification\Notification;
@@ -166,6 +170,7 @@ final class CutoverImporter
 		'account_list_members',
 		'followed_hashtags',
 		'notifications',
+		'scheduled_posts',
 	];
 
 	public function __construct(
@@ -189,6 +194,7 @@ final class CutoverImporter
 		private readonly ?AccountListRepository $accountLists = null,
 		private readonly ?FollowedHashtagRepository $followedHashtags = null,
 		private readonly ?NotificationRepository $notifications = null,
+		private readonly ?ScheduledPostRepository $scheduledPosts = null,
 	) {
 	}
 
@@ -264,6 +270,7 @@ final class CutoverImporter
 			'account_list_members',
 			'followed_hashtags',
 			'notifications',
+			'scheduled_posts',
 		];
 		$imported = array_fill_keys($sections, 0);
 		$skipped = array_fill_keys($sections, 0);
@@ -368,6 +375,7 @@ final class CutoverImporter
 		$listMembersDeferred = $this->importListMembers($dataset, $imported, $skipped);
 		$followedHashtagsDeferred = $this->importFollowedHashtags($dataset, $imported, $skipped, $conflicts);
 		$notificationsDeferred = $this->importNotifications($dataset, $imported, $skipped, $conflicts);
+		$scheduledDeferred = $this->importScheduledPosts($dataset, $imported, $skipped, $conflicts);
 
 		$extraDeferred = [];
 		if ($identityDeferred) {
@@ -449,6 +457,9 @@ final class CutoverImporter
 		}
 		if ($notificationsDeferred && array_key_exists('notifications', $dataset)) {
 			$extraDeferred[] = 'notifications';
+		}
+		if ($scheduledDeferred && array_key_exists('scheduled_posts', $dataset)) {
+			$extraDeferred[] = 'scheduled_posts';
 		}
 
 		$report = new CutoverImportReport(
@@ -2233,6 +2244,170 @@ final class CutoverImporter
 		}
 
 		return false;
+	}
+
+	/**
+	 * Import scheduled posts. The export row is the domain shape
+	 * (including the relative scheduled-poll spec); a stored row
+	 * with any differing field conflicts instead of being updated
+	 * in place — a cutover must not silently reschedule someone's
+	 * queued post. Rows the domain rejects stay deferred per row.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importScheduledPosts(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'scheduled_posts');
+		if ($this->scheduledPosts === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$visibility = Visibility::tryFrom((string) ($row['visibility'] ?? ''));
+			$state = ScheduledPostState::tryFrom((string) ($row['state'] ?? ''));
+			if ($visibility === null || $state === null) {
+				$conflicts[] = 'Scheduled post ' . (string) ($row['id'] ?? '?') . ' has an unknown visibility or state.';
+
+				continue;
+			}
+			try {
+				$scheduled = new ScheduledPost(
+					(string) $row['id'],
+					(string) $row['author_id'],
+					(string) $row['post_id'],
+					(string) $row['content'],
+					$visibility,
+					Time::parse((string) $row['scheduled_at']),
+					Time::parse((string) $row['created_at']),
+					state: $state,
+					contentWarning: isset($row['content_warning']) && is_string($row['content_warning']) ? $row['content_warning'] : null,
+					attachmentIds: $this->stringList($row['attachment_ids'] ?? null),
+					recipientIds: $this->stringList($row['recipient_ids'] ?? null),
+					inReplyToId: isset($row['in_reply_to_id']) && is_string($row['in_reply_to_id']) ? $row['in_reply_to_id'] : null,
+					publishedAt: isset($row['published_at']) && is_string($row['published_at']) ? Time::parse($row['published_at']) : null,
+					failureReason: isset($row['failure_reason']) && is_string($row['failure_reason']) ? $row['failure_reason'] : null,
+					leaseUntil: isset($row['lease_until']) && is_string($row['lease_until']) ? Time::parse($row['lease_until']) : null,
+					language: isset($row['language']) && is_string($row['language']) ? $row['language'] : null,
+					poll: $this->scheduledPollFromRow($row['poll'] ?? null),
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = $this->scheduledPosts->find($scheduled->id);
+			if ($existing === null) {
+				$this->scheduledPosts->insert($scheduled);
+				$imported['scheduled_posts']++;
+			} elseif ($this->sameScheduledPost($existing, $scheduled)) {
+				$skipped['scheduled_posts']++;
+			} else {
+				$conflicts[] = 'Scheduled post ' . $scheduled->id . ' already exists with different fields.';
+			}
+		}
+
+		return $deferred;
+	}
+
+	private function sameScheduledPost(ScheduledPost $a, ScheduledPost $b): bool
+	{
+		return $a->authorId === $b->authorId
+			&& $a->postId === $b->postId
+			&& $a->content === $b->content
+			&& $a->contentWarning === $b->contentWarning
+			&& $a->visibility === $b->visibility
+			&& $a->attachmentIds === $b->attachmentIds
+			&& $a->recipientIds === $b->recipientIds
+			&& $a->inReplyToId === $b->inReplyToId
+			&& Time::format($a->scheduledAt) === Time::format($b->scheduledAt)
+			&& Time::format($a->createdAt) === Time::format($b->createdAt)
+			&& $a->state === $b->state
+			&& $this->sameNullableTime($a->publishedAt, $b->publishedAt)
+			&& $a->failureReason === $b->failureReason
+			&& $this->sameNullableTime($a->leaseUntil, $b->leaseUntil)
+			&& $a->language === $b->language
+			&& $this->sameScheduledPoll($a->poll, $b->poll);
+	}
+
+	private function sameScheduledPoll(?ScheduledPoll $a, ?ScheduledPoll $b): bool
+	{
+		if ($a === null || $b === null) {
+			return $a === $b;
+		}
+		if (
+			$a->multiple !== $b->multiple
+			|| $a->hideTotals !== $b->hideTotals
+			|| $a->expiresInSeconds !== $b->expiresInSeconds
+			|| !$this->sameNullableTime($a->expiresAt, $b->expiresAt)
+			|| count($a->options) !== count($b->options)
+		) {
+			return false;
+		}
+		foreach ($a->options as $index => $option) {
+			$other = $b->options[$index];
+			if ($option->title !== $other->title || $option->votesCount !== $other->votesCount) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * @param mixed $value
+	 * @return list<PollOption>
+	 */
+	private function scheduledPollOptions(mixed $value): array
+	{
+		if (!is_array($value)) {
+			return [];
+		}
+		$options = [];
+		foreach ($value as $entry) {
+			if (is_string($entry)) {
+				$options[] = new PollOption($entry);
+			}
+		}
+
+		return $options;
+	}
+
+	private function scheduledPollFromRow(mixed $value): ?ScheduledPoll
+	{
+		if (!is_array($value)) {
+			return null;
+		}
+
+		return new ScheduledPoll(
+			$this->scheduledPollOptions($value['options'] ?? null),
+			(bool) ($value['multiple'] ?? false),
+			(bool) ($value['hide_totals'] ?? false),
+			expiresInSeconds: isset($value['expires_in']) && is_int($value['expires_in']) ? $value['expires_in'] : null,
+			expiresAt: isset($value['expires_at']) && is_string($value['expires_at']) ? Time::parse($value['expires_at']) : null,
+		);
+	}
+
+	/**
+	 * @param mixed $value
+	 * @return list<string>
+	 */
+	private function stringList(mixed $value): array
+	{
+		if (!is_array($value)) {
+			return [];
+		}
+		$list = [];
+		foreach ($value as $entry) {
+			if (is_string($entry)) {
+				$list[] = $entry;
+			}
+		}
+
+		return $list;
 	}
 
 	/**
