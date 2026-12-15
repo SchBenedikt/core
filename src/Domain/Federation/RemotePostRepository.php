@@ -58,6 +58,14 @@ interface RemotePostRepository
 	 */
 	public function allForExport(): array;
 
+	/**
+	 * Rows by activity id in one bounded read, soft-deleted included, keyed
+	 * by activity id. Unknown ids are simply absent from the result.
+	 *
+	 * @param list<string> $activityIds
+	 *
+	 * @return array<string, RemotePost>
+	 */
 	public function findByActivityIds(array $activityIds): array;
 
 	/**
