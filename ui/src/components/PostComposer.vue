@@ -16,9 +16,11 @@ import type { Post, PostVisibility } from '../types.js';
 const props = withDefaults(defineProps<{
 	inReplyToId?: string | null;
 	defaultVisibility?: PostVisibility;
+	defaultRecipientIds?: string[];
 }>(), {
 	inReplyToId: null,
 	defaultVisibility: 'public',
+	defaultRecipientIds: () => [],
 });
 
 const emit = defineEmits<{ created: [post: Post]; cancelReply: [] }>();
@@ -32,9 +34,8 @@ const signedIn = ref<boolean | null>(null);
 const content = ref('');
 const contentWarning = ref('');
 const showWarning = ref(false);
-const visibility = ref<PostVisibility>(
-	props.defaultVisibility === 'direct' ? 'public' : props.defaultVisibility,
-);
+const visibility = ref<PostVisibility>(props.defaultVisibility);
+const recipients = ref(props.defaultRecipientIds.join(', '));
 // The core reply rule vocabulary: comma-free single parts plus the two
 // states. 'everyone' is the default and is left out of the request.
 const replyPolicy = ref<string>('everyone');
@@ -51,6 +52,16 @@ const contentLength = computed(() => Array.from(content.value).length);
 const warningLength = computed(() => Array.from(contentWarning.value).length);
 const tooLong = computed(() => contentLength.value > MAX_POST_LENGTH);
 const warningTooLong = computed(() => warningLength.value > MAX_CONTENT_WARNING_LENGTH);
+const parsedRecipientIds = computed(() => [...new Set(
+	recipients.value.split(/[\s,;]+/).map((recipientId) => recipientId.trim()).filter((recipientId) => recipientId !== ''),
+)]);
+// A direct reply inherits the parent conversation's participants in the
+// core, so an explicit recipient is only required for a direct root post.
+const directRecipientsMissing = computed(() => (
+	visibility.value === 'direct'
+	&& parsedRecipientIds.value.length === 0
+	&& props.inReplyToId === null
+));
 // A loaded manifest is authoritative: when it says posts are off, the form
 // is replaced by the reason instead of offering a dead-end submit. An
 // unknown manifest (old core, failed fetch) leaves the form as it was.
@@ -71,6 +82,7 @@ const canSubmit = computed(() => (
 	&& content.value.trim() !== ''
 	&& !tooLong.value
 	&& !warningTooLong.value
+	&& !directRecipientsMissing.value
 	&& !submitting.value
 ));
 const errorFields = computed(() => (error.value instanceof UiApiError ? error.value.fields : {}));
@@ -101,6 +113,7 @@ async function onSubmit(): Promise<void> {
 		contentWarning: showWarning.value ? contentWarning.value : null,
 		inReplyToId: props.inReplyToId,
 		replyPolicy: replyPolicy.value === 'everyone' ? null : replyPolicy.value,
+		recipientIds: visibility.value === 'direct' ? parsedRecipientIds.value : undefined,
 	});
 
 	if (post === null) {
@@ -109,6 +122,7 @@ async function onSubmit(): Promise<void> {
 
 	content.value = '';
 	contentWarning.value = '';
+	recipients.value = '';
 	showWarning.value = false;
 	success.value = true;
 	emit('created', post);
@@ -184,7 +198,28 @@ function currentPath(): string {
 					<option value="public">Public</option>
 					<option value="unlisted">Unlisted</option>
 					<option value="followers">Followers only</option>
+					<option value="direct">Direct</option>
 				</select>
+			</div>
+
+			<div v-if="visibility === 'direct'" class="aloha-composer__field">
+				<label :for="`${fieldId}-recipients`">Recipients</label>
+				<input
+					:id="`${fieldId}-recipients`"
+					v-model="recipients"
+					type="text"
+					placeholder="bob, carol"
+					:aria-invalid="directRecipientsMissing"
+					:aria-describedby="`${fieldId}-recipients-hint`"
+				/>
+				<p :id="`${fieldId}-recipients-hint`" class="aloha-composer__count">
+					<template v-if="inReplyToId !== null">
+						Leave blank to reply to the conversation participants, or add local account IDs separated by commas.
+					</template>
+					<template v-else>
+						Local account IDs, separated by commas.
+					</template>
+				</p>
 			</div>
 
 			<div class="aloha-composer__field">

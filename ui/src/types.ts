@@ -89,6 +89,13 @@ export interface CreatePostInput {
 	inReplyToId?: string | null;
 	/** Who may reply: a core reply rule such as 'followers' or 'nobody'. */
 	replyPolicy?: string | null;
+	/**
+	 * Local account ids for a direct post. Required for a direct root post;
+	 * a direct reply may omit them and inherits the parent conversation's
+	 * participants in the core. Values are trimmed, blanks dropped and
+	 * duplicates removed before the request is sent.
+	 */
+	recipientIds?: string[] | null | undefined;
 }
 
 export interface Attachment {
