@@ -39,6 +39,10 @@ use AlohaSocial\Core\Domain\Post\Boost;
 use AlohaSocial\Core\Domain\Post\BoostRepository;
 use AlohaSocial\Core\Domain\Post\Favourite;
 use AlohaSocial\Core\Domain\Post\FavouriteRepository;
+use AlohaSocial\Core\Domain\Story\Story;
+use AlohaSocial\Core\Domain\Story\StoryReaction;
+use AlohaSocial\Core\Domain\Story\StoryReply;
+use AlohaSocial\Core\Domain\Story\StoryRepository;
 use AlohaSocial\Core\Domain\Scheduling\ScheduledPoll;
 use AlohaSocial\Core\Domain\Scheduling\ScheduledPost;
 use AlohaSocial\Core\Domain\Scheduling\ScheduledPostRepository;
@@ -171,6 +175,10 @@ final class CutoverImporter
 		'followed_hashtags',
 		'notifications',
 		'scheduled_posts',
+		'stories',
+		'story_views',
+		'story_reactions',
+		'story_replies',
 	];
 
 	public function __construct(
@@ -195,6 +203,7 @@ final class CutoverImporter
 		private readonly ?FollowedHashtagRepository $followedHashtags = null,
 		private readonly ?NotificationRepository $notifications = null,
 		private readonly ?ScheduledPostRepository $scheduledPosts = null,
+		private readonly ?StoryRepository $stories = null,
 	) {
 	}
 
@@ -271,6 +280,10 @@ final class CutoverImporter
 			'followed_hashtags',
 			'notifications',
 			'scheduled_posts',
+			'stories',
+			'story_views',
+			'story_reactions',
+			'story_replies',
 		];
 		$imported = array_fill_keys($sections, 0);
 		$skipped = array_fill_keys($sections, 0);
@@ -376,6 +389,10 @@ final class CutoverImporter
 		$followedHashtagsDeferred = $this->importFollowedHashtags($dataset, $imported, $skipped, $conflicts);
 		$notificationsDeferred = $this->importNotifications($dataset, $imported, $skipped, $conflicts);
 		$scheduledDeferred = $this->importScheduledPosts($dataset, $imported, $skipped, $conflicts);
+		$storiesDeferred = $this->importStories($dataset, $imported, $skipped, $conflicts);
+		$storyViewsDeferred = $this->importStoryViews($dataset, $imported, $skipped, $conflicts);
+		$storyReactionsDeferred = $this->importStoryReactions($dataset, $imported, $skipped, $conflicts);
+		$storyRepliesDeferred = $this->importStoryReplies($dataset, $imported, $skipped, $conflicts);
 
 		$extraDeferred = [];
 		if ($identityDeferred) {
@@ -460,6 +477,18 @@ final class CutoverImporter
 		}
 		if ($scheduledDeferred && array_key_exists('scheduled_posts', $dataset)) {
 			$extraDeferred[] = 'scheduled_posts';
+		}
+		if ($storiesDeferred && array_key_exists('stories', $dataset)) {
+			$extraDeferred[] = 'stories';
+		}
+		if ($storyViewsDeferred && array_key_exists('story_views', $dataset)) {
+			$extraDeferred[] = 'story_views';
+		}
+		if ($storyReactionsDeferred && array_key_exists('story_reactions', $dataset)) {
+			$extraDeferred[] = 'story_reactions';
+		}
+		if ($storyRepliesDeferred && array_key_exists('story_replies', $dataset)) {
+			$extraDeferred[] = 'story_replies';
 		}
 
 		$report = new CutoverImportReport(
@@ -2408,6 +2437,241 @@ final class CutoverImporter
 		}
 
 		return $list;
+	}
+
+	/**
+	 * Import stories. The export row is the domain shape (with
+	 * `published_at` as the creation time); the stable object id
+	 * is a second identity, so a destination row holding it under
+	 * a different story id conflicts as well.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importStories(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'stories');
+		if ($this->stories === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			try {
+				$story = new Story(
+					(string) $row['id'],
+					(string) $row['owner_id'],
+					(bool) ($row['local'] ?? true),
+					(string) $row['object_id'],
+					(string) ($row['caption'] ?? ''),
+					Time::parse((string) $row['published_at']),
+					Time::parse((string) $row['expires_at']),
+					attachmentId: isset($row['attachment_id']) && is_string($row['attachment_id']) ? $row['attachment_id'] : null,
+					remoteMediaUrl: isset($row['remote_media_url']) && is_string($row['remote_media_url']) ? $row['remote_media_url'] : null,
+					deletedAt: isset($row['deleted_at']) && is_string($row['deleted_at']) ? Time::parse($row['deleted_at']) : null,
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = $this->stories->find($story->id);
+			$byObject = $existing === null ? $this->stories->findByObjectId($story->objectId) : null;
+			if ($existing === null && $byObject === null) {
+				$this->stories->insert($story);
+				$imported['stories']++;
+			} elseif ($existing !== null && $this->sameStory($existing, $story)) {
+				$skipped['stories']++;
+			} else {
+				$conflicts[] = 'Story ' . $story->id . ' already exists with different fields.';
+			}
+		}
+
+		return $deferred;
+	}
+
+	private function sameStory(Story $a, Story $b): bool
+	{
+		return $a->ownerId === $b->ownerId
+			&& $a->local === $b->local
+			&& $a->objectId === $b->objectId
+			&& $a->caption === $b->caption
+			&& Time::format($a->createdAt) === Time::format($b->createdAt)
+			&& Time::format($a->expiresAt) === Time::format($b->expiresAt)
+			&& $a->attachmentId === $b->attachmentId
+			&& $a->remoteMediaUrl === $b->remoteMediaUrl
+			&& $this->sameNullableTime($a->deletedAt, $b->deletedAt);
+	}
+
+	/**
+	 * Import story views. The port keeps the first view per viewer,
+	 * so the guard compares through viewers(): same viewer at a
+	 * different time conflicts instead of silently keeping either.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importStoryViews(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'story_views');
+		if ($this->stories === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$storyId = (string) $row['story_id'];
+			if ($this->stories->find($storyId) === null) {
+				$deferred = true;
+
+				continue;
+			}
+			$viewerId = (string) $row['viewer_id'];
+			$viewedAt = Time::parse((string) $row['viewed_at']);
+			$existingViewedAt = null;
+			foreach ($this->stories->viewers($storyId) as $viewer) {
+				if ($viewer['viewer_id'] === $viewerId) {
+					$existingViewedAt = $viewer['viewed_at'];
+
+					break;
+				}
+			}
+			if ($existingViewedAt === null) {
+				$this->stories->recordView($storyId, $viewerId, $viewedAt);
+				$imported['story_views']++;
+			} elseif ($existingViewedAt === Time::format($viewedAt)) {
+				$skipped['story_views']++;
+			} else {
+				$conflicts[] = 'Story view ' . $storyId . ' by ' . $viewerId . ' already exists with a different time.';
+			}
+		}
+
+		return $deferred;
+	}
+
+	/**
+	 * Import story reactions. saveReaction overwrites the
+	 * (user, emoji) pair, so the guard scans reactions() first:
+	 * a pair at a different time conflicts.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importStoryReactions(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'story_reactions');
+		if ($this->stories === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$storyId = (string) $row['story_id'];
+			if ($this->stories->find($storyId) === null) {
+				$deferred = true;
+
+				continue;
+			}
+			try {
+				$reaction = new StoryReaction(
+					$storyId,
+					(string) $row['user_id'],
+					(string) $row['emoji'],
+					Time::parse((string) $row['created_at']),
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = null;
+			foreach ($this->stories->reactions($storyId) as $stored) {
+				if ($stored->userId === $reaction->userId && $stored->emoji === $reaction->emoji) {
+					$existing = $stored;
+
+					break;
+				}
+			}
+			if ($existing === null) {
+				$this->stories->saveReaction($reaction);
+				$imported['story_reactions']++;
+			} elseif (Time::format($existing->createdAt) === Time::format($reaction->createdAt)) {
+				$skipped['story_reactions']++;
+			} else {
+				$conflicts[] = 'Story reaction ' . $storyId . ' by ' . $reaction->userId . ' already exists with a different time.';
+			}
+		}
+
+		return $deferred;
+	}
+
+	/**
+	 * Import story replies. saveReply appends blindly, so the
+	 * guard scans the story's replies by id first: an existing id
+	 * with equal fields skips, differing fields conflict.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importStoryReplies(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'story_replies');
+		if ($this->stories === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$storyId = (string) $row['story_id'];
+			if ($this->stories->find($storyId) === null) {
+				$deferred = true;
+
+				continue;
+			}
+			try {
+				$reply = new StoryReply(
+					(string) $row['id'],
+					$storyId,
+					(string) $row['author_id'],
+					(string) $row['content'],
+					Time::parse((string) $row['created_at']),
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = null;
+			foreach ($this->stories->replies($storyId, 1000000) as $stored) {
+				if ($stored->id === $reply->id) {
+					$existing = $stored;
+
+					break;
+				}
+			}
+			if ($existing === null) {
+				$this->stories->saveReply($reply);
+				$imported['story_replies']++;
+			} elseif (
+				$existing->authorId === $reply->authorId
+				&& $existing->content === $reply->content
+				&& Time::format($existing->createdAt) === Time::format($reply->createdAt)
+			) {
+				$skipped['story_replies']++;
+			} else {
+				$conflicts[] = 'Story reply ' . $reply->id . ' already exists with different content.';
+			}
+		}
+
+		return $deferred;
 	}
 
 	/**
