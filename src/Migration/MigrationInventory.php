@@ -50,6 +50,7 @@ use const JSON_UNESCAPED_UNICODE;
  * `v15` by the version-15 sections (media processing), `v16` by the
  * version-16 sections (recommendation preferences, feedback and
  * signals), `v17` by the version-17 sections (atproto publications),
+ * `v18` by the version-18 sections (atproto inbound sync),
  * `inventory-only` by none of them (the host still has to preserve it,
  * but the neutral validator cannot see it yet).
  */
@@ -380,7 +381,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_atproto_sync_checkpoint, social_atproto_remote_record (opaque records and tombstones) and social_atproto_remote_account; the host owns the event transport',
 				self::STATUS_SUPPORTED,
-				'inventory-only',
+				'v18',
 			),
 			self::entry(
 				'atproto_pds',

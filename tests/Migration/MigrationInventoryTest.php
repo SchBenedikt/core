@@ -59,7 +59,7 @@ final class MigrationInventoryTest extends TestCase
 
 	public function testEveryFeatureNamesItsOwnerAndValidationLevel(): void
 	{
-		$levels = ['v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16', 'v17', 'inventory-only'];
+		$levels = ['v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16', 'v17', 'v18', 'inventory-only'];
 
 		foreach (MigrationInventory::entries() as $entry) {
 			self::assertContains($entry['owner'], [MigrationInventory::OWNER_CORE, MigrationInventory::OWNER_HOST]);
@@ -118,6 +118,7 @@ final class MigrationInventoryTest extends TestCase
 		self::assertSame('v15', $byFeature['media_processing']['validation'], 'media_processing');
 		self::assertSame('v16', $byFeature['recommendations']['validation'], 'recommendations');
 		self::assertSame('v17', $byFeature['atproto_publications']['validation'], 'atproto_publications');
+		self::assertSame('v18', $byFeature['atproto_inbound']['validation'], 'atproto_inbound');
 
 		self::assertSame('supported', $byFeature['quotes']['status']);
 		self::assertNull($byFeature['quotes']['gap_issue']);
