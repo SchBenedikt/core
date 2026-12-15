@@ -70,6 +70,28 @@ abstract class JobQueueTestCase extends TestCase
 		self::assertFalse($queue->pushImported($job));
 	}
 
+	public function testJobsForExportListsPendingReservedAndDeadJobs(): void
+	{
+		$queue = $this->queue();
+		if (!$queue instanceof ImportableJobQueue) {
+			self::markTestSkipped('This queue cannot export jobs (cutover capability).');
+		}
+
+		self::assertSame([], $queue->jobsForExport());
+
+		$pending = $queue->pushImported(new Job('export-pending', 'federation.deliver', ['activity' => ['id' => 'a1']], new \DateTimeImmutable('2026-11-11T10:00:00Z'), 2));
+		self::assertTrue($pending);
+		$queue->pushImported(new Job('export-dead', 'federation.deliver', [], new \DateTimeImmutable('2026-11-11T09:00:00Z'), 5), new \DateTimeImmutable('2026-11-11T11:00:00Z'));
+
+		$exported = $queue->jobsForExport();
+		self::assertCount(2, $exported);
+		self::assertSame('export-dead', $exported[0]['job']->id);
+		self::assertSame('2026-11-11T11:00:00Z', $exported[0]['deadAt']?->format('Y-m-d\TH:i:s\Z'));
+		self::assertSame('export-pending', $exported[1]['job']->id);
+		self::assertNull($exported[1]['deadAt']);
+		self::assertSame(2, $exported[1]['job']->attempts);
+	}
+
 	public function testPushReturnsAPendingJob(): void
 	{
 		$job = $this->queue()->push('test', ['a' => 1]);

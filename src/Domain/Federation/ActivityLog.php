@@ -40,4 +40,13 @@ interface ActivityLog
 	 * Gives a claim back, for a request that could not be handled.
 	 */
 	public function release(string $activityId): void;
+
+	/**
+	 * Every currently held claim, oldest first. This is the
+	 * cutover-export enumeration; claim()/release() stay the
+	 * runtime paths.
+	 *
+	 * @return list<array{activity_id: string, seen_at: DateTimeImmutable}>
+	 */
+	public function allClaims(): array;
 }

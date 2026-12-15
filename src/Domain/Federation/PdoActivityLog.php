@@ -96,6 +96,22 @@ final class PdoActivityLog implements ActivityLog
 		return is_string($value) ? $value : null;
 	}
 
+	public function allClaims(): array
+	{
+		$rows = $this->db->fetchAll(
+			'SELECT activity_id, seen_at FROM ' . ActivityLogSchema::TABLE . ' ORDER BY seen_at ASC, activity_id ASC',
+		);
+		$claims = [];
+		foreach ($rows as $row) {
+			$claims[] = [
+				'activity_id' => (string) $row['activity_id'],
+				'seen_at' => Time::parse((string) $row['seen_at']),
+			];
+		}
+
+		return $claims;
+	}
+
 	public function release(string $activityId): void
 	{
 		$this->db->execute(

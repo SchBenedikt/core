@@ -54,6 +54,9 @@ final class InMemoryJobQueue implements ImportableJobQueue, LeaseRenewableJobQue
 	 */
 	private array $dead = [];
 
+	/** @var array<string, DateTimeImmutable> dead-letter times by job id */
+	private array $deadAt = [];
+
 	public function __construct(
 		private readonly Clock $clock,
 		private readonly IdGenerator $ids,
@@ -103,11 +106,31 @@ final class InMemoryJobQueue implements ImportableJobQueue, LeaseRenewableJobQue
 		);
 		if ($deadAt !== null) {
 			$this->dead[$job->id] = $stored;
+			$this->deadAt[$job->id] = $deadAt;
 		} else {
 			$this->pending[$job->id] = $stored;
 		}
 
 		return true;
+	}
+
+	public function jobsForExport(): array
+	{
+		$jobs = [];
+		foreach ([$this->pending, $this->reserved] as $group) {
+			foreach ($group as $job) {
+				$jobs[] = ['job' => $job, 'deadAt' => null];
+			}
+		}
+		foreach ($this->dead as $job) {
+			$jobs[] = ['job' => $job, 'deadAt' => $this->deadAt[$job->id] ?? null];
+		}
+		usort(
+			$jobs,
+			static fn (array $a, array $b): int => [$a['job']->availableAt, $a['job']->id] <=> [$b['job']->availableAt, $b['job']->id],
+		);
+
+		return $jobs;
 	}
 
 	public function reserve(int $limit, DateTimeImmutable $now): array
@@ -218,6 +241,7 @@ final class InMemoryJobQueue implements ImportableJobQueue, LeaseRenewableJobQue
 			$job->attempts + 1,
 			$job->subject,
 		);
+		$this->deadAt[$job->id] = $now;
 	}
 
 	public function fail(Job $job, Throwable $error, DateTimeImmutable $now): void
@@ -236,6 +260,7 @@ final class InMemoryJobQueue implements ImportableJobQueue, LeaseRenewableJobQue
 
 		if ($attempts >= self::MAX_ATTEMPTS) {
 			$this->dead[$job->id] = $failed;
+			$this->deadAt[$job->id] = $now;
 
 			return;
 		}
@@ -264,7 +289,7 @@ final class InMemoryJobQueue implements ImportableJobQueue, LeaseRenewableJobQue
 			return null;
 		}
 
-		unset($this->dead[$jobId]);
+		unset($this->dead[$jobId], $this->deadAt[$jobId]);
 
 		$job = new Job(
 			$dead->id,

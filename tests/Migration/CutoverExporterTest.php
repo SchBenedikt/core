@@ -43,6 +43,9 @@ use AlohaSocial\Core\Domain\Federation\AccountMoveRepository;
 use AlohaSocial\Core\Domain\Federation\AccountMoveSchema;
 use AlohaSocial\Core\Domain\Federation\AccountMoveState;
 use AlohaSocial\Core\Domain\Federation\Block;
+use AlohaSocial\Core\Domain\Federation\InMemoryActivityLog;
+use AlohaSocial\Core\Domain\Federation\PdoActivityLog;
+use AlohaSocial\Core\Jobs\Job;
 use AlohaSocial\Core\Domain\Federation\InMemoryAccountMoveRepository;
 use AlohaSocial\Core\Domain\Federation\PdoAccountMoveRepository;
 use AlohaSocial\Core\Domain\Federation\BlockRepository;
@@ -224,6 +227,9 @@ final class CutoverExporterTest extends TestCase
 		$report = $exporter->export(Time::parse('2026-11-11T15:00:00Z'));
 
 		foreach (['queue', 'activity_log'] as $section) {
+			self::assertNotContains($section, $report->omittedSections, $section);
+		}
+		foreach ([] as $section) {
 			self::assertContains($section, $report->omittedSections, $section);
 		}
 		self::assertNotContains('posts', $report->omittedSections);
@@ -231,6 +237,8 @@ final class CutoverExporterTest extends TestCase
 		self::assertNotContains('atproto_remote_records', $report->omittedSections);
 		self::assertSame(1, $report->counts()['atproto_remote_records'] ?? null);
 		self::assertSame(1, $report->counts()['atproto_remote_accounts'] ?? null);
+		self::assertSame(2, $report->counts()['queue'] ?? null);
+		self::assertSame(1, $report->counts()['activity_log'] ?? null);
 		self::assertSame(1, $report->counts()['account_moves'] ?? null);
 		self::assertSame(22, $report->dataset['version']);
 		self::assertSame(1, $report->counts()['posts'] ?? null);
@@ -287,6 +295,9 @@ final class CutoverExporterTest extends TestCase
 		self::assertNotNull($destination['accountMoves']->find('https://remote.example/activities/move-1'));
 		self::assertNotNull($destination['inbound']->record('relay', 'at://did:plc:bob/app.bsky.feed.post/3kxyzremote1'));
 		self::assertNotNull($destination['inbound']->account('relay', 'did:plc:bob'));
+		self::assertSame(1, $destination['queue']->pendingCount());
+		self::assertSame(1, $destination['queue']->deadLetterCount());
+		self::assertFalse($destination['activityLog']->claim('https://remote.example/activities/1', Time::parse('2026-11-11T12:00:00Z')));
 	}
 
 	public function testExportWithoutPortsReportsEverythingOmitted(): void
@@ -350,6 +361,8 @@ final class CutoverExporterTest extends TestCase
 				'pds' => new InMemoryPdsRepository(),
 				'inbound' => new InMemoryAtprotoInboundRepository(),
 				'accountMoves' => new InMemoryAccountMoveRepository(),
+				'queue' => new InMemoryJobQueue(new FrozenClock(Time::parse('2026-11-11T10:00:00Z')), new SequenceIdGenerator('job-')),
+				'activityLog' => new InMemoryActivityLog(),
 				'connection' => null,
 			];
 		}
@@ -416,6 +429,8 @@ final class CutoverExporterTest extends TestCase
 			'pds' => new PdoPdsRepository($connection),
 			'inbound' => new PdoAtprotoInboundRepository($connection),
 			'accountMoves' => new PdoAccountMoveRepository($connection),
+			'queue' => new PdoJobQueue($connection, new FrozenClock(Time::parse('2026-11-11T10:00:00Z')), new SequenceIdGenerator('job-')),
+			'activityLog' => new PdoActivityLog($connection),
 			'connection' => $connection,
 		];
 	}
@@ -458,6 +473,8 @@ final class CutoverExporterTest extends TestCase
 			$w['pds'],
 			$w['inbound'],
 			$w['accountMoves'],
+			$w['activityLog'],
+			$w['queue'],
 		);
 	}
 
@@ -466,9 +483,7 @@ final class CutoverExporterTest extends TestCase
 	 */
 	private function importer(array $w): CutoverImporter
 	{
-		$queue = $w['connection'] instanceof Connection
-			? new PdoJobQueue($w['connection'], new FrozenClock(Time::parse('2026-11-11T10:00:00Z')), new SequenceIdGenerator('job-'))
-			: new InMemoryJobQueue(new FrozenClock(Time::parse('2026-11-11T10:00:00Z')), new SequenceIdGenerator('job-'));
+		$queue = $w['queue'];
 
 		return new CutoverImporter(
 			new CutoverValidator(),
@@ -477,7 +492,7 @@ final class CutoverExporterTest extends TestCase
 			$w['posts'],
 			$w['followers'],
 			$w['following'],
-			null,
+			$w['activityLog'],
 			$queue,
 			$w['revisions'],
 			$w['media'],
@@ -574,6 +589,10 @@ final class CutoverExporterTest extends TestCase
 		$w['inbound']->saveRecord(new AtprotoRemoteRecord('relay', 'did:plc:bob', 'app.bsky.feed.post', '3kxyzremote1', 'at://did:plc:bob/app.bsky.feed.post/3kxyzremote1', 'bafy-remote-cid', 'rev1', 7, ['text' => 'hi from bob'], false, Time::parse('2026-11-11T14:32:00Z'), Time::parse('2026-11-11T14:33:00Z'), Time::parse('2026-11-11T14:33:00Z')));
 
 		$w['accountMoves']->insert(new AccountMove('https://remote.example/activities/move-1', 'https://remote.example/users/bob', 'https://remote.example/users/bob-new', 'https://remote.example/users/bob-new/inbox', AccountMoveDirection::Inbound, AccountMoveState::Pending, [], ['follower-1'], Time::parse('2026-11-11T13:45:00Z'), Time::parse('2026-11-11T13:46:00Z')));
+
+		$w['queue']->pushImported(new Job('job-1', 'federation.deliver', ['activity' => ['id' => 'https://social.example/api/v1/posts/post-1/activity', 'type' => 'Create'], 'inbox' => 'https://remote.example/users/bob/inbox', 'key_id' => 'https://social.example/@alice#main-key'], Time::parse('2026-11-11T10:00:00Z'), 2));
+		$w['queue']->pushImported(new Job('job-2', 'federation.deliver', ['activity' => ['id' => 'https://social.example/api/v1/posts/post-1/activity', 'type' => 'Create'], 'inbox' => 'https://remote.example/users/bob/inbox', 'key_id' => 'https://social.example/@alice#main-key'], Time::parse('2026-11-11T09:00:00Z'), 5), Time::parse('2026-11-11T11:00:00Z'));
+		$w['activityLog']->claim('https://remote.example/activities/1', Time::parse('2026-11-11T10:00:00Z'));
 
 		$this->seedPds($w['pds']);
 	}

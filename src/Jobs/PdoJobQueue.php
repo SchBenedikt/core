@@ -125,6 +125,23 @@ final class PdoJobQueue implements ImportableJobQueue, LeaseRenewableJobQueue
 		});
 	}
 
+	public function jobsForExport(): array
+	{
+		$rows = $this->db->fetchAll(
+			'SELECT id, type, payload, available_at, attempts, reserved_at, dead_at, subject_type, subject_id FROM ' . JobSchema::TABLE
+			. ' ORDER BY available_at ASC, id ASC',
+		);
+		$jobs = [];
+		foreach ($rows as $row) {
+			$jobs[] = [
+				'job' => $this->hydrate($row),
+				'deadAt' => ($row['dead_at'] ?? null) === null ? null : Time::parse((string) $row['dead_at']),
+			];
+		}
+
+		return $jobs;
+	}
+
 	public function reserve(int $limit, DateTimeImmutable $now): array
 	{
 		if ($limit < 1) {
