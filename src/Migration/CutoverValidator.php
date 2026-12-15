@@ -17,6 +17,7 @@ use AlohaSocial\Core\Exceptions\ConfigurationException;
 use AlohaSocial\Core\Jobs\JobType;
 use AlohaSocial\Core\Platform\Config\ArrayConfig;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
+use AlohaSocial\Core\Support\TextLength;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use InvalidArgumentException;
@@ -146,6 +147,13 @@ use function trim;
  * held-request policy survive the move instead of resetting.
  * Version-6 exports validate exactly as before.
  *
+ * Version 8 adds `scheduled_posts`: authors resolve against the
+ * exported accounts, the reserved post id stays unique and out of
+ * the published posts unless the schedule is published, and the
+ * content/visibility/poll rules mirror the domain object, so a
+ * queued publisher cannot lose or double-fire a schedule.
+ * Version-7 exports validate exactly as before.
+ *
  * Version 4 adds `polls` (one poll per known post, with the domain's
  * option-count/title/count rules) and `post_pins` (known user and
  * post per pin, explicit positions contiguous from one per user, so
@@ -177,7 +185,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7];
+	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -384,6 +392,10 @@ final class CutoverValidator
 
 			if ($version >= 7) {
 				$this->validateVersionSeven($dataset, $violations, $postIds, $accountKeys, $counts);
+			}
+
+			if ($version >= 8) {
+				$this->validateVersionEight($dataset, $violations, $postIds, $accountKeys, $counts);
 			}
 
 			$this->validateCounts($dataset, $violations, $counts);
@@ -2258,6 +2270,398 @@ final class CutoverValidator
 			);
 		}
 		$notificationIds[$id] = true;
+	}
+
+	/**
+	 * Version 8 section: scheduled posts. The author must be an exported
+	 * account; the reserved post id is unique across schedules (schema
+	 * unique index) and must not collide with an exported post unless
+	 * the schedule is published. Content, visibility, language,
+	 * attachment/recipient lists and the optional poll spec mirror the
+	 * ScheduledPost/ScheduledPoll domain rules.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $postIds
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, int> $counts
+	 */
+	private function validateVersionEight(
+		array $dataset,
+		array &$violations,
+		array $postIds,
+		array $accountKeys,
+		array &$counts,
+	): void
+	{
+		$mediaIds = null;
+		if (array_key_exists('media', $dataset)) {
+			$mediaIds = [];
+			foreach ($this->optionalRecords($dataset, 'media') as $entry) {
+				if (is_array($entry) && is_string($entry['attachment_id'] ?? null)) {
+					$mediaIds[$entry['attachment_id']] = true;
+				}
+			}
+		}
+
+		/** @var array<string, true> $scheduledIds */
+		$scheduledIds = [];
+		/** @var array<string, true> $reservedPostIds */
+		$reservedPostIds = [];
+		$scheduledRows = 0;
+		foreach ($this->optionalRecords($dataset, 'scheduled_posts') as $index => $entry) {
+			$scheduledRows++;
+			$this->validateScheduledPost(
+				$this->record($entry, 'scheduled_posts[' . $index . ']'),
+				'scheduled_posts[' . $index . ']',
+				$violations,
+				$postIds,
+				$accountKeys,
+				$mediaIds,
+				$scheduledIds,
+				$reservedPostIds,
+			);
+		}
+
+		$counts['scheduled_posts'] = $scheduledRows;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $postIds
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, true>|null $mediaIds known media ids, or null when the export has no media section
+	 * @param array<string, true> $scheduledIds
+	 * @param array<string, true> $reservedPostIds
+	 */
+	private function validateScheduledPost(
+		array $row,
+		string $record,
+		array &$violations,
+		array $postIds,
+		array $accountKeys,
+		?array $mediaIds,
+		array &$scheduledIds,
+		array &$reservedPostIds,
+	): void
+	{
+		$id = $this->requiredString($row, 'id', $record);
+		$authorId = $this->requiredString($row, 'author_id', $record);
+		$postId = $this->requiredString($row, 'post_id', $record);
+		$content = $this->stringValue($row, 'content', $record);
+		$contentWarning = $this->nullableString($row, 'content_warning', $record);
+		$language = $this->nullableString($row, 'language', $record);
+		$visibility = $this->requiredString($row, 'visibility', $record);
+		$state = $this->requiredString($row, 'state', $record);
+		$scheduledValue = $this->requiredString($row, 'scheduled_at', $record);
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+		$publishedValue = $this->nullableString($row, 'published_at', $record);
+		$leaseValue = $this->nullableString($row, 'lease_until', $record);
+		$failureReason = $this->nullableString($row, 'failure_reason', $record);
+		$inReplyToId = $this->nullableString($row, 'in_reply_to_id', $record);
+
+		$this->checkLength($record, 'id', $id, 64, $violations);
+		$this->checkLength($record, 'author_id', $authorId, 255, $violations);
+		$this->checkLength($record, 'post_id', $postId, 64, $violations);
+
+		if (!array_key_exists($authorId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'author_id',
+				'Scheduled post points at an account that is not in the export.',
+				'a known local_user_id',
+				$authorId,
+			);
+		}
+
+		if (trim($content) === '') {
+			$violations[] = new MigrationViolation(
+				$record,
+				'content',
+				'A scheduled post needs content.',
+				'non-empty content',
+				'(empty)',
+			);
+		} elseif (TextLength::mastodonWeighted($content) > 5000) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'content',
+				'The scheduled content is too long.',
+				'<= 5000 weighted characters',
+				TextLength::mastodonWeighted($content) . ' characters',
+			);
+		}
+
+		if ($contentWarning !== null) {
+			$this->checkLength($record, 'content_warning', $contentWarning, 200, $violations);
+		}
+
+		if ($language !== null && (mb_strlen($language) > 35 || preg_match('/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/D', $language) !== 1)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'language',
+				'A scheduled post language must be a valid BCP 47 language tag.',
+				'a BCP 47 tag of at most 35 characters',
+				$language,
+			);
+		}
+
+		if (!in_array($visibility, ['public', 'unlisted', 'followers', 'direct'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'visibility',
+				'Unsupported scheduled post visibility.',
+				'public, unlisted, followers or direct',
+				$visibility,
+			);
+		}
+
+		if (!in_array($state, ['scheduled', 'publishing', 'published', 'cancelled', 'failed'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'state',
+				'Unsupported scheduled post state.',
+				'scheduled, publishing, published, cancelled or failed',
+				$state,
+			);
+		}
+
+		$attachmentIds = $this->scheduledIdList($row, 'attachment_ids', $record, $violations);
+		if (count($attachmentIds) > 10) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'attachment_ids',
+				'A scheduled post has too many attachments.',
+				'<= 10 attachments',
+				count($attachmentIds) . ' attachments',
+			);
+		}
+		if ($mediaIds !== null) {
+			foreach ($attachmentIds as $attachmentId) {
+				if (!array_key_exists($attachmentId, $mediaIds)) {
+					$violations[] = new MigrationViolation(
+						$record,
+						'attachment_ids',
+						'Scheduled attachment is not in the exported media section.',
+						'a known media attachment id',
+						$attachmentId,
+					);
+				}
+			}
+		}
+
+		$recipientIds = $this->scheduledIdList($row, 'recipient_ids', $record, $violations);
+		if ($recipientIds !== [] && $visibility !== 'direct') {
+			$violations[] = new MigrationViolation(
+				$record,
+				'recipient_ids',
+				'Only a direct scheduled post carries recipients.',
+				'recipients only when visibility is direct',
+				implode(',', $recipientIds),
+			);
+		}
+
+		if ($inReplyToId !== null && trim($inReplyToId) === '') {
+			$violations[] = new MigrationViolation(
+				$record,
+				'in_reply_to_id',
+				'A reply target needs an id.',
+				'a non-empty reply target or null',
+				$inReplyToId,
+			);
+		}
+
+		$this->timestamp($scheduledValue, $record, 'scheduled_at', $violations);
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+		if ($publishedValue !== null) {
+			$this->timestamp($publishedValue, $record, 'published_at', $violations);
+		}
+		if ($leaseValue !== null) {
+			$this->timestamp($leaseValue, $record, 'lease_until', $violations);
+		}
+
+		if ($failureReason !== null) {
+			$this->checkLength($record, 'failure_reason', $failureReason, 500, $violations);
+		}
+
+		if (array_key_exists($id, $scheduledIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'id',
+				'Duplicate scheduled post id in the export.',
+				'unique schedule id',
+				$id,
+			);
+		}
+		$scheduledIds[$id] = true;
+
+		if (array_key_exists($postId, $reservedPostIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'post_id',
+				'Two schedules reserve the same post id in the export.',
+				'one schedule per reserved post id',
+				$postId,
+			);
+		}
+		$reservedPostIds[$postId] = true;
+
+		if ($state === 'published' && !array_key_exists($postId, $postIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'post_id',
+				'A published schedule must have its post in the export.',
+				'the reserved post id among the exported posts',
+				$postId,
+			);
+		} elseif ($state !== 'published' && array_key_exists($postId, $postIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'post_id',
+				'The reserved post id already exists as an exported post, but the schedule is not published.',
+				'a reserved id outside the exported posts unless published',
+				$postId,
+			);
+		}
+
+		if (array_key_exists('poll', $row) && $row['poll'] !== null) {
+			$this->validateScheduledPoll($this->record($row['poll'], $record . '.poll'), $record . '.poll', $violations);
+		}
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @return list<string>
+	 */
+	private function scheduledIdList(array $row, string $field, string $record, array &$violations): array
+	{
+		$value = $row[$field] ?? null;
+		if (!is_array($value) || !array_is_list($value)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				$field,
+				'Scheduled id lists must be lists.',
+				'a list of ids',
+				is_array($value) ? 'not a list' : gettype($value),
+			);
+
+			return [];
+		}
+
+		$ids = [];
+		foreach ($value as $entry) {
+			if (!is_string($entry) || $entry === '') {
+				$violations[] = new MigrationViolation(
+					$record,
+					$field,
+					'A scheduled id must be a non-empty string.',
+					'non-empty string ids',
+					is_string($entry) ? $entry : gettype($entry),
+				);
+				continue;
+			}
+			$ids[] = $entry;
+		}
+
+		return $ids;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 */
+	private function validateScheduledPoll(array $row, string $record, array &$violations): void
+	{
+		$options = $row['options'] ?? null;
+		if (!is_array($options) || !array_is_list($options)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'options',
+				'A scheduled poll needs a list of option titles.',
+				'a list of 2..4 titles',
+				is_array($options) ? 'not a list' : gettype($options),
+			);
+		} else {
+			$optionCount = count($options);
+			if ($optionCount < 2 || $optionCount > 4) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'options',
+					'A scheduled poll needs between 2 and 4 options.',
+					'2..4 options',
+					$optionCount . ' options',
+				);
+			}
+			foreach ($options as $optionIndex => $title) {
+				$optionRecord = $record . '.options[' . $optionIndex . ']';
+				if (!is_string($title) || trim($title) === '') {
+					$violations[] = new MigrationViolation(
+						$optionRecord,
+						'title',
+						'A scheduled poll option needs a title.',
+						'a non-empty title',
+						is_string($title) ? $title : gettype($title),
+					);
+				} elseif (mb_strlen(trim($title)) > 50) {
+					$violations[] = new MigrationViolation(
+						$optionRecord,
+						'title',
+						'A scheduled poll option title may be at most 50 characters long.',
+						'<= 50 characters',
+						mb_strlen(trim($title)) . ' characters',
+					);
+				}
+			}
+		}
+
+		foreach (['multiple', 'hide_totals'] as $flag) {
+			$value = $row[$flag] ?? null;
+			if (!is_bool($value)) {
+				$violations[] = new MigrationViolation(
+					$record,
+					$flag,
+					'The scheduled poll flag must be a boolean.',
+					'true or false',
+					gettype($value),
+				);
+			}
+		}
+
+		$expiresIn = $row['expires_in'] ?? null;
+		$expiresAt = $row['expires_at'] ?? null;
+		if (($expiresIn === null) === ($expiresAt === null)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'expires_in',
+				'A scheduled poll needs exactly one expiry.',
+				'exactly one of expires_in or expires_at',
+				($expiresIn === null ? 'expires_at' : 'expires_in') . ' set',
+			);
+		}
+		if ($expiresIn !== null && (!is_int($expiresIn) || $expiresIn < 300 || $expiresIn > 604800)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'expires_in',
+				'A scheduled poll expires_in must be between 300 and 604800 seconds.',
+				'300..604800',
+				is_int($expiresIn) ? (string) $expiresIn : gettype($expiresIn),
+			);
+		}
+		if ($expiresAt !== null) {
+			if (!is_string($expiresAt)) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'expires_at',
+					'A scheduled poll expires_at must be a timestamp.',
+					'a timestamp',
+					gettype($expiresAt),
+				);
+			} else {
+				$this->timestamp($expiresAt, $record, 'expires_at', $violations);
+			}
+		}
 	}
 
 	/**
