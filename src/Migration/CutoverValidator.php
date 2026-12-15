@@ -29,6 +29,10 @@ use function is_array;
 use function is_int;
 use function is_string;
 use function array_keys;
+use function gettype;
+use function is_bool;
+use function range;
+use function sort;
 use function count;
 use function ksort;
 use function max;
@@ -128,6 +132,12 @@ use function trim;
  * double-apply reblogs and bookmarks. Version-2 exports validate
  * exactly as before.
  *
+ * Version 4 adds `polls` (one poll per known post, with the domain's
+ * option-count/title/count rules) and `post_pins` (known user and
+ * post per pin, explicit positions contiguous from one per user, so
+ * the derived featured collection survives the move unchanged).
+ * Version-3 exports validate exactly as before.
+ *
  * Findings are categorized: a `fail` blocks the cutover, a `warn` records a
  * semantic difference the export cannot resolve (a dead-lettered job, media
  * without a checksum) without blocking. Version 1 never produces warnings.
@@ -147,7 +157,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2, 3];
+	public const SUPPORTED_VERSIONS = [1, 2, 3, 4];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -338,6 +348,10 @@ final class CutoverValidator
 
 			if ($version >= 3) {
 				$this->validateVersionThree($dataset, $violations, $postIds, $accountKeys, $counts);
+			}
+
+			if ($version >= 4) {
+				$this->validateVersionFour($dataset, $violations, $postIds, $accountKeys, $counts);
 			}
 
 			$this->validateCounts($dataset, $violations, $counts);
@@ -1304,6 +1318,306 @@ final class CutoverValidator
 		}
 
 		$bookmarkPairs[$pair] = true;
+	}
+
+	/**
+	 * Version 4 sections: polls and profile pins. A poll belongs to one
+	 * exported post and must satisfy the domain rules the Poll value
+	 * object enforces (2-4 titled options, non-negative counts, voters
+	 * never exceeding votes). A pin belongs to one exported account and
+	 * post; per user the positions must be exactly 1..n so the derived
+	 * featured collection keeps its order across the cutover.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $postIds
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, int> $counts
+	 */
+	private function validateVersionFour(
+		array $dataset,
+		array &$violations,
+		array $postIds,
+		array $accountKeys,
+		array &$counts,
+	): void
+	{
+		/** @var array<string, true> $polledPosts */
+		$polledPosts = [];
+		$pollRows = 0;
+		foreach ($this->optionalRecords($dataset, 'polls') as $index => $entry) {
+			$pollRows++;
+			$this->validatePoll(
+				$this->record($entry, 'polls[' . $index . ']'),
+				'polls[' . $index . ']',
+				$violations,
+				$postIds,
+				$polledPosts,
+			);
+		}
+
+		/** @var array<string, true> $pinPairs */
+		$pinPairs = [];
+		/** @var array<string, list<int>> $positionsByUser */
+		$positionsByUser = [];
+		$pinRows = 0;
+		foreach ($this->optionalRecords($dataset, 'post_pins') as $index => $entry) {
+			$pinRows++;
+			$this->validatePostPin(
+				$this->record($entry, 'post_pins[' . $index . ']'),
+				'post_pins[' . $index . ']',
+				$violations,
+				$postIds,
+				$accountKeys,
+				$pinPairs,
+				$positionsByUser,
+			);
+		}
+
+		$this->validatePinBaselines($positionsByUser, $violations);
+
+		$counts['polls'] = $pollRows;
+		$counts['post_pins'] = $pinRows;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $postIds
+	 * @param array<string, true> $polledPosts
+	 */
+	private function validatePoll(
+		array $row,
+		string $record,
+		array &$violations,
+		array $postIds,
+		array &$polledPosts,
+	): void
+	{
+		$postId = $this->requiredString($row, 'post_id', $record);
+		$options = $row['options'] ?? null;
+		$multiple = $row['multiple'] ?? null;
+		$hideTotals = $row['hide_totals'] ?? null;
+		$expiresValue = $this->requiredString($row, 'expires_at', $record);
+		$votesCount = $this->requiredInt($row, 'votes_count', $record);
+		$votersCount = $this->requiredInt($row, 'voters_count', $record);
+
+		if (!array_key_exists($postId, $postIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'post_id',
+				'Poll points at a post that is not in the export.',
+				'a known post id',
+				$postId,
+			);
+		}
+
+		if (array_key_exists($postId, $polledPosts)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'post_id',
+				'A post can have at most one poll in the export.',
+				'one poll per post',
+				$postId,
+			);
+		}
+		$polledPosts[$postId] = true;
+
+		$optionVotes = 0;
+		if (!is_array($options) || !array_is_list($options)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'options',
+				'Poll options must be a list.',
+				'a list of options',
+				is_array($options) ? 'not a list' : gettype($options),
+			);
+		} else {
+			$optionCount = count($options);
+			if ($optionCount < 2 || $optionCount > 4) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'options',
+					'A poll needs between 2 and 4 options.',
+					'2..4 options',
+					$optionCount . ' options',
+				);
+			}
+			foreach ($options as $optionIndex => $optionEntry) {
+				$optionRecord = $record . '.options[' . $optionIndex . ']';
+				$optionRow = $this->record($optionEntry, $optionRecord);
+				$title = trim($this->stringValue($optionRow, 'title', $optionRecord));
+				if ($title === '') {
+					$violations[] = new MigrationViolation(
+						$optionRecord,
+						'title',
+						'A poll option needs a title.',
+						'a non-empty title',
+						$title,
+					);
+				} elseif (mb_strlen($title) > 50) {
+					$violations[] = new MigrationViolation(
+						$optionRecord,
+						'title',
+						'A poll option title may be at most 50 characters long.',
+						'<= 50 characters',
+						mb_strlen($title) . ' characters',
+					);
+				}
+				$optionVotesCount = $this->requiredInt($optionRow, 'votes_count', $optionRecord);
+				if ($optionVotesCount < 0) {
+					$violations[] = new MigrationViolation(
+						$optionRecord,
+						'votes_count',
+						'Option vote counts cannot be negative.',
+						'>= 0',
+						$optionVotesCount,
+					);
+				} else {
+					$optionVotes += $optionVotesCount;
+				}
+			}
+		}
+
+		if (!is_bool($multiple)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'multiple',
+				'The multiple flag must be a boolean.',
+				'true or false',
+				gettype($multiple),
+			);
+		}
+
+		if (!is_bool($hideTotals)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'hide_totals',
+				'The hide_totals flag must be a boolean.',
+				'true or false',
+				gettype($hideTotals),
+			);
+		}
+
+		$this->timestamp($expiresValue, $record, 'expires_at', $violations);
+
+		if ($votesCount < 0 || $votersCount < 0) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'votes_count',
+				'Poll counts cannot be negative.',
+				'>= 0',
+				$votesCount . '/' . $votersCount,
+			);
+		} elseif ($votersCount > $votesCount) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'voters_count',
+				'A poll cannot have more voters than votes.',
+				'voters_count <= votes_count',
+				$votersCount . ' > ' . $votesCount,
+			);
+		}
+
+		if ($optionVotes !== $votesCount) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'votes_count',
+				'The option vote counts do not add up to the poll total.',
+				'options summing to votes_count',
+				$optionVotes . ' != ' . $votesCount,
+				MigrationViolation::WARN,
+			);
+		}
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $postIds
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, true> $pinPairs
+	 * @param array<string, list<int>> $positionsByUser
+	 */
+	private function validatePostPin(
+		array $row,
+		string $record,
+		array &$violations,
+		array $postIds,
+		array $accountKeys,
+		array &$pinPairs,
+		array &$positionsByUser,
+	): void
+	{
+		$userId = $this->requiredString($row, 'user_id', $record);
+		$postId = $this->requiredString($row, 'post_id', $record);
+		$position = $this->requiredInt($row, 'position', $record);
+		$pinnedValue = $this->requiredString($row, 'pinned_at', $record);
+
+		if (!array_key_exists($userId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'user_id',
+				'Pin points at an account that is not in the export.',
+				'a known local_user_id',
+				$userId,
+			);
+		}
+
+		if (!array_key_exists($postId, $postIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'post_id',
+				'Pin points at a post that is not in the export.',
+				'a known post id',
+				$postId,
+			);
+		}
+
+		if ($position < 1 || $position > 5) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'position',
+				'A pin position must be between one and five.',
+				'1..5',
+				$position,
+			);
+		}
+
+		$this->timestamp($pinnedValue, $record, 'pinned_at', $violations);
+
+		$pair = $userId . "\0" . $postId;
+		if (array_key_exists($pair, $pinPairs)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'post_id',
+				'The same account already pins this post in the export.',
+				'one pin per account and post',
+				$userId . ' -> ' . $postId,
+			);
+		}
+		$pinPairs[$pair] = true;
+		$positionsByUser[$userId][] = $position;
+	}
+
+	/**
+	 * @param array<string, list<int>> $positionsByUser
+	 * @param list<MigrationViolation> $violations
+	 */
+	private function validatePinBaselines(array $positionsByUser, array &$violations): void
+	{
+		foreach ($positionsByUser as $userId => $positions) {
+			sort($positions);
+			if ($positions !== range(1, count($positions))) {
+				$violations[] = new MigrationViolation(
+					'post_pins',
+					'position',
+					'Pin positions per account must be contiguous from one.',
+					'1..' . count($positions),
+					$userId . ': ' . implode(',', $positions),
+				);
+			}
+		}
 	}
 
 	/**
