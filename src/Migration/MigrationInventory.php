@@ -54,7 +54,8 @@ use const JSON_UNESCAPED_UNICODE;
  * the version-19 sections (native PDS state), `v20` by the version-20
  * sections (PDS blocks), `v21` by the version-21 sections (queue job
  * payloads), `v22` by the version-22 sections (favourites and the
- * v2 import fields), `inventory-only` by none of them (the host
+ * v2 import fields), `v23` by the version-23 media rule (post-less
+ * attachments), `inventory-only` by none of them (the host
  * still has to preserve it, but the neutral validator cannot see it yet).
  */
 final class MigrationInventory
@@ -182,7 +183,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_attachment, social_post_attachment and the BlobStore port, including image, video and audio metadata',
 				self::STATUS_SUPPORTED,
-				'v2',
+				'v23',
 			),
 			self::entry(
 				'media_processing',

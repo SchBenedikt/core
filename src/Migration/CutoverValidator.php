@@ -266,6 +266,11 @@ use function trim;
  * previously expressed only as inbound Likes. Version-21 exports
  * validate exactly as before.
  *
+ * Version 23 relaxes one v2 rule: a media row's `post_id` may be
+ * null for attachments that belong to no exported post (scheduled
+ * posts and stories reference attachments directly). Version-22
+ * exports validate exactly as before (null there still fails).
+ *
  * Version 4 adds `polls` (one poll per known post, with the domain's
  * option-count/title/count rules) and `post_pins` (known user and
  * post per pin, explicit positions contiguous from one per user, so
@@ -297,7 +302,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22];
+	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -484,7 +489,7 @@ final class CutoverValidator
 				'queue' => count($this->records($dataset, 'queue')),
 				'activity_log' => count($this->records($dataset, 'activity_log')),
 				];
-			$this->validateVersionTwo($dataset, $violations, $postIds, $postMeta, $counts);
+			$this->validateVersionTwo($dataset, $violations, $postIds, $postMeta, $counts, $version >= 23);
 
 			if ($version >= 3) {
 				$this->validateVersionThree($dataset, $violations, $postIds, $accountKeys, $counts);
@@ -1134,6 +1139,7 @@ final class CutoverValidator
 		array $postIds,
 		array $postMeta,
 		array &$counts,
+		bool $mediaPostOptional = false,
 	): void {
 		/** @var array<string, array<int, string>> $revisionsByPost */
 		$revisionsByPost = [];
@@ -1149,7 +1155,7 @@ final class CutoverValidator
 			);
 		}
 
-		/** @var array<string, string> $mediaIds */
+		/** @var array<string, ?string> $mediaIds attachment id => owning post id (null when post-less, v23) */
 		$mediaIds = [];
 		$mediaRows = 0;
 		foreach ($this->optionalRecords($dataset, 'media') as $index => $entry) {
@@ -1160,6 +1166,7 @@ final class CutoverValidator
 				$violations,
 				$postIds,
 				$mediaIds,
+				$mediaPostOptional,
 			);
 		}
 
@@ -7290,7 +7297,7 @@ final class CutoverValidator
 	 * @param array<string, mixed> $row
 	 * @param list<MigrationViolation> $violations
 	 * @param array<string, true> $postIds
-	 * @param array<string, string> $mediaIds
+	 * @param array<string, ?string> $mediaIds
 	 */
 	private function validateMedia(
 		array $row,
@@ -7298,9 +7305,10 @@ final class CutoverValidator
 		array &$violations,
 		array $postIds,
 		array &$mediaIds,
+		bool $allowNullPostId = false,
 	): void {
 		$attachmentId = $this->requiredString($row, 'attachment_id', $record);
-		$postId = $this->requiredString($row, 'post_id', $record);
+		$postId = $allowNullPostId ? $this->nullableString($row, 'post_id', $record) : $this->requiredString($row, 'post_id', $record);
 		$storageKey = $this->requiredString($row, 'storage_key', $record);
 		$mimeType = $this->requiredString($row, 'mime_type', $record);
 		$byteSize = $this->requiredInt($row, 'byte_size', $record);
@@ -7309,7 +7317,7 @@ final class CutoverValidator
 		$this->checkLength($record, 'attachment_id', $attachmentId, 128, $violations);
 		$this->checkLength($record, 'storage_key', $storageKey, 512, $violations);
 
-		if (!array_key_exists($postId, $postIds)) {
+		if ($postId !== null && !array_key_exists($postId, $postIds)) {
 			$violations[] = new MigrationViolation(
 				$record,
 				'post_id',

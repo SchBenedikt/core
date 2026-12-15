@@ -1818,7 +1818,8 @@ final class CutoverImporter
 
 				continue;
 			}
-			$post = $this->posts?->find((string) $row['post_id']);
+			$postIdValue = $row['post_id'] ?? null;
+			$post = is_string($postIdValue) && $postIdValue !== '' ? $this->posts?->find($postIdValue) : null;
 			$ownerId = isset($row['owner_id']) && is_string($row['owner_id']) && $row['owner_id'] !== ''
 				? $row['owner_id']
 				: $post?->authorId;

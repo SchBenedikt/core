@@ -240,7 +240,7 @@ final class CutoverExporterTest extends TestCase
 		self::assertSame(2, $report->counts()['queue'] ?? null);
 		self::assertSame(1, $report->counts()['activity_log'] ?? null);
 		self::assertSame(1, $report->counts()['account_moves'] ?? null);
-		self::assertSame(22, $report->dataset['version']);
+		self::assertSame(23, $report->dataset['version']);
 		self::assertSame(1, $report->counts()['posts'] ?? null);
 		self::assertSame(2, $report->counts()['stories'] ?? null);
 
@@ -261,6 +261,9 @@ final class CutoverExporterTest extends TestCase
 		self::assertSame('https://remote.example/notes/9', $post->quotedObjectId);
 		self::assertNotNull($destination['media']->find('att-1'));
 		self::assertSame(MediaProcessingState::Failed, $destination['media']->find('att-1')?->processingState);
+		self::assertSame(3, $report->counts()['media'] ?? null);
+		self::assertNotNull($destination['media']->find('att-2'));
+		self::assertNotNull($destination['media']->find('att-3'));
 		self::assertCount(1, $destination['revisions']->forPost('post-1'));
 		self::assertNotNull($destination['favourites']->exists('alice', 'post-1') ? $post : null);
 		self::assertSame(1, $destination['boosts']->countForPost('post-1'));
@@ -548,6 +551,8 @@ final class CutoverExporterTest extends TestCase
 		));
 		$w['revisions']->add(new PostRevision('post-1', 1, 'Hello from the old instance', null, Visibility::Public, ['att-1'], Time::parse('2026-11-11T10:30:00Z'), 'en'));
 		$w['media']->insert(new Attachment('att-1', 'alice', 'attachments/att-1.webp', 'media/att-1/thumbnail.webp', 'image/webp', 800, 600, 1024, 'A sunset over the harbour', Time::parse('2026-11-11T10:05:00Z')));
+		$w['media']->insert(new Attachment('att-2', 'alice', 'attachments/att-2.webp', 'media/att-2/thumbnail.webp', 'image/webp', 640, 480, 2048, 'Scheduled shot', Time::parse('2026-11-11T10:06:00Z')));
+		$w['media']->insert(new Attachment('att-3', 'alice', 'attachments/att-3.webp', 'media/att-3/thumbnail.webp', 'image/webp', 512, 512, 1536, 'Story shot', Time::parse('2026-11-11T10:07:00Z')));
 		$w['media']->updateProcessing('att-1', MediaProcessingState::Failed, 'transcode exploded', 2);
 		$w['followers']->insert(new Follower('follower-1', 'alice', 'https://remote.example/users/bob', 'https://remote.example/users/bob/inbox', Time::parse('2026-11-11T10:00:00Z')));
 		$w['following']->insert(new FollowedActor('follow-1', 'alice', 'https://remote.example/users/bob', 'https://remote.example/users/bob/inbox', Time::parse('2026-11-11T10:00:00Z'), followActivityId: 'https://social.example/api/v1/following/follow-1/follow'));
@@ -570,12 +575,12 @@ final class CutoverExporterTest extends TestCase
 			Visibility::Public,
 			Time::parse('2026-11-12T10:00:00Z'),
 			Time::parse('2026-11-11T13:05:00Z'),
-			attachmentIds: ['att-1'],
+			attachmentIds: ['att-1', 'att-2'],
 			poll: new ScheduledPoll([new PollOption('Yes'), new PollOption('No')], false, false, expiresInSeconds: 86400),
 		));
 		$w['stories']->insert(new Story('story-1', 'alice', true, 'https://social.example/stories/story-1', 'Harbour at dusk', Time::parse('2026-11-11T13:10:00Z'), Time::parse('2026-11-12T13:10:00Z'), attachmentId: 'att-1'));
 		$w['stories']->recordView('story-1', 'https://remote.example/users/bob', Time::parse('2026-11-11T13:20:00Z'));
-		$w['stories']->insert(new Story('story-2', 'alice', true, 'https://social.example/stories/story-2', 'An expired tale', Time::parse('2026-11-10T13:10:00Z'), Time::parse('2026-11-11T13:10:00Z'), remoteMediaUrl: 'https://social.example/media/story-2.webp'));
+		$w['stories']->insert(new Story('story-2', 'alice', true, 'https://social.example/stories/story-2', 'An expired tale', Time::parse('2026-11-10T13:10:00Z'), Time::parse('2026-11-11T13:10:00Z'), attachmentId: 'att-3'));
 		$w['stories']->saveReaction(new StoryReaction('story-1', 'https://remote.example/users/bob', "\u{2764}\u{FE0F}", Time::parse('2026-11-11T13:21:00Z')));
 		$w['stories']->saveReply(new StoryReply('reply-1', 'story-1', 'https://remote.example/users/bob', 'Beautiful light', Time::parse('2026-11-11T13:22:00Z')));
 		$w['collections']->insert(new MediaCollection('collection-1', 'alice', 'Harbour shots', 'Sunset series', Visibility::Followers, Time::parse('2026-11-11T13:30:00Z'), Time::parse('2026-11-11T13:31:00Z')));
