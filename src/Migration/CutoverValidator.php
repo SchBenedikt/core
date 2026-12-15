@@ -183,6 +183,14 @@ use function trim;
  * follower rows — a resumed migration must neither lose nor
  * re-apply an edge. Version-11 exports validate exactly as before.
  *
+ * Version 13 adds `reports`, `moderation_actions` and
+ * `held_posts`: report status/decision combinations mirror the
+ * domain state machine, actions reference exported reports,
+ * held posts resolve their author and (once approved) their
+ * published post — the moderation queue survives the move with
+ * its decisions intact. Version-12 exports validate exactly as
+ * before.
+ *
  * Version 4 adds `polls` (one poll per known post, with the domain's
  * option-count/title/count rules) and `post_pins` (known user and
  * post per pin, explicit positions contiguous from one per user, so
@@ -214,7 +222,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -441,6 +449,10 @@ final class CutoverValidator
 
 			if ($version >= 12) {
 				$this->validateVersionTwelve($dataset, $violations, $counts);
+			}
+
+			if ($version >= 13) {
+				$this->validateVersionThirteen($dataset, $violations, $postIds, $accountKeys, $counts);
 			}
 
 			$this->validateCounts($dataset, $violations, $counts);
@@ -3849,6 +3861,473 @@ final class CutoverValidator
 		}
 
 		return $ids;
+	}
+
+	/**
+	 * Version 13 sections: moderation reports, actions and held posts.
+	 * Report status/decision combinations mirror the domain state
+	 * machine (open reports carry no decision, pending reports are
+	 * unclaimed, finished reports name a moderator, resolved ones a
+	 * decision). Actions reference exported reports when they carry
+	 * one. Held posts resolve their author against the exported
+	 * accounts and, once approved, their published post.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $postIds
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, int> $counts
+	 */
+	private function validateVersionThirteen(
+		array $dataset,
+		array &$violations,
+		array $postIds,
+		array $accountKeys,
+		array &$counts,
+	): void
+	{
+		/** @var array<string, true> $reportIds */
+		$reportIds = [];
+		$reportRows = 0;
+		foreach ($this->optionalRecords($dataset, 'reports') as $index => $entry) {
+			$reportRows++;
+			$this->validateReport(
+				$this->record($entry, 'reports[' . $index . ']'),
+				'reports[' . $index . ']',
+				$violations,
+				$postIds,
+				$accountKeys,
+				$reportIds,
+			);
+		}
+
+		/** @var array<string, true> $actionIds */
+		$actionIds = [];
+		$actionRows = 0;
+		foreach ($this->optionalRecords($dataset, 'moderation_actions') as $index => $entry) {
+			$actionRows++;
+			$this->validateModerationAction(
+				$this->record($entry, 'moderation_actions[' . $index . ']'),
+				'moderation_actions[' . $index . ']',
+				$violations,
+				$accountKeys,
+				$reportIds,
+				$actionIds,
+			);
+		}
+
+		/** @var array<string, true> $heldPostIds */
+		$heldPostIds = [];
+		$heldPostRows = 0;
+		foreach ($this->optionalRecords($dataset, 'held_posts') as $index => $entry) {
+			$heldPostRows++;
+			$this->validateHeldPost(
+				$this->record($entry, 'held_posts[' . $index . ']'),
+				'held_posts[' . $index . ']',
+				$violations,
+				$postIds,
+				$accountKeys,
+				$heldPostIds,
+			);
+		}
+
+		$counts['reports'] = $reportRows;
+		$counts['moderation_actions'] = $actionRows;
+		$counts['held_posts'] = $heldPostRows;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $postIds
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, true> $reportIds
+	 */
+	private function validateReport(
+		array $row,
+		string $record,
+		array &$violations,
+		array $postIds,
+		array $accountKeys,
+		array &$reportIds,
+	): void
+	{
+		$id = $this->requiredString($row, 'id', $record);
+		$reporterId = $this->requiredString($row, 'reporter_id', $record);
+		$targetType = $this->requiredString($row, 'target_type', $record);
+		$targetId = $this->requiredString($row, 'target_id', $record);
+		$reason = $this->requiredString($row, 'reason', $record);
+		$comment = $this->nullableString($row, 'comment', $record);
+		$evidence = $row['evidence'] ?? [];
+		$status = $this->requiredString($row, 'status', $record);
+		$decision = $this->nullableString($row, 'decision', $record);
+		$moderatorId = $this->nullableString($row, 'moderator_id', $record);
+		$resolution = $this->nullableString($row, 'resolution', $record);
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+		$updatedValue = $this->requiredString($row, 'updated_at', $record);
+
+		$this->checkLength($record, 'id', $id, 64, $violations);
+		$this->checkLength($record, 'reporter_id', $reporterId, 512, $violations);
+		$this->checkLength($record, 'target_id', $targetId, 512, $violations);
+		if ($comment !== null) {
+			$this->checkLength($record, 'comment', $comment, 2000, $violations);
+		}
+		if ($resolution !== null) {
+			$this->checkLength($record, 'resolution', $resolution, 2000, $violations);
+		}
+		if ($moderatorId !== null) {
+			$this->checkLength($record, 'moderator_id', $moderatorId, 255, $violations);
+		}
+
+		if (!in_array($targetType, ['post', 'actor', 'domain'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'target_type',
+				'Unsupported report target type.',
+				'post, actor or domain',
+				$targetType,
+			);
+		} elseif ($targetType === 'post' && !$this->isHttpUrl($targetId) && !array_key_exists($targetId, $postIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'target_id',
+				'Report points at a local post that is not in the export.',
+				'a known post id or a remote object URL',
+				$targetId,
+			);
+		}
+
+		if (!in_array($reason, ['spam', 'harassment', 'hate', 'violence', 'misinformation', 'legal', 'other'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'reason',
+				'Unsupported report reason.',
+				'spam, harassment, hate, violence, misinformation, legal or other',
+				$reason,
+			);
+		}
+
+		if (!is_array($evidence) || !array_is_list($evidence)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'evidence',
+				'Report evidence must be a list.',
+				'a list of evidence strings',
+				is_array($evidence) ? 'not a list' : gettype($evidence),
+			);
+		} else {
+			if (count($evidence) > 20) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'evidence',
+					'A report has too many evidence entries.',
+					'<= 20 entries',
+					count($evidence) . ' entries',
+				);
+			}
+			foreach ($evidence as $evidenceIndex => $entry) {
+				$evidenceActual = is_string($entry) ? mb_strlen($entry) . ' characters' : gettype($entry);
+				if (!is_string($entry) || mb_strlen($entry) > 2000) {
+					$violations[] = new MigrationViolation(
+						$record . '.evidence[' . $evidenceIndex . ']',
+						'evidence',
+						'A report evidence entry is invalid.',
+						'a string of at most 2000 characters',
+						$evidenceActual,
+					);
+				}
+			}
+		}
+
+		$isOpen = in_array($status, ['pending', 'reviewing'], true);
+		if (!in_array($status, ['pending', 'reviewing', 'resolved', 'rejected'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'status',
+				'Unsupported report status.',
+				'pending, reviewing, resolved or rejected',
+				$status,
+			);
+		} else {
+			if ($isOpen && $decision !== null) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'decision',
+					'An open report cannot have a decision.',
+					'no decision while open',
+					$decision,
+				);
+			}
+			if ($status === 'pending' && $moderatorId !== null) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'moderator_id',
+					'A pending report cannot be claimed.',
+					'no moderator while pending',
+					$moderatorId,
+				);
+			}
+			if (!$isOpen && $moderatorId === null) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'moderator_id',
+					'A finished report needs a moderator.',
+					'a moderator_id',
+					null,
+				);
+			}
+			if ($status === 'resolved' && $decision === null) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'decision',
+					'A resolved report needs a decision.',
+					'a decision',
+					null,
+				);
+			}
+		}
+
+		if ($decision !== null && !in_array($decision, ['no_action', 'silence_actor', 'suspend_actor', 'block_domain'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'decision',
+				'Unsupported moderation decision.',
+				'no_action, silence_actor, suspend_actor or block_domain',
+				$decision,
+			);
+		}
+
+		if ($moderatorId !== null && !array_key_exists($moderatorId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'moderator_id',
+				'Report moderator is not an exported account.',
+				'a known local_user_id',
+				$moderatorId,
+			);
+		}
+
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+		$this->timestamp($updatedValue, $record, 'updated_at', $violations);
+
+		if (array_key_exists($id, $reportIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'id',
+				'Duplicate report id in the export.',
+				'unique report id',
+				$id,
+			);
+		}
+		$reportIds[$id] = true;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, true> $reportIds
+	 * @param array<string, true> $actionIds
+	 */
+	private function validateModerationAction(
+		array $row,
+		string $record,
+		array &$violations,
+		array $accountKeys,
+		array $reportIds,
+		array &$actionIds,
+	): void
+	{
+		$id = $this->requiredString($row, 'id', $record);
+		$kind = $this->requiredString($row, 'kind', $record);
+		$target = $this->requiredString($row, 'target', $record);
+		$reportId = $this->nullableString($row, 'report_id', $record);
+		$moderatorId = $this->requiredString($row, 'moderator_id', $record);
+		$note = $this->nullableString($row, 'note', $record);
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+		$reversedValue = $this->nullableString($row, 'reversed_at', $record);
+		$reversedBy = $this->nullableString($row, 'reversed_by', $record);
+		$reversalNote = $this->nullableString($row, 'reversal_note', $record);
+		$publicComment = $this->nullableString($row, 'public_comment', $record);
+
+		$this->checkLength($record, 'id', $id, 64, $violations);
+		$this->checkLength($record, 'target', $target, 512, $violations);
+		$this->checkLength($record, 'moderator_id', $moderatorId, 255, $violations);
+		if ($note !== null) {
+			$this->checkLength($record, 'note', $note, 2000, $violations);
+		}
+		if ($publicComment !== null) {
+			$this->checkLength($record, 'public_comment', $publicComment, 500, $violations);
+		}
+		if ($reversalNote !== null) {
+			$this->checkLength($record, 'reversal_note', $reversalNote, 2000, $violations);
+		}
+
+		if (!in_array($kind, ['silence_actor', 'suspend_actor', 'block_domain'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'kind',
+				'Unsupported moderation action kind.',
+				'silence_actor, suspend_actor or block_domain',
+				$kind,
+			);
+		}
+
+		if (!array_key_exists($moderatorId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'moderator_id',
+				'Action moderator is not an exported account.',
+				'a known local_user_id',
+				$moderatorId,
+			);
+		}
+
+		if ($reportId !== null && !array_key_exists($reportId, $reportIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'report_id',
+				'Action references a report that is not in the export.',
+				'a known report id',
+				$reportId,
+			);
+		}
+
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+		if ($reversedValue !== null) {
+			$this->timestamp($reversedValue, $record, 'reversed_at', $violations);
+		}
+		if (($reversedValue === null) !== ($reversedBy === null)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'reversed_at',
+				'A moderation reversal needs a time and an actor.',
+				'reversed_at and reversed_by together',
+				($reversedValue === null ? 'reversed_by only' : 'reversed_at only'),
+			);
+		}
+
+		if (array_key_exists($id, $actionIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'id',
+				'Duplicate moderation action id in the export.',
+				'unique action id',
+				$id,
+			);
+		}
+		$actionIds[$id] = true;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $postIds
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, true> $heldPostIds
+	 */
+	private function validateHeldPost(
+		array $row,
+		string $record,
+		array &$violations,
+		array $postIds,
+		array $accountKeys,
+		array &$heldPostIds,
+	): void
+	{
+		$id = $this->requiredString($row, 'id', $record);
+		$authorId = $this->requiredString($row, 'author_id', $record);
+		$reason = $this->requiredString($row, 'reason', $record);
+		$status = $this->requiredString($row, 'status', $record);
+		$postId = $this->nullableString($row, 'post_id', $record);
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+		$reviewedBy = $this->nullableString($row, 'reviewed_by', $record);
+		$reviewedValue = $this->nullableString($row, 'reviewed_at', $record);
+		$reviewNote = $this->nullableString($row, 'review_note', $record);
+		$this->record($row['draft'] ?? null, $record . '.draft');
+
+		$this->checkLength($record, 'id', $id, 64, $violations);
+		$this->checkLength($record, 'author_id', $authorId, 255, $violations);
+		$this->checkLength($record, 'reason', $reason, 200, $violations);
+		if ($reviewNote !== null) {
+			$this->checkLength($record, 'review_note', $reviewNote, 2000, $violations);
+		}
+		if ($reviewedBy !== null) {
+			$this->checkLength($record, 'reviewed_by', $reviewedBy, 255, $violations);
+		}
+
+		if (!array_key_exists($authorId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'author_id',
+				'Held post points at an account that is not in the export.',
+				'a known local_user_id',
+				$authorId,
+			);
+		}
+
+		if (!in_array($status, ['pending', 'reviewing', 'approved', 'rejected'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'status',
+				'Unsupported held post status.',
+				'pending, reviewing, approved or rejected',
+				$status,
+			);
+		} else {
+			if ($status === 'approved') {
+				if ($postId === null || $postId === '') {
+					$violations[] = new MigrationViolation(
+						$record,
+						'post_id',
+						'An approved held post must name its published post.',
+						'the published post id',
+						null,
+					);
+				} elseif (!array_key_exists($postId, $postIds)) {
+					$violations[] = new MigrationViolation(
+						$record,
+						'post_id',
+						'Approved held post points at a post that is not in the export.',
+						'a known post id',
+						$postId,
+					);
+				}
+			} elseif ($postId !== null) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'post_id',
+					'An unapproved held post must not name a published post.',
+					'no post_id unless approved',
+					$postId,
+				);
+			}
+		}
+
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+		if ($reviewedValue !== null) {
+			$this->timestamp($reviewedValue, $record, 'reviewed_at', $violations);
+		}
+		if (($reviewedBy === null) !== ($reviewedValue === null)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'reviewed_by',
+				'A held post review needs a moderator and a time.',
+				'reviewed_by and reviewed_at together',
+				($reviewedBy === null ? 'reviewed_at only' : 'reviewed_by only'),
+			);
+		}
+
+		if (array_key_exists($id, $heldPostIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'id',
+				'Duplicate held post id in the export.',
+				'unique held post id',
+				$id,
+			);
+		}
+		$heldPostIds[$id] = true;
 	}
 
 	/**
