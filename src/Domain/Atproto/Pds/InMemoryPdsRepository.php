@@ -121,6 +121,34 @@ final class InMemoryPdsRepository implements PdsRepository
 		$this->operations[$operation->did][] = $operation;
 	}
 
+	public function deleteIdentity(string $did, ?PdsEvent $deletionEvent = null): bool
+	{
+		if (!isset($this->identities[$did])) {
+			return false;
+		}
+
+		unset(
+			$this->identities[$did],
+			$this->records[$did],
+			$this->commits[$did],
+			$this->blocks[$did],
+			$this->blobRefs[$did],
+			$this->blobs[$did],
+			$this->meta[$did],
+		);
+		foreach ($this->keys as $keyId => $key) {
+			if ($key->did === $did) {
+				unset($this->keys[$keyId]);
+			}
+		}
+
+		if ($deletionEvent !== null) {
+			$this->appendEvent($deletionEvent);
+		}
+
+		return true;
+	}
+
 	public function rotateIdentity(
 		PdsIdentity $identity,
 		PdsKey $signingKey,

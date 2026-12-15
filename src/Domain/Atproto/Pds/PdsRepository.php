@@ -53,6 +53,18 @@ interface PdsRepository
 	public function putPlcOperation(PdsPlcOperation $operation): void;
 
 	/**
+	 * Tear down a hosted identity and all of its repository state
+	 * (keys, records, commits, blocks, blob references and blob
+	 * metadata) in one transaction, optionally appending the
+	 * account-deletion firehose event (renumbered by the repository)
+	 * so subscribers observe the same lifecycle the source instance
+	 * published. Event history and PLC operations are directory
+	 * history and survive: a cutover is a move, not an erasure.
+	 * Returns false (and appends nothing) when the DID is unknown.
+	 */
+	public function deleteIdentity(string $did, ?PdsEvent $deletionEvent = null): bool;
+
+	/**
 	 * @param list<string> $retiredKeyIds
 	 */
 	public function rotateIdentity(
