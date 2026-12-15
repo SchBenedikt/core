@@ -410,4 +410,105 @@ describe('PostComposer', () => {
 		expect(wrapper.findAll('input[type="text"]')).toHaveLength(2);
 	});
 
+	it('carries host-provided attachments and sends their ids', async () => {
+		const bridge = new FakeHostBridge({
+			user: { id: 'alice', handle: 'alice' },
+			responses: {
+				'POST /api/v1/posts': createdResponse(),
+			},
+		});
+		const wrapper = mountComposer(bridge, {
+			defaultAttachments: [
+				{
+					id: 'att-1',
+					media_type: 'image',
+					mime_type: 'image/webp',
+					width: 800,
+					height: 600,
+					byte_size: 1234,
+					alt_text: 'A sunset',
+					created_at: '2026-11-11T10:00:00Z',
+					url: 'https://social.example/media/att-1.webp',
+					thumbnail_url: 'https://social.example/media/att-1-thumb.webp',
+				},
+				{
+					id: 'att-2',
+					media_type: 'video',
+					mime_type: 'video/mp4',
+					width: 640,
+					height: 360,
+					byte_size: 9999,
+					alt_text: null,
+					created_at: '2026-11-11T10:00:00Z',
+					url: 'https://social.example/media/att-2.mp4',
+					thumbnail_url: null,
+				},
+			],
+		});
+		await flushPromises();
+
+		expect(wrapper.findAll('.aloha-composer__attachment')).toHaveLength(2);
+		expect(wrapper.get('.aloha-composer__attachment img').attributes('src')).toBe(
+			'https://social.example/media/att-1-thumb.webp',
+		);
+		expect(wrapper.text()).toContain('video');
+
+		await wrapper.get('textarea').setValue('Two attachments');
+		await wrapper.get('form').trigger('submit');
+		await flushPromises();
+
+		expect(postCalls(bridge)[0]?.body).toMatchObject({
+			content: 'Two attachments',
+			attachment_ids: ['att-1', 'att-2'],
+		});
+		expect(wrapper.findAll('.aloha-composer__attachment')).toHaveLength(0);
+	});
+
+	it('removing an attachment drops its id from the submit', async () => {
+		const bridge = new FakeHostBridge({
+			user: { id: 'alice', handle: 'alice' },
+			responses: {
+				'POST /api/v1/posts': createdResponse(),
+			},
+		});
+		const wrapper = mountComposer(bridge, {
+			defaultAttachments: [
+				{
+					id: 'att-1',
+					media_type: 'image',
+					mime_type: 'image/webp',
+					width: 800,
+					height: 600,
+					byte_size: 1234,
+					alt_text: 'A sunset',
+					created_at: '2026-11-11T10:00:00Z',
+					url: 'https://social.example/media/att-1.webp',
+					thumbnail_url: null,
+				},
+				{
+					id: 'att-2',
+					media_type: 'image',
+					mime_type: 'image/webp',
+					width: 800,
+					height: 600,
+					byte_size: 4321,
+					alt_text: 'A sunrise',
+					created_at: '2026-11-11T10:00:00Z',
+					url: 'https://social.example/media/att-2.webp',
+					thumbnail_url: null,
+				},
+			],
+		});
+		await flushPromises();
+
+		await wrapper.get('[aria-label="Remove attachment A sunset"]').trigger('click');
+		expect(wrapper.findAll('.aloha-composer__attachment')).toHaveLength(1);
+
+		await wrapper.get('textarea').setValue('One left');
+		await wrapper.get('form').trigger('submit');
+		await flushPromises();
+
+		expect(postCalls(bridge)[0]?.body).toMatchObject({ attachment_ids: ['att-2'] });
+	});
+
 });

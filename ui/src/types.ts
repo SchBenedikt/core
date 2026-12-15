@@ -100,6 +100,12 @@ export interface CreatePostInput {
 	inReplyToId?: string | null;
 	/** A poll to attach; omitted or null creates a poll-less post. */
 	poll?: PollInput | null | undefined;
+	/**
+	 * Uploaded attachment ids to attach. Uploading stays with the host
+	 * (its picker and bridge handle the multipart upload); this package
+	 * only carries the resulting ids, trimmed and de-duplicated.
+	 */
+	attachmentIds?: string[] | null | undefined;
 	/** Who may reply: a core reply rule such as 'followers' or 'nobody'. */
 	replyPolicy?: string | null;
 	/**

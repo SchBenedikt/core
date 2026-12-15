@@ -473,6 +473,21 @@ describe('CoreApi local interactions', () => {
 		expect(bridge.calls).toHaveLength(0);
 	});
 
+	it('sends normalized attachment ids and omits blank ones', async () => {
+		const bridge = new FakeHostBridge({
+			responses: {
+				'POST /api/v1/posts': { status: 201, body: JSON.stringify({ post: post('new') }) },
+			},
+		});
+		const api = new CoreApi(bridge);
+
+		await api.createPost({ content: 'With media', attachmentIds: [' att-1 ', '', 'att-2', 'att-1'] });
+		await api.createPost({ content: 'Text only', attachmentIds: ['  '] });
+
+		expect(bridge.calls[0]?.body).toMatchObject({ attachment_ids: ['att-1', 'att-2'] });
+		expect(bridge.calls[1]?.body).not.toHaveProperty('attachment_ids');
+	});
+
 	it('rejects an empty or over-limit post before asking the bridge', async () => {
 		const bridge = new FakeHostBridge();
 		const api = new CoreApi(bridge);
