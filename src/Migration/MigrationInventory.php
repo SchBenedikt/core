@@ -46,8 +46,9 @@ use const JSON_UNESCAPED_UNICODE;
  * the version-10 sections (media collections), `v11` by the version-11
  * sections (keyword_filters), `v12` by the version-12 sections (account
  * moves), `v13` by the version-13 sections (reports, moderation actions,
- * held posts), `inventory-only` by none of them (the host still has to
- * preserve it, but the neutral validator cannot see it yet).
+ * held posts), `v14` by the version-14 sections (profile metadata),
+ * `inventory-only` by none of them (the host still has to preserve it,
+ * but the neutral validator cannot see it yet).
  */
 final class MigrationInventory
 {
@@ -150,7 +151,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'LocalActorProfileProvider -> actor document and Mastodon account; avatar and banner bytes travel as attachments',
 				self::STATUS_SUPPORTED,
-				'inventory-only',
+				'v14',
 			),
 			self::entry(
 				'posts',
