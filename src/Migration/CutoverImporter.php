@@ -9,7 +9,13 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Migration;
 
+use AlohaSocial\Core\Domain\Atproto\AtprotoAccountStatus;
+use AlohaSocial\Core\Domain\Atproto\AtprotoInboundRepository;
+use AlohaSocial\Core\Domain\Atproto\AtprotoLabel;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublication;
+use AlohaSocial\Core\Domain\Atproto\AtprotoRemoteAccount;
+use AlohaSocial\Core\Domain\Atproto\AtprotoRemoteRecord;
+use AlohaSocial\Core\Domain\Atproto\AtprotoSyncCheckpoint;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationRepository;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsBlob;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsCommit;
@@ -231,6 +237,9 @@ final class CutoverImporter
 		'recommendation_feedback',
 		'recommendation_signals',
 		'atproto_publications',
+		'atproto_sync_checkpoints',
+		'atproto_remote_records',
+		'atproto_remote_accounts',
 	];
 
 	public function __construct(
@@ -266,6 +275,7 @@ final class CutoverImporter
 		private readonly ?LocalActorProfileWriter $profileWriter = null,
 		private readonly ?RecommendationRepository $recommendations = null,
 		private readonly ?AtprotoPublicationRepository $atprotoPublications = null,
+		private readonly ?AtprotoInboundRepository $atprotoInbound = null,
 	) {
 	}
 
@@ -359,6 +369,9 @@ final class CutoverImporter
 			'recommendation_feedback',
 			'recommendation_signals',
 			'atproto_publications',
+			'atproto_sync_checkpoints',
+			'atproto_remote_records',
+			'atproto_remote_accounts',
 		];
 		$imported = array_fill_keys($sections, 0);
 		$skipped = array_fill_keys($sections, 0);
@@ -457,6 +470,9 @@ final class CutoverImporter
 		$recommendationFeedbackDeferred = $this->importRecommendationFeedback($dataset, $imported, $skipped, $conflicts);
 		$recommendationSignalsDeferred = $this->importRecommendationSignals($dataset, $imported, $skipped, $conflicts);
 		$atprotoPublicationsDeferred = $this->importAtprotoPublications($dataset, $imported, $skipped, $conflicts);
+		$syncCheckpointsDeferred = $this->importAtprotoSyncCheckpoints($dataset, $imported, $skipped, $conflicts);
+		$remoteRecordsDeferred = $this->importAtprotoRemoteRecords($dataset, $imported, $skipped, $conflicts);
+		$remoteAccountsDeferred = $this->importAtprotoRemoteAccounts($dataset, $imported, $skipped, $conflicts);
 		$reactionsDeferred = $this->importReactions($dataset, $imported, $skipped);
 		$favouritesDeferred = $this->importFavourites($dataset, $imported, $skipped);
 		$boostsDeferred = $this->importBoosts($dataset, $imported, $skipped, $conflicts);
@@ -541,6 +557,15 @@ final class CutoverImporter
 		}
 		if ($atprotoPublicationsDeferred && array_key_exists('atproto_publications', $dataset)) {
 			$extraDeferred[] = 'atproto_publications';
+		}
+		if ($syncCheckpointsDeferred && array_key_exists('atproto_sync_checkpoints', $dataset)) {
+			$extraDeferred[] = 'atproto_sync_checkpoints';
+		}
+		if ($remoteRecordsDeferred && array_key_exists('atproto_remote_records', $dataset)) {
+			$extraDeferred[] = 'atproto_remote_records';
+		}
+		if ($remoteAccountsDeferred && array_key_exists('atproto_remote_accounts', $dataset)) {
+			$extraDeferred[] = 'atproto_remote_accounts';
 		}
 		if ($reactionsDeferred && array_key_exists('reactions', $dataset)) {
 			$extraDeferred[] = 'reactions';
@@ -3697,6 +3722,237 @@ final class CutoverImporter
 				$skipped['atproto_publications']++;
 			} else {
 				$conflicts[] = 'ATProto publication ' . $publication->localUserId . ' -> ' . $publication->postId . ' already exists with different fields.';
+			}
+		}
+
+		return $deferred;
+	}
+
+	/**
+	 * Import ATProto sync checkpoints. saveCheckpoint replaces
+	 * wholesale, so the equality guard runs through checkpoint()
+	 * first: a diverged stored position conflicts instead of
+	 * rewinding or skipping the replay cursor silently.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importAtprotoSyncCheckpoints(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'atproto_sync_checkpoints');
+		if ($this->atprotoInbound === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			try {
+				$checkpoint = new AtprotoSyncCheckpoint(
+					(string) $row['source'],
+					isset($row['cursor']) && is_string($row['cursor']) ? $row['cursor'] : null,
+					isset($row['last_sequence']) && is_int($row['last_sequence']) ? $row['last_sequence'] : null,
+					isset($row['last_event_at']) && is_string($row['last_event_at']) ? Time::parse($row['last_event_at']) : null,
+					Time::parse((string) $row['last_attempt_at']),
+					isset($row['last_error']) && is_string($row['last_error']) ? $row['last_error'] : null,
+					(bool) ($row['stale'] ?? false),
+					(bool) ($row['reconcile_required'] ?? false),
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = $this->atprotoInbound->checkpoint($checkpoint->source);
+			if ($existing === null) {
+				$this->atprotoInbound->saveCheckpoint($checkpoint);
+				$imported['atproto_sync_checkpoints']++;
+			} elseif ($this->sameCheckpoint($existing, $checkpoint)) {
+				$skipped['atproto_sync_checkpoints']++;
+			} else {
+				$conflicts[] = 'ATProto sync checkpoint for ' . $checkpoint->source . ' already exists with different fields.';
+			}
+		}
+
+		return $deferred;
+	}
+
+	private function sameCheckpoint(AtprotoSyncCheckpoint $a, AtprotoSyncCheckpoint $b): bool
+	{
+		return $a->cursor === $b->cursor
+			&& $a->lastSequence === $b->lastSequence
+			&& $this->sameNullableTime($a->lastEventAt, $b->lastEventAt)
+			&& Time::format($a->lastAttemptAt) === Time::format($b->lastAttemptAt)
+			&& $a->lastError === $b->lastError
+			&& $a->stale === $b->stale
+			&& $a->reconcileRequired === $b->reconcileRequired;
+	}
+
+	/**
+	 * Import remote records (including tombstones). saveRecord
+	 * replaces by (source, uri), so the guard compares through
+	 * record() first: a diverged stored record — body, labels or
+	 * sequence included — conflicts.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importAtprotoRemoteRecords(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'atproto_remote_records');
+		if ($this->atprotoInbound === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$labels = [];
+			if (is_array($row['labels'] ?? null)) {
+				foreach ($row['labels'] as $labelRow) {
+					if (is_array($labelRow)) {
+						$labels[] = new AtprotoLabel(
+							(string) ($labelRow['value'] ?? ''),
+							(string) ($labelRow['labeler_did'] ?? ''),
+							(bool) ($labelRow['negated'] ?? false),
+							isset($labelRow['subject']) && is_string($labelRow['subject']) ? $labelRow['subject'] : null,
+							isset($labelRow['expires_at']) && is_string($labelRow['expires_at']) ? Time::parse($labelRow['expires_at']) : null,
+						);
+					}
+				}
+			}
+			$body = [];
+			if (is_array($row['record'] ?? null)) {
+				foreach ($row['record'] as $key => $value) {
+					if (is_string($key)) {
+						$body[$key] = $value;
+					}
+				}
+			}
+			try {
+				$record = new AtprotoRemoteRecord(
+					(string) $row['source'],
+					(string) $row['did'],
+					(string) $row['collection'],
+					(string) $row['rkey'],
+					(string) $row['uri'],
+					isset($row['cid']) && is_string($row['cid']) ? $row['cid'] : null,
+					isset($row['rev']) && is_string($row['rev']) ? $row['rev'] : null,
+					isset($row['sequence']) && is_int($row['sequence']) ? $row['sequence'] : null,
+					$body,
+					(bool) ($row['deleted'] ?? false),
+					isset($row['published_at']) && is_string($row['published_at']) ? Time::parse($row['published_at']) : null,
+					Time::parse((string) $row['received_at']),
+					Time::parse((string) $row['updated_at']),
+					$labels,
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = $this->atprotoInbound->record($record->source, $record->uri);
+			if ($existing === null) {
+				$this->atprotoInbound->saveRecord($record);
+				$imported['atproto_remote_records']++;
+			} elseif ($this->sameRemoteRecord($existing, $record)) {
+				$skipped['atproto_remote_records']++;
+			} else {
+				$conflicts[] = 'ATProto remote record ' . $record->source . ' ' . $record->uri . ' already exists with different fields.';
+			}
+		}
+
+		return $deferred;
+	}
+
+	private function sameRemoteRecord(AtprotoRemoteRecord $a, AtprotoRemoteRecord $b): bool
+	{
+		if (
+			$a->did !== $b->did
+			|| $a->collection !== $b->collection
+			|| $a->rkey !== $b->rkey
+			|| $a->cid !== $b->cid
+			|| $a->rev !== $b->rev
+			|| $a->sequence !== $b->sequence
+			|| $a->record !== $b->record
+			|| $a->deleted !== $b->deleted
+			|| !$this->sameNullableTime($a->publishedAt, $b->publishedAt)
+			|| Time::format($a->receivedAt) !== Time::format($b->receivedAt)
+			|| Time::format($a->updatedAt) !== Time::format($b->updatedAt)
+			|| count($a->labels) !== count($b->labels)
+		) {
+			return false;
+		}
+		foreach ($a->labels as $index => $label) {
+			$other = $b->labels[$index];
+			if (
+				$label->value !== $other->value
+				|| $label->labelerDid !== $other->labelerDid
+				|| $label->negated !== $other->negated
+				|| $label->subject !== $other->subject
+				|| !$this->sameNullableTime($label->expiresAt, $other->expiresAt)
+			) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Import remote account availability rows. saveAccount
+	 * replaces by (source, DID), so the guard compares through
+	 * account() first.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importAtprotoRemoteAccounts(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'atproto_remote_accounts');
+		if ($this->atprotoInbound === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$status = AtprotoAccountStatus::tryFrom((string) ($row['status'] ?? ''));
+			if ($status === null) {
+				$conflicts[] = 'ATProto remote account ' . (string) ($row['did'] ?? '?') . ' has an unknown status.';
+
+				continue;
+			}
+			try {
+				$account = new AtprotoRemoteAccount(
+					(string) $row['source'],
+					(string) $row['did'],
+					isset($row['handle']) && is_string($row['handle']) ? $row['handle'] : null,
+					$status,
+					(bool) ($row['active'] ?? false),
+					Time::parse((string) $row['updated_at']),
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = $this->atprotoInbound->account($account->source, $account->did);
+			if ($existing === null) {
+				$this->atprotoInbound->saveAccount($account);
+				$imported['atproto_remote_accounts']++;
+			} elseif (
+				$existing->handle === $account->handle
+				&& $existing->status === $account->status
+				&& $existing->active === $account->active
+				&& Time::format($existing->updatedAt) === Time::format($account->updatedAt)
+			) {
+				$skipped['atproto_remote_accounts']++;
+			} else {
+				$conflicts[] = 'ATProto remote account ' . $account->source . ' ' . $account->did . ' already exists with different fields.';
 			}
 		}
 
