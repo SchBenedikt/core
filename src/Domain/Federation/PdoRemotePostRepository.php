@@ -141,6 +141,15 @@ final class PdoRemotePostRepository implements RemotePostRepository, RemoteDomai
 		return $row === null ? null : $this->hydrate($row);
 	}
 
+	public function allForExport(): array
+	{
+		$rows = $this->db->fetchAll(
+			'SELECT ' . self::COLUMNS . ' FROM ' . RemotePostSchema::TABLE . ' ORDER BY published_at ASC, activity_id ASC',
+		);
+
+		return array_map($this->hydrate(...), $rows);
+	}
+
 	public function findByActivityIds(array $activityIds): array
 	{
 		$unique = [];

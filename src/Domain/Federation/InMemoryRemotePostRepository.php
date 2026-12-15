@@ -68,6 +68,14 @@ final class InMemoryRemotePostRepository implements RemotePostRepository, Remote
 		return $this->posts[$activityId] ?? null;
 	}
 
+	public function allForExport(): array
+	{
+		$posts = array_values($this->posts);
+		usort($posts, static fn (RemotePost $a, RemotePost $b): int => [$a->publishedAt, $a->activityId] <=> [$b->publishedAt, $b->activityId]);
+
+		return $posts;
+	}
+
 	public function findByActivityIds(array $activityIds): array
 	{
 		$posts = [];

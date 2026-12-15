@@ -51,6 +51,23 @@ abstract class RemotePostRepositoryTestCase extends TestCase
 		self::assertNull($repository->findByActivityId('missing'));
 	}
 
+	public function testAllForExportListsEveryRowOldestFirst(): void
+	{
+		$repository = $this->repository();
+		self::assertSame([], $repository->allForExport());
+
+		$repository->insert($this->remote('activity-2', 'note-2', 'bob', '2026-11-11T11:00:00Z'));
+		$repository->insert($this->remote('activity-1', 'note-1', 'bob', '2026-11-11T10:00:00Z'));
+		$repository->softDeleteByActivityId('activity-1', 'bob', Time::parse('2026-11-11T12:00:00Z'));
+
+		$all = $repository->allForExport();
+		self::assertSame(
+			['activity-1', 'activity-2'],
+			array_map(static fn (RemotePost $post): string => $post->activityId, $all),
+		);
+		self::assertNotNull($all[0]->deletedAt);
+	}
+
 	public function testUpsertReplacesTheRowAndClearsATombstone(): void
 	{
 		$repository = $this->repository();

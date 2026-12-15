@@ -55,7 +55,8 @@ use const JSON_UNESCAPED_UNICODE;
  * sections (PDS blocks), `v21` by the version-21 sections (queue job
  * payloads), `v22` by the version-22 sections (favourites and the
  * v2 import fields), `v23` by the version-23 media rule (post-less
- * attachments), `inventory-only` by none of them (the host
+ * attachments), `v24` by the version-24 sections (remote posts),
+ * `inventory-only` by none of them (the host
  * still has to preserve it, but the neutral validator cannot see it yet).
  */
 final class MigrationInventory
@@ -118,6 +119,7 @@ final class MigrationInventory
 		'activity_log',
 		'host_accounts_sessions',
 		'admin_ui',
+		'remote_posts',
 	];
 
 	/**
@@ -426,6 +428,14 @@ final class MigrationInventory
 				'host admin surface; never part of the core',
 				self::STATUS_HOST_ONLY,
 				'inventory-only',
+			),
+			self::entry(
+				'remote_posts',
+				'cached remote posts and boosts',
+				self::OWNER_CORE,
+				'social_remote_post rows with attachment links, alt texts and advertised media URLs; refetchable from origin peers',
+				self::STATUS_SUPPORTED,
+				'v24',
 			),
 		];
 	}

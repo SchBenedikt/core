@@ -26,6 +26,12 @@ use AlohaSocial\Core\Domain\Atproto\Pds\PdsPlcOperation;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRecord;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRepository;
 use AlohaSocial\Core\Domain\Federation\ActivityLog;
+use AlohaSocial\Core\Domain\Federation\RemoteObjectMetadata;
+use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
+use AlohaSocial\Core\Domain\Federation\RemotePost;
+use AlohaSocial\Core\Domain\Federation\RemotePostKind;
+use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
+use AlohaSocial\Core\Domain\Federation\RemoteReplyPolicy;
 use AlohaSocial\Core\Domain\Federation\LocalActorProfile;
 use AlohaSocial\Core\Domain\Federation\LocalActorProfileField;
 use AlohaSocial\Core\Domain\Federation\LocalActorProfileProvider;
@@ -135,6 +141,7 @@ use function is_array;
 use function is_string;
 use function array_filter;
 use function json_decode;
+use function json_encode;
 use function sort;
 use function strtolower;
 use function trim;
@@ -240,6 +247,7 @@ final class CutoverImporter
 		'atproto_sync_checkpoints',
 		'atproto_remote_records',
 		'atproto_remote_accounts',
+		'remote_posts',
 	];
 
 	public function __construct(
@@ -276,6 +284,7 @@ final class CutoverImporter
 		private readonly ?RecommendationRepository $recommendations = null,
 		private readonly ?AtprotoPublicationRepository $atprotoPublications = null,
 		private readonly ?AtprotoInboundRepository $atprotoInbound = null,
+		private readonly ?RemotePostRepository $remotePosts = null,
 	) {
 	}
 
@@ -372,6 +381,7 @@ final class CutoverImporter
 			'atproto_sync_checkpoints',
 			'atproto_remote_records',
 			'atproto_remote_accounts',
+			'remote_posts',
 		];
 		$imported = array_fill_keys($sections, 0);
 		$skipped = array_fill_keys($sections, 0);
@@ -473,6 +483,7 @@ final class CutoverImporter
 		$syncCheckpointsDeferred = $this->importAtprotoSyncCheckpoints($dataset, $imported, $skipped, $conflicts);
 		$remoteRecordsDeferred = $this->importAtprotoRemoteRecords($dataset, $imported, $skipped, $conflicts);
 		$remoteAccountsDeferred = $this->importAtprotoRemoteAccounts($dataset, $imported, $skipped, $conflicts);
+		$remotePostsDeferred = $this->importRemotePosts($dataset, $imported, $skipped, $conflicts);
 		$reactionsDeferred = $this->importReactions($dataset, $imported, $skipped);
 		$favouritesDeferred = $this->importFavourites($dataset, $imported, $skipped);
 		$boostsDeferred = $this->importBoosts($dataset, $imported, $skipped, $conflicts);
@@ -566,6 +577,9 @@ final class CutoverImporter
 		}
 		if ($remoteAccountsDeferred && array_key_exists('atproto_remote_accounts', $dataset)) {
 			$extraDeferred[] = 'atproto_remote_accounts';
+		}
+		if ($remotePostsDeferred && array_key_exists('remote_posts', $dataset)) {
+			$extraDeferred[] = 'remote_posts';
 		}
 		if ($reactionsDeferred && array_key_exists('reactions', $dataset)) {
 			$extraDeferred[] = 'reactions';
@@ -3962,6 +3976,133 @@ final class CutoverImporter
 		}
 
 		return $deferred;
+	}
+
+	/**
+	 * Import cached remote posts and boosts. The guard is the
+	 * activity id (the domain idempotence key) with full field
+	 * equality including attachment links and media URLs; a
+	 * diverged stored row conflicts instead of being replaced
+	 * through upsert(). Metadata/policy payloads reconstruct
+	 * through their lenient stored-form factories; a present but
+	 * unparseable payload defers the row.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importRemotePosts(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'remote_posts');
+		if ($this->remotePosts === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$kind = RemotePostKind::tryFrom((string) ($row['kind'] ?? ''));
+			$objectType = RemoteObjectType::tryFrom((string) ($row['object_type'] ?? ''));
+			$audienceRaw = $row['audience'] ?? null;
+			$audience = is_string($audienceRaw) ? Visibility::tryFrom($audienceRaw) : null;
+			if (
+				$kind === null || $objectType === null
+				|| (is_string($audienceRaw) && $audience === null)
+			) {
+				$conflicts[] = 'Remote post ' . (string) ($row['activity_id'] ?? '?') . ' has an unknown kind, object type or audience.';
+
+				continue;
+			}
+			$metadata = null;
+			if (is_array($row['metadata'] ?? null)) {
+				$metadata = RemoteObjectMetadata::fromStored(json_encode($row['metadata'], JSON_THROW_ON_ERROR));
+				if ($metadata === null) {
+					$deferred = true;
+
+					continue;
+				}
+			}
+			$replyPolicy = null;
+			if (is_array($row['reply_policy'] ?? null)) {
+				$replyPolicy = RemoteReplyPolicy::fromJson(json_encode($row['reply_policy'], JSON_THROW_ON_ERROR));
+			}
+			try {
+				$post = new RemotePost(
+					(string) $row['activity_id'],
+					(string) $row['object_id'],
+					(string) $row['actor_id'],
+					$kind,
+					(string) ($row['content'] ?? ''),
+					isset($row['content_warning']) && is_string($row['content_warning']) ? $row['content_warning'] : null,
+					Time::parse((string) $row['published_at']),
+					objectAuthorId: isset($row['object_author_id']) && is_string($row['object_author_id']) ? $row['object_author_id'] : null,
+					deletedAt: isset($row['deleted_at']) && is_string($row['deleted_at']) ? Time::parse($row['deleted_at']) : null,
+					updatedAt: isset($row['updated_at']) && is_string($row['updated_at']) ? Time::parse($row['updated_at']) : null,
+					objectType: $objectType,
+					metadata: $metadata,
+					quotedObjectId: isset($row['quoted_object_id']) && is_string($row['quoted_object_id']) ? $row['quoted_object_id'] : null,
+					inReplyToId: isset($row['in_reply_to_id']) && is_string($row['in_reply_to_id']) ? $row['in_reply_to_id'] : null,
+					audience: $audience,
+					replyPolicy: $replyPolicy,
+					hashtags: $this->stringList($row['hashtags'] ?? null),
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$attachmentIds = $this->stringList($row['attachment_ids'] ?? null);
+			$altTexts = [];
+			if (is_array($row['attachment_alt_texts'] ?? null)) {
+				foreach ($row['attachment_alt_texts'] as $attachmentId => $altText) {
+					if (is_string($attachmentId)) {
+						$altTexts[$attachmentId] = is_string($altText) ? $altText : null;
+					}
+				}
+			}
+			$mediaUrls = $this->stringList($row['media_urls'] ?? null);
+			$existing = $this->remotePosts->findByActivityId($post->activityId);
+			if ($existing === null) {
+				$this->remotePosts->insert($post);
+				if ($attachmentIds !== []) {
+					$this->remotePosts->linkAttachments($post->activityId, $attachmentIds, $altTexts !== [] ? $altTexts : null);
+				}
+				if ($mediaUrls !== []) {
+					$this->remotePosts->setMediaUrls($post->activityId, $mediaUrls);
+				}
+				$imported['remote_posts']++;
+			} elseif (
+				$this->sameRemotePost($existing, $post)
+				&& ($this->remotePosts->attachmentIdsFor([$post->activityId])[$post->activityId] ?? []) === $attachmentIds
+				&& ($this->remotePosts->mediaUrlsFor([$post->activityId])[$post->activityId] ?? []) === $mediaUrls
+			) {
+				$skipped['remote_posts']++;
+			} else {
+				$conflicts[] = 'Remote post ' . $post->activityId . ' already exists with different fields.';
+			}
+		}
+
+		return $deferred;
+	}
+
+	private function sameRemotePost(RemotePost $a, RemotePost $b): bool
+	{
+		return $a->objectId === $b->objectId
+			&& $a->objectAuthorId === $b->objectAuthorId
+			&& $a->actorId === $b->actorId
+			&& $a->kind === $b->kind
+			&& $a->content === $b->content
+			&& $a->contentWarning === $b->contentWarning
+			&& Time::format($a->publishedAt) === Time::format($b->publishedAt)
+			&& $this->sameNullableTime($a->deletedAt, $b->deletedAt)
+			&& $this->sameNullableTime($a->updatedAt, $b->updatedAt)
+			&& $a->objectType === $b->objectType
+			&& $a->metadata?->toArray() === $b->metadata?->toArray()
+			&& $a->quotedObjectId === $b->quotedObjectId
+			&& $a->inReplyToId === $b->inReplyToId
+			&& $a->audience === $b->audience
+			&& $a->replyPolicy?->toArray() === $b->replyPolicy?->toArray()
+			&& $a->hashtags === $b->hashtags;
 	}
 
 	/**

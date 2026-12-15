@@ -47,6 +47,13 @@ use AlohaSocial\Core\Domain\Federation\InMemoryActivityLog;
 use AlohaSocial\Core\Domain\Federation\PdoActivityLog;
 use AlohaSocial\Core\Jobs\Job;
 use AlohaSocial\Core\Domain\Federation\InMemoryAccountMoveRepository;
+use AlohaSocial\Core\Domain\Federation\InMemoryRemotePostRepository;
+use AlohaSocial\Core\Domain\Federation\PdoRemotePostRepository;
+use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
+use AlohaSocial\Core\Domain\Federation\RemotePost;
+use AlohaSocial\Core\Domain\Federation\RemotePostKind;
+use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
+use AlohaSocial\Core\Domain\Federation\RemotePostSchema;
 use AlohaSocial\Core\Domain\Federation\PdoAccountMoveRepository;
 use AlohaSocial\Core\Domain\Federation\BlockRepository;
 use AlohaSocial\Core\Domain\Federation\BlockSchema;
@@ -68,7 +75,6 @@ use AlohaSocial\Core\Domain\Federation\MuteSchema;
 use AlohaSocial\Core\Domain\Federation\PdoBlockRepository;
 use AlohaSocial\Core\Domain\Federation\PdoFollowerRepository;
 use AlohaSocial\Core\Domain\Federation\PdoFollowingRepository;
-use AlohaSocial\Core\Domain\Federation\RemotePostSchema;
 use AlohaSocial\Core\Domain\Federation\PdoMuteRepository;
 use AlohaSocial\Core\Domain\Filter\FilterAction;
 use AlohaSocial\Core\Domain\Filter\FilterContext;
@@ -240,8 +246,9 @@ final class CutoverExporterTest extends TestCase
 		self::assertSame(1, $report->counts()['atproto_remote_accounts'] ?? null);
 		self::assertSame(2, $report->counts()['queue'] ?? null);
 		self::assertSame(1, $report->counts()['activity_log'] ?? null);
+		self::assertSame(2, $report->counts()['remote_posts'] ?? null);
 		self::assertSame(1, $report->counts()['account_moves'] ?? null);
-		self::assertSame(23, $report->dataset['version']);
+		self::assertSame(24, $report->dataset['version']);
 		self::assertSame(5, $report->counts()['posts'] ?? null);
 		self::assertSame(2, $report->counts()['stories'] ?? null);
 
@@ -311,6 +318,10 @@ final class CutoverExporterTest extends TestCase
 		self::assertSame(1, $destination['queue']->pendingCount());
 		self::assertSame(1, $destination['queue']->deadLetterCount());
 		self::assertFalse($destination['activityLog']->claim('https://remote.example/activities/1', Time::parse('2026-11-11T12:00:00Z')));
+		self::assertNotNull($destination['remotePosts']->findByActivityId('https://remote.example/activities/rp-1'));
+		self::assertSame(['att-1'], $destination['remotePosts']->attachmentIdsFor(['https://remote.example/activities/rp-1'])['https://remote.example/activities/rp-1'] ?? null);
+		self::assertSame(['https://remote.example/media/x.webp'], $destination['remotePosts']->mediaUrlsFor(['https://remote.example/activities/rp-1'])['https://remote.example/activities/rp-1'] ?? null);
+		self::assertSame(RemotePostKind::Boost, $destination['remotePosts']->findByActivityId('https://remote.example/activities/rp-2')?->kind);
 	}
 
 	public function testExportWithoutPortsReportsEverythingOmitted(): void
@@ -376,6 +387,7 @@ final class CutoverExporterTest extends TestCase
 				'accountMoves' => new InMemoryAccountMoveRepository(),
 				'queue' => new InMemoryJobQueue(new FrozenClock(Time::parse('2026-11-11T10:00:00Z')), new SequenceIdGenerator('job-')),
 				'activityLog' => new InMemoryActivityLog(),
+				'remotePosts' => new InMemoryRemotePostRepository(),
 				'connection' => null,
 			];
 		}
@@ -445,6 +457,7 @@ final class CutoverExporterTest extends TestCase
 			'accountMoves' => new PdoAccountMoveRepository($connection),
 			'queue' => new PdoJobQueue($connection, new FrozenClock(Time::parse('2026-11-11T10:00:00Z')), new SequenceIdGenerator('job-')),
 			'activityLog' => new PdoActivityLog($connection),
+			'remotePosts' => new PdoRemotePostRepository($connection),
 			'connection' => $connection,
 		];
 	}
@@ -489,6 +502,7 @@ final class CutoverExporterTest extends TestCase
 			$w['accountMoves'],
 			$w['activityLog'],
 			$w['queue'],
+			$w['remotePosts'],
 		);
 	}
 
@@ -533,6 +547,7 @@ final class CutoverExporterTest extends TestCase
 			$w['recommendations'],
 			$w['publications'],
 			$w['inbound'],
+			$w['remotePosts'],
 		);
 	}
 
@@ -615,6 +630,11 @@ final class CutoverExporterTest extends TestCase
 		$w['queue']->pushImported(new Job('job-1', 'federation.deliver', ['activity' => ['id' => 'https://social.example/api/v1/posts/post-1/activity', 'type' => 'Create'], 'inbox' => 'https://remote.example/users/bob/inbox', 'key_id' => 'https://social.example/@alice#main-key'], Time::parse('2026-11-11T10:00:00Z'), 2));
 		$w['queue']->pushImported(new Job('job-2', 'federation.deliver', ['activity' => ['id' => 'https://social.example/api/v1/posts/post-1/activity', 'type' => 'Create'], 'inbox' => 'https://remote.example/users/bob/inbox', 'key_id' => 'https://social.example/@alice#main-key'], Time::parse('2026-11-11T09:00:00Z'), 5), Time::parse('2026-11-11T11:00:00Z'));
 		$w['activityLog']->claim('https://remote.example/activities/1', Time::parse('2026-11-11T10:00:00Z'));
+
+		$w['remotePosts']->insert(new RemotePost('https://remote.example/activities/rp-1', 'https://remote.example/notes/rp-1', 'https://remote.example/users/bob', RemotePostKind::Post, 'hi from bob', null, Time::parse('2026-11-11T14:32:00Z'), objectAuthorId: 'https://remote.example/users/bob', objectType: RemoteObjectType::Note, audience: Visibility::Public, hashtags: ['indieweb']));
+		$w['remotePosts']->linkAttachments('https://remote.example/activities/rp-1', ['att-1'], ['att-1' => 'A sunset']);
+		$w['remotePosts']->setMediaUrls('https://remote.example/activities/rp-1', ['https://remote.example/media/x.webp']);
+		$w['remotePosts']->insert(new RemotePost('https://remote.example/activities/rp-2', 'https://social.example/api/v1/posts/post-1', 'https://remote.example/users/carol', RemotePostKind::Boost, '', null, Time::parse('2026-11-11T14:33:00Z'), objectAuthorId: 'alice'));
 
 		$this->seedPds($w['pds']);
 	}
