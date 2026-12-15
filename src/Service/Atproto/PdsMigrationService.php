@@ -30,6 +30,7 @@ use AlohaSocial\Core\Platform\Storage\BlobStore;
 use AlohaSocial\Core\Service\Federation\FederationTargetGuard;
 use AlohaSocial\Core\Service\Federation\RemoteFetchException;
 use AlohaSocial\Core\Protocol\Atproto\Repository\Cid;
+use AlohaSocial\Core\Support\ErrorRedactor;
 use AlohaSocial\Core\Support\Time;
 use InvalidArgumentException;
 
@@ -683,6 +684,9 @@ final class PdsMigrationService
 
 	private function markFailed(string $id, string $error): void
 	{
+		// Stored last_error is shown back to the account owner and admins;
+		// upstream messages can carry credentialed URLs or tokens.
+		$error = ErrorRedactor::text($error, 500);
 		$migration = $this->migrations->find($id);
 		if ($migration === null || $migration->isTerminal()) {
 			return;

@@ -16,6 +16,7 @@ use AlohaSocial\Core\Platform\Http\HttpClientException;
 use AlohaSocial\Core\Platform\Http\HttpResponse;
 use AlohaSocial\Core\Platform\Http\ResponseLimitExceededException;
 use AlohaSocial\Core\Platform\Network\HostResolver;
+use AlohaSocial\Core\Support\ErrorRedactor;
 
 use function ceil;
 use function explode;
@@ -179,7 +180,7 @@ final class RemoteFetcher
 
 				throw new RemoteFetchException(
 					$reason,
-					'The remote document could not be fetched: ' . $exception->getMessage(),
+					'The remote document could not be fetched: ' . ErrorRedactor::text($exception->getMessage(), 300),
 				);
 			}
 
