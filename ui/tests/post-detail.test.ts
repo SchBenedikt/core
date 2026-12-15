@@ -411,4 +411,53 @@ describe('PostDetail', () => {
 		expect(postReads.length).toBeGreaterThanOrEqual(2);
 	});
 
+	it('toggles favourite and bookmark on the main post through the card actions', async () => {
+		const bridge = new FakeHostBridge({
+			user: { id: 'bob', handle: 'bob' },
+			responses: {
+				'GET /api/v1/capabilities': capabilitiesResponse(),
+				'GET /api/v1/posts/one': postResponse('one'),
+				'GET /api/v1/posts/one/replies': repliesResponse([]),
+				'POST /api/v1/posts/one/favourite': {
+					status: 200,
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ post: { ...post('one'), favourited: true } }),
+				},
+				'DELETE /api/v1/posts/one/favourite': {
+					status: 200,
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ post: { ...post('one'), favourited: false } }),
+				},
+				'POST /api/v1/posts/one/bookmark': {
+					status: 200,
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ post: { ...post('one'), bookmarked: true } }),
+				},
+			},
+		});
+		const wrapper = mountDetail(bridge);
+		await flushPromises();
+
+		const actionButtons = () => wrapper.findAll('.aloha-post-card__actions button');
+		expect(actionButtons()[0]!.text()).toBe('Favourite');
+
+		await actionButtons()[0]!.trigger('click');
+		await flushPromises();
+		expect(actionButtons()[0]!.text()).toBe('Favourited');
+
+		await actionButtons()[0]!.trigger('click');
+		await flushPromises();
+		expect(actionButtons()[0]!.text()).toBe('Favourite');
+
+		await actionButtons()[1]!.trigger('click');
+		await flushPromises();
+		expect(actionButtons()[1]!.text()).toBe('Bookmarked');
+
+		expect(bridge.calls.filter((call) => call.method !== 'GET').map((call) => `${call.method} ${call.path}`)).toEqual([
+			'POST /api/v1/posts/one/favourite',
+			'DELETE /api/v1/posts/one/favourite',
+			'POST /api/v1/posts/one/bookmark',
+		]);
+	});
+
 });

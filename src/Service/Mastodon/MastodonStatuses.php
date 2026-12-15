@@ -14,7 +14,6 @@ use AlohaSocial\Core\Domain\Interaction\ReactionRepository;
 use AlohaSocial\Core\Domain\Post\Bookmark;
 use AlohaSocial\Core\Domain\Post\BookmarkRepository;
 use AlohaSocial\Core\Domain\Post\BoostRepository;
-use AlohaSocial\Core\Domain\Post\Favourite;
 use AlohaSocial\Core\Domain\Post\FavouriteRepository;
 use AlohaSocial\Core\Domain\Post\PostAccessDeniedException;
 use AlohaSocial\Core\Domain\Post\PostConflictException;
@@ -22,8 +21,10 @@ use AlohaSocial\Core\Domain\Post\PostNotFoundException;
 use AlohaSocial\Core\Domain\Post\PostRepository;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
+use AlohaSocial\Core\Exceptions\ConfigurationException;
 use AlohaSocial\Core\Service\BoostService;
 use AlohaSocial\Core\Service\CreatePost;
+use AlohaSocial\Core\Service\FavouriteBookmarkService;
 use AlohaSocial\Core\Service\NotificationService;
 use AlohaSocial\Core\Service\PostHeldException;
 use AlohaSocial\Core\Service\ValidationException;
@@ -55,7 +56,7 @@ final class MastodonStatuses
 		private readonly ?BoostService $boostService,
 		private readonly ?RemotePostRepository $remotePosts,
 		private readonly ?ReactionRepository $reactionStore,
-		private readonly ?NotificationService $notifications,
+		private readonly FavouriteBookmarkService $favouriteBookmarks,
 	) {
 	}
 
@@ -476,22 +477,11 @@ final class MastodonStatuses
 		}
 
 		$post = $this->support->visiblePost($postId, $userId);
-		$favourites = $this->requireFavourites();
 
 		try {
-			$favourites->insert(new Favourite(
-				userId: $userId,
-				postId: $post->id,
-				createdAt: $this->support->now(),
-			));
-		} catch (DatabaseException $exception) {
-			if (!$favourites->exists($userId, $post->id)) {
-				throw $exception;
-			}
-		}
-
-		if ($post->authorId !== $userId) {
-			$this->notifications?->recordFavourite($post->authorId, $userId, $post->id);
+			$this->favouriteBookmarks->favourite($userId, $post->id);
+		} catch (ConfigurationException) {
+			throw new MastodonRequestException(503, 'favourites_not_configured', 'Favourite storage is not configured.');
 		}
 
 		return $this->presenter->status($post, $userId);
@@ -521,7 +511,12 @@ final class MastodonStatuses
 		}
 
 		$post = $this->support->visiblePost($postId, $userId);
-		$this->requireFavourites()->remove($userId, $post->id);
+
+		try {
+			$this->favouriteBookmarks->unfavourite($userId, $post->id);
+		} catch (ConfigurationException) {
+			throw new MastodonRequestException(503, 'favourites_not_configured', 'Favourite storage is not configured.');
+		}
 
 		return $this->presenter->status($post, $userId);
 	}
@@ -541,20 +536,11 @@ final class MastodonStatuses
 		$this->support->requireLocalAccount($userId);
 
 		$post = $this->support->visiblePost($postId, $userId);
-		$bookmarks = $this->requireBookmarks();
 
-		if (!$bookmarks->exists($userId, $post->id)) {
-			try {
-				$bookmarks->insert(new Bookmark(
-					userId: $userId,
-					postId: $post->id,
-					createdAt: $this->support->now(),
-				));
-			} catch (DatabaseException $exception) {
-				if (!$bookmarks->exists($userId, $post->id)) {
-					throw $exception;
-				}
-			}
+		try {
+			$this->favouriteBookmarks->bookmark($userId, $post->id);
+		} catch (ConfigurationException) {
+			throw new MastodonRequestException(503, 'bookmarks_not_configured', 'Bookmark storage is not configured.');
 		}
 
 		return $this->presenter->status($post, $userId);
@@ -571,7 +557,12 @@ final class MastodonStatuses
 		$this->support->requireLocalAccount($userId);
 
 		$post = $this->support->visiblePost($postId, $userId);
-		$this->requireBookmarks()->remove($userId, $post->id);
+
+		try {
+			$this->favouriteBookmarks->unbookmark($userId, $post->id);
+		} catch (ConfigurationException) {
+			throw new MastodonRequestException(503, 'bookmarks_not_configured', 'Bookmark storage is not configured.');
+		}
 
 		return $this->presenter->status($post, $userId);
 	}
@@ -638,19 +629,6 @@ final class MastodonStatuses
 		}
 
 		return $this->boostService;
-	}
-
-	private function requireFavourites(): FavouriteRepository
-	{
-		if ($this->favourites === null) {
-			throw new MastodonRequestException(
-				503,
-				'favourites_not_configured',
-				'Favourite storage is not configured.',
-			);
-		}
-
-		return $this->favourites;
 	}
 
 	private function requireBookmarks(): BookmarkRepository

@@ -176,6 +176,9 @@ export interface Post {
 	quoted_object_id?: string | null;
 	/** FEP-044f quote authorization state: pending, accepted, rejected or revoked. */
 	quote_state?: string | null;
+	/** Viewer-scoped engagement flags, present on engagement responses. */
+	favourited?: boolean;
+	bookmarked?: boolean;
 }
 
 /**

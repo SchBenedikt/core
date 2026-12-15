@@ -1846,12 +1846,6 @@ parameters:
 			path: src/Service/Mastodon/MastodonLists.php
 
 		-
-			message: '#^Negated boolean expression is always true\.$#'
-			identifier: booleanNot.alwaysTrue
-			count: 1
-			path: src/Service/Mastodon/MastodonStatuses.php
-
-		-
 			message: '#^Strict comparison using \!\=\= between non\-empty\-string and '''' will always evaluate to true\.$#'
 			identifier: notIdentical.alwaysTrue
 			count: 1

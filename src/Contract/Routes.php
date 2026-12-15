@@ -27,7 +27,9 @@ use AlohaSocial\Core\Api\DomainHidesHandler;
 use AlohaSocial\Core\Api\HideDomainHandler;
 use AlohaSocial\Core\Api\MarkConversationReadHandler;
 use AlohaSocial\Core\Api\ReadAllConversationsHandler;
+use AlohaSocial\Core\Api\BookmarkPostHandler;
 use AlohaSocial\Core\Api\BoostPostHandler;
+use AlohaSocial\Core\Api\FavouritePostHandler;
 use AlohaSocial\Core\Api\VoteLocalPollHandler;
 use AlohaSocial\Core\Api\ActorCollectionsHandler;
 use AlohaSocial\Core\Api\ActorFeaturedHandler;
@@ -1032,6 +1034,42 @@ final class Routes
 				requiresAuth: true,
 				rateLimit: '30/900',
 				summary: 'Vote in a visible local poll; an identical retry returns the stored vote.',
+			),
+			new Route(
+				name: 'posts.favourite',
+				method: 'POST',
+				path: $base . '/posts/{id}/favourite',
+				handler: FavouritePostHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				summary: 'Favourite a visible local post; idempotent per account and post.',
+			),
+			new Route(
+				name: 'posts.unfavourite',
+				method: 'DELETE',
+				path: $base . '/posts/{id}/favourite',
+				handler: FavouritePostHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/900',
+				summary: 'Remove the signed-in account\'s favourite from a post.',
+			),
+			new Route(
+				name: 'posts.bookmark',
+				method: 'POST',
+				path: $base . '/posts/{id}/bookmark',
+				handler: BookmarkPostHandler::class,
+				requiresAuth: true,
+				rateLimit: '30/900',
+				summary: 'Bookmark a visible local post privately; idempotent per account and post.',
+			),
+			new Route(
+				name: 'posts.unbookmark',
+				method: 'DELETE',
+				path: $base . '/posts/{id}/bookmark',
+				handler: BookmarkPostHandler::class,
+				requiresAuth: true,
+				rateLimit: '60/900',
+				summary: 'Remove the signed-in account\'s private bookmark from a post.',
 			),
 			new Route(
 				name: 'media.upload',

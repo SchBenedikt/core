@@ -39,6 +39,7 @@ use AlohaSocial\Core\Domain\Timeline\FollowedHashtagRepository;
 use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Config\Config;
 use AlohaSocial\Core\Service\AccountListService;
+use AlohaSocial\Core\Service\FavouriteBookmarkService;
 use AlohaSocial\Core\Service\PollVotingService;
 use AlohaSocial\Core\Service\AccountNoteService;
 use AlohaSocial\Core\Service\AiContentService;
@@ -267,7 +268,7 @@ final class MastodonService
 			$this->boostService,
 			$this->remotePosts,
 			$this->reactionStore,
-			$this->notifications,
+			new FavouriteBookmarkService($this->postService, $this->favourites, $this->bookmarks, $this->notifications, $this->clock),
 		);
 		$this->timelinesEndpoint = new MastodonTimelines(
 			$this->support,

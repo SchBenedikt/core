@@ -464,6 +464,36 @@ export class CoreApi {
 		return data.poll as unknown as Poll;
 	}
 
+	/** Favourite a post (idempotent); answers the post with `favourited` set. */
+	async favouritePost(postId: string): Promise<Post> {
+		return this.engagementPost('POST', coreRoutes.postFavourite(postId));
+	}
+
+	/** Remove the viewer's favourite from a post (no-op when absent). */
+	async unfavouritePost(postId: string): Promise<Post> {
+		return this.engagementPost('DELETE', coreRoutes.postFavourite(postId));
+	}
+
+	/** Bookmark a post privately (idempotent); answers with `bookmarked` set. */
+	async bookmarkPost(postId: string): Promise<Post> {
+		return this.engagementPost('POST', coreRoutes.postBookmark(postId));
+	}
+
+	/** Remove the viewer's bookmark from a post (no-op when absent). */
+	async unbookmarkPost(postId: string): Promise<Post> {
+		return this.engagementPost('DELETE', coreRoutes.postBookmark(postId));
+	}
+
+	private async engagementPost(method: 'POST' | 'DELETE', path: string): Promise<Post> {
+		const data = await this.request<{ post?: unknown }>({ method, path });
+
+		if (!isRecord(data) || !isRecord(data.post)) {
+			throw new UiApiError(502, 'invalid_response', 'The engagement response has no post object.');
+		}
+
+		return data.post as unknown as Post;
+	}
+
 	/**
 	 * Saved feed subscriptions for the linked AT identity. Passing
 	 * `accountDid` scopes the list to that identity; omitting it returns

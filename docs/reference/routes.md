@@ -9,7 +9,7 @@ endpoints (`/inbox`, `/inbox/shared`, `/@{handle}`, `/@{handle}/featured`,
 `/.well-known/webfinger`)
 and the optional, disabled-by-default Mastodon compatibility prefix (which
 defaults to `/api/mastodon/v1`, with grouped notifications under the sibling
-`/api/mastodon/v2`). There are 385 routes in total; 94 use the
+`/api/mastodon/v2`). There are 389 routes in total; 94 use the
 compatibility prefix.
 
 The top-level `version` in the JSON export is the **export format** version
@@ -68,6 +68,10 @@ see the [compatibility matrix](../guides/host-integration.md#compatibility).
 | `posts.boost` | `POST` | `/api/v1/posts/{id}/boost` | yes | 30 / 900 s |
 | `posts.unboost` | `DELETE` | `/api/v1/posts/{id}/boost` | yes | 60 / 900 s |
 | `posts.poll_vote` | `POST` | `/api/v1/posts/{id}/poll/votes` | yes | 30 / 900 s |
+| `posts.favourite` | `POST` | `/api/v1/posts/{id}/favourite` | yes | 30 / 900 s |
+| `posts.unfavourite` | `DELETE` | `/api/v1/posts/{id}/favourite` | yes | 60 / 900 s |
+| `posts.bookmark` | `POST` | `/api/v1/posts/{id}/bookmark` | yes | 30 / 900 s |
+| `posts.unbookmark` | `DELETE` | `/api/v1/posts/{id}/bookmark` | yes | 60 / 900 s |
 | `atproto.publish` | `POST` | `/api/v1/posts/{id}/atproto` | yes | 10 / 900 s |
 | `atproto.publication` | `GET` | `/api/v1/posts/{id}/atproto` | yes | 120 / 60 s |
 | `atproto.feeds.list` | `GET` | `/api/v1/atproto/feeds` | yes | 120 / 60 s |
