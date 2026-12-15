@@ -120,6 +120,14 @@ use function trim;
  * revision, attachment links against the media rows, media checksums, reaction
  * identity keys and declared per-feature counts.
  *
+ * Version 3 adds two more optional sections in the same additive style:
+ * `boosts` (local Announce rows: activity id, local user, known post)
+ * and `bookmarks` (private local-user-to-post pairs). Both cross-check
+ * their user/post references against the exported accounts and posts
+ * and reject duplicate pairs, so a cutover cannot silently lose or
+ * double-apply reblogs and bookmarks. Version-2 exports validate
+ * exactly as before.
+ *
  * Findings are categorized: a `fail` blocks the cutover, a `warn` records a
  * semantic difference the export cannot resolve (a dead-lettered job, media
  * without a checksum) without blocking. Version 1 never produces warnings.
@@ -139,7 +147,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2];
+	public const SUPPORTED_VERSIONS = [1, 2, 3];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -318,20 +326,21 @@ final class CutoverValidator
 		}
 
 		if ($version >= 2) {
-			$this->validateVersionTwo(
-				$dataset,
-				$violations,
-				$postIds,
-				$postMeta,
-				[
-					'accounts' => count($this->records($dataset, 'accounts')),
-					'posts' => count($this->records($dataset, 'posts')),
-					'followers' => count($this->records($dataset, 'followers')),
-					'following' => count($this->records($dataset, 'following')),
-					'queue' => count($this->records($dataset, 'queue')),
-					'activity_log' => count($this->records($dataset, 'activity_log')),
-				],
-			);
+			$counts = [
+				'accounts' => count($this->records($dataset, 'accounts')),
+				'posts' => count($this->records($dataset, 'posts')),
+				'followers' => count($this->records($dataset, 'followers')),
+				'following' => count($this->records($dataset, 'following')),
+				'queue' => count($this->records($dataset, 'queue')),
+				'activity_log' => count($this->records($dataset, 'activity_log')),
+				];
+			$this->validateVersionTwo($dataset, $violations, $postIds, $postMeta, $counts);
+
+			if ($version >= 3) {
+				$this->validateVersionThree($dataset, $violations, $postIds, $accountKeys, $counts);
+			}
+
+			$this->validateCounts($dataset, $violations, $counts);
 		}
 
 		return new MigrationReport($source, $violations);
@@ -891,14 +900,14 @@ final class CutoverValidator
 	 * @param list<MigrationViolation> $violations
 	 * @param array<string, true> $postIds
 	 * @param array<string, array{record: string, revision: ?int, attachment_ids: list<string>}> $postMeta
-	 * @param array<string, int> $baseCounts
+	 * @param array<string, int> $counts accumulated declared-count actuals, extended in place
 	 */
 	private function validateVersionTwo(
 		array $dataset,
 		array &$violations,
 		array $postIds,
 		array $postMeta,
-		array $baseCounts,
+		array &$counts,
 	): void {
 		/** @var array<string, array<int, string>> $revisionsByPost */
 		$revisionsByPost = [];
@@ -961,12 +970,10 @@ final class CutoverValidator
 		$this->validateRevisionBaselines($postMeta, $revisionsByPost, $violations);
 		$this->validateMediaBaselines($postMeta, $mediaIds, $violations);
 
-		$this->validateCounts($dataset, $violations, $baseCounts + [
-			'revisions' => $revisionRows,
-			'media' => $mediaRows,
-			'reactions' => $reactionRows,
-			'quotes' => $quoteRows,
-		]);
+		$counts['revisions'] = $revisionRows;
+		$counts['media'] = $mediaRows;
+		$counts['reactions'] = $reactionRows;
+		$counts['quotes'] = $quoteRows;
 	}
 
 	/**
@@ -1111,6 +1118,192 @@ final class CutoverValidator
 		}
 
 		$this->timestamp($editedValue, $record, 'edited_at', $violations);
+	}
+
+	/**
+	 * Version 3 sections: boosts and bookmarks. Both are local-user rows
+	 * referencing exported posts, so every reference must resolve and the
+	 * (user, post) pair must be unique — a duplicate pair would double
+	 * the count a cutover publishes, a dangling reference would lose it.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $postIds
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, int> $counts
+	 */
+	private function validateVersionThree(
+		array $dataset,
+		array &$violations,
+		array $postIds,
+		array $accountKeys,
+		array &$counts,
+	): void {
+		/** @var array<string, true> $boostIds */
+		$boostIds = [];
+		/** @var array<string, true> $boostPairs */
+		$boostPairs = [];
+		$boostRows = 0;
+		foreach ($this->optionalRecords($dataset, 'boosts') as $index => $entry) {
+			$boostRows++;
+			$this->validateBoost(
+				$this->record($entry, 'boosts[' . $index . ']'),
+				'boosts[' . $index . ']',
+				$violations,
+				$postIds,
+				$accountKeys,
+				$boostIds,
+				$boostPairs,
+			);
+		}
+
+		/** @var array<string, true> $bookmarkPairs */
+		$bookmarkPairs = [];
+		$bookmarkRows = 0;
+		foreach ($this->optionalRecords($dataset, 'bookmarks') as $index => $entry) {
+			$bookmarkRows++;
+			$this->validateBookmark(
+				$this->record($entry, 'bookmarks[' . $index . ']'),
+				'bookmarks[' . $index . ']',
+				$violations,
+				$postIds,
+				$accountKeys,
+				$bookmarkPairs,
+			);
+		}
+
+		$counts['boosts'] = $boostRows;
+		$counts['bookmarks'] = $bookmarkRows;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $postIds
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, true> $boostIds
+	 * @param array<string, true> $boostPairs
+	 */
+	private function validateBoost(
+		array $row,
+		string $record,
+		array &$violations,
+		array $postIds,
+		array $accountKeys,
+		array &$boostIds,
+		array &$boostPairs,
+	): void {
+		$id = $this->requiredString($row, 'id', $record);
+		$userId = $this->requiredString($row, 'user_id', $record);
+		$postId = $this->requiredString($row, 'post_id', $record);
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+
+		$this->checkLength($record, 'id', $id, 512, $violations);
+		$this->requireHttpUrl($record, 'id', $id, $violations);
+
+		if (!array_key_exists($userId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'user_id',
+				'Boost points at an account that is not in the export.',
+				'a known local_user_id',
+				$userId,
+			);
+		}
+
+		if (!array_key_exists($postId, $postIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'post_id',
+				'Boost points at a post that is not in the export.',
+				'a known post id',
+				$postId,
+			);
+		}
+
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+
+		if (array_key_exists($id, $boostIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'id',
+				'Duplicate boost activity id in the export.',
+				'unique boost id',
+				$id,
+			);
+		}
+
+		$pair = $userId . "\\0" . $postId;
+		if (array_key_exists($pair, $boostPairs)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'post_id',
+				'The same account already boosts this post in the export.',
+				'one boost per account and post',
+				$userId . ' -> ' . $postId,
+			);
+		}
+
+		$boostIds[$id] = true;
+		$boostPairs[$pair] = true;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $postIds
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, true> $bookmarkPairs
+	 */
+	private function validateBookmark(
+		array $row,
+		string $record,
+		array &$violations,
+		array $postIds,
+		array $accountKeys,
+		array &$bookmarkPairs,
+	): void {
+		$userId = $this->requiredString($row, 'user_id', $record);
+		$postId = $this->requiredString($row, 'post_id', $record);
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+
+		$this->checkLength($record, 'user_id', $userId, 255, $violations);
+		$this->checkLength($record, 'post_id', $postId, 64, $violations);
+
+		if (!array_key_exists($userId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'user_id',
+				'Bookmark points at an account that is not in the export.',
+				'a known local_user_id',
+				$userId,
+			);
+		}
+
+		if (!array_key_exists($postId, $postIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'post_id',
+				'Bookmark points at a post that is not in the export.',
+				'a known post id',
+				$postId,
+			);
+		}
+
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+
+		$pair = $userId . "\\0" . $postId;
+		if (array_key_exists($pair, $bookmarkPairs)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'post_id',
+				'The same account already bookmarks this post in the export.',
+				'one bookmark per account and post',
+				$userId . ' -> ' . $postId,
+			);
+		}
+
+		$bookmarkPairs[$pair] = true;
 	}
 
 	/**

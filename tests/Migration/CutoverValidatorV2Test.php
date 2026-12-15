@@ -52,10 +52,10 @@ final class CutoverValidatorV2Test extends TestCase
 	public function testAnUnsupportedVersionIsASchemaError(): void
 	{
 		$dataset = $this->dataset();
-		$dataset['version'] = 3;
+		$dataset['version'] = 99;
 
 		$this->expectException(InvalidMigrationDatasetException::class);
-		$this->expectExceptionMessage('expected one of 1, 2');
+		$this->expectExceptionMessage('expected one of 1, 2, 3');
 
 		$this->validate($dataset);
 	}

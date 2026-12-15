@@ -37,8 +37,9 @@ use const JSON_UNESCAPED_UNICODE;
  *
  * The export validators consume the same target names: `v1` marks a feature
  * covered by the version-1 parity checks, `v2` by the version-2 sections,
- * `inventory-only` by neither (the host still has to preserve it, but the
- * neutral validator cannot see it yet).
+ * `v3` by the version-3 sections (boosts, bookmarks), `inventory-only` by
+ * none of them (the host still has to preserve it, but the neutral
+ * validator cannot see it yet).
  */
 final class MigrationInventory
 {
@@ -198,7 +199,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_boost rows plus the queued Announce/Undo',
 				self::STATUS_SUPPORTED,
-				'inventory-only',
+				'v3',
 			),
 			self::entry(
 				'bookmarks',
@@ -206,7 +207,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_bookmark rows',
 				self::STATUS_SUPPORTED,
-				'inventory-only',
+				'v3',
 			),
 			self::entry(
 				'followers',
@@ -286,7 +287,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_post quote columns and social_quote_grant; pending/accepted/rejected/revoked with a dereferenceable authorization',
 				self::STATUS_SUPPORTED,
-				'inventory-only',
+				'v2',
 			),
 			self::entry(
 				'scheduled_posts',
