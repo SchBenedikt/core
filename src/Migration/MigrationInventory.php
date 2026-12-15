@@ -41,8 +41,9 @@ use const JSON_UNESCAPED_UNICODE;
  * version-4 sections (polls, post_pins), `v5` by the version-5 sections
  * (blocks, mutes), `v6` by the version-6 sections (account lists,
  * followed hashtags), `v7` by the version-7 sections (notifications),
- * `inventory-only` by none of them (the host still has to preserve it,
- * but the neutral validator cannot see it yet).
+ * `v8` by the version-8 sections (scheduled_posts), `inventory-only` by
+ * none of them (the host still has to preserve it, but the neutral
+ * validator cannot see it yet).
  */
 final class MigrationInventory
 {
@@ -298,7 +299,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_scheduled_post rows with a reserved post id and the queued publisher job',
 				self::STATUS_SUPPORTED,
-				'v2',
+				'v8',
 			),
 			self::entry(
 				'stories',
