@@ -71,6 +71,14 @@ use AlohaSocial\Core\Domain\Scheduling\PdoScheduledPostRepository;
 use AlohaSocial\Core\Domain\Scheduling\ScheduledPost;
 use AlohaSocial\Core\Domain\Scheduling\ScheduledPostRepository;
 use AlohaSocial\Core\Domain\Scheduling\ScheduledPostSchema;
+use AlohaSocial\Core\Domain\Recommendation\InMemoryRecommendationRepository;
+use AlohaSocial\Core\Domain\Recommendation\PdoRecommendationRepository;
+use AlohaSocial\Core\Domain\Recommendation\RecommendationFeedback;
+use AlohaSocial\Core\Domain\Recommendation\RecommendationFeedbackKind;
+use AlohaSocial\Core\Domain\Recommendation\RecommendationPreference;
+use AlohaSocial\Core\Domain\Recommendation\RecommendationRepository;
+use AlohaSocial\Core\Domain\Recommendation\RecommendationSchema;
+use AlohaSocial\Core\Domain\Recommendation\RecommendationSignalKind;
 use AlohaSocial\Core\Domain\Collection\InMemoryMediaCollectionRepository;
 use AlohaSocial\Core\Domain\Collection\MediaCollection;
 use AlohaSocial\Core\Domain\Collection\MediaCollectionItem;
@@ -737,7 +745,7 @@ final class CutoverImporterTest extends TestCase
 		return $dataset;
 	}
 
-	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository, NotificationRepository, ScheduledPostRepository, StoryRepository, MediaCollectionRepository, FilterRuleRepository, AccountMoveRepository, ReportRepository, ModerationActionRepository, HeldPostRepository, LocalActorProfileProvider, LocalActorProfileWriter}> */
+	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository, NotificationRepository, ScheduledPostRepository, StoryRepository, MediaCollectionRepository, FilterRuleRepository, AccountMoveRepository, ReportRepository, ModerationActionRepository, HeldPostRepository, LocalActorProfileProvider, LocalActorProfileWriter, RecommendationRepository}> */
 	public static function v2Worlds(): array
 	{
 		$pdo = new PDO('sqlite::memory:');
@@ -762,6 +770,7 @@ final class CutoverImporterTest extends TestCase
 		FollowedHashtagSchema::create($connection);
 		NotificationSchema::create($connection);
 		ScheduledPostSchema::create($connection);
+		RecommendationSchema::create($connection);
 		StorySchema::create($connection);
 		MediaCollectionSchema::create($connection);
 		FilterSchema::create($connection);
@@ -806,6 +815,7 @@ final class CutoverImporterTest extends TestCase
 				new InMemoryHeldPostRepository(),
 				$profileStoreInMemory,
 				$profileStoreInMemory,
+				new InMemoryRecommendationRepository(),
 			],
 			'pdo' => [
 				new PdoPdsRepository($connection),
@@ -837,6 +847,7 @@ final class CutoverImporterTest extends TestCase
 				new PdoHeldPostRepository($connection),
 				$profileStorePdo,
 				$profileStorePdo,
+				new PdoRecommendationRepository($connection),
 			],
 		];
 	}
@@ -2211,6 +2222,110 @@ final class CutoverImporterTest extends TestCase
 			'error' => 'transcode exploded',
 		]];
 		$dataset['counts']['media_processing'] = 1;
+
+		return $dataset;
+	}
+
+	#[DataProvider('v2Worlds')]
+	public function testV16SectionsImportThroughTheirPorts(PdsRepository $pds, ?Connection $connection, PostRepository $posts, FollowerRepository $followers, FollowingRepository $following, ActivityLog $activityLog, JobQueue $queue, PostRevisionRepository $revisions, AttachmentRepository $media, ReactionRepository $reactions, FavouriteRepository $favourites, BoostRepository $boosts, BookmarkRepository $bookmarks, PostPinRepository $postPins, BlockRepository $blocks, MuteRepository $mutes, AccountListRepository $accountLists, FollowedHashtagRepository $followedHashtags, NotificationRepository $notifications, ScheduledPostRepository $scheduledPosts, StoryRepository $stories, MediaCollectionRepository $mediaCollections, FilterRuleRepository $filterRules, AccountMoveRepository $accountMoves, ReportRepository $reports, ModerationActionRepository $moderationActions, HeldPostRepository $heldPosts, LocalActorProfileProvider $profileProvider, LocalActorProfileWriter $profileWriter, RecommendationRepository $recommendations): void
+	{
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules, $accountMoves, $reports, $moderationActions, $heldPosts, $profileProvider, $profileWriter, $recommendations);
+		$dataset = $this->v16Dataset();
+
+		$report = $importer->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted(), json_encode($report->conflicts));
+		foreach (['recommendation_preferences', 'recommendation_feedback', 'recommendation_signals'] as $section) {
+			self::assertSame(1, $report->imported[$section] ?? null, $section);
+		}
+		$preference = $recommendations->preference('alice');
+		self::assertNotNull($preference);
+		self::assertTrue($preference->behavioralConsent);
+		self::assertSame(['indieweb'], $preference->interests);
+		self::assertSame(RecommendationFeedbackKind::Hide, $recommendations->feedback('alice', 'https://social.example/api/v1/posts/post-1')?->kind);
+		self::assertSame(1, $recommendations->signalCount('alice'));
+
+		$second = $importer->importJson($this->encode($dataset));
+		self::assertTrue($second->accepted());
+		foreach (['recommendation_preferences', 'recommendation_feedback', 'recommendation_signals'] as $section) {
+			self::assertSame(1, $second->skipped[$section] ?? null, $section);
+		}
+		self::assertSame(1, $recommendations->signalCount('alice'));
+	}
+
+	public function testV16SectionsStayDeferredWithoutPorts(): void
+	{
+		$report = $this->importer(new InMemoryPdsRepository(), null)->importJson($this->encode($this->v16Dataset()));
+
+		self::assertTrue($report->accepted());
+		foreach (['recommendation_preferences', 'recommendation_feedback', 'recommendation_signals'] as $section) {
+			self::assertContains($section, $report->deferredSections, $section);
+		}
+	}
+
+	public function testAConflictingPreferenceRollsBackWithARunner(): void
+	{
+		[$pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules, $accountMoves, $reports, $moderationActions, $heldPosts, $profileProvider, $profileWriter, $recommendations] = self::v2Worlds()['pdo'];
+		assert($connection instanceof Connection);
+		$recommendations->savePreference(new RecommendationPreference('alice', false, true, ['indieweb'], ['en'], Time::parse('2026-11-11T14:20:00Z')));
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules, $accountMoves, $reports, $moderationActions, $heldPosts, $profileProvider, $profileWriter, $recommendations);
+
+		$report = $importer->importJson($this->encode($this->v16Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertTrue($report->rolledBack);
+		self::assertNull($posts->find('post-1'));
+		self::assertFalse($recommendations->preference('alice')?->enabled);
+	}
+
+	public function testAConflictingFeedbackIsReportedWithoutARunner(): void
+	{
+		$recommendations = new InMemoryRecommendationRepository();
+		$recommendations->saveFeedback(new RecommendationFeedback('alice', 'https://social.example/api/v1/posts/post-1', RecommendationFeedbackKind::Less, Time::parse('2026-11-11T14:21:00Z')));
+		$heldPosts = new InMemoryHeldPostRepository();
+		$importer = new CutoverImporter(new CutoverValidator(), new InMemoryPdsRepository(), null, new InMemoryPostRepository(), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, $heldPosts, null, null, $recommendations);
+
+		$report = $importer->importJson($this->encode($this->v16Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertSame(CutoverImportReport::STATUS_CONFLICT, $report->status());
+		self::assertNotNull($heldPosts->find('held-1'));
+		self::assertSame(RecommendationFeedbackKind::Less, $recommendations->feedback('alice', 'https://social.example/api/v1/posts/post-1')?->kind);
+	}
+
+	/**
+	 * The v15 dataset extended with alice's recommendation
+	 * preference, one feedback and one consented signal.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function v16Dataset(): array
+	{
+		$dataset = $this->v15Dataset();
+		$dataset['recommendation_preferences'] = [[
+			'user_id' => 'alice',
+			'enabled' => true,
+			'behavioral_consent' => true,
+			'interests' => ['indieweb'],
+			'languages' => ['en'],
+			'updated_at' => '2026-11-11T14:20:00Z',
+		]];
+		$dataset['recommendation_feedback'] = [[
+			'user_id' => 'alice',
+			'candidate_id' => 'https://social.example/api/v1/posts/post-1',
+			'action' => 'hide',
+			'created_at' => '2026-11-11T14:21:00Z',
+		]];
+		$dataset['recommendation_signals'] = [[
+			'id' => 'signal-1',
+			'user_id' => 'alice',
+			'kind' => 'like',
+			'candidate_id' => 'https://social.example/api/v1/posts/post-1',
+			'created_at' => '2026-11-11T14:22:00Z',
+		]];
+		$dataset['counts']['recommendation_preferences'] = 1;
+		$dataset['counts']['recommendation_feedback'] = 1;
+		$dataset['counts']['recommendation_signals'] = 1;
 
 		return $dataset;
 	}
