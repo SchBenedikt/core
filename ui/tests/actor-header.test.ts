@@ -173,4 +173,34 @@ describe('ActorHeader', () => {
 			'/api/v1/accounts/carol',
 		]);
 	});
+	it('shows the blocked state instead of a follow control', async () => {
+		const bridge = new FakeHostBridge({
+			responses: {
+				'GET /api/v1/accounts/bob': accountResponse(account('bob', {
+					relationship: relationship({ blocking: true }),
+				})),
+			},
+		});
+		const wrapper = mountHeader(bridge);
+		await flushPromises();
+
+		expect(wrapper.text()).toContain('Blocked');
+		expect(wrapper.find('button').exists()).toBe(false);
+	});
+
+	it('shows the muted state while keeping the follow control', async () => {
+		const bridge = new FakeHostBridge({
+			responses: {
+				'GET /api/v1/accounts/bob': accountResponse(account('bob', {
+					relationship: relationship({ muting: true }),
+				})),
+			},
+		});
+		const wrapper = mountHeader(bridge);
+		await flushPromises();
+
+		expect(wrapper.text()).toContain('Muted');
+		expect(wrapper.get('button').text()).toBe('Follow');
+	});
+
 });
