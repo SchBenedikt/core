@@ -1072,10 +1072,27 @@ final class MediaService implements AttachmentPresenter
 		}
 		$cardImages = $this->forIds(array_values(array_unique($imageIds)));
 
+		// Attachments hydrate for the whole page in one lookup (the
+		// per-post forIds() call this replaces cost one query per post).
+		$allAttachmentIds = [];
+		foreach ($posts as $post) {
+			foreach ($post->attachmentIds as $attachmentId) {
+				$allAttachmentIds[$attachmentId] = true;
+			}
+		}
+		$attachmentsById = $this->forIds(array_keys($allAttachmentIds));
+
 		$result = [];
 		foreach ($posts as $post) {
 			$data = $post->toArray();
-			$attachments = array_values($this->forIds($post->attachmentIds));
+			$attachments = [];
+			$seenAttachmentIds = [];
+			foreach ($post->attachmentIds as $attachmentId) {
+				if (!isset($seenAttachmentIds[$attachmentId]) && isset($attachmentsById[$attachmentId])) {
+					$seenAttachmentIds[$attachmentId] = true;
+					$attachments[] = $attachmentsById[$attachmentId];
+				}
+			}
 			if ($attachments !== []) {
 				$data['attachments'] = array_map(fn (Attachment $attachment): array => $this->present($attachment), $attachments);
 			}
