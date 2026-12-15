@@ -384,6 +384,48 @@ final class RemoteThreadTest extends TestCase
 		self::assertSame('followers target', $response->decodedBody()['thread']['post']['content']);
 	}
 
+	public function testAPendingOrRejectedFollowDoesNotOpenFollowersOnlyContext(): void
+	{
+		$this->remotePosts->insert($this->remotePost(
+			'https://remote.example/activities/create-followers-target',
+			'https://remote.example/notes/followers-target',
+			self::BOB,
+			Visibility::Followers,
+		));
+
+		// Downgrade alice's accepted edge to pending, then rejected: neither
+		// may open followers-only context (the edge merely existing is not
+		// a follow until the peer accepts it).
+		foreach ([\AlohaSocial\Core\Domain\Federation\FollowState::Pending, \AlohaSocial\Core\Domain\Federation\FollowState::Rejected] as $state) {
+			$this->following->remove(self::ALICE, self::BOB);
+			$this->following->insert(new FollowedActor(
+				id: 'f1',
+				localUserId: self::ALICE,
+				actorId: self::BOB,
+				inboxUrl: 'https://remote.example/users/bob/inbox',
+				followedAt: Time::parse('2026-11-11T09:00:00Z'),
+				state: $state,
+			));
+
+			self::assertSame(
+				404,
+				$this->show($this->app(), 'https://remote.example/activities/create-followers-target')->status,
+				"A {$state->value} follow must not open followers-only thread context.",
+			);
+		}
+
+		$this->following->remove(self::ALICE, self::BOB);
+		$this->following->insert(new FollowedActor(
+			id: 'f1',
+			localUserId: self::ALICE,
+			actorId: self::BOB,
+			inboxUrl: 'https://remote.example/users/bob/inbox',
+			followedAt: Time::parse('2026-11-11T09:00:00Z'),
+			state: \AlohaSocial\Core\Domain\Federation\FollowState::Accepted,
+		));
+		self::assertSame(200, $this->show($this->app(), 'https://remote.example/activities/create-followers-target')->status);
+	}
+
 	private function app(?ArrayConfig $config = null): Application
 	{
 		$config ??= new ArrayConfig([

@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Service\Federation;
 
 use AlohaSocial\Core\Domain\Federation\BlockRepository;
+use AlohaSocial\Core\Domain\Federation\FollowState;
 use AlohaSocial\Core\Domain\Federation\FollowingRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectTombstoneStore;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
@@ -61,7 +62,10 @@ final class RemoteThreadService
 			throw new RemoteThreadNotFoundException('The remote post was not found.');
 		}
 
-		$followed = $this->following->find($localUserId, $target->actorId) !== null;
+		// Only an accepted edge opens followers-only context — a pending or
+		// rejected follow is not a follow yet, matching every other
+		// audience gate (RemotePostAccess, ReactionService, StoryAccess).
+		$followed = $this->following->find($localUserId, $target->actorId)?->state === FollowState::Accepted;
 
 		// A stored post with a verified public audience may be opened by any
 		// signed-in reader; followers-only and unknown audiences still require
