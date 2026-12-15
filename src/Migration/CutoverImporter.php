@@ -80,6 +80,8 @@ final class CutoverImporter
 		'atproto_pds_blocks',
 		'atproto_pds_records',
 		'atproto_pds_events',
+		'atproto_pds_blob_refs',
+		'atproto_pds_sequences',
 		'atproto_pds_plc_operations',
 		'atproto_pds_blobs',
 	];
@@ -139,6 +141,8 @@ final class CutoverImporter
 			'atproto_pds_blocks',
 			'atproto_pds_records',
 			'atproto_pds_events',
+			'atproto_pds_blob_refs',
+			'atproto_pds_sequences',
 			'atproto_pds_plc_operations',
 			'atproto_pds_blobs',
 		];
@@ -150,7 +154,10 @@ final class CutoverImporter
 		// (in-memory implementations reset per-DID state), so PLC
 		// operations imported afterwards must not be wiped by it.
 		$identityDeferred = $this->importIdentities($dataset, $imported, $skipped, $conflicts);
-		$replayDeferred = $this->replayCommits($dataset, $imported, $skipped, $conflicts);
+		$replay = $this->replayCommits($dataset, $imported, $skipped, $conflicts);
+		$replayDeferred = $replay['deferred'];
+		$blobReferencesDeferred = $this->reconcileBlobReferences($dataset, $imported, $skipped, $conflicts, $replay['byDid']);
+		$this->importSequences($dataset, $imported, $skipped);
 
 		$operations = [];
 		foreach ($this->rows($dataset, 'atproto_pds_plc_operations') as $row) {
@@ -230,6 +237,9 @@ final class CutoverImporter
 					$extraDeferred[] = $section;
 				}
 			}
+		}
+		if ($blobReferencesDeferred && array_key_exists('atproto_pds_blob_refs', $dataset)) {
+			$extraDeferred[] = 'atproto_pds_blob_refs';
 		}
 
 		$report = new CutoverImportReport(
@@ -424,22 +434,22 @@ final class CutoverImporter
 	 * @param array<string, int> $imported
 	 * @param array<string, int> $skipped
 	 * @param list<string> $conflicts
-	 * @return bool true when any replayable section remains deferred
+	 * @return array{deferred: bool, byDid: array<string, bool>} overall deferred flag and per-DID deferred flags (the blob-reference reconciliation only runs for DIDs whose replay completed)
 	 */
-	private function replayCommits(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	private function replayCommits(array $dataset, array &$imported, array &$skipped, array &$conflicts): array
 	{
 		$commitRows = $this->rows($dataset, 'atproto_pds_commits');
 		$eventRows = $this->rows($dataset, 'atproto_pds_events');
 		$recordRows = $this->rows($dataset, 'atproto_pds_records');
 		if ($commitRows === []) {
-			return $eventRows !== [] || $recordRows !== [];
+			return ['deferred' => $eventRows !== [] || $recordRows !== [], 'byDid' => []];
 		}
 
 		$deferred = false;
+		$deletedDids = [];
 		foreach ($eventRows as $eventRow) {
 			if ((string) ($eventRow['rev'] ?? '') === '') {
-				$deferred = true;
-				break;
+				$deletedDids[(string) ($eventRow['did'] ?? '')] = true;
 			}
 		}
 
@@ -484,10 +494,13 @@ final class CutoverImporter
 		}
 		unset($commitsForDid);
 
+		$deferredByDid = [];
 		foreach ($commitsByDid as $did => $commitsForDid) {
+			$deferredByDid[$did] = isset($deletedDids[$did]);
 			$identity = $this->pds->identityByDid($did);
 			if ($identity === null) {
 				$deferred = true;
+				$deferredByDid[$did] = true;
 
 				continue;
 			}
@@ -523,17 +536,20 @@ final class CutoverImporter
 					$conflicts[] = 'Commit chain for ' . $did . ' diverges at commit ' . $cid
 						.' (export prev ' . $prevCidString . ', repository head ' . ($expectedPrev ?? '(none)') . ').';
 					$deferred = true;
+				$deferredByDid[$did] = true;
 
 					break;
 			}
 			if ($eventRow === null) {
 				$deferred = true;
+				$deferredByDid[$did] = true;
 
 				break;
 			}
 			$replay = $this->replayableCommit($did, $commitRow, $eventRow, $blocksByDid[$did] ?? [], $finalRecords);
 			if ($replay === null) {
 				$deferred = true;
+				$deferredByDid[$did] = true;
 
 				break;
 			}
@@ -551,10 +567,11 @@ final class CutoverImporter
 				// The exported head is a later commit the replay did not
 				// reach (missing from the export, or stopped early).
 				$deferred = true;
+				$deferredByDid[$did] = true;
 			}
 		}
 
-		return $deferred;
+		return ['deferred' => $deferred, 'byDid' => $deferredByDid];
 	}
 
 	/**
@@ -717,6 +734,140 @@ final class CutoverImporter
 		}
 
 		return array_keys($cids);
+	}
+
+	/**
+	 * Final blob-reference reconciliation against the exported
+	 * `atproto_pds_blob_refs`: for every DID whose replay completed
+	 * and whose head reached the exported head, each exported
+	 * reference is indexed through the repository's guarded
+	 * backfill write (a no-op when the record is not at the exported
+	 * CID — reported as a conflict here, since the replay claims to
+	 * be complete). DIDs are marked backfill-ready only when their
+	 * references reconciled without conflicts, so the service-side
+	 * lazy backfill never rescans a fully imported repository.
+	 * Incomplete DIDs stay deferred.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 * @param array<string, bool> $replayDeferredByDid
+	 * @return bool true when any reference remains deferred
+	 */
+	private function reconcileBlobReferences(array $dataset, array &$imported, array &$skipped, array &$conflicts, array $replayDeferredByDid): bool
+	{
+		$refRows = $this->rows($dataset, 'atproto_pds_blob_refs');
+		if ($refRows === []) {
+			return false;
+		}
+
+		$headsByDid = [];
+		foreach ($this->rows($dataset, 'atproto_pds_identities') as $identityRow) {
+			if (isset($identityRow['head_cid']) && is_string($identityRow['head_cid'])) {
+				$headsByDid[(string) ($identityRow['did'] ?? '')] = $identityRow['head_cid'];
+			}
+		}
+
+		$refsByDid = [];
+		foreach ($refRows as $refRow) {
+			$refsByDid[(string) ($refRow['did'] ?? '')][] = $refRow;
+		}
+
+		$deferred = false;
+		foreach ($refsByDid as $did => $refsForDid) {
+			if ($replayDeferredByDid[$did] ?? false) {
+				$deferred = true;
+
+				continue;
+			}
+			$identity = $this->pds->identityByDid($did);
+			if ($identity === null) {
+				$deferred = true;
+
+				continue;
+			}
+			$exportedHead = $headsByDid[$did] ?? null;
+			if ($exportedHead !== null && $exportedHead !== '' && $identity->head?->toString() !== $exportedHead) {
+				$deferred = true;
+
+				continue;
+			}
+
+			// Representative reference per CID before this run, for the
+			// imported/skipped accounting (the write itself is idempotent).
+			$present = [];
+			$cursor = null;
+			while (true) {
+				$page = $this->pds->blobReferencePage($did, 500, $cursor);
+				if ($page === []) {
+					break;
+				}
+				foreach ($page as $reference) {
+					$present[$reference->cid] = $reference->recordUri;
+					$cursor = $reference->cid;
+				}
+				if (count($page) < 500) {
+					break;
+				}
+			}
+
+			$conflictsBefore = count($conflicts);
+			foreach ($refsForDid as $refRow) {
+				$cid = (string) $refRow['cid'];
+				$collection = (string) $refRow['collection'];
+				$rkey = (string) $refRow['rkey'];
+				$recordCid = (string) $refRow['record_cid'];
+				$record = $this->pds->record($did, $collection, $rkey);
+				if ($record === null || $record->cid->toString() !== $recordCid) {
+					$conflicts[] = 'Blob reference ' . $did . ' ' . $cid . ' for ' . $collection . '/' . $rkey
+						.' points at a record that is not at the exported CID in the destination.';
+
+					continue;
+				}
+				$already = ($present[$cid] ?? null) === ('at://' . $did . '/' . $collection . '/' . $rkey);
+				$this->pds->putBlobReferencesIfCurrent($did, $collection, $rkey, $recordCid, [$cid]);
+				if ($already) {
+					$skipped['atproto_pds_blob_refs']++;
+				} else {
+					$imported['atproto_pds_blob_refs']++;
+					$present[$cid] = 'at://' . $did . '/' . $collection . '/' . $rkey;
+				}
+			}
+			if (count($conflicts) === $conflictsBefore) {
+				$this->pds->markBlobReferenceIndexReady($did);
+			}
+		}
+
+		return $deferred;
+	}
+
+	/**
+	 * Restore the exported named sequence values monotonically: a
+	 * destination counter already past the exported value keeps its
+	 * own (it has moved on since the export), a lower one is raised.
+	 * Runs after the commit replay, whose renumbered events must not
+	 * be overtaken by the exported firehose counter.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 */
+	private function importSequences(array $dataset, array &$imported, array &$skipped): void
+	{
+		foreach ($this->rows($dataset, 'atproto_pds_sequences') as $row) {
+			$name = (string) ($row['name'] ?? '');
+			$value = (int) ($row['value'] ?? 0);
+			if ($name === '') {
+				continue;
+			}
+			if ($value > $this->pds->sequenceValue($name)) {
+				$this->pds->raiseSequenceTo($name, $value);
+				$imported['atproto_pds_sequences']++;
+			} else {
+				$skipped['atproto_pds_sequences']++;
+			}
+		}
 	}
 
 	/**
