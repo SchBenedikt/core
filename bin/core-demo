@@ -33,6 +33,7 @@ use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
 use AlohaSocial\Core\Jobs\Job;
 use AlohaSocial\Core\Jobs\JobQueue;
+use AlohaSocial\Core\Jobs\JobSubject;
 use AlohaSocial\Core\Jobs\JobSchema;
 use AlohaSocial\Core\Jobs\JobType;
 use AlohaSocial\Core\Jobs\PdoJobQueue;
@@ -46,6 +47,66 @@ use AlohaSocial\Core\Platform\Storage\InMemoryBlobStore;
 use AlohaSocial\Core\Service\Cleanup\CleanupOptions;
 use AlohaSocial\Core\Support\Time;
 
+use AlohaSocial\Core\Domain\Account\AccountDeletionSchema;
+use AlohaSocial\Core\Domain\Account\AccountEndorsementSchema;
+use AlohaSocial\Core\Domain\Account\AccountNoteSchema;
+use AlohaSocial\Core\Domain\Account\FeaturedTagSchema;
+use AlohaSocial\Core\Domain\Atproto\AtprotoFeedSubscriptionSchema;
+use AlohaSocial\Core\Domain\Atproto\AtprotoFollowSchema;
+use AlohaSocial\Core\Domain\Atproto\AtprotoLabelerSchema;
+use AlohaSocial\Core\Domain\Atproto\AtprotoPendingEventSchema;
+use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationSchema;
+use AlohaSocial\Core\Domain\Atproto\Pds\PdsMigrationSchema;
+use AlohaSocial\Core\Domain\Collection\MediaCollectionSchema;
+use AlohaSocial\Core\Domain\Emoji\EmojiSchema;
+use AlohaSocial\Core\Domain\Federation\AccountMoveSchema;
+use AlohaSocial\Core\Domain\Federation\ActivityLogSchema;
+use AlohaSocial\Core\Domain\Federation\BlockSchema;
+use AlohaSocial\Core\Domain\Federation\FollowerSchema;
+use AlohaSocial\Core\Domain\Federation\FollowingSchema;
+use AlohaSocial\Core\Domain\Federation\HiddenDomainSchema;
+use AlohaSocial\Core\Domain\Federation\InboundBlockSchema;
+use AlohaSocial\Core\Domain\Federation\InteractionDeliverySchema;
+use AlohaSocial\Core\Domain\Federation\MuteSchema;
+use AlohaSocial\Core\Domain\Federation\PeerCapabilitySchema;
+use AlohaSocial\Core\Domain\Federation\PendingRemoteUpdateSchema;
+use AlohaSocial\Core\Domain\Federation\PostDeliverySchema;
+use AlohaSocial\Core\Domain\Federation\RemoteEmojiSchema;
+use AlohaSocial\Core\Domain\Federation\RemoteEngagementTotalsSchema;
+use AlohaSocial\Core\Domain\Federation\RemoteObjectTombstoneSchema;
+use AlohaSocial\Core\Domain\Federation\RemotePollSchema;
+use AlohaSocial\Core\Domain\Federation\RemotePostSchema;
+use AlohaSocial\Core\Domain\Federation\RemoteThreadSchema;
+use AlohaSocial\Core\Domain\Filter\FilterSchema;
+use AlohaSocial\Core\Domain\Gif\GifSchema;
+use AlohaSocial\Core\Domain\Interaction\ReactionSchema;
+use AlohaSocial\Core\Domain\LinkCard\LinkCardSchema;
+use AlohaSocial\Core\Domain\Media\MediaRenditionSchema;
+use AlohaSocial\Core\Domain\Moderation\HeldPostSchema;
+use AlohaSocial\Core\Domain\Moderation\ModerationActionSchema;
+use AlohaSocial\Core\Domain\Moderation\ReportSchema;
+use AlohaSocial\Core\Domain\Notification\ConversationMuteSchema;
+use AlohaSocial\Core\Domain\Notification\NotificationPolicySchema;
+use AlohaSocial\Core\Domain\Notification\NotificationSenderSchema;
+use AlohaSocial\Core\Domain\Post\BookmarkSchema;
+use AlohaSocial\Core\Domain\Post\BoostSchema;
+use AlohaSocial\Core\Domain\Post\FavouriteSchema;
+use AlohaSocial\Core\Domain\Post\PostPinSchema;
+use AlohaSocial\Core\Domain\Post\QuoteGrantSchema;
+use AlohaSocial\Core\Domain\Post\ReplyGrantSchema;
+use AlohaSocial\Core\Domain\Preference\UserPreferenceSchema;
+use AlohaSocial\Core\Domain\Recommendation\RecommendationSchema;
+use AlohaSocial\Core\Domain\Scheduling\ScheduledPostSchema;
+use AlohaSocial\Core\Domain\Search\SearchIndexSchema;
+use AlohaSocial\Core\Domain\Search\TrendSchema;
+use AlohaSocial\Core\Domain\Story\StorySchema;
+use AlohaSocial\Core\Domain\Tagging\PhotoTagSchema;
+use AlohaSocial\Core\Domain\Team\TeamSchema;
+use AlohaSocial\Core\Domain\Timeline\AccountListSchema;
+use AlohaSocial\Core\Domain\Timeline\FeedMarkerSchema;
+use AlohaSocial\Core\Domain\Timeline\FeedPreferenceSchema;
+use AlohaSocial\Core\Domain\Timeline\FollowedHashtagSchema;
+
 require dirname(__DIR__) . '/vendor/autoload.php';
 
 /**
@@ -53,9 +114,14 @@ require dirname(__DIR__) . '/vendor/autoload.php';
  */
 final class DemoRejectingQueue implements JobQueue
 {
-	public function push(string $type, array $payload, ?\DateTimeImmutable $availableAt = null): Job
+	public function push(string $type, array $payload, ?\DateTimeImmutable $availableAt = null, ?JobSubject $subject = null): Job
 	{
 		throw new RuntimeException('The demo delivery queue is unavailable.');
+	}
+
+	public function cancelBySubject(JobSubject $subject): int
+	{
+		return 0;
 	}
 
 	public function reserve(int $limit, \DateTimeImmutable $now): array
@@ -419,10 +485,69 @@ $cleanupThreads->upsert(new RemoteThreadPost(
 
 $transactionDatabase = new PdoConnection(new PDO('sqlite::memory:'));
 PostSchema::create($transactionDatabase);
-PollSchema::create($transactionDatabase);
+UserPreferenceSchema::create($transactionDatabase);
+PostPinSchema::create($transactionDatabase);
+MediaCollectionSchema::create($transactionDatabase);
 AttachmentSchema::create($transactionDatabase);
+MediaRenditionSchema::create($transactionDatabase);
+PollSchema::create($transactionDatabase);
+BookmarkSchema::create($transactionDatabase);
+BoostSchema::create($transactionDatabase);
+FavouriteSchema::create($transactionDatabase);
+ReactionSchema::create($transactionDatabase);
+ScheduledPostSchema::create($transactionDatabase);
+FilterSchema::create($transactionDatabase);
+RecommendationSchema::create($transactionDatabase);
+StorySchema::create($transactionDatabase);
+TeamSchema::create($transactionDatabase);
+PhotoTagSchema::create($transactionDatabase);
+RemotePollSchema::create($transactionDatabase);
+QuoteGrantSchema::create($transactionDatabase);
+ReplyGrantSchema::create($transactionDatabase);
 NotificationSchema::create($transactionDatabase);
+NotificationPolicySchema::create($transactionDatabase);
+NotificationSenderSchema::create($transactionDatabase);
+ConversationMuteSchema::create($transactionDatabase);
+HiddenDomainSchema::create($transactionDatabase);
+SearchIndexSchema::create($transactionDatabase);
+TrendSchema::create($transactionDatabase);
+FollowerSchema::create($transactionDatabase);
+FollowingSchema::create($transactionDatabase);
+AtprotoFollowSchema::create($transactionDatabase);
+AccountMoveSchema::create($transactionDatabase);
+RemotePostSchema::create($transactionDatabase);
+PendingRemoteUpdateSchema::create($transactionDatabase);
+PeerCapabilitySchema::create($transactionDatabase);
+RemoteEngagementTotalsSchema::create($transactionDatabase);
+RemoteObjectTombstoneSchema::create($transactionDatabase);
+PostDeliverySchema::create($transactionDatabase);
+InteractionDeliverySchema::create($transactionDatabase);
+RemoteThreadSchema::create($transactionDatabase);
+LinkCardSchema::create($transactionDatabase);
+EmojiSchema::create($transactionDatabase);
+GifSchema::create($transactionDatabase);
+RemoteEmojiSchema::create($transactionDatabase);
+BlockSchema::create($transactionDatabase);
+InboundBlockSchema::create($transactionDatabase);
+MuteSchema::create($transactionDatabase);
+AccountListSchema::create($transactionDatabase);
+FollowedHashtagSchema::create($transactionDatabase);
+FeedMarkerSchema::create($transactionDatabase);
+FeedPreferenceSchema::create($transactionDatabase);
 JobSchema::create($transactionDatabase);
+AccountDeletionSchema::create($transactionDatabase);
+FeaturedTagSchema::create($transactionDatabase);
+AccountNoteSchema::create($transactionDatabase);
+AccountEndorsementSchema::create($transactionDatabase);
+ActivityLogSchema::create($transactionDatabase);
+AtprotoPublicationSchema::create($transactionDatabase);
+AtprotoFeedSubscriptionSchema::create($transactionDatabase);
+AtprotoLabelerSchema::create($transactionDatabase);
+AtprotoPendingEventSchema::create($transactionDatabase);
+ReportSchema::create($transactionDatabase);
+ModerationActionSchema::create($transactionDatabase);
+HeldPostSchema::create($transactionDatabase);
+PdsMigrationSchema::create($transactionDatabase);
 
 $transactionConfig = new ArrayConfig([
 	'social' => [
