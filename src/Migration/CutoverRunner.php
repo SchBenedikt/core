@@ -13,6 +13,7 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoInboundRepository;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationRepository;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRepository;
 use AlohaSocial\Core\Domain\Collection\MediaCollectionRepository;
+use AlohaSocial\Core\Domain\Federation\AccountMoveRepository;
 use AlohaSocial\Core\Domain\Federation\ActivityLog;
 use AlohaSocial\Core\Domain\Federation\BlockRepository;
 use AlohaSocial\Core\Domain\Federation\FollowerRepository;
@@ -102,6 +103,7 @@ final class CutoverRunner
 		?RecommendationRepository $recommendations = null,
 		?AtprotoPublicationRepository $atprotoPublications = null,
 		?AtprotoInboundRepository $atprotoInbound = null,
+		?AccountMoveRepository $accountMoves = null,
 	) {
 		$this->validator = new CutoverValidator();
 		$this->importer = new CutoverImporter(
@@ -129,7 +131,7 @@ final class CutoverRunner
 			$stories,
 			$mediaCollections,
 			$filterRules,
-			null,
+			$accountMoves,
 			$reports,
 			$moderationActions,
 			$heldPosts,
@@ -171,6 +173,7 @@ final class CutoverRunner
 			$atprotoPublications,
 			$pds,
 			$atprotoInbound,
+			$accountMoves,
 		);
 	}
 

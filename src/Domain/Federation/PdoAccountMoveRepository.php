@@ -14,6 +14,8 @@ use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Support\Time;
 use PDOException;
 
+use function array_map;
+
 /**
  * The account-move store in SQL.
  *
@@ -67,6 +69,15 @@ final class PdoAccountMoveRepository implements AccountMoveRepository
 		);
 
 		return $row === null ? null : $this->hydrate($row);
+	}
+
+	public function all(): array
+	{
+		$rows = $this->db->fetchAll(
+			'SELECT ' . self::COLUMNS . ' FROM ' . AccountMoveSchema::TABLE . ' ORDER BY created_at ASC, event_id ASC',
+		);
+
+		return array_map($this->hydrate(...), $rows);
 	}
 
 	public function save(AccountMove $move): void

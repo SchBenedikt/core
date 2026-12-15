@@ -11,6 +11,9 @@ namespace AlohaSocial\Core\Domain\Federation;
 
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 
+use function array_values;
+use function usort;
+
 /**
  * Account-move records in memory, for tests and the demo.
  *
@@ -54,6 +57,14 @@ final class InMemoryAccountMoveRepository implements AccountMoveRepository
 		}
 
 		return $match;
+	}
+
+	public function all(): array
+	{
+		$moves = array_values($this->moves);
+		usort($moves, static fn (AccountMove $a, AccountMove $b): int => [$a->createdAt, $a->eventId] <=> [$b->createdAt, $b->eventId]);
+
+		return $moves;
 	}
 
 	public function save(AccountMove $move): void
