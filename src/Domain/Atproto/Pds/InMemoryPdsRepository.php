@@ -38,6 +38,9 @@ final class InMemoryPdsRepository implements PdsRepository
 	/** @var array<string, array<string, array<string, array{uri: string, recordCid: string}>>> did => cid => "collection/rkey" => reference */
 	private array $blobRefs = [];
 
+	/** @var array<string, int> named monotonic sequences (`firehose` backs event numbering, PDO parity) */
+	private array $sequences = [];
+
 	/** @var array<string, array<string, string>> */
 	private array $meta = [];
 
@@ -300,7 +303,12 @@ final class InMemoryPdsRepository implements PdsRepository
 
 	public function appendEvent(PdsEvent $event): PdsEvent
 	{
-		$stored = $event->withSeq($this->latestSeq() + 1);
+		// Numbered from the named counter (PDO parity), not from the
+		// last stored event: a cutover import may raise the counter
+		// past the events it replayed.
+		$next = ($this->sequences['firehose'] ?? 0) + 1;
+		$this->sequences['firehose'] = $next;
+		$stored = $event->withSeq($next);
 		$this->events[] = $stored;
 
 		return $stored;
@@ -326,6 +334,18 @@ final class InMemoryPdsRepository implements PdsRepository
 	public function latestSeq(): int
 	{
 		return $this->events === [] ? 0 : $this->events[array_key_last($this->events)]->seq;
+	}
+
+	public function sequenceValue(string $name): int
+	{
+		return $this->sequences[$name] ?? 0;
+	}
+
+	public function raiseSequenceTo(string $name, int $value): void
+	{
+		if ($value > ($this->sequences[$name] ?? 0)) {
+			$this->sequences[$name] = $value;
+		}
 	}
 
 	public function identities(): array

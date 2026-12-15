@@ -15,6 +15,7 @@ use AlohaSocial\Core\Domain\Atproto\Pds\PdsIdentity;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsBlob;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsCommit;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsError;
+use AlohaSocial\Core\Domain\Atproto\Pds\PdsEvent;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRecord;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRepository;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsSchema;
@@ -59,6 +60,37 @@ final class PdsRepositoryExportPagingTest extends TestCase
 			'in-memory' => [new InMemoryPdsRepository(), null],
 			'pdo' => [new PdoPdsRepository($connection), $connection],
 		];
+	}
+
+	#[DataProvider('repositories')]
+	public function testNamedSequencesAreMonotonicAndNumberEvents(PdsRepository $repository): void
+	{
+		self::assertSame(0, $repository->sequenceValue('firehose'));
+		self::assertSame(0, $repository->sequenceValue('never-set'));
+
+		$repository->raiseSequenceTo('firehose', 41);
+		self::assertSame(41, $repository->sequenceValue('firehose'));
+
+		// Raising never lowers: a destination ahead of the export wins.
+		$repository->raiseSequenceTo('firehose', 7);
+		self::assertSame(41, $repository->sequenceValue('firehose'));
+
+		// Event numbering continues from the raised counter in both
+		// implementations (cutover imports restore the counter after
+		// replaying renumbered events).
+		$stored = $repository->appendEvent(new PdsEvent(
+			0,
+			'did:plc:alice',
+			'bafy-commit',
+			'rev1',
+			'',
+			[],
+			'',
+			[],
+			'2026-11-11T14:40:00Z',
+		));
+		self::assertSame(42, $stored->seq);
+		self::assertSame(42, $repository->sequenceValue('firehose'));
 	}
 
 	#[DataProvider('repositories')]

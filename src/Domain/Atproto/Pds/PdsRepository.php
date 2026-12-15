@@ -148,6 +148,22 @@ interface PdsRepository
 	public function latestSeq(): int;
 
 	/**
+	 * Current value of a named monotonic repository sequence (the
+	 * firehose counter backs event numbering); 0 when unset. The raw
+	 * counter is exposed separately from {@see latestSeq()} because a
+	 * cutover import must restore the exported counter even when the
+	 * destination renumbered the replayed events.
+	 */
+	public function sequenceValue(string $name): int;
+
+	/**
+	 * Raise a named sequence to at least $value. Never lowers it: a
+	 * destination that has already moved past the exported value
+	 * keeps its own.
+	 */
+	public function raiseSequenceTo(string $name, int $value): void;
+
+	/**
 	 * Every identity in creation order. Reserved for tests and small
 	 * admin inspections: paged callers use {@see identitiesPage()} so a
 	 * list endpoint never materializes the whole identity table.

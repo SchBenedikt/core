@@ -699,6 +699,37 @@ final class PdoPdsRepository implements PdsRepository
 		return $stored;
 	}
 
+	public function sequenceValue(string $name): int
+	{
+		$value = $this->database->fetchValue(
+			'SELECT value FROM ' . PdsSchema::SEQUENCE_TABLE . ' WHERE name = ?',
+			[$name],
+		);
+
+		return $value === null ? 0 : (int) $value;
+	}
+
+	public function raiseSequenceTo(string $name, int $value): void
+	{
+		$this->database->transaction(function (Connection $database) use ($name, $value): void {
+			$current = $database->fetchValue(
+				'SELECT value FROM ' . PdsSchema::SEQUENCE_TABLE . ' WHERE name = ?',
+				[$name],
+			);
+			if ($current === null) {
+				$database->execute(
+					'INSERT INTO ' . PdsSchema::SEQUENCE_TABLE . ' (name, value) VALUES (?, ?)',
+					[$name, $value],
+				);
+			} elseif ($value > (int) $current) {
+				$database->execute(
+					'UPDATE ' . PdsSchema::SEQUENCE_TABLE . ' SET value = ? WHERE name = ?',
+					[$value, $name],
+				);
+			}
+		});
+	}
+
 	private function nextSequence(Connection $database): int
 	{
 		$value = $database->fetchValue(
