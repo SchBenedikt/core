@@ -46,6 +46,10 @@ the database — the core does not care.
 | `social` | `thread.max_bytes` | no | Hard per-response body limit for a thread object or replies collection; defaults to 1 MiB, clamped to 1 byte–5 MiB |
 | `social` | `thread.timeout_seconds` | no | Per-hop thread fetch timeout; defaults to 10, clamped to 1–30 |
 | `social` | `thread.max_redirects` | no | Redirects followed per thread fetch; defaults to 3, clamped to 0–5 |
+| `social` | `polls.remote_fetch_enabled` | no | Enables one guarded fetch of an uncached remote `Question` on poll read/vote; defaults to `true` when the host wires a bounded HTTP client. `false`/`0`/`off`/`no` keeps poll reads cache-only |
+| `social` | `polls.remote_fetch_max_bytes` | no | Hard per-response body limit for a fetched Question; defaults to 256 KiB, clamped to 1 byte–1 MiB |
+| `social` | `polls.remote_fetch_timeout_seconds` | no | Per-hop Question fetch timeout; defaults to 10, clamped to 1–30 |
+| `social` | `polls.remote_fetch_max_redirects` | no | Redirects followed per Question fetch; defaults to 3, clamped to 0–5 |
 | `social` | `atproto.publish` | no | Enables the AT Protocol publication job, the matching remote delete and `POST /api/v1/posts/{id}/atproto`; defaults to `false`. Requires an `AtprotoAccountResolver` and an `AtprotoPublisher`; remote delete also needs an `AtprotoDeleter` (the default XRPC publisher implements both) |
 | `social` | `atproto.pds.enabled` | no | Enables the native PDS identity/repo/sync XRPC routes and the durable native repository; defaults to `false`, in which case every `/xrpc/com.atproto.*` route answers `503 PdsNotEnabled`. Enabling it requires the secret-box key below unless the host passes a `SecretBox` directly |
 | `social` | `atproto.pds.public_url` | when enabled | Absolute http(s) URL written into DID documents and PLC operations as the PDS service endpoint; a missing or malformed value fails the first identity operation |

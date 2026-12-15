@@ -31,12 +31,14 @@ use AlohaSocial\Core\Jobs\JobQueue;
 use AlohaSocial\Core\Jobs\JobSubject;
 use AlohaSocial\Core\Jobs\JobType;
 use AlohaSocial\Core\Platform\Clock\Clock;
+use AlohaSocial\Core\Platform\Config\Config;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityStreams;
 use AlohaSocial\Core\Support\Time;
 use DateTimeImmutable;
 use Exception;
 use InvalidArgumentException;
+use JsonException;
 use Throwable;
 
 use function array_is_list;
@@ -48,9 +50,13 @@ use function in_array;
 use function is_array;
 use function is_int;
 use function is_string;
+use function json_decode;
+use function max;
 use function mb_strlen;
+use function min;
 use function preg_match;
 use function rawurldecode;
+use function rtrim;
 use function sort;
 use function strtolower;
 use function trim;
@@ -62,10 +68,37 @@ use function trim;
  * optimistically, then delivered as one signed `Create(Note)` per selected
  * choice to the question author's inbox. Inbound votes on a local poll are the
  * mirror image: a signed Note whose `inReplyTo` names a local post with a
- * poll and whose `name` is one of its option titles.
+ * poll and whose `name` is one of its option titles. A read or vote on a
+ * Question that was never delivered may fetch it once through the guarded
+ * remote fetcher (bounded size/time/redirects, identity-checked) when the
+ * host wires one; every fetch failure reads as not found.
  */
 final class RemotePollService
 {
+	public const CONFIG_APP = 'social';
+
+	public const CONFIG_FETCH_ENABLED = 'polls.remote_fetch_enabled';
+
+	public const CONFIG_FETCH_MAX_BYTES = 'polls.remote_fetch_max_bytes';
+
+	public const CONFIG_FETCH_TIMEOUT_SECONDS = 'polls.remote_fetch_timeout_seconds';
+
+	public const CONFIG_FETCH_MAX_REDIRECTS = 'polls.remote_fetch_max_redirects';
+
+	public const DEFAULT_FETCH_MAX_BYTES = 262_144;
+
+	public const MAX_FETCH_BYTES = 1_048_576;
+
+	public const DEFAULT_FETCH_TIMEOUT_SECONDS = 10;
+
+	public const MAX_FETCH_TIMEOUT_SECONDS = 30;
+
+	public const DEFAULT_FETCH_MAX_REDIRECTS = 3;
+
+	public const MAX_FETCH_REDIRECTS = 5;
+
+	private const ACCEPT = 'application/activity+json, application/ld+json; profile="https://www.w3.org/ns/activitystreams"';
+
 	public function __construct(
 		private readonly RemotePollRepository $polls,
 		private readonly RemotePollVoteRepository $votes,
@@ -79,6 +112,8 @@ final class RemotePollService
 		private readonly ?FollowerRepository $followers = null,
 		private readonly ?RemotePostAccess $access = null,
 		private readonly ?ModerationPolicy $moderation = null,
+		private readonly ?RemoteFetcher $fetcher = null,
+		private readonly ?Config $config = null,
 	) {
 	}
 
@@ -101,6 +136,18 @@ final class RemotePollService
 	): RemotePoll {
 		$revisedAt ??= $observedAt;
 		$poll = $this->parse($object, $post->actorId, $activityId, $revisedAt, $post->audience);
+
+		return $this->storeQuestion($poll, $observedAt);
+	}
+
+	/**
+	 * Revision-aware storage shared by inbox import and bounded fetching:
+	 * older revisions never roll back newer state, option lists freeze once
+	 * ballots exist, and a missing audience never widens or narrows the
+	 * stored one.
+	 */
+	private function storeQuestion(RemotePoll $poll, DateTimeImmutable $observedAt): RemotePoll
+	{
 		$existing = $this->polls->find($poll->objectId);
 
 		// A retransmitted older revision must not roll back a newer one or a
@@ -273,13 +320,143 @@ final class RemotePollService
 	}
 
 	/**
+	 * The stored poll, or — on a miss, when fetching is configured — one
+	 * bounded fetch of the object itself, validated and imported through
+	 * the same revision-aware storage as inbox delivery. Every fetch or
+	 * validation failure reads as not found: no upstream detail, no oracle
+	 * distinguishing "does not exist" from "may not be fetched".
+	 *
+	 * @throws RemotePollException
+	 */
+	private function findOrFetch(string $objectId): RemotePoll
+	{
+		$existing = $this->polls->find($objectId);
+		if ($existing !== null) {
+			return $existing;
+		}
+		if (!$this->fetchEnabled()) {
+			throw RemotePollException::notFound();
+		}
+
+		return $this->fetchQuestion($objectId);
+	}
+
+	/**
+	 * @throws RemotePollException
+	 */
+	private function fetchQuestion(string $objectId): RemotePoll
+	{
+		$fetcher = $this->fetcher ?? throw RemotePollException::notFound();
+		try {
+			$result = $fetcher->fetch(
+				$objectId,
+				self::ACCEPT,
+				$this->fetchTimeoutSeconds(),
+				$this->fetchMaxBytes(),
+				$this->fetchMaxRedirects(),
+			);
+		} catch (RemoteFetchException) {
+			throw RemotePollException::notFound();
+		}
+
+		try {
+			$document = json_decode($result->body, true, 64, JSON_THROW_ON_ERROR);
+		} catch (JsonException) {
+			throw RemotePollException::notFound();
+		}
+		if (!is_array($document)
+			|| RemoteObjectType::fromActivityType($document['type'] ?? null) !== RemoteObjectType::Question
+		) {
+			throw RemotePollException::notFound();
+		}
+
+		// The fetched document must be the object that was asked for, not
+		// whatever a redirect or a confused peer chose to serve instead.
+		$documentId = $document['id'] ?? null;
+		if (!is_string($documentId) || trim($documentId) !== trim($objectId)) {
+			throw RemotePollException::notFound();
+		}
+
+		$actorId = ActivityStreams::reference($document['attributedTo'] ?? null);
+		if ($actorId === null || $actorId === '') {
+			throw RemotePollException::notFound();
+		}
+
+		$now = $this->clock->now();
+		try {
+			$poll = $this->parse($document, $actorId, trim($objectId), $now, $this->fetchedAudience($document, $actorId));
+		} catch (InboxRejectedException) {
+			throw RemotePollException::notFound();
+		}
+
+		return $this->storeQuestion($poll, $now);
+	}
+
+	/**
+	 * @param array<string, mixed> $document
+	 */
+	private function fetchedAudience(array $document, string $authorId): ?Visibility
+	{
+		$public = 'https://www.w3.org/ns/activitystreams#Public';
+		$followers = rtrim($authorId, '/') . '/followers';
+		$recipients = [];
+		foreach (['to', 'cc', 'audience'] as $field) {
+			$value = $document[$field] ?? null;
+			foreach (is_array($value) ? $value : [$value] as $entry) {
+				$reference = ActivityStreams::reference($entry);
+				if ($reference !== null) {
+					$recipients[] = $reference;
+				}
+			}
+		}
+		if (in_array($public, $recipients, true)) {
+			return Visibility::Public;
+		}
+
+		return in_array($followers, $recipients, true) ? Visibility::Followers : null;
+	}
+
+	private function fetchEnabled(): bool
+	{
+		if ($this->fetcher === null) {
+			return false;
+		}
+
+		return $this->config?->getBool(self::CONFIG_APP, self::CONFIG_FETCH_ENABLED, true) ?? true;
+	}
+
+	private function fetchMaxBytes(): int
+	{
+		$configured = $this->config?->getInt(self::CONFIG_APP, self::CONFIG_FETCH_MAX_BYTES, self::DEFAULT_FETCH_MAX_BYTES)
+			?? self::DEFAULT_FETCH_MAX_BYTES;
+
+		return max(1, min(self::MAX_FETCH_BYTES, $configured));
+	}
+
+	private function fetchTimeoutSeconds(): int
+	{
+		$configured = $this->config?->getInt(self::CONFIG_APP, self::CONFIG_FETCH_TIMEOUT_SECONDS, self::DEFAULT_FETCH_TIMEOUT_SECONDS)
+			?? self::DEFAULT_FETCH_TIMEOUT_SECONDS;
+
+		return max(1, min(self::MAX_FETCH_TIMEOUT_SECONDS, $configured));
+	}
+
+	private function fetchMaxRedirects(): int
+	{
+		$configured = $this->config?->getInt(self::CONFIG_APP, self::CONFIG_FETCH_MAX_REDIRECTS, self::DEFAULT_FETCH_MAX_REDIRECTS)
+			?? self::DEFAULT_FETCH_MAX_REDIRECTS;
+
+		return max(0, min(self::MAX_FETCH_REDIRECTS, $configured));
+	}
+
+	/**
 	 * @return array<string, mixed>
 	 *
 	 * @throws RemotePollException
 	 */
 	public function present(string $objectId, ?string $viewerId): array
 	{
-		$poll = $this->find($objectId);
+		$poll = $this->findOrFetch($objectId);
 		if (!$this->viewerMayRead($poll, $viewerId)) {
 			throw RemotePollException::notFound();
 		}
@@ -326,7 +503,7 @@ final class RemotePollService
 	 */
 	public function vote(string $userId, string $objectId, array $positions, DateTimeImmutable $now): array
 	{
-		$poll = $this->find($objectId);
+		$poll = $this->findOrFetch($objectId);
 		if ($this->inboundBlocks?->isBlocked($userId, $poll->actorId) === true) {
 			throw RemotePollException::blockedActor();
 		}

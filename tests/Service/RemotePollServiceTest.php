@@ -43,12 +43,16 @@ use AlohaSocial\Core\Jobs\InMemoryJobQueue;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
 use AlohaSocial\Core\Platform\Config\ArrayConfig;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
+use AlohaSocial\Core\Platform\Http\HttpResponse;
+use AlohaSocial\Core\Service\Federation\RemoteFetcher;
 use AlohaSocial\Core\Service\Federation\RemotePollException;
 use AlohaSocial\Core\Service\Federation\RemotePollService;
 use AlohaSocial\Core\Service\Federation\RemotePostAccess;
 use AlohaSocial\Core\Service\Federation\RemotePostFactory;
 use AlohaSocial\Core\Support\Time;
+use AlohaSocial\Core\Tests\Support\FakeHttpClient;
 use AlohaSocial\Core\Tests\Support\SequenceIdGenerator;
+use AlohaSocial\Core\Tests\Support\TestHostResolver;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -748,6 +752,100 @@ final class RemotePollServiceTest extends TestCase
 	private function remoteActor(): RemoteActor
 	{
 		return new RemoteActor(self::ACTOR, self::ACTOR . '#main-key', 'https://remote.example/users/bob/inbox', 'pem');
+	}
+
+	public function testPresentFetchesAMissingPublicQuestionOnceAndStoresIt(): void
+	{
+		$http = new FakeHttpClient();
+		$document = $this->question();
+		$document['to'] = ['https://www.w3.org/ns/activitystreams#Public'];
+		$http->queueResponse(new HttpResponse(200, ['content-type' => 'application/activity+json'], json_encode($document, JSON_THROW_ON_ERROR)));
+		$service = $this->makeFetchService($http);
+
+		$presented = $service->present('https://remote.example/questions/1', 'alice');
+		self::assertSame('Lunch?', $presented['title']);
+		self::assertSame(4, $presented['votes_count']);
+		self::assertNotNull($this->polls->find('https://remote.example/questions/1'));
+
+		$service->present('https://remote.example/questions/1', 'alice');
+		self::assertCount(1, $http->requests);
+	}
+
+	public function testPresentRefusesAFetchedDocumentWithAMismatchedId(): void
+	{
+		$http = new FakeHttpClient();
+		$document = $this->question();
+		$document['id'] = 'https://remote.example/questions/someone-else';
+		$document['to'] = ['https://www.w3.org/ns/activitystreams#Public'];
+		$http->queueResponse(new HttpResponse(200, [], json_encode($document, JSON_THROW_ON_ERROR)));
+		$service = $this->makeFetchService($http);
+
+		try {
+			$service->present('https://remote.example/questions/1', 'alice');
+			self::fail('A mismatched fetched id must read as not found.');
+		} catch (RemotePollException $exception) {
+			self::assertSame('not_found', $exception->reason);
+		}
+		self::assertNull($this->polls->find('https://remote.example/questions/1'));
+	}
+
+	public function testPresentDoesNotFetchWhenTheKillSwitchIsOff(): void
+	{
+		$http = new FakeHttpClient();
+		$service = $this->makeFetchService($http, false);
+
+		try {
+			$service->present('https://remote.example/questions/1', 'alice');
+			self::fail('A disabled fetch must read as not found.');
+		} catch (RemotePollException $exception) {
+			self::assertSame('not_found', $exception->reason);
+		}
+		self::assertSame([], $http->requests);
+	}
+
+	public function testPresentReadsAFetchedFollowersOnlyPollAsNotFoundForANonFollower(): void
+	{
+		$http = new FakeHttpClient();
+		$document = $this->question();
+		$document['to'] = [self::ACTOR . '/followers'];
+		$http->queueResponse(new HttpResponse(200, [], json_encode($document, JSON_THROW_ON_ERROR)));
+		$service = $this->makeFetchService($http);
+
+		try {
+			$service->present('https://remote.example/questions/1', 'alice');
+			self::fail('A followers-only fetched poll must not leak to a non-follower.');
+		} catch (RemotePollException $exception) {
+			self::assertSame('not_found', $exception->reason);
+		}
+	}
+
+	private function makeFetchService(FakeHttpClient $http, bool $fetchEnabled = true): RemotePollService
+	{
+		$config = new ArrayConfig(['social' => [
+			'instance.url' => 'https://localhost:8080',
+			'polls.remote_fetch_enabled' => $fetchEnabled ? 'true' : 'false',
+		]]);
+
+		return new RemotePollService(
+			$this->polls,
+			$this->votes,
+			$this->localVotes,
+			$this->posts,
+			new ActivityFactory(new ArrayConfig(['social' => ['instance.url' => 'https://localhost:8080']])),
+			$this->queue,
+			new class () implements ActorInboxResolver {
+				public function inboxFor(string $actorId): ?string
+				{
+					return 'https://remote.example/users/bob/inbox';
+				}
+			},
+			$this->clock,
+			$this->inboundBlocks,
+			$this->followers,
+			new RemotePostAccess($this->following, $this->blocks, $this->inboundBlocks),
+			fetcher: new RemoteFetcher($http, new TestHostResolver(['remote.example' => ['93.184.216.34']])),
+			config: $config,
+		);
 	}
 
 	private function countDeliveryJobs(): int
