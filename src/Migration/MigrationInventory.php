@@ -49,8 +49,9 @@ use const JSON_UNESCAPED_UNICODE;
  * held posts), `v14` by the version-14 sections (profile metadata),
  * `v15` by the version-15 sections (media processing), `v16` by the
  * version-16 sections (recommendation preferences, feedback and
- * signals), `inventory-only` by none of them (the host still has to
- * preserve it, but the neutral validator cannot see it yet).
+ * signals), `v17` by the version-17 sections (atproto publications),
+ * `inventory-only` by none of them (the host still has to preserve it,
+ * but the neutral validator cannot see it yet).
  */
 final class MigrationInventory
 {
@@ -371,7 +372,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_atproto_publication rows, keyed by local user, linked DID and post with a deterministic record key',
 				self::STATUS_SUPPORTED,
-				'inventory-only',
+				'v17',
 			),
 			self::entry(
 				'atproto_inbound',

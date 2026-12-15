@@ -25,21 +25,26 @@ use JsonException;
 
 use function array_is_list;
 use function array_key_exists;
+use function array_keys;
+use function count;
+use function gettype;
 use function in_array;
 use function is_array;
+use function is_bool;
 use function is_int;
 use function is_string;
-use function array_keys;
-use function gettype;
-use function is_bool;
-use function range;
-use function sort;
-use function count;
 use function ksort;
 use function max;
 use function mb_strlen;
 use function parse_url;
 use function preg_match;
+use function range;
+use function sort;
+use function str_ends_with;
+use function str_starts_with;
+use function strtolower;
+use function substr;
+use function substr_count;
 use function trim;
 
 /**
@@ -211,6 +216,13 @@ use function trim;
  * consent they were recorded under. Version-15 exports validate
  * exactly as before.
  *
+ * Version 17 adds `atproto_publications`: local user and post
+ * resolve against the export, the DID/URI/record-key triple must
+ * agree with itself (the URI is the identity peers address), and
+ * both schema uniqueness keys hold, so a cutover cannot strand a
+ * published record under a colliding key. Version-16 exports
+ * validate exactly as before.
+ *
  * Version 4 adds `polls` (one poll per known post, with the domain's
  * option-count/title/count rules) and `post_pins` (known user and
  * post per pin, explicit positions contiguous from one per user, so
@@ -242,7 +254,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -485,6 +497,10 @@ final class CutoverValidator
 
 			if ($version >= 16) {
 				$this->validateVersionSixteen($dataset, $violations, $accountKeys, $counts);
+			}
+
+			if ($version >= 17) {
+				$this->validateVersionSeventeen($dataset, $violations, $postIds, $accountKeys, $counts);
 			}
 
 			$this->validateCounts($dataset, $violations, $counts);
@@ -5034,6 +5050,185 @@ final class CutoverValidator
 			);
 		}
 		$signalIds[$id] = true;
+	}
+
+	/**
+	 * Version 17 section: AT Protocol publications — the mapping from
+	 * one local post to the record it became on a linked PDS identity.
+	 * The (local user, DID, post) triple is the primary key and
+	 * (DID, record key) is unique, so both are duplicate-checked;
+	 * the URI must be the at://did/collection/rkey of exactly that
+	 * DID and record key, because peers address records by it.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $postIds
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, int> $counts
+	 */
+	private function validateVersionSeventeen(
+		array $dataset,
+		array &$violations,
+		array $postIds,
+		array $accountKeys,
+		array &$counts,
+	): void
+	{
+		/** @var array<string, true> $publicationTriples */
+		$publicationTriples = [];
+		/** @var array<string, true> $publicationRecordKeys */
+		$publicationRecordKeys = [];
+		$publicationRows = 0;
+		foreach ($this->optionalRecords($dataset, 'atproto_publications') as $index => $entry) {
+			$publicationRows++;
+			$this->validateAtprotoPublication(
+				$this->record($entry, 'atproto_publications[' . $index . ']'),
+				'atproto_publications[' . $index . ']',
+				$violations,
+				$postIds,
+				$accountKeys,
+				$publicationTriples,
+				$publicationRecordKeys,
+			);
+		}
+
+		$counts['atproto_publications'] = $publicationRows;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $postIds
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, true> $publicationTriples
+	 * @param array<string, true> $publicationRecordKeys
+	 */
+	private function validateAtprotoPublication(
+		array $row,
+		string $record,
+		array &$violations,
+		array $postIds,
+		array $accountKeys,
+		array &$publicationTriples,
+		array &$publicationRecordKeys,
+	): void
+	{
+		$userId = $this->requiredString($row, 'local_user_id', $record);
+		$postId = $this->requiredString($row, 'post_id', $record);
+		$accountDid = $this->requiredString($row, 'account_did', $record);
+		$rkey = $this->requiredString($row, 'rkey', $record);
+		$uri = $this->requiredString($row, 'uri', $record);
+		$cid = $this->nullableString($row, 'cid', $record);
+		$pdsUrl = $this->nullableString($row, 'pds_url', $record);
+		$publishedValue = $this->requiredString($row, 'published_at', $record);
+
+		$this->checkLength($record, 'local_user_id', $userId, 255, $violations);
+		$this->checkLength($record, 'post_id', $postId, 64, $violations);
+		$this->checkLength($record, 'account_did', $accountDid, 512, $violations);
+		$this->checkLength($record, 'rkey', $rkey, 13, $violations);
+		$this->checkLength($record, 'uri', $uri, 512, $violations);
+
+		if (!array_key_exists($userId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'local_user_id',
+				'Publication points at an account that is not in the export.',
+				'a known local_user_id',
+				$userId,
+			);
+		}
+
+		if (!array_key_exists($postId, $postIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'post_id',
+				'Publication points at a post that is not in the export.',
+				'a known post id',
+				$postId,
+			);
+		}
+
+		if (preg_match('/^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/', $accountDid) !== 1) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'account_did',
+				'An AT Protocol publication needs a valid DID.',
+				'a did:method:identifier value',
+				$accountDid,
+			);
+		}
+
+		$expectedPrefix = 'at://' . $accountDid . '/';
+		$uriRemainder = str_starts_with($uri, $expectedPrefix) ? substr($uri, strlen($expectedPrefix)) : null;
+		if ($uriRemainder === null || !str_ends_with($uriRemainder, '/' . $rkey) || substr_count($uriRemainder, '/') !== 1) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'uri',
+				'The publication URI must be the record URI for its DID and record key.',
+				'at://<account_did>/<collection>/<rkey>',
+				$uri,
+			);
+		}
+
+		if ($cid !== null && ($cid === '' || trim($cid) !== $cid)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'cid',
+				'An AT Protocol publication needs a valid CID when one is available.',
+				'a non-empty CID without surrounding whitespace',
+				$cid,
+			);
+		} elseif ($cid !== null) {
+			$this->checkLength($record, 'cid', $cid, 256, $violations);
+		}
+
+		if ($pdsUrl !== null) {
+			$this->checkLength($record, 'pds_url', $pdsUrl, 512, $violations);
+			$parts = parse_url($pdsUrl);
+			if ($parts === false
+				|| !isset($parts['scheme'], $parts['host'])
+				|| !in_array(strtolower((string) $parts['scheme']), ['http', 'https'], true)
+				|| (string) $parts['host'] === ''
+				|| isset($parts['user'])
+				|| isset($parts['pass'])
+				|| isset($parts['query'])
+				|| isset($parts['fragment'])
+			) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'pds_url',
+					'An AT Protocol publication needs a valid PDS URL.',
+					'an absolute http(s) URL without credentials, query or fragment',
+					$pdsUrl,
+				);
+			}
+		}
+
+		$this->timestamp($publishedValue, $record, 'published_at', $violations);
+
+		$triple = $userId . "\0" . $accountDid . "\0" . $postId;
+		if (array_key_exists($triple, $publicationTriples)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'post_id',
+				'Duplicate publication for this account, DID and post in the export.',
+				'one publication per account, DID and post',
+				$userId . ' -> ' . $postId,
+			);
+		}
+		$publicationTriples[$triple] = true;
+
+		$recordKey = $accountDid . "\0" . $rkey;
+		if (array_key_exists($recordKey, $publicationRecordKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'rkey',
+				'Two publications share one DID record key in the export.',
+				'one record per DID and record key',
+				$accountDid . '/' . $rkey,
+			);
+		}
+		$publicationRecordKeys[$recordKey] = true;
 	}
 
 	/**
