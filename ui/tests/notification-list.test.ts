@@ -234,4 +234,29 @@ describe('NotificationList', () => {
 		expect(wrapper.findAll('li')).toHaveLength(1);
 		expect(wrapper.text()).not.toContain('Load more');
 	});
+	it('opening the actor marks the notification read before emitting', async () => {
+		const bridge = new FakeHostBridge({
+			user: { id: 'alice', handle: 'alice' },
+			responses: {
+				'GET /api/v1/notifications': notificationPageResponse([notification('n1')], 1),
+				'POST /api/v1/notifications/n1/dismiss': {
+					status: 200,
+					body: JSON.stringify({ dismissed: true }),
+				},
+			},
+		});
+		const wrapper = mountList(bridge);
+		await flushPromises();
+
+		await wrapper.get('.aloha-notifications__actor').trigger('click');
+		await flushPromises();
+
+		expect(wrapper.emitted('open-actor')?.[0]).toEqual(['bob']);
+		expect(bridge.calls.filter((call) => call.method === 'POST').map((call) => call.path)).toEqual([
+			'/api/v1/notifications/n1/dismiss',
+		]);
+		expect(wrapper.text()).toContain('0 unread');
+		expect(wrapper.findAll('li')).toHaveLength(0);
+	});
+
 });
