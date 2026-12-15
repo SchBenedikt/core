@@ -49,6 +49,15 @@ interface RemotePostRepository
 	 *
 	 * @return array<string, RemotePost>
 	 */
+	/**
+	 * Every stored remote post (including tombstones and boosts),
+	 * oldest first. This is the cutover-export enumeration; the
+	 * timeline reads stay the runtime paths.
+	 *
+	 * @return list<RemotePost>
+	 */
+	public function allForExport(): array;
+
 	public function findByActivityIds(array $activityIds): array;
 
 	/**

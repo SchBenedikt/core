@@ -14,6 +14,7 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationRepository;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRepository;
 use AlohaSocial\Core\Domain\Collection\MediaCollectionRepository;
 use AlohaSocial\Core\Domain\Federation\ActivityLog;
+use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\AccountMoveRepository;
 use AlohaSocial\Core\Jobs\ImportableJobQueue;
 use AlohaSocial\Core\Jobs\JobQueue;
@@ -127,6 +128,7 @@ final class CutoverExporter
 		private readonly ?AccountMoveRepository $accountMoves = null,
 		private readonly ?ActivityLog $activityLog = null,
 		private readonly ?JobQueue $queue = null,
+		private readonly ?RemotePostRepository $remotePosts = null,
 	) {
 		$this->localUserIds = $localUserIds ?? array_map(
 			static fn (array $row): string => (string) ($row['local_user_id'] ?? ''),
@@ -148,7 +150,7 @@ final class CutoverExporter
 		$omitted = [];
 		$dataset = [
 			'format' => CutoverValidator::FORMAT,
-			'version' => 23,
+			'version' => 24,
 			'instance_url' => $instanceUrl,
 			'accounts' => $this->accounts,
 		];
@@ -261,6 +263,8 @@ final class CutoverExporter
 		$counts['atproto_remote_records'] = count($dataset['atproto_remote_records']);
 		$dataset['atproto_remote_accounts'] = $this->exportAtprotoRemoteAccounts($omitted);
 		$counts['atproto_remote_accounts'] = count($dataset['atproto_remote_accounts']);
+		$dataset['remote_posts'] = $this->exportRemotePosts($omitted);
+		$counts['remote_posts'] = count($dataset['remote_posts']);
 		if ($this->atprotoInbound === null) {
 			$omitted[] = 'atproto_sync_checkpoints';
 		}
@@ -1556,6 +1560,52 @@ final class CutoverExporter
 			$rows[] = [
 				'activity_id' => $claim['activity_id'],
 				'seen_at' => Time::format($claim['seen_at']),
+			];
+		}
+
+		return $rows;
+	}
+
+	/**
+	 * @param list<string> $omitted
+	 * @return list<array<string, mixed>>
+	 */
+	private function exportRemotePosts(array &$omitted): array
+	{
+		if ($this->remotePosts === null) {
+			$omitted[] = 'remote_posts';
+
+			return [];
+		}
+		$posts = $this->remotePosts->allForExport();
+		$activityIds = array_map(static fn ($post): string => $post->activityId, $posts);
+		$attachmentIds = $activityIds === [] ? [] : $this->remotePosts->attachmentIdsFor($activityIds);
+		$altTexts = $activityIds === [] ? [] : $this->remotePosts->attachmentAltTextsFor($activityIds);
+		$mediaUrls = $activityIds === [] ? [] : $this->remotePosts->mediaUrlsFor($activityIds);
+
+		$rows = [];
+		foreach ($posts as $post) {
+			$rows[] = [
+				'activity_id' => $post->activityId,
+				'object_id' => $post->objectId,
+				'object_author_id' => $post->objectAuthorId,
+				'actor_id' => $post->actorId,
+				'kind' => $post->kind->value,
+				'object_type' => $post->objectType->value,
+				'metadata' => $post->metadata?->toArray(),
+				'content' => $post->content,
+				'content_warning' => $post->contentWarning,
+				'published_at' => Time::format($post->publishedAt),
+				'quoted_object_id' => $post->quotedObjectId,
+				'in_reply_to_id' => $post->inReplyToId,
+				'audience' => $post->audience?->value,
+				'updated_at' => $post->updatedAt === null ? null : Time::format($post->updatedAt),
+				'deleted_at' => $post->deletedAt === null ? null : Time::format($post->deletedAt),
+				'reply_policy' => $post->replyPolicy?->toArray(),
+				'hashtags' => $post->hashtags,
+				'attachment_ids' => $attachmentIds[$post->activityId] ?? [],
+				'attachment_alt_texts' => $altTexts[$post->activityId] ?? [],
+				'media_urls' => $mediaUrls[$post->activityId] ?? [],
 			];
 		}
 

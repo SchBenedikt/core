@@ -59,7 +59,7 @@ final class MigrationInventoryTest extends TestCase
 
 	public function testEveryFeatureNamesItsOwnerAndValidationLevel(): void
 	{
-		$levels = ['v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16', 'v17', 'v18', 'v19', 'v20', 'v21', 'v22', 'v23', 'inventory-only'];
+		$levels = ['v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8', 'v9', 'v10', 'v11', 'v12', 'v13', 'v14', 'v15', 'v16', 'v17', 'v18', 'v19', 'v20', 'v21', 'v22', 'v23', 'v24', 'inventory-only'];
 
 		foreach (MigrationInventory::entries() as $entry) {
 			self::assertContains($entry['owner'], [MigrationInventory::OWNER_CORE, MigrationInventory::OWNER_HOST]);
@@ -123,6 +123,7 @@ final class MigrationInventoryTest extends TestCase
 		self::assertSame('v21', $byFeature['queue']['validation'], 'queue');
 		self::assertSame('v22', $byFeature['favourites']['validation'], 'favourites');
 		self::assertSame('v23', $byFeature['attachments']['validation'], 'attachments');
+		self::assertSame('v24', $byFeature['remote_posts']['validation'], 'remote_posts');
 
 		self::assertSame('supported', $byFeature['quotes']['status']);
 		self::assertNull($byFeature['quotes']['gap_issue']);

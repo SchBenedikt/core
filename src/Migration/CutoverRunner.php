@@ -15,6 +15,7 @@ use AlohaSocial\Core\Domain\Atproto\Pds\PdsRepository;
 use AlohaSocial\Core\Domain\Collection\MediaCollectionRepository;
 use AlohaSocial\Core\Domain\Federation\AccountMoveRepository;
 use AlohaSocial\Core\Domain\Federation\ActivityLog;
+use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\BlockRepository;
 use AlohaSocial\Core\Domain\Federation\FollowerRepository;
 use AlohaSocial\Core\Domain\Federation\FollowingRepository;
@@ -105,6 +106,7 @@ final class CutoverRunner
 		?AtprotoPublicationRepository $atprotoPublications = null,
 		?AtprotoInboundRepository $atprotoInbound = null,
 		?AccountMoveRepository $accountMoves = null,
+		?RemotePostRepository $remotePosts = null,
 	) {
 		if ($accounts instanceof CutoverAccountSource) {
 			$localUserIds ??= $accounts->localUserIds();
@@ -145,6 +147,7 @@ final class CutoverRunner
 			$recommendations,
 			$atprotoPublications,
 			$atprotoInbound,
+			$remotePosts,
 		);
 		$this->exporter = new CutoverExporter(
 			$instanceUrl,
@@ -181,6 +184,7 @@ final class CutoverRunner
 			$accountMoves,
 			$activityLog,
 			$queue,
+			$remotePosts,
 		);
 	}
 

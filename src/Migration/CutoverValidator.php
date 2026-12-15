@@ -271,6 +271,13 @@ use function trim;
  * posts and stories reference attachments directly). Version-22
  * exports validate exactly as before (null there still fails).
  *
+ * Version 24 adds `remote_posts`: cached federated posts and
+ * boosts with their typed metadata, reply policy, hashtags,
+ * attachment links and advertised media URLs, so the cached
+ * federation slice survives the move instead of being refetched
+ * (or lost for peers that no longer answer). Version-23 exports
+ * validate exactly as before.
+ *
  * Version 4 adds `polls` (one poll per known post, with the domain's
  * option-count/title/count rules) and `post_pins` (known user and
  * post per pin, explicit positions contiguous from one per user, so
@@ -302,7 +309,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23];
+	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -569,6 +576,10 @@ final class CutoverValidator
 
 			if ($version >= 22) {
 				$this->validateVersionTwentyTwo($dataset, $violations, $postIds, $accountKeys, $counts);
+			}
+
+			if ($version >= 24) {
+				$this->validateVersionTwentyFour($dataset, $violations, $counts);
 			}
 
 			$this->validateCounts($dataset, $violations, $counts);
@@ -7233,6 +7244,200 @@ final class CutoverValidator
 			);
 		}
 		$favouritePairs[$pair] = true;
+	}
+
+	/**
+	 * Version 24 section: cached remote posts and boosts. The row
+	 * mirrors the RemotePost domain shape; nested metadata/policy
+	 * payloads are shape-checked shallowly (their own value objects
+	 * re-validate at import). Activity ids are unique (the
+	 * idempotence key); object ids may repeat across boosts.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, int> $counts
+	 */
+	private function validateVersionTwentyFour(
+		array $dataset,
+		array &$violations,
+		array &$counts,
+	): void
+	{
+		/** @var array<string, true> $activityIds */
+		$activityIds = [];
+		$remotePostRows = 0;
+		foreach ($this->optionalRecords($dataset, 'remote_posts') as $index => $entry) {
+			$remotePostRows++;
+			$this->validateRemotePost(
+				$this->record($entry, 'remote_posts[' . $index . ']'),
+				'remote_posts[' . $index . ']',
+				$violations,
+				$activityIds,
+			);
+		}
+
+		$counts['remote_posts'] = $remotePostRows;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $activityIds
+	 */
+	private function validateRemotePost(
+		array $row,
+		string $record,
+		array &$violations,
+		array &$activityIds,
+	): void
+	{
+		$activityId = $this->requiredString($row, 'activity_id', $record);
+		$objectId = $this->requiredString($row, 'object_id', $record);
+		$actorId = $this->requiredString($row, 'actor_id', $record);
+		$kind = $this->requiredString($row, 'kind', $record);
+		$objectType = $this->requiredString($row, 'object_type', $record);
+		$contentWarning = $this->nullableString($row, 'content_warning', $record);
+		$publishedValue = $this->requiredString($row, 'published_at', $record);
+		$objectAuthorId = $this->nullableString($row, 'object_author_id', $record);
+		$quotedObjectId = $this->nullableString($row, 'quoted_object_id', $record);
+		$inReplyToId = $this->nullableString($row, 'in_reply_to_id', $record);
+		$audience = $this->nullableString($row, 'audience', $record);
+		$updatedValue = $this->nullableString($row, 'updated_at', $record);
+		$deletedValue = $this->nullableString($row, 'deleted_at', $record);
+
+		$this->checkLength($record, 'activity_id', $activityId, 512, $violations);
+		$this->checkLength($record, 'object_id', $objectId, 512, $violations);
+		$this->checkLength($record, 'actor_id', $actorId, 255, $violations);
+		if ($objectAuthorId !== null) {
+			$this->checkLength($record, 'object_author_id', $objectAuthorId, 512, $violations);
+		}
+		if ($quotedObjectId !== null) {
+			$this->checkLength($record, 'quoted_object_id', $quotedObjectId, 512, $violations);
+		}
+		if ($inReplyToId !== null) {
+			$this->checkLength($record, 'in_reply_to_id', $inReplyToId, 512, $violations);
+		}
+		if ($contentWarning !== null) {
+			$this->checkLength($record, 'content_warning', $contentWarning, 255, $violations);
+		}
+
+		if (!in_array($kind, ['post', 'boost'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'kind',
+				'Unsupported remote post kind.',
+				'post or boost',
+				$kind,
+			);
+		}
+		if (!in_array($objectType, ['note', 'article', 'page', 'question', 'event', 'audio', 'video'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'object_type',
+				'Unsupported remote object type.',
+				'note, article, page, question, event, audio or video',
+				$objectType,
+			);
+		}
+		if ($audience !== null && !in_array($audience, ['public', 'unlisted', 'followers', 'direct'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'audience',
+				'Unsupported remote post audience.',
+				'public, unlisted, followers or direct',
+				$audience,
+			);
+		}
+
+		$this->timestamp($publishedValue, $record, 'published_at', $violations);
+		if ($updatedValue !== null) {
+			$this->timestamp($updatedValue, $record, 'updated_at', $violations);
+		}
+		if ($deletedValue !== null) {
+			$this->timestamp($deletedValue, $record, 'deleted_at', $violations);
+		}
+
+		$metadata = $row['metadata'] ?? null;
+		if ($metadata !== null && !is_array($metadata)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'metadata',
+				'Remote object metadata must be an object when present.',
+				'an object or null',
+				gettype($metadata),
+			);
+		}
+		$replyPolicy = $row['reply_policy'] ?? null;
+		if ($replyPolicy !== null) {
+			if (!is_array($replyPolicy)) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'reply_policy',
+					'A remote reply policy must be an object when present.',
+					'an object or null',
+					gettype($replyPolicy),
+				);
+			} else {
+				foreach (['automaticApproval', 'manualApproval'] as $approvalField) {
+					$entries = $replyPolicy[$approvalField] ?? [];
+					if (!is_array($entries) || !array_is_list($entries)) {
+						$violations[] = new MigrationViolation(
+							$record,
+							'reply_policy',
+							'A remote reply policy list must be a list when present.',
+							'a list of entries',
+							is_array($entries) ? 'not a list' : gettype($entries),
+						);
+					}
+				}
+			}
+		}
+
+		foreach (['hashtags', 'attachment_ids', 'media_urls'] as $listField) {
+			$entries = $row[$listField] ?? [];
+			if (!is_array($entries) || !array_is_list($entries)) {
+				$violations[] = new MigrationViolation(
+					$record,
+					$listField,
+					'Remote post list fields must be lists.',
+					'a list of strings',
+					is_array($entries) ? 'not a list' : gettype($entries),
+				);
+			} else {
+				foreach ($entries as $entryIndex => $entryValue) {
+					if (!is_string($entryValue)) {
+						$violations[] = new MigrationViolation(
+							$record . '.' . $listField . '[' . $entryIndex . ']',
+							$listField,
+							'Remote post list entries must be strings.',
+							'a string',
+							gettype($entryValue),
+						);
+					}
+				}
+			}
+		}
+		$altTexts = $row['attachment_alt_texts'] ?? null;
+		if ($altTexts !== null && !is_array($altTexts)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'attachment_alt_texts',
+				'Attachment alt texts must be a map when present.',
+				'a map of attachment id to alt text',
+				gettype($altTexts),
+			);
+		}
+
+		if (array_key_exists($activityId, $activityIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'activity_id',
+				'Duplicate remote post activity id in the export.',
+				'unique activity id',
+				$activityId,
+			);
+		}
+		$activityIds[$activityId] = true;
 	}
 
 	/**
