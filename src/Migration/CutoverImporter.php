@@ -41,6 +41,12 @@ use AlohaSocial\Core\Domain\Post\Favourite;
 use AlohaSocial\Core\Domain\Post\FavouriteRepository;
 use AlohaSocial\Core\Domain\Post\Poll;
 use AlohaSocial\Core\Domain\Post\PollOption;
+use AlohaSocial\Core\Domain\Notification\Notification;
+use AlohaSocial\Core\Domain\Notification\NotificationPolicyAction;
+use AlohaSocial\Core\Domain\Notification\NotificationRecordStatus;
+use AlohaSocial\Core\Domain\Notification\NotificationRepository;
+use AlohaSocial\Core\Domain\Notification\NotificationSenderCategory;
+use AlohaSocial\Core\Domain\Notification\NotificationType;
 use AlohaSocial\Core\Domain\Timeline\AccountList;
 use AlohaSocial\Core\Domain\Timeline\AccountListRepository;
 use AlohaSocial\Core\Domain\Timeline\FollowedHashtagRepository;
@@ -159,6 +165,7 @@ final class CutoverImporter
 		'account_lists',
 		'account_list_members',
 		'followed_hashtags',
+		'notifications',
 	];
 
 	public function __construct(
@@ -181,6 +188,7 @@ final class CutoverImporter
 		private readonly ?MuteRepository $mutes = null,
 		private readonly ?AccountListRepository $accountLists = null,
 		private readonly ?FollowedHashtagRepository $followedHashtags = null,
+		private readonly ?NotificationRepository $notifications = null,
 	) {
 	}
 
@@ -255,6 +263,7 @@ final class CutoverImporter
 			'account_lists',
 			'account_list_members',
 			'followed_hashtags',
+			'notifications',
 		];
 		$imported = array_fill_keys($sections, 0);
 		$skipped = array_fill_keys($sections, 0);
@@ -358,6 +367,7 @@ final class CutoverImporter
 		$listsDeferred = $this->importAccountLists($dataset, $imported, $skipped, $conflicts);
 		$listMembersDeferred = $this->importListMembers($dataset, $imported, $skipped);
 		$followedHashtagsDeferred = $this->importFollowedHashtags($dataset, $imported, $skipped, $conflicts);
+		$notificationsDeferred = $this->importNotifications($dataset, $imported, $skipped, $conflicts);
 
 		$extraDeferred = [];
 		if ($identityDeferred) {
@@ -436,6 +446,9 @@ final class CutoverImporter
 		}
 		if ($followedHashtagsDeferred && array_key_exists('followed_hashtags', $dataset)) {
 			$extraDeferred[] = 'followed_hashtags';
+		}
+		if ($notificationsDeferred && array_key_exists('notifications', $dataset)) {
+			$extraDeferred[] = 'notifications';
 		}
 
 		$report = new CutoverImportReport(
@@ -2141,6 +2154,81 @@ final class CutoverImporter
 				$skipped['followed_hashtags']++;
 			} else {
 				$conflicts[] = 'Followed hashtag ' . $userId . ' #' . $tag . ' already exists with a different follow time.';
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Import notifications. The export row is the domain shape
+	 * (including the sender-policy snapshot); status compares
+	 * effectively, so a pre-policy stored row (null status) equals
+	 * an exported `visible`. Unknown enum values conflict rather
+	 * than being coerced.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importNotifications(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'notifications');
+		if ($this->notifications === null) {
+			return $rows !== [];
+		}
+
+		foreach ($rows as $row) {
+			$type = NotificationType::tryFrom((string) ($row['type'] ?? ''));
+			$statusRaw = $row['status'] ?? null;
+			$status = is_string($statusRaw) ? NotificationRecordStatus::tryFrom($statusRaw) : null;
+			$categoryRaw = $row['policy_category'] ?? null;
+			$category = is_string($categoryRaw) ? NotificationSenderCategory::tryFrom($categoryRaw) : null;
+			$actionRaw = $row['policy_action'] ?? null;
+			$action = is_string($actionRaw) ? NotificationPolicyAction::tryFrom($actionRaw) : null;
+			if (
+				$type === null
+				|| (is_string($statusRaw) && $status === null)
+				|| (is_string($categoryRaw) && $category === null)
+				|| (is_string($actionRaw) && $action === null)
+			) {
+				$conflicts[] = 'Notification ' . (string) ($row['id'] ?? '?') . ' has an unknown type, status or policy value.';
+
+				continue;
+			}
+			$notification = new Notification(
+				(string) $row['id'],
+				(string) $row['recipient_id'],
+				(string) $row['actor_id'],
+				$type,
+				isset($row['post_id']) && is_string($row['post_id']) ? $row['post_id'] : null,
+				Time::parse((string) $row['created_at']),
+				readAt: isset($row['read_at']) && is_string($row['read_at']) ? Time::parse($row['read_at']) : null,
+				status: $status,
+				conversationId: isset($row['conversation_id']) && is_string($row['conversation_id']) ? $row['conversation_id'] : null,
+				policyCategory: $category,
+				policyAction: $action,
+			);
+			$existing = $this->notifications->find($notification->id);
+			if ($existing === null) {
+				$this->notifications->insert($notification);
+				$imported['notifications']++;
+			} elseif (
+				$existing->recipientId === $notification->recipientId
+				&& $existing->actorId === $notification->actorId
+				&& $existing->type === $notification->type
+				&& $existing->postId === $notification->postId
+				&& Time::format($existing->createdAt) === Time::format($notification->createdAt)
+				&& $this->sameNullableTime($existing->readAt, $notification->readAt)
+				&& $existing->effectiveStatus() === $notification->effectiveStatus()
+				&& $existing->conversationId === $notification->conversationId
+				&& $existing->policyCategory === $notification->policyCategory
+				&& $existing->policyAction === $notification->policyAction
+			) {
+				$skipped['notifications']++;
+			} else {
+				$conflicts[] = 'Notification ' . $notification->id . ' already exists with different fields.';
 			}
 		}
 

@@ -26,6 +26,15 @@ use AlohaSocial\Core\Domain\Federation\MuteRepository;
 use AlohaSocial\Core\Domain\Federation\MuteSchema;
 use AlohaSocial\Core\Domain\Federation\PdoBlockRepository;
 use AlohaSocial\Core\Domain\Federation\PdoMuteRepository;
+use AlohaSocial\Core\Domain\Notification\InMemoryNotificationRepository;
+use AlohaSocial\Core\Domain\Notification\Notification;
+use AlohaSocial\Core\Domain\Notification\NotificationPolicyAction;
+use AlohaSocial\Core\Domain\Notification\NotificationRecordStatus;
+use AlohaSocial\Core\Domain\Notification\NotificationRepository;
+use AlohaSocial\Core\Domain\Notification\NotificationSchema;
+use AlohaSocial\Core\Domain\Notification\NotificationSenderCategory;
+use AlohaSocial\Core\Domain\Notification\NotificationType;
+use AlohaSocial\Core\Domain\Notification\PdoNotificationRepository;
 use AlohaSocial\Core\Domain\Timeline\AccountList;
 use AlohaSocial\Core\Domain\Timeline\AccountListRepository;
 use AlohaSocial\Core\Domain\Timeline\AccountListSchema;
@@ -670,7 +679,7 @@ final class CutoverImporterTest extends TestCase
 		return $dataset;
 	}
 
-	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository}> */
+	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository, NotificationRepository}> */
 	public static function v2Worlds(): array
 	{
 		$pdo = new PDO('sqlite::memory:');
@@ -693,6 +702,7 @@ final class CutoverImporterTest extends TestCase
 		MuteSchema::create($connection);
 		AccountListSchema::create($connection);
 		FollowedHashtagSchema::create($connection);
+		NotificationSchema::create($connection);
 		$clock = new FrozenClock(new DateTimeImmutable('2026-11-11T10:00:00Z'));
 
 		return [
@@ -715,6 +725,7 @@ final class CutoverImporterTest extends TestCase
 				new InMemoryMuteRepository(),
 				new InMemoryAccountListRepository(),
 				new InMemoryFollowedHashtagRepository(),
+				new InMemoryNotificationRepository(),
 			],
 			'pdo' => [
 				new PdoPdsRepository($connection),
@@ -735,6 +746,7 @@ final class CutoverImporterTest extends TestCase
 				new PdoMuteRepository($connection),
 				new PdoAccountListRepository($connection),
 				new PdoFollowedHashtagRepository($connection),
+				new PdoNotificationRepository($connection),
 			],
 		];
 	}
@@ -1267,6 +1279,92 @@ final class CutoverImporterTest extends TestCase
 		$dataset['counts']['account_lists'] = 1;
 		$dataset['counts']['account_list_members'] = 1;
 		$dataset['counts']['followed_hashtags'] = 1;
+
+		return $dataset;
+	}
+
+	#[DataProvider('v2Worlds')]
+	public function testV7SectionsImportThroughTheirPorts(PdsRepository $pds, ?Connection $connection, PostRepository $posts, FollowerRepository $followers, FollowingRepository $following, ActivityLog $activityLog, JobQueue $queue, PostRevisionRepository $revisions, AttachmentRepository $media, ReactionRepository $reactions, FavouriteRepository $favourites, BoostRepository $boosts, BookmarkRepository $bookmarks, PostPinRepository $postPins, BlockRepository $blocks, MuteRepository $mutes, AccountListRepository $accountLists, FollowedHashtagRepository $followedHashtags, NotificationRepository $notifications): void
+	{
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications);
+		$dataset = $this->v7Dataset();
+
+		$report = $importer->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted(), json_encode($report->conflicts));
+		self::assertSame(1, $report->imported['notifications'] ?? null);
+		$stored = $notifications->find('notif-1');
+		self::assertNotNull($stored);
+		self::assertSame(NotificationType::Mention, $stored->type);
+		self::assertSame(NotificationRecordStatus::Visible, $stored->effectiveStatus());
+		self::assertSame(NotificationSenderCategory::Follower, $stored->policyCategory);
+		self::assertSame(NotificationPolicyAction::Allow, $stored->policyAction);
+
+		$second = $importer->importJson($this->encode($dataset));
+		self::assertTrue($second->accepted());
+		self::assertSame(1, $second->skipped['notifications'] ?? null);
+	}
+
+	public function testV7SectionsStayDeferredWithoutPorts(): void
+	{
+		$report = $this->importer(new InMemoryPdsRepository(), null)->importJson($this->encode($this->v7Dataset()));
+
+		self::assertTrue($report->accepted());
+		self::assertContains('notifications', $report->deferredSections);
+	}
+
+	public function testAConflictingNotificationRollsBackWithARunner(): void
+	{
+		[$pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications] = self::v2Worlds()['pdo'];
+		assert($connection instanceof Connection);
+		$notifications->insert(new Notification('notif-1', 'alice', 'https://remote.example/users/mallory', NotificationType::Mention, 'post-1', Time::parse('2026-11-11T13:00:00Z')));
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications);
+
+		$report = $importer->importJson($this->encode($this->v7Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertTrue($report->rolledBack);
+		self::assertNull($posts->find('post-1'));
+		self::assertSame('https://remote.example/users/mallory', $notifications->find('notif-1')?->actorId);
+	}
+
+	public function testAConflictingNotificationIsReportedWithoutARunner(): void
+	{
+		$notifications = new InMemoryNotificationRepository();
+		$notifications->insert(new Notification('notif-1', 'alice', 'https://remote.example/users/bob', NotificationType::Follow, null, Time::parse('2026-11-11T13:00:00Z')));
+		$blocks = new InMemoryBlockRepository();
+		$importer = new CutoverImporter(new CutoverValidator(), new InMemoryPdsRepository(), null, new InMemoryPostRepository(), null, null, null, null, null, null, null, null, null, null, null, $blocks, null, null, null, $notifications);
+
+		$report = $importer->importJson($this->encode($this->v7Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertSame(CutoverImportReport::STATUS_CONFLICT, $report->status());
+		self::assertNotNull($blocks->findByActor('alice', 'https://remote.example/users/bob'));
+		self::assertSame(NotificationType::Follow, $notifications->find('notif-1')?->type);
+	}
+
+	/**
+	 * The v6 dataset extended with one notification.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function v7Dataset(): array
+	{
+		$dataset = $this->v6Dataset();
+		$dataset['notifications'] = [[
+			'id' => 'notif-1',
+			'recipient_id' => 'alice',
+			'actor_id' => 'https://remote.example/users/bob',
+			'type' => 'mention',
+			'post_id' => 'post-1',
+			'created_at' => '2026-11-11T13:00:00Z',
+			'read_at' => null,
+			'status' => 'visible',
+			'conversation_id' => null,
+			'policy_category' => 'follower',
+			'policy_action' => 'allow',
+		]];
+		$dataset['counts']['notifications'] = 1;
 
 		return $dataset;
 	}
