@@ -332,7 +332,7 @@ final class Routes
 				handler: CreatePostHandler::class,
 				requiresAuth: true,
 				rateLimit: '30/900',
-				summary: 'Write a post; `post_as` publishes it as a team account the writer belongs to.',
+				summary: 'Write a post, optionally with a `poll`; `post_as` publishes it as a team account the writer belongs to.',
 			),
 			new Route(
 				name: 'teams.list',

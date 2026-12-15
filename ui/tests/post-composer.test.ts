@@ -335,4 +335,79 @@ describe('PostComposer', () => {
 		expect(postCalls(bridge)).toHaveLength(0);
 	});
 
+	it('blocks submit for an incomplete poll', async () => {
+		const bridge = new FakeHostBridge({
+			user: { id: 'alice', handle: 'alice' },
+			responses: {
+				'POST /api/v1/posts': createdResponse(),
+			},
+		});
+		const wrapper = mountComposer(bridge);
+		await flushPromises();
+
+		await wrapper.get('textarea').setValue('Vote please');
+		await wrapper.findAll('input[type="checkbox"]')[1]!.setValue(true);
+		await flushPromises();
+
+		expect(wrapper.text()).toContain('A poll needs 2 to 4 options');
+		expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined();
+		await wrapper.get('form').trigger('submit');
+		await flushPromises();
+		expect(postCalls(bridge)).toHaveLength(0);
+	});
+
+	it('sends the poll options, flags and expiry', async () => {
+		const bridge = new FakeHostBridge({
+			user: { id: 'alice', handle: 'alice' },
+			responses: {
+				'POST /api/v1/posts': createdResponse(),
+			},
+		});
+		const wrapper = mountComposer(bridge);
+		await flushPromises();
+
+		await wrapper.findAll('input[type="checkbox"]')[1]!.setValue(true);
+		await flushPromises();
+		const optionInputs = wrapper.findAll('input[type="text"]');
+		await optionInputs[0]!.setValue('Yes');
+		await optionInputs[1]!.setValue('No');
+		await wrapper.get('.aloha-composer__poll-add').trigger('click');
+		await wrapper.findAll('input[type="text"]')[2]!.setValue('Maybe');
+		// Multiple choice + hide totals checkboxes follow the Add poll toggle.
+		await wrapper.findAll('input[type="checkbox"]')[2]!.setValue(true);
+		await wrapper.findAll('select')[0]!.setValue('86400');
+
+		await wrapper.get('textarea').setValue('Vote please');
+		await wrapper.get('form').trigger('submit');
+		await flushPromises();
+
+		expect(postCalls(bridge)).toHaveLength(1);
+		expect(postCalls(bridge)[0]?.body).toMatchObject({
+			content: 'Vote please',
+			poll: {
+				options: ['Yes', 'No', 'Maybe'],
+				multiple: true,
+				hide_totals: false,
+				expires_in: 86400,
+			},
+		});
+		expect(wrapper.emitted('created')).toHaveLength(1);
+	});
+
+	it('removes a poll option again', async () => {
+		const bridge = new FakeHostBridge({
+			user: { id: 'alice', handle: 'alice' },
+		});
+		const wrapper = mountComposer(bridge);
+		await flushPromises();
+
+		await wrapper.findAll('input[type="checkbox"]')[1]!.setValue(true);
+		await flushPromises();
+		await wrapper.get('.aloha-composer__poll-add').trigger('click');
+		expect(wrapper.findAll('input[type="text"]')).toHaveLength(3);
+
+		await wrapper.get('[aria-label="Remove poll option 3"]').trigger('click');
+		expect(wrapper.findAll('input[type="text"]')).toHaveLength(2);
+	});
+
 });

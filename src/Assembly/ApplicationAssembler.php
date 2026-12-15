@@ -1649,7 +1649,7 @@ final class ApplicationAssembler
 			->with(AtprotoMigrationHandler::class, static fn (): AtprotoMigrationHandler => new AtprotoMigrationHandler($pdsMigrations))
 			->with(InstanceHandler::class, static fn (): InstanceHandler => new InstanceHandler($instance))
 			->with(CapabilitiesHandler::class, static fn (): CapabilitiesHandler => new CapabilitiesHandler($capabilities))
-			->with(CreatePostHandler::class, static fn (): CreatePostHandler => new CreatePostHandler($postService, $mediaService, $userPreferenceService, $aiContentService))
+			->with(CreatePostHandler::class, static fn (): CreatePostHandler => new CreatePostHandler($postService, $mediaService, $userPreferenceService, $aiContentService, $clock))
 			->with(TeamsHandler::class, static fn (): TeamsHandler => new TeamsHandler($teamService))
 			->with(ComposeTagHandler::class, static fn (): ComposeTagHandler => new ComposeTagHandler($photoTagService))
 			->with(ComposeUntagMeHandler::class, static fn (): ComposeUntagMeHandler => new ComposeUntagMeHandler($photoTagService))
