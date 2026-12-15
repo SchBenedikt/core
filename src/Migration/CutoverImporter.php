@@ -18,6 +18,18 @@ use AlohaSocial\Core\Domain\Atproto\Pds\PdsPlcOperation;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRecord;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRepository;
 use AlohaSocial\Core\Domain\Federation\ActivityLog;
+use AlohaSocial\Core\Domain\Moderation\HeldPost;
+use AlohaSocial\Core\Domain\Moderation\HeldPostRepository;
+use AlohaSocial\Core\Domain\Moderation\HeldPostStatus;
+use AlohaSocial\Core\Domain\Moderation\ModerationAction;
+use AlohaSocial\Core\Domain\Moderation\ModerationActionKind;
+use AlohaSocial\Core\Domain\Moderation\ModerationActionRepository;
+use AlohaSocial\Core\Domain\Moderation\ModerationDecision;
+use AlohaSocial\Core\Domain\Moderation\Report;
+use AlohaSocial\Core\Domain\Moderation\ReportReason;
+use AlohaSocial\Core\Domain\Moderation\ReportRepository;
+use AlohaSocial\Core\Domain\Moderation\ReportStatus;
+use AlohaSocial\Core\Domain\Moderation\ReportTargetType;
 use AlohaSocial\Core\Domain\Federation\AccountMove;
 use AlohaSocial\Core\Domain\Federation\AccountMoveDirection;
 use AlohaSocial\Core\Domain\Federation\AccountMoveRepository;
@@ -197,6 +209,9 @@ final class CutoverImporter
 		'media_collection_items',
 		'keyword_filters',
 		'account_moves',
+		'reports',
+		'moderation_actions',
+		'held_posts',
 	];
 
 	public function __construct(
@@ -225,6 +240,9 @@ final class CutoverImporter
 		private readonly ?MediaCollectionRepository $mediaCollections = null,
 		private readonly ?FilterRuleRepository $filterRules = null,
 		private readonly ?AccountMoveRepository $accountMoves = null,
+		private readonly ?ReportRepository $reports = null,
+		private readonly ?ModerationActionRepository $moderationActions = null,
+		private readonly ?HeldPostRepository $heldPosts = null,
 	) {
 	}
 
@@ -309,6 +327,9 @@ final class CutoverImporter
 			'media_collection_items',
 			'keyword_filters',
 			'account_moves',
+			'reports',
+			'moderation_actions',
+			'held_posts',
 		];
 		$imported = array_fill_keys($sections, 0);
 		$skipped = array_fill_keys($sections, 0);
@@ -422,6 +443,9 @@ final class CutoverImporter
 		$mediaCollectionItemsDeferred = $this->importMediaCollectionItems($dataset, $imported, $skipped, $conflicts);
 		$keywordFiltersDeferred = $this->importKeywordFilters($dataset, $imported, $skipped, $conflicts);
 		$accountMovesDeferred = $this->importAccountMoves($dataset, $imported, $skipped, $conflicts);
+		$reportsDeferred = $this->importReports($dataset, $imported, $skipped, $conflicts);
+		$moderationActionsDeferred = $this->importModerationActions($dataset, $imported, $skipped, $conflicts);
+		$heldPostsDeferred = $this->importHeldPosts($dataset, $imported, $skipped, $conflicts);
 
 		$extraDeferred = [];
 		if ($identityDeferred) {
@@ -530,6 +554,15 @@ final class CutoverImporter
 		}
 		if ($accountMovesDeferred && array_key_exists('account_moves', $dataset)) {
 			$extraDeferred[] = 'account_moves';
+		}
+		if ($reportsDeferred && array_key_exists('reports', $dataset)) {
+			$extraDeferred[] = 'reports';
+		}
+		if ($moderationActionsDeferred && array_key_exists('moderation_actions', $dataset)) {
+			$extraDeferred[] = 'moderation_actions';
+		}
+		if ($heldPostsDeferred && array_key_exists('held_posts', $dataset)) {
+			$extraDeferred[] = 'held_posts';
 		}
 
 		$report = new CutoverImportReport(
@@ -3010,6 +3043,233 @@ final class CutoverImporter
 				$skipped['account_moves']++;
 			} else {
 				$conflicts[] = 'Account move ' . $move->eventId . ' already exists with different fields.';
+			}
+		}
+
+		return $deferred;
+	}
+
+	/**
+	 * Import moderation reports. The export row is the domain
+	 * shape (including decision/resolution and evidence); a
+	 * stored report with different fields conflicts instead of
+	 * being overwritten — moderation history must not silently
+	 * change on a cutover. Unknown enum values conflict.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importReports(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'reports');
+		if ($this->reports === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$targetType = ReportTargetType::tryFrom((string) ($row['target_type'] ?? ''));
+			$reason = ReportReason::tryFrom((string) ($row['reason'] ?? ''));
+			$status = ReportStatus::tryFrom((string) ($row['status'] ?? ''));
+			$decisionRaw = $row['decision'] ?? null;
+			$decision = is_string($decisionRaw) ? ModerationDecision::tryFrom($decisionRaw) : null;
+			if (
+				$targetType === null || $reason === null || $status === null
+				|| (is_string($decisionRaw) && $decision === null)
+			) {
+				$conflicts[] = 'Report ' . (string) ($row['id'] ?? '?') . ' has an unknown target type, reason, status or decision.';
+
+				continue;
+			}
+			try {
+				$report = new Report(
+					(string) $row['id'],
+					(string) $row['reporter_id'],
+					$targetType,
+					(string) $row['target_id'],
+					$reason,
+					isset($row['comment']) && is_string($row['comment']) ? $row['comment'] : null,
+					$this->stringList($row['evidence'] ?? null),
+					$status,
+					$decision,
+					isset($row['moderator_id']) && is_string($row['moderator_id']) ? $row['moderator_id'] : null,
+					isset($row['resolution']) && is_string($row['resolution']) ? $row['resolution'] : null,
+					Time::parse((string) $row['created_at']),
+					Time::parse((string) $row['updated_at']),
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = $this->reports->find($report->id);
+			if ($existing === null) {
+				$this->reports->insert($report);
+				$imported['reports']++;
+			} elseif (
+				$existing->reporterId === $report->reporterId
+				&& $existing->targetType === $report->targetType
+				&& $existing->targetId === $report->targetId
+				&& $existing->reason === $report->reason
+				&& $existing->comment === $report->comment
+				&& $existing->evidence === $report->evidence
+				&& $existing->status === $report->status
+				&& $existing->decision === $report->decision
+				&& $existing->moderatorId === $report->moderatorId
+				&& $existing->resolution === $report->resolution
+				&& Time::format($existing->createdAt) === Time::format($report->createdAt)
+				&& Time::format($existing->updatedAt) === Time::format($report->updatedAt)
+			) {
+				$skipped['reports']++;
+			} else {
+				$conflicts[] = 'Report ' . $report->id . ' already exists with different fields.';
+			}
+		}
+
+		return $deferred;
+	}
+
+	/**
+	 * Import moderation actions (the durable audit trail). A
+	 * stored action with different fields — including reversal
+	 * stamps — conflicts; reversal history must not rewind.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importModerationActions(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'moderation_actions');
+		if ($this->moderationActions === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$kind = ModerationActionKind::tryFrom((string) ($row['kind'] ?? ''));
+			if ($kind === null) {
+				$conflicts[] = 'Moderation action ' . (string) ($row['id'] ?? '?') . ' has an unknown kind.';
+
+				continue;
+			}
+			try {
+				$action = new ModerationAction(
+					(string) $row['id'],
+					$kind,
+					(string) $row['target'],
+					isset($row['report_id']) && is_string($row['report_id']) ? $row['report_id'] : null,
+					(string) $row['moderator_id'],
+					isset($row['note']) && is_string($row['note']) ? $row['note'] : null,
+					Time::parse((string) $row['created_at']),
+					reversedAt: isset($row['reversed_at']) && is_string($row['reversed_at']) ? Time::parse($row['reversed_at']) : null,
+					reversedBy: isset($row['reversed_by']) && is_string($row['reversed_by']) ? $row['reversed_by'] : null,
+					reversalNote: isset($row['reversal_note']) && is_string($row['reversal_note']) ? $row['reversal_note'] : null,
+					publicComment: isset($row['public_comment']) && is_string($row['public_comment']) ? $row['public_comment'] : null,
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = $this->moderationActions->find($action->id);
+			if ($existing === null) {
+				$this->moderationActions->insert($action);
+				$imported['moderation_actions']++;
+			} elseif (
+				$existing->kind === $action->kind
+				&& $existing->target === $action->target
+				&& $existing->reportId === $action->reportId
+				&& $existing->moderatorId === $action->moderatorId
+				&& $existing->note === $action->note
+				&& Time::format($existing->createdAt) === Time::format($action->createdAt)
+				&& $this->sameNullableTime($existing->reversedAt, $action->reversedAt)
+				&& $existing->reversedBy === $action->reversedBy
+				&& $existing->reversalNote === $action->reversalNote
+				&& $existing->publicComment === $action->publicComment
+			) {
+				$skipped['moderation_actions']++;
+			} else {
+				$conflicts[] = 'Moderation action ' . $action->id . ' already exists with different fields.';
+			}
+		}
+
+		return $deferred;
+	}
+
+	/**
+	 * Import held posts (moderation queue with stored drafts). A
+	 * stored row with different fields conflicts; the draft
+	 * compares loosely because JSON storage does not promise key
+	 * order.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importHeldPosts(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'held_posts');
+		if ($this->heldPosts === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$status = HeldPostStatus::tryFrom((string) ($row['status'] ?? ''));
+			if ($status === null) {
+				$conflicts[] = 'Held post ' . (string) ($row['id'] ?? '?') . ' has an unknown status.';
+
+				continue;
+			}
+			$draft = [];
+			if (is_array($row['draft'] ?? null)) {
+				foreach ($row['draft'] as $key => $value) {
+					if (is_string($key)) {
+						$draft[$key] = $value;
+					}
+				}
+			}
+			try {
+				$held = new HeldPost(
+					(string) $row['id'],
+					(string) $row['author_id'],
+					$draft,
+					(string) $row['reason'],
+					$status,
+					isset($row['post_id']) && is_string($row['post_id']) ? $row['post_id'] : null,
+					Time::parse((string) $row['created_at']),
+					reviewedBy: isset($row['reviewed_by']) && is_string($row['reviewed_by']) ? $row['reviewed_by'] : null,
+					reviewedAt: isset($row['reviewed_at']) && is_string($row['reviewed_at']) ? Time::parse($row['reviewed_at']) : null,
+					reviewNote: isset($row['review_note']) && is_string($row['review_note']) ? $row['review_note'] : null,
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = $this->heldPosts->find($held->id);
+			if ($existing === null) {
+				$this->heldPosts->insert($held);
+				$imported['held_posts']++;
+			} elseif (
+				$existing->authorId === $held->authorId
+				&& $existing->draft == $held->draft
+				&& $existing->reason === $held->reason
+				&& $existing->status === $held->status
+				&& $existing->postId === $held->postId
+				&& Time::format($existing->createdAt) === Time::format($held->createdAt)
+				&& $existing->reviewedBy === $held->reviewedBy
+				&& $this->sameNullableTime($existing->reviewedAt, $held->reviewedAt)
+				&& $existing->reviewNote === $held->reviewNote
+			) {
+				$skipped['held_posts']++;
+			} else {
+				$conflicts[] = 'Held post ' . $held->id . ' already exists with different fields.';
 			}
 		}
 

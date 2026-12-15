@@ -23,6 +23,25 @@ use AlohaSocial\Core\Domain\Federation\AccountMoveSchema;
 use AlohaSocial\Core\Domain\Federation\AccountMoveState;
 use AlohaSocial\Core\Domain\Federation\InMemoryAccountMoveRepository;
 use AlohaSocial\Core\Domain\Federation\PdoAccountMoveRepository;
+use AlohaSocial\Core\Domain\Moderation\HeldPost;
+use AlohaSocial\Core\Domain\Moderation\HeldPostRepository;
+use AlohaSocial\Core\Domain\Moderation\HeldPostSchema;
+use AlohaSocial\Core\Domain\Moderation\HeldPostStatus;
+use AlohaSocial\Core\Domain\Moderation\InMemoryHeldPostRepository;
+use AlohaSocial\Core\Domain\Moderation\InMemoryModerationActionRepository;
+use AlohaSocial\Core\Domain\Moderation\InMemoryReportRepository;
+use AlohaSocial\Core\Domain\Moderation\ModerationActionRepository;
+use AlohaSocial\Core\Domain\Moderation\ModerationActionSchema;
+use AlohaSocial\Core\Domain\Moderation\ModerationDecision;
+use AlohaSocial\Core\Domain\Moderation\PdoHeldPostRepository;
+use AlohaSocial\Core\Domain\Moderation\PdoModerationActionRepository;
+use AlohaSocial\Core\Domain\Moderation\PdoReportRepository;
+use AlohaSocial\Core\Domain\Moderation\Report;
+use AlohaSocial\Core\Domain\Moderation\ReportReason;
+use AlohaSocial\Core\Domain\Moderation\ReportRepository;
+use AlohaSocial\Core\Domain\Moderation\ReportSchema;
+use AlohaSocial\Core\Domain\Moderation\ReportStatus;
+use AlohaSocial\Core\Domain\Moderation\ReportTargetType;
 use AlohaSocial\Core\Domain\Federation\Block;
 use AlohaSocial\Core\Domain\Federation\BlockRepository;
 use AlohaSocial\Core\Domain\Federation\BlockSchema;
@@ -711,7 +730,7 @@ final class CutoverImporterTest extends TestCase
 		return $dataset;
 	}
 
-	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository, NotificationRepository, ScheduledPostRepository, StoryRepository, MediaCollectionRepository, FilterRuleRepository, AccountMoveRepository}> */
+	/** @return array<string, array{PdsRepository, ?Connection, PostRepository, FollowerRepository, FollowingRepository, ActivityLog, JobQueue, PostRevisionRepository, AttachmentRepository, ReactionRepository, FavouriteRepository, BoostRepository, BookmarkRepository, PostPinRepository, BlockRepository, MuteRepository, AccountListRepository, FollowedHashtagRepository, NotificationRepository, ScheduledPostRepository, StoryRepository, MediaCollectionRepository, FilterRuleRepository, AccountMoveRepository, ReportRepository, ModerationActionRepository, HeldPostRepository}> */
 	public static function v2Worlds(): array
 	{
 		$pdo = new PDO('sqlite::memory:');
@@ -740,6 +759,9 @@ final class CutoverImporterTest extends TestCase
 		MediaCollectionSchema::create($connection);
 		FilterSchema::create($connection);
 		AccountMoveSchema::create($connection);
+		ReportSchema::create($connection);
+		ModerationActionSchema::create($connection);
+		HeldPostSchema::create($connection);
 		$clock = new FrozenClock(new DateTimeImmutable('2026-11-11T10:00:00Z'));
 
 		return [
@@ -768,6 +790,9 @@ final class CutoverImporterTest extends TestCase
 				new InMemoryMediaCollectionRepository(),
 				new InMemoryFilterRuleRepository(),
 				new InMemoryAccountMoveRepository(),
+				new InMemoryReportRepository(),
+				new InMemoryModerationActionRepository(),
+				new InMemoryHeldPostRepository(),
 			],
 			'pdo' => [
 				new PdoPdsRepository($connection),
@@ -794,6 +819,9 @@ final class CutoverImporterTest extends TestCase
 				new PdoMediaCollectionRepository($connection),
 				new PdoFilterRuleRepository($connection),
 				new PdoAccountMoveRepository($connection),
+				new PdoReportRepository($connection),
+				new PdoModerationActionRepository($connection),
+				new PdoHeldPostRepository($connection),
 			],
 		];
 	}
@@ -1883,6 +1911,127 @@ final class CutoverImporterTest extends TestCase
 			'updated_at' => '2026-11-11T13:46:00Z',
 		]];
 		$dataset['counts']['account_moves'] = 1;
+
+		return $dataset;
+	}
+
+	#[DataProvider('v2Worlds')]
+	public function testV13SectionsImportThroughTheirPorts(PdsRepository $pds, ?Connection $connection, PostRepository $posts, FollowerRepository $followers, FollowingRepository $following, ActivityLog $activityLog, JobQueue $queue, PostRevisionRepository $revisions, AttachmentRepository $media, ReactionRepository $reactions, FavouriteRepository $favourites, BoostRepository $boosts, BookmarkRepository $bookmarks, PostPinRepository $postPins, BlockRepository $blocks, MuteRepository $mutes, AccountListRepository $accountLists, FollowedHashtagRepository $followedHashtags, NotificationRepository $notifications, ScheduledPostRepository $scheduledPosts, StoryRepository $stories, MediaCollectionRepository $mediaCollections, FilterRuleRepository $filterRules, AccountMoveRepository $accountMoves, ReportRepository $reports, ModerationActionRepository $moderationActions, HeldPostRepository $heldPosts): void
+	{
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules, $accountMoves, $reports, $moderationActions, $heldPosts);
+		$dataset = $this->v13Dataset();
+
+		$report = $importer->importJson($this->encode($dataset));
+
+		self::assertTrue($report->accepted(), json_encode($report->conflicts));
+		foreach (['reports', 'moderation_actions', 'held_posts'] as $section) {
+			self::assertSame(1, $report->imported[$section] ?? null, $section);
+		}
+		$storedReport = $reports->find('report-1');
+		self::assertNotNull($storedReport);
+		self::assertSame(ModerationDecision::SilenceActor, $storedReport->decision);
+		self::assertNotNull($moderationActions->find('action-1'));
+		self::assertNotNull($heldPosts->find('held-1'));
+
+		$second = $importer->importJson($this->encode($dataset));
+		self::assertTrue($second->accepted());
+		foreach (['reports', 'moderation_actions', 'held_posts'] as $section) {
+			self::assertSame(1, $second->skipped[$section] ?? null, $section);
+		}
+	}
+
+	public function testV13SectionsStayDeferredWithoutPorts(): void
+	{
+		$report = $this->importer(new InMemoryPdsRepository(), null)->importJson($this->encode($this->v13Dataset()));
+
+		self::assertTrue($report->accepted());
+		foreach (['reports', 'moderation_actions', 'held_posts'] as $section) {
+			self::assertContains($section, $report->deferredSections, $section);
+		}
+	}
+
+	public function testAConflictingReportRollsBackWithARunner(): void
+	{
+		[$pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules, $accountMoves, $reports, $moderationActions, $heldPosts] = self::v2Worlds()['pdo'];
+		assert($connection instanceof Connection);
+		$reports->insert(new Report('report-1', 'https://remote.example/users/bob', ReportTargetType::Post, 'post-1', ReportReason::Spam, 'Reposts the same link hourly', ['https://remote.example/evidence/1'], ReportStatus::Resolved, ModerationDecision::SilenceActor, 'alice', 'A different resolution', Time::parse('2026-11-11T14:00:00Z'), Time::parse('2026-11-11T14:05:00Z')));
+		$importer = new CutoverImporter(new CutoverValidator(), $pds, $connection, $posts, $followers, $following, $activityLog, $queue, $revisions, $media, $reactions, $favourites, $boosts, $bookmarks, $postPins, $blocks, $mutes, $accountLists, $followedHashtags, $notifications, $scheduledPosts, $stories, $mediaCollections, $filterRules, $accountMoves, $reports, $moderationActions, $heldPosts);
+
+		$report = $importer->importJson($this->encode($this->v13Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertTrue($report->rolledBack);
+		self::assertNull($posts->find('post-1'));
+		self::assertSame('A different resolution', $reports->find('report-1')?->resolution);
+	}
+
+	public function testAConflictingHeldPostIsReportedWithoutARunner(): void
+	{
+		$heldPosts = new InMemoryHeldPostRepository();
+		$heldPosts->insert(new HeldPost('held-1', 'alice', ['content' => 'Hello held world'], 'a different reason', HeldPostStatus::Pending, null, Time::parse('2026-11-11T14:10:00Z')));
+		$accountMoves = new InMemoryAccountMoveRepository();
+		$importer = new CutoverImporter(new CutoverValidator(), new InMemoryPdsRepository(), null, new InMemoryPostRepository(), null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, $accountMoves, null, null, $heldPosts);
+
+		$report = $importer->importJson($this->encode($this->v13Dataset()));
+
+		self::assertFalse($report->accepted());
+		self::assertSame(CutoverImportReport::STATUS_CONFLICT, $report->status());
+		self::assertNotNull($accountMoves->find('https://remote.example/activities/move-1'));
+		self::assertSame('a different reason', $heldPosts->find('held-1')?->reason);
+	}
+
+	/**
+	 * The v12 dataset extended with one report, one moderation
+	 * action and one held post.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function v13Dataset(): array
+	{
+		$dataset = $this->v12Dataset();
+		$dataset['reports'] = [[
+			'id' => 'report-1',
+			'reporter_id' => 'https://remote.example/users/bob',
+			'target_type' => 'post',
+			'target_id' => 'post-1',
+			'reason' => 'spam',
+			'comment' => 'Reposts the same link hourly',
+			'evidence' => ['https://remote.example/evidence/1'],
+			'status' => 'resolved',
+			'decision' => 'silence_actor',
+			'moderator_id' => 'alice',
+			'resolution' => 'Silenced for 30 days',
+			'created_at' => '2026-11-11T14:00:00Z',
+			'updated_at' => '2026-11-11T14:05:00Z',
+		]];
+		$dataset['moderation_actions'] = [[
+			'id' => 'action-1',
+			'kind' => 'silence_actor',
+			'target' => 'https://remote.example/users/bob',
+			'report_id' => 'report-1',
+			'moderator_id' => 'alice',
+			'note' => null,
+			'created_at' => '2026-11-11T14:05:00Z',
+			'reversed_at' => null,
+			'reversed_by' => null,
+			'reversal_note' => null,
+			'public_comment' => null,
+		]];
+		$dataset['held_posts'] = [[
+			'id' => 'held-1',
+			'author_id' => 'alice',
+			'reason' => 'new account link',
+			'status' => 'pending',
+			'post_id' => null,
+			'created_at' => '2026-11-11T14:10:00Z',
+			'reviewed_by' => null,
+			'reviewed_at' => null,
+			'review_note' => null,
+			'draft' => ['content' => 'Hello held world'],
+		]];
+		$dataset['counts']['reports'] = 1;
+		$dataset['counts']['moderation_actions'] = 1;
+		$dataset['counts']['held_posts'] = 1;
 
 		return $dataset;
 	}
