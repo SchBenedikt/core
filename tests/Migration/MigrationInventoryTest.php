@@ -59,7 +59,7 @@ final class MigrationInventoryTest extends TestCase
 
 	public function testEveryFeatureNamesItsOwnerAndValidationLevel(): void
 	{
-		$levels = ['v1', 'v2', 'v3', 'inventory-only'];
+		$levels = ['v1', 'v2', 'v3', 'v4', 'inventory-only'];
 
 		foreach (MigrationInventory::entries() as $entry) {
 			self::assertContains($entry['owner'], [MigrationInventory::OWNER_CORE, MigrationInventory::OWNER_HOST]);
@@ -93,6 +93,10 @@ final class MigrationInventoryTest extends TestCase
 
 		foreach (['boosts', 'bookmarks'] as $feature) {
 			self::assertSame('v3', $byFeature[$feature]['validation'], $feature);
+		}
+
+		foreach (['polls', 'post_pins'] as $feature) {
+			self::assertSame('v4', $byFeature[$feature]['validation'], $feature);
 		}
 
 		self::assertSame('supported', $byFeature['quotes']['status']);

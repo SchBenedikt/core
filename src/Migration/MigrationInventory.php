@@ -37,9 +37,10 @@ use const JSON_UNESCAPED_UNICODE;
  *
  * The export validators consume the same target names: `v1` marks a feature
  * covered by the version-1 parity checks, `v2` by the version-2 sections,
- * `v3` by the version-3 sections (boosts, bookmarks), `inventory-only` by
- * none of them (the host still has to preserve it, but the neutral
- * validator cannot see it yet).
+ * `v3` by the version-3 sections (boosts, bookmarks), `v4` by the
+ * version-4 sections (polls, post_pins), `inventory-only` by none of
+ * them (the host still has to preserve it, but the neutral validator
+ * cannot see it yet).
  */
 final class MigrationInventory
 {
@@ -279,7 +280,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_poll for local polls plus social_remote_poll/social_remote_poll_vote for imported Questions and signed votes',
 				self::STATUS_SUPPORTED,
-				'inventory-only',
+				'v4',
 			),
 			self::entry(
 				'quotes',
@@ -311,7 +312,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_post_pin rows with explicit one-based position; the actor featured OrderedCollection is derived, not stored separately',
 				self::STATUS_SUPPORTED,
-				'inventory-only',
+				'v4',
 			),
 			self::entry(
 				'media_collections',
