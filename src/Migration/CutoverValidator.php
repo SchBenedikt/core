@@ -197,6 +197,12 @@ use function trim;
  * resetting to defaults. Version-13 exports validate exactly as
  * before.
  *
+ * Version 15 adds `media_processing`: one post-upload pipeline
+ * state per exported attachment (state enum, attempt count,
+ * bounded error), so queued poster/HLS work resumes after the
+ * move instead of silently resetting to ready. Version-14
+ * exports validate exactly as before.
+ *
  * Version 4 adds `polls` (one poll per known post, with the domain's
  * option-count/title/count rules) and `post_pins` (known user and
  * post per pin, explicit positions contiguous from one per user, so
@@ -228,7 +234,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -463,6 +469,10 @@ final class CutoverValidator
 
 			if ($version >= 14) {
 				$this->validateVersionFourteen($dataset, $violations, $accountKeys, $counts);
+			}
+
+			if ($version >= 15) {
+				$this->validateVersionFifteen($dataset, $violations, $counts);
 			}
 
 			$this->validateCounts($dataset, $violations, $counts);
@@ -4564,6 +4574,116 @@ final class CutoverValidator
 			return;
 		}
 		$this->requireHttpUrl($record, $field, $url, $violations);
+	}
+
+	/**
+	 * Version 15 section: post-upload media processing state, one row
+	 * per attachment. When the export carries a media section every
+	 * row must reference one of its attachments; state, attempt count
+	 * and error mirror the Attachment domain fields, so a queued
+	 * poster/HLS pipeline resumes instead of resetting to ready.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, int> $counts
+	 */
+	private function validateVersionFifteen(
+		array $dataset,
+		array &$violations,
+		array &$counts,
+	): void
+	{
+		$mediaIds = null;
+		if (array_key_exists('media', $dataset)) {
+			$mediaIds = [];
+			foreach ($this->optionalRecords($dataset, 'media') as $entry) {
+				if (is_array($entry) && is_string($entry['attachment_id'] ?? null)) {
+					$mediaIds[$entry['attachment_id']] = true;
+				}
+			}
+		}
+
+		/** @var array<string, true> $processedAttachments */
+		$processedAttachments = [];
+		$processingRows = 0;
+		foreach ($this->optionalRecords($dataset, 'media_processing') as $index => $entry) {
+			$processingRows++;
+			$this->validateMediaProcessing(
+				$this->record($entry, 'media_processing[' . $index . ']'),
+				'media_processing[' . $index . ']',
+				$violations,
+				$mediaIds,
+				$processedAttachments,
+			);
+		}
+
+		$counts['media_processing'] = $processingRows;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true>|null $mediaIds known media ids, or null when the export has no media section
+	 * @param array<string, true> $processedAttachments
+	 */
+	private function validateMediaProcessing(
+		array $row,
+		string $record,
+		array &$violations,
+		?array $mediaIds,
+		array &$processedAttachments,
+	): void
+	{
+		$attachmentId = $this->requiredString($row, 'attachment_id', $record);
+		$state = $this->requiredString($row, 'state', $record);
+		$attempts = $this->requiredInt($row, 'attempts', $record);
+		$error = $this->nullableString($row, 'error', $record);
+
+		$this->checkLength($record, 'attachment_id', $attachmentId, 512, $violations);
+		if ($error !== null) {
+			$this->checkLength($record, 'error', $error, 255, $violations);
+		}
+
+		if (!in_array($state, ['pending', 'processing', 'ready', 'failed', 'cancelled'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'state',
+				'Unsupported media processing state.',
+				'pending, processing, ready, failed or cancelled',
+				$state,
+			);
+		}
+
+		if ($attempts < 0) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'attempts',
+				'Processing attempts cannot be negative.',
+				'>= 0',
+				$attempts,
+			);
+		}
+
+		if ($mediaIds !== null && !array_key_exists($attachmentId, $mediaIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'attachment_id',
+				'Processing state points at an attachment that is not in the exported media section.',
+				'a known media attachment id',
+				$attachmentId,
+			);
+		}
+
+		if (array_key_exists($attachmentId, $processedAttachments)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'attachment_id',
+				'Duplicate processing row for this attachment in the export.',
+				'one processing row per attachment',
+				$attachmentId,
+			);
+		}
+		$processedAttachments[$attachmentId] = true;
 	}
 
 	/**
