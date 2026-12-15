@@ -19,6 +19,8 @@ use JsonException;
 
 use function is_array;
 use function is_int;
+use function is_string;
+use function trim;
 
 use const JSON_THROW_ON_ERROR;
 
@@ -85,6 +87,14 @@ final class RemoteEngagementTotalsRefresher
 		}
 
 		if (!is_array($document)) {
+			return false;
+		}
+
+		// The fetched document must be the object that was asked for: a
+		// redirect (or a confused peer) serving a different object must
+		// not attribute that object's totals to this post.
+		$documentId = $document['id'] ?? null;
+		if (!is_string($documentId) || trim($documentId) !== trim($post->objectId)) {
 			return false;
 		}
 
