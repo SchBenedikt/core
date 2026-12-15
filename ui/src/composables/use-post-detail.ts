@@ -20,16 +20,26 @@ export interface PostDetailState {
 	readonly post: Ref<Post | null>;
 	readonly loading: Ref<boolean>;
 	readonly error: ShallowRef<UiFailure | null>;
+	readonly replies: Ref<Post[]>;
+	readonly repliesLoading: Ref<boolean>;
+	readonly repliesError: ShallowRef<UiFailure | null>;
+	readonly hasMoreReplies: Ref<boolean>;
 	reload(): Promise<void>;
+	reloadReplies(): Promise<void>;
+	loadMoreReplies(): Promise<void>;
 }
 
 /**
- * Loads one post by its opaque core id. The route is public, so a signed-out
- * reader gets the same projection as the timeline; the composable still
- * leaves 401 handling to the host bridge and never navigates on its own.
+ * Loads one post by its opaque core id, plus its direct replies.
+ * The routes are public, so a signed-out reader gets the same
+ * projection as the timeline; the composable still leaves 401
+ * handling to the host bridge and never navigates on its own.
  *
- * The request id makes a prop change safe: a late response for the previous
- * post id cannot overwrite the new detail view.
+ * Replies load independently of the post: a replies failure
+ * surfaces beside the thread instead of blanking a post that
+ * loaded fine. Request ids make prop changes safe: a late
+ * response for the previous post id cannot overwrite the new
+ * detail view (post and replies tracked separately).
  */
 export function usePostDetail(postId: MaybeRefOrGetter<string>): PostDetailState {
 	const api = useCoreApi();
@@ -38,8 +48,53 @@ export function usePostDetail(postId: MaybeRefOrGetter<string>): PostDetailState
 	// detail page before the route answers.
 	const loading = ref(true);
 	const error = shallowRef<UiFailure | null>(null);
+	const replies = ref<Post[]>([]);
+	const repliesLoading = ref(true);
+	const repliesError = shallowRef<UiFailure | null>(null);
+	const hasMoreReplies = ref(false);
 	let disposed = false;
 	let requestId = 0;
+	let repliesRequestId = 0;
+	let nextBefore: string | null = null;
+	let nextBeforeId: string | null = null;
+
+	async function loadReplies(append: boolean): Promise<void> {
+		const currentRequest = ++repliesRequestId;
+		const id = toValue(postId);
+
+		repliesLoading.value = true;
+		repliesError.value = null;
+		if (!append) {
+			replies.value = [];
+			hasMoreReplies.value = false;
+			nextBefore = null;
+			nextBeforeId = null;
+		}
+
+		try {
+			const options = append ? {
+				...(nextBefore !== null ? { before: nextBefore } : {}),
+				...(nextBeforeId !== null ? { beforeId: nextBeforeId } : {}),
+			} : {};
+			const page = await api.getPostRepliesPage(id, options);
+			if (disposed || currentRequest !== repliesRequestId) {
+				return;
+			}
+
+			replies.value = append ? [...replies.value, ...page.posts] : page.posts;
+			hasMoreReplies.value = page.hasMore;
+			nextBefore = page.nextBefore;
+			nextBeforeId = page.nextBeforeId;
+		} catch (failure) {
+			if (!disposed && currentRequest === repliesRequestId) {
+				repliesError.value = toFailure(failure);
+			}
+		} finally {
+			if (!disposed && currentRequest === repliesRequestId) {
+				repliesLoading.value = false;
+			}
+		}
+	}
 
 	async function load(): Promise<void> {
 		const currentRequest = ++requestId;
@@ -48,6 +103,7 @@ export function usePostDetail(postId: MaybeRefOrGetter<string>): PostDetailState
 		loading.value = true;
 		error.value = null;
 		post.value = null;
+		void loadReplies(false);
 
 		try {
 			const loaded = await api.getPost(id);
@@ -74,13 +130,20 @@ export function usePostDetail(postId: MaybeRefOrGetter<string>): PostDetailState
 	onBeforeUnmount(() => {
 		disposed = true;
 		requestId++;
+		repliesRequestId++;
 	});
 
 	return {
 		post,
 		loading,
 		error,
+		replies,
+		repliesLoading,
+		repliesError,
+		hasMoreReplies,
 		reload: load,
+		reloadReplies: () => loadReplies(false),
+		loadMoreReplies: () => loadReplies(true),
 	};
 }
 

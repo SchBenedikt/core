@@ -97,6 +97,18 @@ export class CoreApi {
 		return (await this.hashtagTimelinePage(tag, options)).posts;
 	}
 
+	async getPostRepliesPage(id: string, options: PublicTimelineOptions = {}): Promise<TimelinePage> {
+		if (id === '') {
+			throw new UiApiError(400, 'invalid_post_id', 'A post id is required.');
+		}
+
+		return this.timelinePage(coreRoutes.postReplies(id), options, 'replies');
+	}
+
+	async getPostReplies(id: string, options: PublicTimelineOptions = {}): Promise<Post[]> {
+		return (await this.getPostRepliesPage(id, options)).posts;
+	}
+
 	async getPost(id: string): Promise<Post> {
 		if (id === '') {
 			throw new UiApiError(400, 'invalid_post_id', 'A post id is required.');
@@ -486,7 +498,7 @@ export class CoreApi {
 		return data.feed as unknown as AtprotoFeedGenerator;
 	}
 
-	private async timelinePage(path: string, options: PublicTimelineOptions): Promise<TimelinePage> {
+	private async timelinePage(path: string, options: PublicTimelineOptions, key: 'posts' | 'replies' = 'posts'): Promise<TimelinePage> {
 		const query: Record<string, string> = {
 			limit: String(normalizeTimelineLimit(options.limit)),
 		};
@@ -500,6 +512,7 @@ export class CoreApi {
 
 		const data = await this.request<{
 			posts?: unknown;
+			replies?: unknown;
 			has_more?: unknown;
 			next_before?: unknown;
 			next_before_id?: unknown;
@@ -509,11 +522,12 @@ export class CoreApi {
 			query,
 		});
 
-		if (!data || !Array.isArray(data.posts)) {
+		const raw = data?.[key];
+		if (!data || !Array.isArray(raw)) {
 			throw new UiApiError(502, 'invalid_response', 'The timeline response has no posts array.');
 		}
 
-		const posts = data.posts as Post[];
+		const posts = raw as Post[];
 		const nextBefore = typeof data.next_before === 'string' && data.next_before !== ''
 			? data.next_before
 			: null;

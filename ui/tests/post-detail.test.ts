@@ -17,6 +17,23 @@ function mountDetail(bridge: FakeHostBridge, postId = 'one') {
 	});
 }
 
+function repliesResponse(
+	posts: ReturnType<typeof post>[],
+	cursor: { hasMore?: boolean; nextBefore?: string | null; nextBeforeId?: string | null } = {},
+) {
+	const last = posts.at(-1);
+	return {
+		status: 200,
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({
+			replies: posts,
+			has_more: cursor.hasMore ?? false,
+			next_before: cursor.nextBefore === undefined ? (last?.published_at ?? null) : cursor.nextBefore,
+			next_before_id: cursor.nextBeforeId === undefined ? (last?.id ?? null) : cursor.nextBeforeId,
+		}),
+	};
+}
+
 function postResponse(id: string) {
 	return {
 		status: 200,
@@ -34,12 +51,13 @@ describe('PostDetail', () => {
 		const bridge = new FakeHostBridge({
 			responses: {
 				'GET /api/v1/posts/one': () => pending,
+				'GET /api/v1/posts/one/replies': repliesResponse([]),
 			},
 		});
 
 		const wrapper = mountDetail(bridge);
 
-		expect(wrapper.get('[role="status"]').text()).toContain('Loading post');
+		expect(wrapper.findAll('[role="status"]').map((node) => node.text())).toContain('Loading post…');
 		expect(wrapper.find('article').exists()).toBe(false);
 
 		resolveResponse?.(postResponse('one'));
@@ -47,8 +65,11 @@ describe('PostDetail', () => {
 
 		expect(wrapper.findAll('article')).toHaveLength(1);
 		expect(wrapper.text()).toContain('Post one');
-		expect(wrapper.find('[role="status"]').exists()).toBe(false);
-		expect(bridge.calls[0]?.path).toBe('/api/v1/posts/one');
+		expect(wrapper.get('[role="status"]').text()).toContain('No replies yet.');
+		expect(bridge.calls.map((call) => call.path)).toEqual([
+			'/api/v1/posts/one/replies',
+			'/api/v1/posts/one',
+		]);
 	});
 
 	it('surfaces a core error and recovers through retry', async () => {
@@ -58,6 +79,7 @@ describe('PostDetail', () => {
 				'GET /api/v1/posts/one': () => fail
 					? errorResponse(503, 'post_unavailable', 'The post is temporarily unavailable.')
 					: postResponse('one'),
+				'GET /api/v1/posts/one/replies': repliesResponse([]),
 			},
 		});
 		const wrapper = mountDetail(bridge);
@@ -72,7 +94,8 @@ describe('PostDetail', () => {
 
 		expect(wrapper.findAll('article')).toHaveLength(1);
 		expect(wrapper.find('[role="alert"]').exists()).toBe(false);
-		expect(bridge.calls).toHaveLength(2);
+		// Post + replies first, then both again on retry.
+		expect(bridge.calls).toHaveLength(4);
 	});
 
 	it('keeps a 404 as a clear not-found alert', async () => {
@@ -121,6 +144,8 @@ describe('PostDetail', () => {
 				'GET /api/v1/posts/two': () => new Promise((resolve) => {
 					resolvers.push(resolve);
 				}),
+				'GET /api/v1/posts/one/replies': repliesResponse([]),
+				'GET /api/v1/posts/two/replies': repliesResponse([]),
 			},
 		});
 		const wrapper = mountDetail(bridge);
@@ -138,8 +163,77 @@ describe('PostDetail', () => {
 		expect(wrapper.text()).toContain('Post two');
 		expect(wrapper.text()).not.toContain('Post one');
 		expect(bridge.calls.map((call) => call.path)).toEqual([
+			'/api/v1/posts/one/replies',
 			'/api/v1/posts/one',
+			'/api/v1/posts/two/replies',
 			'/api/v1/posts/two',
 		]);
 	});
+	it('renders direct replies below the post', async () => {
+		const bridge = new FakeHostBridge({
+			responses: {
+				'GET /api/v1/posts/one': postResponse('one'),
+				'GET /api/v1/posts/one/replies': repliesResponse([post('reply-1'), post('reply-2')]),
+			},
+		});
+		const wrapper = mountDetail(bridge);
+		await flushPromises();
+
+		expect(wrapper.findAll('article')).toHaveLength(3);
+		expect(wrapper.text()).toContain('Post reply-1');
+		expect(wrapper.text()).toContain('Post reply-2');
+		expect(wrapper.get('.aloha-post-detail__replies').text()).toContain('Replies');
+	});
+
+	it('keeps the post visible when replies fail and recovers through replies retry', async () => {
+		let failReplies = true;
+		const bridge = new FakeHostBridge({
+			responses: {
+				'GET /api/v1/posts/one': postResponse('one'),
+				'GET /api/v1/posts/one/replies': () => failReplies
+					? errorResponse(503, 'thread_unavailable', 'Replies are temporarily unavailable.')
+					: repliesResponse([post('reply-1')]),
+			},
+		});
+		const wrapper = mountDetail(bridge);
+		await flushPromises();
+
+		expect(wrapper.find('article').exists()).toBe(true);
+		expect(wrapper.get('[role="alert"]').text()).toContain('temporarily unavailable');
+
+		failReplies = false;
+		await wrapper.get('.aloha-post-detail__replies button').trigger('click');
+		await flushPromises();
+
+		expect(wrapper.findAll('article')).toHaveLength(2);
+		expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+	});
+
+	it('loads more replies through the cursor', async () => {
+		let calls = 0;
+		const bridge = new FakeHostBridge({
+			responses: {
+				'GET /api/v1/posts/one': postResponse('one'),
+				'GET /api/v1/posts/one/replies': () => {
+					calls++;
+					return calls === 1
+						? repliesResponse([post('reply-1')], { hasMore: true, nextBefore: '2026-11-11T10:00:00Z', nextBeforeId: 'reply-1' })
+						: repliesResponse([post('reply-2')]);
+				},
+			},
+		});
+		const wrapper = mountDetail(bridge);
+		await flushPromises();
+
+		expect(wrapper.findAll('article')).toHaveLength(2);
+		await wrapper.get('.aloha-post-detail__more').trigger('click');
+		await flushPromises();
+
+		expect(wrapper.findAll('article')).toHaveLength(3);
+		expect(wrapper.text()).toContain('Post reply-2');
+		const paged = bridge.calls.filter((call) => call.path === '/api/v1/posts/one/replies');
+		expect(paged).toHaveLength(2);
+		expect(paged[1]?.query).toEqual({ limit: '20', before: '2026-11-11T10:00:00Z', before_id: 'reply-1' });
+	});
+
 });

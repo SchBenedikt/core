@@ -7,7 +7,7 @@ import PostCard from './PostCard.vue';
 
 const props = defineProps<{ postId: string }>();
 const detail = usePostDetail(computed(() => props.postId));
-const { post, loading, error, reload } = detail;
+const { post, loading, error, reload, replies, repliesLoading, repliesError, hasMoreReplies, reloadReplies, loadMoreReplies } = detail;
 </script>
 
 <template>
@@ -27,6 +27,36 @@ const { post, loading, error, reload } = detail;
 
 		<template v-else>
 			<PostCard :post="post" />
+
+			<section class="aloha-post-detail__replies" aria-label="Replies">
+				<h3>Replies</h3>
+				<p v-if="repliesLoading && replies.length === 0" class="aloha-post-detail__status" role="status" aria-live="polite">
+					Loading replies…
+				</p>
+				<div v-else-if="repliesError && replies.length === 0" class="aloha-post-detail__error" role="alert">
+					<p>{{ repliesError.message }}</p>
+					<button type="button" :disabled="repliesLoading" @click="reloadReplies">Try again</button>
+				</div>
+				<p v-else-if="replies.length === 0" class="aloha-post-detail__status" role="status" aria-live="polite">
+					No replies yet.
+				</p>
+				<template v-else>
+					<PostCard v-for="reply in replies" :key="reply.id" :post="reply" />
+					<p v-if="repliesError" class="aloha-post-detail__error" role="alert">
+						{{ repliesError.message }}
+						<button type="button" :disabled="repliesLoading" @click="reloadReplies">Try again</button>
+					</p>
+					<button
+						v-if="hasMoreReplies"
+						type="button"
+						class="aloha-post-detail__more"
+						:disabled="repliesLoading"
+						@click="loadMoreReplies"
+					>
+						{{ repliesLoading ? 'Loading…' : 'Load more replies' }}
+					</button>
+				</template>
+			</section>
 
 			<p v-if="error" class="aloha-post-detail__error" role="alert">
 				{{ error.message }}
@@ -64,6 +94,34 @@ const { post, loading, error, reload } = detail;
 .aloha-post-detail__error button:disabled {
 	cursor: wait;
 	opacity: 0.65;
+}
+
+.aloha-post-detail__replies {
+	margin-top: 1rem;
+}
+
+.aloha-post-detail__replies h3 {
+	margin: 0 0 0.75rem;
+	font-size: 1rem;
+}
+
+.aloha-post-detail__more {
+	margin-top: 0.75rem;
+	padding: 0.5rem 0.9rem;
+	border: 1px solid var(--aloha-border-color, #d9dee7);
+	border-radius: 0.5rem;
+	background: var(--aloha-button-background, transparent);
+	cursor: pointer;
+}
+
+.aloha-post-detail__more:disabled {
+	cursor: wait;
+	opacity: 0.65;
+}
+
+.aloha-post-detail__more:focus-visible {
+	outline: 2px solid var(--aloha-focus-color, #2457a6);
+	outline-offset: 2px;
 }
 
 .aloha-post-detail__error button:focus-visible {
