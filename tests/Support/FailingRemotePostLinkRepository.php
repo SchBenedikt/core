@@ -29,6 +29,11 @@ final class FailingRemotePostLinkRepository implements RemotePostRepository
 	) {
 	}
 
+	public function allForExport(): array
+	{
+		return $this->inner->allForExport();
+	}
+
 	public function insert(RemotePost $post): void
 	{
 		$this->inner->insert($post);
