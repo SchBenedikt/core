@@ -63,13 +63,14 @@ final class CutoverRunner
 	private readonly CutoverExporter $exporter;
 
 	/**
-	 * @param list<array<string, mixed>> $accounts host-owned account rows
+	 * @param list<array<string, mixed>>|CutoverAccountSource $accounts host-owned
+	 *        account rows, or a host source projecting them (the bridge seam)
 	 * @param ?list<string> $localUserIds derived from $accounts when null
 	 * @param list<string> $atprotoSources inbound sync sources whose checkpoints export
 	 */
 	public function __construct(
 		string $instanceUrl,
-		array $accounts,
+		array|CutoverAccountSource $accounts,
 		PdsRepository $pds,
 		?array $localUserIds = null,
 		array $atprotoSources = [],
@@ -105,6 +106,10 @@ final class CutoverRunner
 		?AtprotoInboundRepository $atprotoInbound = null,
 		?AccountMoveRepository $accountMoves = null,
 	) {
+		if ($accounts instanceof CutoverAccountSource) {
+			$localUserIds ??= $accounts->localUserIds();
+			$accounts = $accounts->accountRows();
+		}
 		$this->validator = new CutoverValidator();
 		$this->importer = new CutoverImporter(
 			$this->validator,

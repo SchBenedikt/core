@@ -36,6 +36,7 @@ use AlohaSocial\Core\Domain\Story\PdoStoryRepository;
 use AlohaSocial\Core\Domain\Story\Story;
 use AlohaSocial\Core\Domain\Story\StoryRepository;
 use AlohaSocial\Core\Domain\Story\StorySchema;
+use AlohaSocial\Core\Migration\CutoverAccountSource;
 use AlohaSocial\Core\Migration\CutoverRunner;
 use AlohaSocial\Core\Platform\Db\Connection;
 use AlohaSocial\Core\Platform\Db\PdoConnection;
@@ -112,6 +113,48 @@ final class CutoverRunnerTest extends TestCase
 		self::assertNotNull($destinationIdentity);
 		self::assertSame($sourceIdentity->head?->toString(), $destinationIdentity->head?->toString());
 		self::assertGreaterThan(0, $export->counts()['posts'] ?? 0);
+	}
+
+	public function testRunnerAcceptsAHostAccountSource(): void
+	{
+		$world = $this->world(false);
+		$this->seed($world);
+
+		$source = new class implements CutoverAccountSource {
+			/**
+			 * @return list<array{legacy_user_id: string, local_user_id: string, actor_url: string, key_id: string}>
+			 */
+			public function accountRows(): array
+			{
+				return [[
+					'legacy_user_id' => 'alice',
+					'local_user_id' => 'alice',
+					'actor_url' => 'https://social.example/@alice',
+					'key_id' => 'https://social.example/@alice#main-key',
+				]];
+			}
+
+			/**
+			 * @return list<string>
+			 */
+			public function localUserIds(): array
+			{
+				return ['alice'];
+			}
+		};
+
+		$runner = new CutoverRunner(
+			instanceUrl: 'https://social.example',
+			accounts: $source,
+			pds: $world['pds'],
+			posts: $world['posts'],
+			stories: $world['stories'],
+			atprotoInbound: $world['inbound'],
+		);
+
+		$roundTrip = $runner->verifyRoundTrip(Time::parse('2026-11-11T15:00:00Z'));
+		self::assertTrue($roundTrip->passed());
+		self::assertSame('alice', $roundTrip->export->dataset['accounts'][0]['local_user_id']);
 	}
 
 	/**
