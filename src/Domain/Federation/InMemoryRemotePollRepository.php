@@ -43,6 +43,14 @@ final class InMemoryRemotePollRepository implements RemotePollRepository
 		$this->polls[$poll->objectId] = $poll;
 	}
 
+	public function allForExport(): array
+	{
+		$polls = array_values($this->polls);
+		usort($polls, static fn (RemotePoll $a, RemotePoll $b): int => [$a->updatedAt, $a->objectId] <=> [$b->updatedAt, $b->objectId]);
+
+		return $polls;
+	}
+
 	public function find(string $objectId): ?RemotePoll
 	{
 		return $this->polls[$objectId] ?? null;

@@ -98,6 +98,15 @@ final class PdoRemotePollRepository implements RemotePollRepository
 		}
 	}
 
+	public function allForExport(): array
+	{
+		$rows = $this->db->fetchAll(
+			'SELECT * FROM ' . RemotePollSchema::TABLE . ' ORDER BY updated_at ASC, object_id ASC',
+		);
+
+		return array_map($this->hydrate(...), $rows);
+	}
+
 	public function find(string $objectId): ?RemotePoll
 	{
 		$row = $this->db->fetchOne(

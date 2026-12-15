@@ -30,6 +30,11 @@ use AlohaSocial\Core\Domain\Federation\RemoteObjectMetadata;
 use AlohaSocial\Core\Domain\Federation\RemoteObjectType;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
+use AlohaSocial\Core\Domain\Federation\RemotePoll;
+use AlohaSocial\Core\Domain\Federation\RemotePollOption;
+use AlohaSocial\Core\Domain\Federation\RemotePollRepository;
+use AlohaSocial\Core\Domain\Federation\RemotePollVote;
+use AlohaSocial\Core\Domain\Federation\RemotePollVoteRepository;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
 use AlohaSocial\Core\Domain\Federation\RemoteReplyPolicy;
 use AlohaSocial\Core\Domain\Federation\LocalActorProfile;
@@ -248,6 +253,8 @@ final class CutoverImporter
 		'atproto_remote_records',
 		'atproto_remote_accounts',
 		'remote_posts',
+		'remote_polls',
+		'remote_poll_votes',
 	];
 
 	public function __construct(
@@ -285,6 +292,8 @@ final class CutoverImporter
 		private readonly ?AtprotoPublicationRepository $atprotoPublications = null,
 		private readonly ?AtprotoInboundRepository $atprotoInbound = null,
 		private readonly ?RemotePostRepository $remotePosts = null,
+		private readonly ?RemotePollRepository $remotePolls = null,
+		private readonly ?RemotePollVoteRepository $remotePollVotes = null,
 	) {
 	}
 
@@ -382,6 +391,8 @@ final class CutoverImporter
 			'atproto_remote_records',
 			'atproto_remote_accounts',
 			'remote_posts',
+			'remote_polls',
+			'remote_poll_votes',
 		];
 		$imported = array_fill_keys($sections, 0);
 		$skipped = array_fill_keys($sections, 0);
@@ -484,6 +495,8 @@ final class CutoverImporter
 		$remoteRecordsDeferred = $this->importAtprotoRemoteRecords($dataset, $imported, $skipped, $conflicts);
 		$remoteAccountsDeferred = $this->importAtprotoRemoteAccounts($dataset, $imported, $skipped, $conflicts);
 		$remotePostsDeferred = $this->importRemotePosts($dataset, $imported, $skipped, $conflicts);
+		$remotePollsDeferred = $this->importRemotePolls($dataset, $imported, $skipped, $conflicts);
+		$remotePollVotesDeferred = $this->importRemotePollVotes($dataset, $imported, $skipped, $conflicts);
 		$reactionsDeferred = $this->importReactions($dataset, $imported, $skipped);
 		$favouritesDeferred = $this->importFavourites($dataset, $imported, $skipped);
 		$boostsDeferred = $this->importBoosts($dataset, $imported, $skipped, $conflicts);
@@ -580,6 +593,12 @@ final class CutoverImporter
 		}
 		if ($remotePostsDeferred && array_key_exists('remote_posts', $dataset)) {
 			$extraDeferred[] = 'remote_posts';
+		}
+		if ($remotePollsDeferred && array_key_exists('remote_polls', $dataset)) {
+			$extraDeferred[] = 'remote_polls';
+		}
+		if ($remotePollVotesDeferred && array_key_exists('remote_poll_votes', $dataset)) {
+			$extraDeferred[] = 'remote_poll_votes';
 		}
 		if ($reactionsDeferred && array_key_exists('reactions', $dataset)) {
 			$extraDeferred[] = 'reactions';
@@ -4103,6 +4122,164 @@ final class CutoverImporter
 			&& $a->audience === $b->audience
 			&& $a->replyPolicy?->toArray() === $b->replyPolicy?->toArray()
 			&& $a->hashtags === $b->hashtags;
+	}
+
+	/**
+	 * Import remote polls (federated Questions). The guard is the
+	 * object id with full field equality including peer option
+	 * counts; a diverged stored poll conflicts instead of being
+	 * replaced through upsert().
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importRemotePolls(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'remote_polls');
+		if ($this->remotePolls === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$audienceRaw = $row['audience'] ?? null;
+			$audience = is_string($audienceRaw) ? Visibility::tryFrom($audienceRaw) : null;
+			if (is_string($audienceRaw) && $audience === null) {
+				$conflicts[] = 'Remote poll ' . (string) ($row['object_id'] ?? '?') . ' has an unknown audience.';
+
+				continue;
+			}
+			$options = [];
+			if (is_array($row['options'] ?? null)) {
+				foreach ($row['options'] as $optionRow) {
+					if (is_array($optionRow)) {
+						$options[] = new RemotePollOption((string) ($optionRow['title'] ?? ''), (int) ($optionRow['votes_count'] ?? 0));
+					}
+				}
+			}
+			try {
+				$poll = new RemotePoll(
+					(string) $row['object_id'],
+					(string) $row['actor_id'],
+					(string) $row['activity_id'],
+					isset($row['title']) && is_string($row['title']) ? $row['title'] : null,
+					$options,
+					(bool) ($row['multiple'] ?? false),
+					isset($row['ends_at']) && is_string($row['ends_at']) ? Time::parse($row['ends_at']) : null,
+					isset($row['closed_at']) && is_string($row['closed_at']) ? Time::parse($row['closed_at']) : null,
+					(int) ($row['voters_count'] ?? 0),
+					Time::parse((string) $row['updated_at']),
+					audience: $audience,
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = $this->remotePolls->find($poll->objectId);
+			if ($existing === null) {
+				$this->remotePolls->upsert($poll);
+				$imported['remote_polls']++;
+			} elseif ($this->sameRemotePoll($existing, $poll)) {
+				$skipped['remote_polls']++;
+			} else {
+				$conflicts[] = 'Remote poll ' . $poll->objectId . ' already exists with different fields.';
+			}
+		}
+
+		return $deferred;
+	}
+
+	private function sameRemotePoll(RemotePoll $a, RemotePoll $b): bool
+	{
+		if (
+			$a->actorId !== $b->actorId
+			|| $a->activityId !== $b->activityId
+			|| $a->title !== $b->title
+			|| $a->multiple !== $b->multiple
+			|| !$this->sameNullableTime($a->endsAt, $b->endsAt)
+			|| !$this->sameNullableTime($a->closedAt, $b->closedAt)
+			|| $a->votersCount !== $b->votersCount
+			|| Time::format($a->updatedAt) !== Time::format($b->updatedAt)
+			|| $a->audience !== $b->audience
+			|| count($a->options) !== count($b->options)
+		) {
+			return false;
+		}
+		foreach ($a->options as $index => $option) {
+			$other = $b->options[$index];
+			if ($option->title !== $other->title || $option->votesCount !== $other->votesCount) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Import local votes on remote polls. insert() is guarded by
+	 * find() first: an equal stored vote skips, a diverged one
+	 * conflicts. Votes whose poll did not land stay deferred.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importRemotePollVotes(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'remote_poll_votes');
+		if ($this->remotePollVotes === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$objectId = (string) $row['object_id'];
+			if ($this->remotePolls !== null && $this->remotePolls->find($objectId) === null) {
+				$deferred = true;
+
+				continue;
+			}
+			$positions = [];
+			if (is_array($row['positions'] ?? null)) {
+				foreach ($row['positions'] as $position) {
+					if (is_int($position)) {
+						$positions[] = $position;
+					}
+				}
+			}
+			try {
+				$vote = new RemotePollVote(
+					$objectId,
+					(string) $row['user_id'],
+					$positions,
+					Time::parse((string) $row['created_at']),
+					queued: (bool) ($row['queued'] ?? false),
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = $this->remotePollVotes->find($vote->objectId, $vote->userId);
+			if ($existing === null) {
+				$this->remotePollVotes->insert($vote);
+				$imported['remote_poll_votes']++;
+			} elseif (
+				$existing->positions === $vote->positions
+				&& Time::format($existing->createdAt) === Time::format($vote->createdAt)
+				&& $existing->queued === $vote->queued
+			) {
+				$skipped['remote_poll_votes']++;
+			} else {
+				$conflicts[] = 'Remote poll vote ' . $vote->objectId . ' by ' . $vote->userId . ' already exists with different fields.';
+			}
+		}
+
+		return $deferred;
 	}
 
 	/**

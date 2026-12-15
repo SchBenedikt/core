@@ -15,6 +15,8 @@ use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Support\Time;
 use PHPUnit\Framework\TestCase;
 
+use function array_map;
+
 abstract class RemotePollVoteRepositoryTestCase extends TestCase
 {
 	abstract protected function repository(): RemotePollVoteRepository;
@@ -31,6 +33,25 @@ abstract class RemotePollVoteRepositoryTestCase extends TestCase
 		self::assertFalse($found->queued);
 		self::assertSame([0 => 2, 2 => 1], $repository->countsFor('poll-1'));
 		self::assertNull($repository->find('poll-1', 'carol'));
+	}
+
+	public function testVotesForExportListsVotesByVoter(): void
+	{
+		$repository = $this->repository();
+		self::assertSame([], $repository->votesForExport('poll-1'));
+
+		$repository->insert(new RemotePollVote('poll-1', 'bob', [1], Time::parse('2026-11-11T10:01:00Z')));
+		$repository->insert(new RemotePollVote('poll-1', 'alice', [0, 2], Time::parse('2026-11-11T10:00:00Z')));
+		$repository->insert(new RemotePollVote('poll-2', 'carol', [0], Time::parse('2026-11-11T10:02:00Z')));
+
+		self::assertSame(
+			['alice', 'bob'],
+			array_map(static fn (RemotePollVote $vote): string => $vote->userId, $repository->votesForExport('poll-1')),
+		);
+		self::assertSame(
+			['carol'],
+			array_map(static fn (RemotePollVote $vote): string => $vote->userId, $repository->votesForExport('poll-2')),
+		);
 	}
 
 	public function testAVoterCannotVoteTwice(): void

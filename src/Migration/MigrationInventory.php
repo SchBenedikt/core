@@ -56,6 +56,7 @@ use const JSON_UNESCAPED_UNICODE;
  * payloads), `v22` by the version-22 sections (favourites and the
  * v2 import fields), `v23` by the version-23 media rule (post-less
  * attachments), `v24` by the version-24 sections (remote posts),
+ * `v25` by the version-25 sections (remote polls and votes),
  * `inventory-only` by none of them (the host
  * still has to preserve it, but the neutral validator cannot see it yet).
  */
@@ -298,7 +299,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_poll for local polls plus social_remote_poll/social_remote_poll_vote for imported Questions and signed votes',
 				self::STATUS_SUPPORTED,
-				'v4',
+				'v25',
 			),
 			self::entry(
 				'quotes',
