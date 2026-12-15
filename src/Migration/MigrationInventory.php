@@ -39,8 +39,9 @@ use const JSON_UNESCAPED_UNICODE;
  * covered by the version-1 parity checks, `v2` by the version-2 sections,
  * `v3` by the version-3 sections (boosts, bookmarks), `v4` by the
  * version-4 sections (polls, post_pins), `v5` by the version-5 sections
- * (blocks, mutes), `inventory-only` by none of them (the host still has
- * to preserve it, but the neutral validator cannot see it yet).
+ * (blocks, mutes), `v6` by the version-6 sections (account lists,
+ * followed hashtags), `inventory-only` by none of them (the host still
+ * has to preserve it, but the neutral validator cannot see it yet).
  */
 final class MigrationInventory
 {
@@ -248,7 +249,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_account_list and social_account_list_member',
 				self::STATUS_SUPPORTED,
-				'inventory-only',
+				'v6',
 			),
 			self::entry(
 				'followed_hashtags',
@@ -256,7 +257,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_followed_hashtag rows',
 				self::STATUS_SUPPORTED,
-				'inventory-only',
+				'v6',
 			),
 			self::entry(
 				'recommendations',

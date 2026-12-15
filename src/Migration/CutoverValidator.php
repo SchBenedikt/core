@@ -132,6 +132,13 @@ use function trim;
  * double-apply reblogs and bookmarks. Version-2 exports validate
  * exactly as before.
  *
+ * Version 6 adds `account_lists` with `account_list_members` and
+ * `followed_hashtags`: list owners and hashtags are checked against
+ * the exported accounts, list titles/policies and tag normalization
+ * mirror the domain objects, and membership pairs must be unique,
+ * so a cutover cannot silently drop or duplicate curation state.
+ * Version-5 exports validate exactly as before.
+ *
  * Version 4 adds `polls` (one poll per known post, with the domain's
  * option-count/title/count rules) and `post_pins` (known user and
  * post per pin, explicit positions contiguous from one per user, so
@@ -163,7 +170,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5];
+	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -362,6 +369,10 @@ final class CutoverValidator
 
 			if ($version >= 5) {
 				$this->validateVersionFive($dataset, $violations, $accountKeys, $counts);
+			}
+
+			if ($version >= 6) {
+				$this->validateVersionSix($dataset, $violations, $accountKeys, $counts);
 			}
 
 			$this->validateCounts($dataset, $violations, $counts);
@@ -1816,6 +1827,253 @@ final class CutoverValidator
 		}
 
 		$mutePairs[$pair] = true;
+	}
+
+	/**
+	 * Version 6 sections: account lists with their members, and followed
+	 * hashtags. A list belongs to one exported local account; members
+	 * reference exported lists (member accounts may be local ids or
+	 * remote actor URLs, so only shape and pair uniqueness are checked).
+	 * Hashtags must already be normalized the way the domain object
+	 * requires, so a `#`-prefixed or punctuated tag is a failure.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, int> $counts
+	 */
+	private function validateVersionSix(
+		array $dataset,
+		array &$violations,
+		array $accountKeys,
+		array &$counts,
+	): void
+	{
+		/** @var array<string, true> $listIds */
+		$listIds = [];
+		$listRows = 0;
+		foreach ($this->optionalRecords($dataset, 'account_lists') as $index => $entry) {
+			$listRows++;
+			$this->validateAccountList(
+				$this->record($entry, 'account_lists[' . $index . ']'),
+				'account_lists[' . $index . ']',
+				$violations,
+				$accountKeys,
+				$listIds,
+			);
+		}
+
+		/** @var array<string, true> $memberPairs */
+		$memberPairs = [];
+		$memberRows = 0;
+		foreach ($this->optionalRecords($dataset, 'account_list_members') as $index => $entry) {
+			$memberRows++;
+			$this->validateAccountListMember(
+				$this->record($entry, 'account_list_members[' . $index . ']'),
+				'account_list_members[' . $index . ']',
+				$violations,
+				$listIds,
+				$memberPairs,
+			);
+		}
+
+		/** @var array<string, true> $hashtagPairs */
+		$hashtagPairs = [];
+		$hashtagRows = 0;
+		foreach ($this->optionalRecords($dataset, 'followed_hashtags') as $index => $entry) {
+			$hashtagRows++;
+			$this->validateFollowedHashtag(
+				$this->record($entry, 'followed_hashtags[' . $index . ']'),
+				'followed_hashtags[' . $index . ']',
+				$violations,
+				$accountKeys,
+				$hashtagPairs,
+			);
+		}
+
+		$counts['account_lists'] = $listRows;
+		$counts['account_list_members'] = $memberRows;
+		$counts['followed_hashtags'] = $hashtagRows;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, true> $listIds
+	 */
+	private function validateAccountList(
+		array $row,
+		string $record,
+		array &$violations,
+		array $accountKeys,
+		array &$listIds,
+	): void
+	{
+		$id = $this->requiredString($row, 'id', $record);
+		$userId = $this->requiredString($row, 'user_id', $record);
+		$title = trim($this->stringValue($row, 'title', $record));
+		$policy = $this->requiredString($row, 'replies_policy', $record);
+		$exclusive = $row['exclusive'] ?? null;
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+		$updatedValue = $this->requiredString($row, 'updated_at', $record);
+
+		$this->checkLength($record, 'id', $id, 64, $violations);
+		$this->checkLength($record, 'user_id', $userId, 255, $violations);
+
+		if ($title === '' || mb_strlen($title) > 255) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'title',
+				'A list needs a title of at most 255 characters.',
+				'a non-empty title up to 255 characters',
+				$title === '' ? '(empty)' : mb_strlen($title) . ' characters',
+			);
+		}
+
+		if (!in_array($policy, ['followed', 'list', 'none'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'replies_policy',
+				'Unsupported replies policy.',
+				'followed, list or none',
+				$policy,
+			);
+		}
+
+		if (!is_bool($exclusive)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'exclusive',
+				'The exclusive flag must be a boolean.',
+				'true or false',
+				gettype($exclusive),
+			);
+		}
+
+		if (!array_key_exists($userId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'user_id',
+				'List points at an account that is not in the export.',
+				'a known local_user_id',
+				$userId,
+			);
+		}
+
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+		$this->timestamp($updatedValue, $record, 'updated_at', $violations);
+
+		if (array_key_exists($id, $listIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'id',
+				'Duplicate account list id in the export.',
+				'unique list id',
+				$id,
+			);
+		}
+		$listIds[$id] = true;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $listIds
+	 * @param array<string, true> $memberPairs
+	 */
+	private function validateAccountListMember(
+		array $row,
+		string $record,
+		array &$violations,
+		array $listIds,
+		array &$memberPairs,
+	): void
+	{
+		$listId = $this->requiredString($row, 'list_id', $record);
+		$accountId = $this->requiredString($row, 'account_id', $record);
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+
+		$this->checkLength($record, 'account_id', $accountId, 255, $violations);
+
+		if (!array_key_exists($listId, $listIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'list_id',
+				'List membership points at a list that is not in the export.',
+				'a known list id',
+				$listId,
+			);
+		}
+
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+
+		$pair = $listId . "\0" . $accountId;
+		if (array_key_exists($pair, $memberPairs)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'account_id',
+				'The same account is already a member of this list in the export.',
+				'one membership per list and account',
+				$listId . ' -> ' . $accountId,
+			);
+		}
+		$memberPairs[$pair] = true;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, true> $hashtagPairs
+	 */
+	private function validateFollowedHashtag(
+		array $row,
+		string $record,
+		array &$violations,
+		array $accountKeys,
+		array &$hashtagPairs,
+	): void
+	{
+		$userId = $this->requiredString($row, 'user_id', $record);
+		$tag = $this->requiredString($row, 'hashtag', $record);
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+
+		$this->checkLength($record, 'user_id', $userId, 255, $violations);
+
+		if (mb_strlen($tag) > 100 || preg_match('/^[\p{L}\p{N}_]+$/u', $tag) !== 1) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'hashtag',
+				'A followed hashtag must be normalized (lower-case, no leading #) and use only letters, digits and underscores.',
+				'a normalized tag of at most 100 characters',
+				$tag,
+			);
+		}
+
+		if (!array_key_exists($userId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'user_id',
+				'Followed hashtag points at an account that is not in the export.',
+				'a known local_user_id',
+				$userId,
+			);
+		}
+
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+
+		$pair = $userId . "\0" . $tag;
+		if (array_key_exists($pair, $hashtagPairs)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'hashtag',
+				'The same account already follows this hashtag in the export.',
+				'one follow per account and tag',
+				$userId . ' -> ' . $tag,
+			);
+		}
+		$hashtagPairs[$pair] = true;
 	}
 
 	/**
