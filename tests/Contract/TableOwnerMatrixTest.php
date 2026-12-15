@@ -87,11 +87,14 @@ PHP);
 
 		$baseline = json_decode((string) file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
 		self::assertIsArray($baseline);
+		$shared = $baseline['expected']['shared_names'] ?? [];
 		self::assertSame(
 			$baseline['expected'] ?? null,
 			TableOwnerMatrix::expected(
 				TableOwnerMatrix::coreTables(dirname(__DIR__, 2) . '/src'),
 				$baseline['nextcloud_tables'],
+				TableOwnerMatrix::coreColumns(dirname(__DIR__, 2) . '/src', $shared),
+				$baseline['nextcloud_columns'] ?? [],
 			),
 		);
 	}
@@ -121,6 +124,45 @@ PHP);
 			],
 			$baseline['expected']['shared_names'] ?? null,
 		);
+	}
+
+	public function testParseCreateTableColumnsSkipsConstraints(): void
+	{
+		$columns = TableOwnerMatrix::parseCreateTableColumns([
+			"CREATE TABLE social_demo ( id VARCHAR(64) NOT NULL PRIMARY KEY, owner_id VARCHAR(64) NOT NULL DEFAULT 'x,y', score INTEGER DEFAULT (1+2), PRIMARY KEY (id), UNIQUE KEY uq (owner_id) )",
+			'CREATE INDEX demo_owner ON social_demo (owner_id)',
+		]);
+
+		self::assertSame(['social_demo' => ['id', 'owner_id', 'score']], $columns);
+	}
+
+	public function testNextcloudColumnsScanTracksTableVariablesAcrossFiles(): void
+	{
+		$dir = sys_get_temp_dir() . '/table-matrix-nc-' . uniqid();
+		mkdir($dir . '/lib/Migration', 0777, true);
+		try {
+			file_put_contents($dir . '/lib/Migration/Version1.php', <<<'PHP'
+<?php
+$table = $schema->createTable('social_emoji');
+$table->addColumn('id', 'string');
+$table->addColumn('shortcode', 'string');
+$other = $schema->createTable('social_other');
+$other->addColumn('nope', 'string');
+PHP);
+			file_put_contents($dir . '/lib/Migration/Version2.php', <<<'PHP'
+<?php
+$table = $schema->getTable('social_emoji');
+$table->addColumn('creation', 'datetime');
+$table->addColumn('id', 'string');
+PHP);
+
+			self::assertSame(
+				['social_emoji' => ['creation', 'id', 'shortcode']],
+				TableOwnerMatrix::nextcloudColumnsFromCheckout($dir, ['social_emoji']),
+			);
+		} finally {
+			$this->removeTree($dir);
+		}
 	}
 
 	private function removeTree(string $dir): void

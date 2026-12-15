@@ -115,6 +115,106 @@
         "social_video_views",
         "social_watch"
     ],
+    "nextcloud_columns": {
+        "social_account_note": [
+            "actor_id_prim",
+            "creation",
+            "id",
+            "note",
+            "object_id",
+            "object_id_prim"
+        ],
+        "social_emoji": [
+            "category",
+            "creation",
+            "filename",
+            "id",
+            "media_type",
+            "shortcode",
+            "visible"
+        ],
+        "social_featured_tag": [
+            "actor_id",
+            "actor_id_prim",
+            "creation",
+            "hashtag",
+            "id"
+        ],
+        "social_filter": [
+            "action",
+            "actor_id_prim",
+            "contexts",
+            "creation",
+            "expires_at",
+            "id",
+            "title"
+        ],
+        "social_gif": [
+            "creation",
+            "filename",
+            "id",
+            "media_type",
+            "slug",
+            "title"
+        ],
+        "social_quote_grant": [
+            "actor_id",
+            "authorization",
+            "creation",
+            "id",
+            "quoting_id",
+            "quoting_id_prim",
+            "request_id",
+            "target_id",
+            "target_id_prim"
+        ],
+        "social_reaction": [
+            "actor_id",
+            "actor_id_prim",
+            "creation",
+            "emoji",
+            "id",
+            "id_prim",
+            "object_id",
+            "object_id_prim"
+        ],
+        "social_report": [
+            "account_id",
+            "action_taken_at",
+            "action_taken_by",
+            "actor_id",
+            "assigned_to",
+            "category",
+            "comment",
+            "creation",
+            "forwarded",
+            "id",
+            "local",
+            "resolved",
+            "rules",
+            "status_ids"
+        ],
+        "social_story": [
+            "actor_id",
+            "actor_id_prim",
+            "caption",
+            "creation",
+            "document_id",
+            "document_id_prim",
+            "duration",
+            "expires_at",
+            "id",
+            "local",
+            "source_id",
+            "source_id_prim"
+        ],
+        "social_story_view": [
+            "actor_id_prim",
+            "creation",
+            "id",
+            "story_id"
+        ]
+    },
     "expected": {
         "core_count": 104,
         "nextcloud_count": 111,
@@ -329,6 +429,366 @@
             "social_video_views",
             "social_watch"
         ],
+        "shared_columns": {
+            "social_account_note": {
+                "core": [
+                    "comment",
+                    "created_at",
+                    "target_id",
+                    "updated_at",
+                    "user_id"
+                ],
+                "nextcloud": [
+                    "actor_id_prim",
+                    "creation",
+                    "id",
+                    "note",
+                    "object_id",
+                    "object_id_prim"
+                ],
+                "only_core": [
+                    "comment",
+                    "created_at",
+                    "target_id",
+                    "updated_at",
+                    "user_id"
+                ],
+                "only_nextcloud": [
+                    "actor_id_prim",
+                    "creation",
+                    "id",
+                    "note",
+                    "object_id",
+                    "object_id_prim"
+                ]
+            },
+            "social_emoji": {
+                "core": [
+                    "attachment_id",
+                    "category",
+                    "position",
+                    "shortcode",
+                    "visible_in_picker"
+                ],
+                "nextcloud": [
+                    "category",
+                    "creation",
+                    "filename",
+                    "id",
+                    "media_type",
+                    "shortcode",
+                    "visible"
+                ],
+                "only_core": [
+                    "attachment_id",
+                    "position",
+                    "visible_in_picker"
+                ],
+                "only_nextcloud": [
+                    "creation",
+                    "filename",
+                    "id",
+                    "media_type",
+                    "visible"
+                ]
+            },
+            "social_featured_tag": {
+                "core": [
+                    "created_at",
+                    "hashtag",
+                    "user_id"
+                ],
+                "nextcloud": [
+                    "actor_id",
+                    "actor_id_prim",
+                    "creation",
+                    "hashtag",
+                    "id"
+                ],
+                "only_core": [
+                    "created_at",
+                    "user_id"
+                ],
+                "only_nextcloud": [
+                    "actor_id",
+                    "actor_id_prim",
+                    "creation",
+                    "id"
+                ]
+            },
+            "social_filter": {
+                "core": [
+                    "action",
+                    "contexts",
+                    "created_at",
+                    "expires_at",
+                    "id",
+                    "keywords",
+                    "name",
+                    "user_id"
+                ],
+                "nextcloud": [
+                    "action",
+                    "actor_id_prim",
+                    "contexts",
+                    "creation",
+                    "expires_at",
+                    "id",
+                    "title"
+                ],
+                "only_core": [
+                    "created_at",
+                    "keywords",
+                    "name",
+                    "user_id"
+                ],
+                "only_nextcloud": [
+                    "actor_id_prim",
+                    "creation",
+                    "title"
+                ]
+            },
+            "social_gif": {
+                "core": [
+                    "attachment_id",
+                    "attribution",
+                    "created_at",
+                    "license",
+                    "slug",
+                    "title"
+                ],
+                "nextcloud": [
+                    "creation",
+                    "filename",
+                    "id",
+                    "media_type",
+                    "slug",
+                    "title"
+                ],
+                "only_core": [
+                    "attachment_id",
+                    "attribution",
+                    "created_at",
+                    "license"
+                ],
+                "only_nextcloud": [
+                    "creation",
+                    "filename",
+                    "id",
+                    "media_type"
+                ]
+            },
+            "social_quote_grant": {
+                "core": [
+                    "actor_id",
+                    "created_at",
+                    "id",
+                    "interacting_object_id",
+                    "quoted_actor_id",
+                    "quoted_object_id",
+                    "state",
+                    "updated_at"
+                ],
+                "nextcloud": [
+                    "actor_id",
+                    "authorization",
+                    "creation",
+                    "id",
+                    "quoting_id",
+                    "quoting_id_prim",
+                    "request_id",
+                    "target_id",
+                    "target_id_prim"
+                ],
+                "only_core": [
+                    "created_at",
+                    "interacting_object_id",
+                    "quoted_actor_id",
+                    "quoted_object_id",
+                    "state",
+                    "updated_at"
+                ],
+                "only_nextcloud": [
+                    "authorization",
+                    "creation",
+                    "quoting_id",
+                    "quoting_id_prim",
+                    "request_id",
+                    "target_id",
+                    "target_id_prim"
+                ]
+            },
+            "social_reaction": {
+                "core": [
+                    "activity_id",
+                    "created_at",
+                    "direction",
+                    "emoji",
+                    "icon_url",
+                    "id",
+                    "kind",
+                    "local_post_id",
+                    "object_id",
+                    "subject_id"
+                ],
+                "nextcloud": [
+                    "actor_id",
+                    "actor_id_prim",
+                    "creation",
+                    "emoji",
+                    "id",
+                    "id_prim",
+                    "object_id",
+                    "object_id_prim"
+                ],
+                "only_core": [
+                    "activity_id",
+                    "created_at",
+                    "direction",
+                    "icon_url",
+                    "kind",
+                    "local_post_id",
+                    "subject_id"
+                ],
+                "only_nextcloud": [
+                    "actor_id",
+                    "actor_id_prim",
+                    "creation",
+                    "id_prim",
+                    "object_id_prim"
+                ]
+            },
+            "social_report": {
+                "core": [
+                    "comment",
+                    "created_at",
+                    "decision",
+                    "evidence",
+                    "id",
+                    "moderator_id",
+                    "reason",
+                    "reporter_id",
+                    "resolution",
+                    "status",
+                    "target_id",
+                    "target_type",
+                    "updated_at"
+                ],
+                "nextcloud": [
+                    "account_id",
+                    "action_taken_at",
+                    "action_taken_by",
+                    "actor_id",
+                    "assigned_to",
+                    "category",
+                    "comment",
+                    "creation",
+                    "forwarded",
+                    "id",
+                    "local",
+                    "resolved",
+                    "rules",
+                    "status_ids"
+                ],
+                "only_core": [
+                    "created_at",
+                    "decision",
+                    "evidence",
+                    "moderator_id",
+                    "reason",
+                    "reporter_id",
+                    "resolution",
+                    "status",
+                    "target_id",
+                    "target_type",
+                    "updated_at"
+                ],
+                "only_nextcloud": [
+                    "account_id",
+                    "action_taken_at",
+                    "action_taken_by",
+                    "actor_id",
+                    "assigned_to",
+                    "category",
+                    "creation",
+                    "forwarded",
+                    "local",
+                    "resolved",
+                    "rules",
+                    "status_ids"
+                ]
+            },
+            "social_story": {
+                "core": [
+                    "attachment_id",
+                    "caption",
+                    "created_at",
+                    "deleted_at",
+                    "expires_at",
+                    "id",
+                    "is_local",
+                    "object_id",
+                    "owner_id",
+                    "remote_media_url"
+                ],
+                "nextcloud": [
+                    "actor_id",
+                    "actor_id_prim",
+                    "caption",
+                    "creation",
+                    "document_id",
+                    "document_id_prim",
+                    "duration",
+                    "expires_at",
+                    "id",
+                    "local",
+                    "source_id",
+                    "source_id_prim"
+                ],
+                "only_core": [
+                    "attachment_id",
+                    "created_at",
+                    "deleted_at",
+                    "is_local",
+                    "object_id",
+                    "owner_id",
+                    "remote_media_url"
+                ],
+                "only_nextcloud": [
+                    "actor_id",
+                    "actor_id_prim",
+                    "creation",
+                    "document_id",
+                    "document_id_prim",
+                    "duration",
+                    "local",
+                    "source_id",
+                    "source_id_prim"
+                ]
+            },
+            "social_story_view": {
+                "core": [
+                    "story_id",
+                    "viewed_at",
+                    "viewer_id"
+                ],
+                "nextcloud": [
+                    "actor_id_prim",
+                    "creation",
+                    "id",
+                    "story_id"
+                ],
+                "only_core": [
+                    "viewed_at",
+                    "viewer_id"
+                ],
+                "only_nextcloud": [
+                    "actor_id_prim",
+                    "creation",
+                    "id"
+                ]
+            }
+        },
         "tables": {
             "social_account_deletion": {
                 "owner": "core",
