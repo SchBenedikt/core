@@ -247,6 +247,11 @@ use function trim;
  * markers are derived state and are not migrated. Version-18
  * exports validate exactly as before.
  *
+ * Version 20 adds `atproto_pds_blocks`: every repository block's
+ * CID must be the content hash of its exported bytes, so an
+ * importer can recreate identities and replay commits from the
+ * export alone. Version-19 exports validate exactly as before.
+ *
  * Version 4 adds `polls` (one poll per known post, with the domain's
  * option-count/title/count rules) and `post_pins` (known user and
  * post per pin, explicit positions contiguous from one per user, so
@@ -278,7 +283,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -533,6 +538,10 @@ final class CutoverValidator
 
 			if ($version >= 19) {
 				$this->validateVersionNineteen($dataset, $violations, $accountKeys, $counts);
+			}
+
+			if ($version >= 20) {
+				$this->validateVersionTwenty($dataset, $violations, $counts);
 			}
 
 			$this->validateCounts($dataset, $violations, $counts);
@@ -6856,6 +6865,122 @@ final class CutoverValidator
 			);
 		}
 		$blobRefKeys[$key] = true;
+	}
+
+	/**
+	 * Version 20 section: native PDS blocks. Each block's CID must be
+	 * the content hash of its exported bytes (repository blocks are
+	 * DAG-CBOR), so an importer can recreate identities and replay
+	 * commits from the export alone. DIDs resolve against the exported
+	 * identities when that section is present.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, int> $counts
+	 */
+	private function validateVersionTwenty(
+		array $dataset,
+		array &$violations,
+		array &$counts,
+	): void
+	{
+		$identityDids = null;
+		if (array_key_exists('atproto_pds_identities', $dataset)) {
+			$identityDids = [];
+			foreach ($this->optionalRecords($dataset, 'atproto_pds_identities') as $entry) {
+				if (is_array($entry) && is_string($entry['did'] ?? null)) {
+					$identityDids[$entry['did']] = true;
+				}
+			}
+		}
+
+		/** @var array<string, true> $blockKeys */
+		$blockKeys = [];
+		$blockRows = 0;
+		foreach ($this->optionalRecords($dataset, 'atproto_pds_blocks') as $index => $entry) {
+			$blockRows++;
+			$this->validatePdsBlock(
+				$this->record($entry, 'atproto_pds_blocks[' . $index . ']'),
+				'atproto_pds_blocks[' . $index . ']',
+				$violations,
+				$identityDids,
+				$blockKeys,
+			);
+		}
+
+		$counts['atproto_pds_blocks'] = $blockRows;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true>|null $identityDids
+	 * @param array<string, true> $blockKeys
+	 */
+	private function validatePdsBlock(
+		array $row,
+		string $record,
+		array &$violations,
+		?array $identityDids,
+		array &$blockKeys,
+	): void
+	{
+		$did = $this->requiredString($row, 'did', $record);
+		$cid = $this->requiredString($row, 'cid', $record);
+		$cbor = $this->requiredString($row, 'block_cbor', $record);
+
+		$this->checkLength($record, 'did', $did, 255, $violations);
+		$this->checkLength($record, 'cid', $cid, 255, $violations);
+		$this->requireCid($cid, $record, 'cid', $violations);
+
+		if (!AtprotoIdentifiers::isDid($did)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'did',
+				'A PDS block needs a valid DID.',
+				'a did:method:identifier value',
+				$did,
+			);
+		} elseif ($identityDids !== null && !array_key_exists($did, $identityDids)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'did',
+				'PDS block points at a DID that is not in the exported identities.',
+				'an exported identity DID',
+				$did,
+			);
+		}
+
+		$decoded = base64_decode($cbor, true);
+		if ($decoded === false || $decoded === '') {
+			$violations[] = new MigrationViolation(
+				$record,
+				'block_cbor',
+				'A PDS block body must be non-empty base64.',
+				'base64-encoded block bytes',
+				$cbor === '' ? '(empty)' : 'not base64',
+			);
+		} elseif (Cid::forData($decoded)->toString() !== $cid) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'cid',
+				'The block CID does not match its exported bytes.',
+				'the CID of block_cbor',
+				$cid,
+			);
+		}
+
+		$key = $did . "\0" . $cid;
+		if (array_key_exists($key, $blockKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'cid',
+				'Duplicate PDS block for this DID and CID in the export.',
+				'one block per DID and CID',
+				$did . ' ' . $cid,
+			);
+		}
+		$blockKeys[$key] = true;
 	}
 
 	/**
