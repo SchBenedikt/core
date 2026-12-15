@@ -746,6 +746,9 @@ final class PdoPostRepository implements PostRepository, PostSearchRepository, P
 		return $this->hydrateAll($rows);
 	}
 
+	/**
+	 * @return list<Post>
+	 */
 	public function authorPosts(string $userId): array
 	{
 		$sql = 'SELECT ' . self::COLUMNS . ' FROM ' . PostSchema::TABLE

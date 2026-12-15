@@ -268,6 +268,12 @@ interface PostRepository
 	 */
 	public function allPostsByAuthor(string $authorId): array;
 
+	/**
+	 * The public-author collection: live, non-archived, publicly
+	 * listable posts only, newest first.
+	 *
+	 * @return list<Post>
+	 */
 	public function authorPosts(string $userId): array;
 
 	/**
