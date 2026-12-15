@@ -90,6 +90,12 @@ export interface CreatePostInput {
 	/** Who may reply: a core reply rule such as 'followers' or 'nobody'. */
 	replyPolicy?: string | null;
 	/**
+	 * The post to quote, by local id or canonical object id. The core
+	 * resolves both and applies its FEP-044f authorization rules; an
+	 * empty or whitespace value sends no quote.
+	 */
+	quotedPostId?: string | null | undefined;
+	/**
 	 * Local account ids for a direct post. Required for a direct root post;
 	 * a direct reply may omit them and inherits the parent conversation's
 	 * participants in the core. Values are trimmed, blanks dropped and
@@ -143,6 +149,10 @@ export interface Post {
 	deleted_at: string | null;
 	attachments?: Attachment[];
 	poll?: Poll | null;
+	/** Canonical id of the quoted post when this post is a quote post. */
+	quoted_object_id?: string | null;
+	/** FEP-044f quote authorization state: pending, accepted, rejected or revoked. */
+	quote_state?: string | null;
 }
 
 /**

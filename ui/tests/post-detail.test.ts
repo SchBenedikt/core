@@ -300,4 +300,58 @@ describe('PostDetail', () => {
 		expect(replyReads).toHaveLength(1);
 	});
 
+	it('opens the quote composer from the detail view and posts a quote without reloading replies', async () => {
+		const bridge = new FakeHostBridge({
+			user: { id: 'alice', handle: 'alice' },
+			responses: {
+				'GET /api/v1/capabilities': capabilitiesResponse(),
+				'GET /api/v1/posts/one': postResponse('one'),
+				'GET /api/v1/posts/one/replies': repliesResponse([post('reply-1')]),
+				'POST /api/v1/posts': createdResponse(),
+			},
+		});
+		const wrapper = mountDetail(bridge);
+		await flushPromises();
+
+		await wrapper.get('.aloha-post-detail__quote-toggle').trigger('click');
+		await flushPromises();
+		expect(wrapper.find('.aloha-composer__quote-context').exists()).toBe(true);
+		expect(wrapper.find('.aloha-composer__reply-context').exists()).toBe(false);
+
+		await wrapper.get('textarea').setValue('My quote');
+		await wrapper.get('form').trigger('submit');
+		await flushPromises();
+
+		const posts = bridge.calls.filter((call) => call.method === 'POST' && call.path === '/api/v1/posts');
+		expect(posts).toHaveLength(1);
+		expect(posts[0]?.body).toMatchObject({ content: 'My quote', quoted_post_id: 'one' });
+		expect(posts[0]?.body).not.toHaveProperty('in_reply_to_id');
+		expect(wrapper.find('textarea').exists()).toBe(false);
+		expect(wrapper.find('.aloha-post-detail__quote-toggle').exists()).toBe(true);
+		const replyReads = bridge.calls.filter((call) => call.path === '/api/v1/posts/one/replies');
+		expect(replyReads).toHaveLength(1);
+	});
+
+	it('cancelling the quote composer closes it without posting', async () => {
+		const bridge = new FakeHostBridge({
+			user: { id: 'alice', handle: 'alice' },
+			responses: {
+				'GET /api/v1/capabilities': capabilitiesResponse(),
+				'GET /api/v1/posts/one': postResponse('one'),
+				'GET /api/v1/posts/one/replies': repliesResponse([]),
+			},
+		});
+		const wrapper = mountDetail(bridge);
+		await flushPromises();
+
+		await wrapper.get('.aloha-post-detail__quote-toggle').trigger('click');
+		await flushPromises();
+		await wrapper.get('.aloha-composer__quote-cancel').trigger('click');
+		await flushPromises();
+
+		expect(wrapper.find('textarea').exists()).toBe(false);
+		expect(wrapper.find('.aloha-post-detail__quote-toggle').exists()).toBe(true);
+		expect(bridge.calls.filter((call) => call.method === 'POST')).toHaveLength(0);
+	});
+
 });

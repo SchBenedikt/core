@@ -24,6 +24,21 @@ const showPollTotals = computed(() => {
 	return poll !== undefined && poll !== null && (!poll.hide_totals || pollEnded.value);
 });
 
+const quotedObjectId = computed(() => props.post.quoted_object_id?.trim() ?? '');
+const quoteIsLink = computed(() => /^https?:\/\//i.test(quotedObjectId.value));
+const quoteStateLabel = computed(() => {
+	switch (props.post.quote_state) {
+		case 'pending':
+			return 'authorization pending';
+		case 'rejected':
+			return 'quote rejected';
+		case 'revoked':
+			return 'quote revoked';
+		default:
+			return null;
+	}
+});
+
 function pollPercent(votes: number): number {
 	const poll = props.post.poll;
 	if (!poll || poll.votes_count <= 0) {
@@ -60,6 +75,18 @@ function formatDate(value: string): string {
 			<p class="aloha-post-card__content">{{ post.content }}</p>
 		</details>
 		<p v-else class="aloha-post-card__content">{{ post.content }}</p>
+
+		<p v-if="quotedObjectId" class="aloha-post-card__quote">
+			<span>Quoting</span>
+			<a
+				v-if="quoteIsLink"
+				:href="quotedObjectId"
+				target="_blank"
+				rel="noopener noreferrer"
+			>{{ quotedObjectId }}</a>
+			<span v-else>{{ quotedObjectId }}</span>
+			<span v-if="quoteStateLabel">({{ quoteStateLabel }})</span>
+		</p>
 
 		<fieldset v-if="post.poll" class="aloha-post-card__poll">
 			<legend>
@@ -156,6 +183,19 @@ function formatDate(value: string): string {
 
 .aloha-post-card__warning .aloha-post-card__content {
 	margin-top: 0.75rem;
+}
+
+.aloha-post-card__quote {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.4rem;
+	margin: 0.75rem 0 0;
+	padding: 0.6rem 0.75rem;
+	border: 1px solid var(--aloha-border-color, #d9dee7);
+	border-radius: 0.5rem;
+	color: var(--aloha-muted-text, #5f6b7a);
+	font-size: 0.875rem;
+	overflow-wrap: anywhere;
 }
 
 .aloha-post-card__poll {

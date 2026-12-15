@@ -363,6 +363,10 @@ export class CoreApi {
 		if (input.replyPolicy !== undefined && input.replyPolicy !== null && input.replyPolicy !== '') {
 			body.reply_policy = input.replyPolicy;
 		}
+		const quotedPostId = input.quotedPostId?.trim() ?? '';
+		if (quotedPostId !== '') {
+			body.quoted_post_id = quotedPostId;
+		}
 		if (visibility === 'direct' && recipientIds.length > 0) {
 			body.recipient_ids = recipientIds;
 		}
