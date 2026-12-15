@@ -39,6 +39,11 @@ use AlohaSocial\Core\Domain\Post\Boost;
 use AlohaSocial\Core\Domain\Post\BoostRepository;
 use AlohaSocial\Core\Domain\Post\Favourite;
 use AlohaSocial\Core\Domain\Post\FavouriteRepository;
+use AlohaSocial\Core\Domain\Filter\FilterAction;
+use AlohaSocial\Core\Domain\Filter\FilterContext;
+use AlohaSocial\Core\Domain\Filter\FilterKeyword;
+use AlohaSocial\Core\Domain\Filter\FilterRule;
+use AlohaSocial\Core\Domain\Filter\FilterRuleRepository;
 use AlohaSocial\Core\Domain\Collection\MediaCollection;
 use AlohaSocial\Core\Domain\Collection\MediaCollectionItem;
 use AlohaSocial\Core\Domain\Collection\MediaCollectionRepository;
@@ -96,6 +101,8 @@ use function is_string;
 use function array_filter;
 use function json_decode;
 use function sort;
+use function strtolower;
+use function trim;
 use function usort;
 
 use const JSON_THROW_ON_ERROR;
@@ -184,6 +191,7 @@ final class CutoverImporter
 		'story_replies',
 		'media_collections',
 		'media_collection_items',
+		'keyword_filters',
 	];
 
 	public function __construct(
@@ -210,6 +218,7 @@ final class CutoverImporter
 		private readonly ?ScheduledPostRepository $scheduledPosts = null,
 		private readonly ?StoryRepository $stories = null,
 		private readonly ?MediaCollectionRepository $mediaCollections = null,
+		private readonly ?FilterRuleRepository $filterRules = null,
 	) {
 	}
 
@@ -292,6 +301,7 @@ final class CutoverImporter
 			'story_replies',
 			'media_collections',
 			'media_collection_items',
+			'keyword_filters',
 		];
 		$imported = array_fill_keys($sections, 0);
 		$skipped = array_fill_keys($sections, 0);
@@ -403,6 +413,7 @@ final class CutoverImporter
 		$storyRepliesDeferred = $this->importStoryReplies($dataset, $imported, $skipped, $conflicts);
 		$mediaCollectionsDeferred = $this->importMediaCollections($dataset, $imported, $skipped, $conflicts);
 		$mediaCollectionItemsDeferred = $this->importMediaCollectionItems($dataset, $imported, $skipped, $conflicts);
+		$keywordFiltersDeferred = $this->importKeywordFilters($dataset, $imported, $skipped, $conflicts);
 
 		$extraDeferred = [];
 		if ($identityDeferred) {
@@ -505,6 +516,9 @@ final class CutoverImporter
 		}
 		if ($mediaCollectionItemsDeferred && array_key_exists('media_collection_items', $dataset)) {
 			$extraDeferred[] = 'media_collection_items';
+		}
+		if ($keywordFiltersDeferred && array_key_exists('keyword_filters', $dataset)) {
+			$extraDeferred[] = 'keyword_filters';
 		}
 
 		$report = new CutoverImportReport(
@@ -2818,6 +2832,107 @@ final class CutoverImporter
 		}
 
 		return $deferred;
+	}
+
+	/**
+	 * Import per-reader keyword filters. The export row is the
+	 * domain shape; a stored rule with different fields conflicts
+	 * instead of being overwritten through update(). Unknown
+	 * actions/contexts conflict rather than coerce.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importKeywordFilters(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'keyword_filters');
+		if ($this->filterRules === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$actionRaw = is_string($row['action'] ?? null) ? $row['action'] : '';
+			$action = FilterAction::tryFrom(strtolower(trim($actionRaw)));
+			$contexts = [];
+			$unknownContext = false;
+			if (is_array($row['contexts'] ?? null)) {
+				foreach ($row['contexts'] as $contextRaw) {
+					$context = is_string($contextRaw) ? FilterContext::tryFrom(strtolower(trim($contextRaw))) : null;
+					if ($context === null) {
+						$unknownContext = true;
+
+						break;
+					}
+					$contexts[] = $context;
+				}
+			}
+			if ($action === null || $unknownContext) {
+				$conflicts[] = 'Keyword filter ' . (string) ($row['id'] ?? '?') . ' has an unknown action or context.';
+
+				continue;
+			}
+			$keywords = [];
+			if (is_array($row['keywords'] ?? null)) {
+				foreach ($row['keywords'] as $keywordRow) {
+					if (is_array($keywordRow)) {
+						$keywords[] = new FilterKeyword((string) ($keywordRow['text'] ?? ''), (bool) ($keywordRow['whole_word'] ?? false));
+					}
+				}
+			}
+			try {
+				$rule = new FilterRule(
+					(string) $row['id'],
+					(string) $row['user_id'],
+					(string) $row['name'],
+					$action,
+					$contexts,
+					$keywords,
+					Time::parse((string) $row['created_at']),
+					expiresAt: isset($row['expires_at']) && is_string($row['expires_at']) ? Time::parse($row['expires_at']) : null,
+				);
+			} catch (Throwable) {
+				$deferred = true;
+
+				continue;
+			}
+			$existing = $this->filterRules->find($rule->id);
+			if ($existing === null) {
+				$this->filterRules->insert($rule);
+				$imported['keyword_filters']++;
+			} elseif ($this->sameFilterRule($existing, $rule)) {
+				$skipped['keyword_filters']++;
+			} else {
+				$conflicts[] = 'Keyword filter ' . $rule->id . ' already exists with different fields.';
+			}
+		}
+
+		return $deferred;
+	}
+
+	private function sameFilterRule(FilterRule $a, FilterRule $b): bool
+	{
+		if (
+			$a->userId !== $b->userId
+			|| $a->name !== $b->name
+			|| $a->action !== $b->action
+			|| $a->contexts !== $b->contexts
+			|| count($a->keywords) !== count($b->keywords)
+			|| Time::format($a->createdAt) !== Time::format($b->createdAt)
+			|| !$this->sameNullableTime($a->expiresAt, $b->expiresAt)
+		) {
+			return false;
+		}
+		foreach ($a->keywords as $index => $keyword) {
+			$other = $b->keywords[$index];
+			if ($keyword->text !== $other->text || $keyword->wholeWord !== $other->wholeWord) {
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	/**
