@@ -38,6 +38,17 @@ const contentWarning = ref('');
 const showWarning = ref(false);
 const visibility = ref<PostVisibility>(props.defaultVisibility);
 const recipients = ref(props.defaultRecipientIds.join(', '));
+const showPoll = ref(false);
+const pollOptions = ref<string[]>(['', '']);
+const pollMultiple = ref(false);
+const pollHideTotals = ref(false);
+const pollExpiresInSeconds = ref(3600);
+const pollExpiryOptions = [
+	{ value: 300, label: '5 minutes' },
+	{ value: 3600, label: '1 hour' },
+	{ value: 86400, label: '1 day' },
+	{ value: 604800, label: '7 days' },
+] as const;
 // The core reply rule vocabulary: comma-free single parts plus the two
 // states. 'everyone' is the default and is left out of the request.
 const replyPolicy = ref<string>('everyone');
@@ -64,6 +75,29 @@ const directRecipientsMissing = computed(() => (
 	&& parsedRecipientIds.value.length === 0
 	&& props.inReplyToId === null
 ));
+const parsedPollOptions = computed(() => pollOptions.value.map((option) => option.trim()));
+// The core bounds (2..4 options, titles up to 50 characters) mirrored
+// here so an incomplete poll blocks submit instead of failing remotely.
+const pollInvalid = computed(() => (
+	showPoll.value
+	&& (
+		parsedPollOptions.value.length < 2
+		|| parsedPollOptions.value.length > 4
+		|| parsedPollOptions.value.some((option) => option === '' || Array.from(option).length > 50)
+	)
+));
+
+function addPollOption(): void {
+	if (pollOptions.value.length < 4) {
+		pollOptions.value = [...pollOptions.value, ''];
+	}
+}
+
+function removePollOption(index: number): void {
+	if (pollOptions.value.length > 2) {
+		pollOptions.value = pollOptions.value.filter((_, optionIndex) => optionIndex !== index);
+	}
+}
 // A loaded manifest is authoritative: when it says posts are off, the form
 // is replaced by the reason instead of offering a dead-end submit. An
 // unknown manifest (old core, failed fetch) leaves the form as it was.
@@ -85,6 +119,7 @@ const canSubmit = computed(() => (
 	&& !tooLong.value
 	&& !warningTooLong.value
 	&& !directRecipientsMissing.value
+	&& !pollInvalid.value
 	&& !submitting.value
 ));
 const errorFields = computed(() => (error.value instanceof UiApiError ? error.value.fields : {}));
@@ -117,6 +152,14 @@ async function onSubmit(): Promise<void> {
 		replyPolicy: replyPolicy.value === 'everyone' ? null : replyPolicy.value,
 		quotedPostId: props.quotedPostId,
 		recipientIds: visibility.value === 'direct' ? parsedRecipientIds.value : undefined,
+		poll: showPoll.value
+			? {
+				options: parsedPollOptions.value,
+				multiple: pollMultiple.value,
+				hideTotals: pollHideTotals.value,
+				expiresInSeconds: pollExpiresInSeconds.value,
+			}
+			: undefined,
 	});
 
 	if (post === null) {
@@ -126,6 +169,11 @@ async function onSubmit(): Promise<void> {
 	content.value = '';
 	contentWarning.value = '';
 	recipients.value = '';
+	showPoll.value = false;
+	pollOptions.value = ['', ''];
+	pollMultiple.value = false;
+	pollHideTotals.value = false;
+	pollExpiresInSeconds.value = 3600;
 	showWarning.value = false;
 	success.value = true;
 	emit('created', post);
@@ -201,6 +249,66 @@ function currentPath(): string {
 				/>
 				<p class="aloha-composer__count">{{ warningLength }} / {{ MAX_CONTENT_WARNING_LENGTH }}</p>
 			</div>
+
+			<label class="aloha-composer__toggle">
+				<input v-model="showPoll" type="checkbox" />
+				Add poll
+			</label>
+
+			<fieldset v-if="showPoll" class="aloha-composer__poll">
+				<legend>Poll</legend>
+				<div
+					v-for="(option, index) in pollOptions"
+					:key="index"
+					class="aloha-composer__poll-option"
+				>
+					<label :for="`${fieldId}-poll-option-${index}`">Option {{ index + 1 }}</label>
+					<input
+						:id="`${fieldId}-poll-option-${index}`"
+						v-model="pollOptions[index]"
+						type="text"
+						:aria-invalid="option.trim() !== '' && Array.from(option.trim()).length > 50"
+					/>
+					<button
+						v-if="pollOptions.length > 2"
+						type="button"
+						:aria-label="`Remove poll option ${index + 1}`"
+						@click="removePollOption(index)"
+					>
+						Remove
+					</button>
+				</div>
+				<button
+					v-if="pollOptions.length < 4"
+					type="button"
+					class="aloha-composer__poll-add"
+					@click="addPollOption"
+				>
+					Add option
+				</button>
+
+				<label class="aloha-composer__toggle">
+					<input v-model="pollMultiple" type="checkbox" />
+					Multiple choice
+				</label>
+				<label class="aloha-composer__toggle">
+					<input v-model="pollHideTotals" type="checkbox" />
+					Hide totals until the poll ends
+				</label>
+
+				<div class="aloha-composer__field">
+					<label :for="`${fieldId}-poll-expiry`">Poll ends after</label>
+					<select :id="`${fieldId}-poll-expiry`" v-model="pollExpiresInSeconds">
+						<option v-for="option in pollExpiryOptions" :key="option.value" :value="option.value">
+							{{ option.label }}
+						</option>
+					</select>
+				</div>
+
+				<p v-if="pollInvalid" class="aloha-composer__count">
+					A poll needs 2 to 4 options of at most 50 characters.
+				</p>
+			</fieldset>
 
 			<div class="aloha-composer__field">
 				<label :for="`${fieldId}-visibility`">Visibility</label>
@@ -344,6 +452,48 @@ function currentPath(): string {
 .aloha-composer__field {
 	display: grid;
 	gap: 0.35rem;
+}
+
+.aloha-composer__poll {
+	display: grid;
+	gap: 0.6rem;
+	margin: 0;
+	padding: 0.75rem;
+	border: 1px solid var(--aloha-border-color, #d9dee7);
+	border-radius: 0.5rem;
+}
+
+.aloha-composer__poll-option {
+	display: grid;
+	grid-template-columns: auto 1fr auto;
+	align-items: center;
+	gap: 0.5rem;
+}
+
+.aloha-composer__poll-option input {
+	width: 100%;
+	box-sizing: border-box;
+	padding: 0.6rem 0.7rem;
+	border: 1px solid var(--aloha-border-color, #d9dee7);
+	border-radius: 0.5rem;
+	font: inherit;
+	background: var(--aloha-input-background, transparent);
+	color: inherit;
+}
+
+.aloha-composer__poll legend {
+	padding: 0 0.25rem;
+	font-weight: 700;
+}
+
+.aloha-composer__poll-add {
+	justify-self: start;
+	padding: 0.35rem 0.7rem;
+	border: 1px solid var(--aloha-border-color, #d9dee7);
+	border-radius: 0.5rem;
+	background: var(--aloha-button-background, transparent);
+	color: inherit;
+	cursor: pointer;
 }
 
 .aloha-composer__error {

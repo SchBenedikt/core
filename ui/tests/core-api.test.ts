@@ -427,6 +427,52 @@ describe('CoreApi local interactions', () => {
 		expect(bridge.calls[1]?.body).not.toHaveProperty('quoted_post_id');
 	});
 
+	it('sends a poll with trimmed options and expiry', async () => {
+		const bridge = new FakeHostBridge({
+			responses: {
+				'POST /api/v1/posts': { status: 201, body: JSON.stringify({ post: post('new') }) },
+			},
+		});
+
+		await new CoreApi(bridge).createPost({
+			content: 'Pick one',
+			poll: {
+				options: [' Yes ', 'No'],
+				multiple: true,
+				hideTotals: true,
+				expiresInSeconds: 3600,
+			},
+		});
+
+		expect(bridge.calls[0]?.body).toMatchObject({
+			poll: {
+				options: ['Yes', 'No'],
+				multiple: true,
+				hide_totals: true,
+				expires_in: 3600,
+			},
+		});
+	});
+
+	it('rejects invalid polls before asking the bridge', async () => {
+		const bridge = new FakeHostBridge();
+		const api = new CoreApi(bridge);
+
+		await expect(api.createPost({
+			content: 'Too few',
+			poll: { options: ['Only'], expiresInSeconds: 3600 },
+		})).rejects.toMatchObject({ status: 400, code: 'invalid_post' });
+		await expect(api.createPost({
+			content: 'Too long',
+			poll: { options: ['a'.repeat(51), 'No'], expiresInSeconds: 3600 },
+		})).rejects.toMatchObject({ status: 400, code: 'invalid_post' });
+		await expect(api.createPost({
+			content: 'Too short-lived',
+			poll: { options: ['Yes', 'No'], expiresInSeconds: 60 },
+		})).rejects.toMatchObject({ status: 400, code: 'invalid_post' });
+		expect(bridge.calls).toHaveLength(0);
+	});
+
 	it('rejects an empty or over-limit post before asking the bridge', async () => {
 		const bridge = new FakeHostBridge();
 		const api = new CoreApi(bridge);

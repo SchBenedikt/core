@@ -6,7 +6,7 @@
             "repository": "SchBenedikt/core",
             "package_version": "0.8.0",
             "method": "derived: Routes::manifest() and the CapabilityManifest of Application::inMemory() at generation time",
-            "route_manifest_sha256": "169fb110860ed640fd6983f63b15ac637cc735a9d85cb78ca1ad02834dbdcd75",
+            "route_manifest_sha256": "61b38bf34bc8dc1355dba918cad02f51397c8e21bf00418a5ab23ea147da73b1",
             "capability_manifest_sha256": "7093c27e7217513bd2f1a3ddbd7b7553c4681db777b16d8bcbee9e83cc1fbdee"
         },
         "nextcloud": {
@@ -668,7 +668,7 @@
                         "requires_auth": true,
                         "rate_limit": "30/900",
                         "required_scopes": [],
-                        "summary": "Write a post; `post_as` publishes it as a team account the writer belongs to."
+                        "summary": "Write a post, optionally with a `poll`; `post_as` publishes it as a team account the writer belongs to."
                     },
                     {
                         "name": "posts.archived",

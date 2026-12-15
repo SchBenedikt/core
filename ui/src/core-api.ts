@@ -367,8 +367,46 @@ export class CoreApi {
 		if (quotedPostId !== '') {
 			body.quoted_post_id = quotedPostId;
 		}
+
+		// Mirror the core poll bounds (2..4 options of at most 50
+		// characters, expiry 300..604800 seconds) so a malformed poll
+		// fails here with a field error instead of after a round trip.
+		let pollBody: Record<string, unknown> | null = null;
+		if (input.poll !== undefined && input.poll !== null) {
+			const options = input.poll.options.map((option) => option.trim());
+			if (
+				options.length < 2
+				|| options.length > 4
+				|| options.some((option) => option === '' || Array.from(option).length > 50)
+			) {
+				throw new UiApiError(
+					400,
+					'invalid_post',
+					'A poll needs between 2 and 4 options of at most 50 characters.',
+					{ poll: 'A poll needs between 2 and 4 options of at most 50 characters.' },
+				);
+			}
+			const expiresInSeconds = input.poll.expiresInSeconds;
+			if (!Number.isInteger(expiresInSeconds) || expiresInSeconds < 300 || expiresInSeconds > 604800) {
+				throw new UiApiError(
+					400,
+					'invalid_post',
+					'A poll expiry must be between 300 and 604800 seconds.',
+					{ poll: 'A poll expiry must be between 300 and 604800 seconds.' },
+				);
+			}
+			pollBody = {
+				options,
+				multiple: input.poll.multiple ?? false,
+				hide_totals: input.poll.hideTotals ?? false,
+				expires_in: expiresInSeconds,
+			};
+		}
 		if (visibility === 'direct' && recipientIds.length > 0) {
 			body.recipient_ids = recipientIds;
+		}
+		if (pollBody !== null) {
+			body.poll = pollBody;
 		}
 
 		const data = await this.request<{ post?: unknown }>({

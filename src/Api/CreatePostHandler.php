@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Api;
 
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\Visibility;
+use AlohaSocial\Core\Domain\Scheduling\ScheduledPoll;
 use AlohaSocial\Core\Domain\Team\TeamAccessDeniedException;
 use AlohaSocial\Core\Domain\Team\TeamNotFoundException;
 use AlohaSocial\Core\Exceptions\ConfigurationException;
@@ -19,6 +20,7 @@ use AlohaSocial\Core\Http\Handler;
 use AlohaSocial\Core\Http\HttpException;
 use AlohaSocial\Core\Http\Request;
 use AlohaSocial\Core\Http\Response;
+use AlohaSocial\Core\Platform\Clock\Clock;
 use AlohaSocial\Core\Platform\Db\DatabaseException;
 use AlohaSocial\Core\Service\AiContentService;
 use AlohaSocial\Core\Service\CreatePost;
@@ -27,6 +29,8 @@ use AlohaSocial\Core\Service\PostHeldException;
 use AlohaSocial\Core\Service\PostService;
 use AlohaSocial\Core\Service\UserPreferenceService;
 use AlohaSocial\Core\Service\ValidationException;
+use DateTimeImmutable;
+use DateTimeZone;
 use InvalidArgumentException;
 
 use function array_key_exists;
@@ -49,6 +53,7 @@ final class CreatePostHandler implements Handler
 		private readonly ?MediaService $media = null,
 		private readonly ?UserPreferenceService $userPreferences = null,
 		private readonly ?AiContentService $aiContent = null,
+		private readonly ?Clock $clock = null,
 	) {
 	}
 
@@ -139,6 +144,25 @@ final class CreatePostHandler implements Handler
 			throw HttpException::validationFailed(['post_as' => 'post_as must be a string or null.']);
 		}
 
+		// The poll shape is the scheduled-post one (`ScheduledPoll`): option
+		// titles plus exactly one expiry. An immediate post resolves the
+		// relative expiry against now, so `expires_in` counts from creation.
+		$poll = null;
+		if (array_key_exists('poll', $body) && $body['poll'] !== null) {
+			if (!is_array($body['poll'])) {
+				throw HttpException::validationFailed(['poll' => 'poll must be an object or null.']);
+			}
+
+			try {
+				$pollSpec = ScheduledPoll::fromInput($body['poll']);
+			} catch (InvalidArgumentException $exception) {
+				throw HttpException::validationFailed(['poll' => $exception->getMessage()]);
+			}
+
+			$now = $this->clock?->now() ?? new DateTimeImmutable('now', new DateTimeZone('UTC'));
+			$poll = $pollSpec->resolve($now);
+		}
+
 		$rawVisibility = $body['visibility']
 			?? $preference?->postingVisibility?->value
 			?? Visibility::Public->value;
@@ -163,6 +187,7 @@ final class CreatePostHandler implements Handler
 			contentWarning: $contentWarning,
 			attachmentIds: $attachmentIds,
 			postId: $postId,
+			poll: $poll,
 			recipientIds: $recipientIds,
 			inReplyToId: $inReplyToId,
 			quotedPostId: $quotedPostId,
