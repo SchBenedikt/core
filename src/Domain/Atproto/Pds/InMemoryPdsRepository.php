@@ -104,7 +104,13 @@ final class InMemoryPdsRepository implements PdsRepository
 		$this->records[$identity->did] = [];
 		$this->commits[$identity->did] = [$commit];
 		$this->blocks[$identity->did] = $blocks;
-		$this->operations[$identity->did] = $operation === null ? [] : [$operation];
+		// Preserve operations stored before the identity existed (the
+		// account-move flow lands PLC operations first); PDO parity:
+		// createIdentity never deletes from the operation table.
+		$this->operations[$identity->did] ??= [];
+		if ($operation !== null) {
+			$this->operations[$identity->did][] = $operation;
+		}
 	}
 
 	public function putPlcOperation(PdsPlcOperation $operation): void
