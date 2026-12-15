@@ -297,7 +297,7 @@ final class CutoverExporter
 		$quotes = [];
 		$attachmentIdsByPost = [];
 		foreach ($this->localUserIds as $userId) {
-			foreach ($this->posts->authorPosts($userId) as $post) {
+			foreach ($this->posts->allPostsByAuthor($userId) as $post) {
 				$noteUrl = $instanceUrl . '/api/v1/posts/' . $post->id;
 				$rows[] = [
 					'legacy_id' => $post->id,
@@ -315,6 +315,7 @@ final class CutoverExporter
 					'edited_at' => $post->editedAt === null ? null : Time::format($post->editedAt),
 					'attachment_ids' => $post->attachmentIds,
 					'archived_at' => $post->archivedAt === null ? null : Time::format($post->archivedAt),
+					'recipient_ids' => $post->recipientIds,
 				];
 				$attachmentIdsByPost[$post->id] = $post->attachmentIds;
 				if ($post->poll !== null) {

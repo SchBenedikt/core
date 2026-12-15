@@ -494,6 +494,18 @@ final class InMemoryPostRepository implements PostRepository, PostSearchReposito
 		);
 	}
 
+	public function allPostsByAuthor(string $authorId): array
+	{
+		$posts = array_values(array_filter(
+			$this->posts,
+			static fn (Post $post): bool => $post->authorId === $authorId,
+		));
+
+		usort($posts, static fn (Post $a, Post $b): int => [$a->publishedAt, $a->id] <=> [$b->publishedAt, $b->id]);
+
+		return $posts;
+	}
+
 	public function authorPosts(string $userId): array
 	{
 		$posts = array_values(array_filter(

@@ -242,7 +242,7 @@ final class CutoverExporterTest extends TestCase
 		self::assertSame(1, $report->counts()['activity_log'] ?? null);
 		self::assertSame(1, $report->counts()['account_moves'] ?? null);
 		self::assertSame(23, $report->dataset['version']);
-		self::assertSame(1, $report->counts()['posts'] ?? null);
+		self::assertSame(5, $report->counts()['posts'] ?? null);
 		self::assertSame(2, $report->counts()['stories'] ?? null);
 
 		$json = $exporter->exportJson(Time::parse('2026-11-11T15:00:00Z'));
@@ -260,6 +260,10 @@ final class CutoverExporterTest extends TestCase
 		self::assertNotNull($post);
 		self::assertSame(4, $post->poll?->votesCount);
 		self::assertSame('https://remote.example/notes/9', $post->quotedObjectId);
+		self::assertSame(Visibility::Followers, $destination['posts']->find('post-followers')?->visibility);
+		self::assertSame(['bob'], $destination['posts']->find('post-direct')?->recipientIds);
+		self::assertNotNull($destination['posts']->find('post-archived')?->archivedAt);
+		self::assertNotNull($destination['posts']->find('post-deleted')?->deletedAt);
 		self::assertNotNull($destination['media']->find('att-1'));
 		self::assertSame(MediaProcessingState::Failed, $destination['media']->find('att-1')?->processingState);
 		self::assertSame(4, $report->counts()['media'] ?? null);
@@ -552,6 +556,10 @@ final class CutoverExporterTest extends TestCase
 			quoteState: QuoteState::Accepted,
 			quoteAuthorizationId: 'auth-1',
 		));
+		$w['posts']->insert(new Post('post-followers', 'alice', 'Followers only hello', Visibility::Followers, Time::parse('2026-11-11T10:10:00Z')));
+		$w['posts']->insert(new Post('post-direct', 'alice', 'A direct hello', Visibility::Direct, Time::parse('2026-11-11T10:20:00Z'), recipientIds: ['bob']));
+		$w['posts']->insert(new Post('post-archived', 'alice', 'An archived hello', Visibility::Public, Time::parse('2026-11-11T10:30:00Z'), archivedAt: Time::parse('2026-11-11T10:40:00Z')));
+		$w['posts']->insert(new Post('post-deleted', 'alice', 'A deleted hello', Visibility::Public, Time::parse('2026-11-11T10:50:00Z'), deletedAt: Time::parse('2026-11-11T11:00:00Z')));
 		$w['revisions']->add(new PostRevision('post-1', 1, 'Hello from the old instance', null, Visibility::Public, ['att-1'], Time::parse('2026-11-11T10:30:00Z'), 'en'));
 		$w['media']->insert(new Attachment('att-1', 'alice', 'attachments/att-1.webp', 'media/att-1/thumbnail.webp', 'image/webp', 800, 600, 1024, 'A sunset over the harbour', Time::parse('2026-11-11T10:05:00Z')));
 		$w['media']->insert(new Attachment('att-2', 'alice', 'attachments/att-2.webp', 'media/att-2/thumbnail.webp', 'image/webp', 640, 480, 2048, 'Scheduled shot', Time::parse('2026-11-11T10:06:00Z')));

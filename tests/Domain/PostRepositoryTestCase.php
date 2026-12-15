@@ -78,6 +78,25 @@ abstract class PostRepositoryTestCase extends TestCase
 		);
 	}
 
+	public function testAllPostsByAuthorIncludesDeletedArchivedAndNonPublicOldestFirst(): void
+	{
+		$repository = $this->repository();
+		self::assertSame([], $repository->allPostsByAuthor('alice'));
+
+		$repository->insert($this->post('direct', 'alice', Visibility::Direct, '2026-11-11T10:03:00Z', recipientIds: ['bob']));
+		$repository->insert($this->post('public', 'alice', Visibility::Public, '2026-11-11T10:00:00Z'));
+		$repository->insert($this->post('gone', 'alice', Visibility::Public, '2026-11-11T10:04:00Z'));
+		$repository->insert($this->post('archived', 'alice', Visibility::Followers, '2026-11-11T10:02:00Z'));
+		$repository->insert($this->post('other', 'mallory', Visibility::Public, '2026-11-11T09:00:00Z'));
+		$repository->softDelete('gone', Time::parse('2026-11-11T11:00:00Z'));
+		$repository->archive('archived', Time::parse('2026-11-11T11:00:00Z'));
+
+		self::assertSame(
+			['public', 'archived', 'direct', 'gone'],
+			array_map(static fn (Post $post): string => $post->id, $repository->allPostsByAuthor('alice')),
+		);
+	}
+
 	public function testTimelineIsNewestFirstWithIdAsTieBreak(): void
 	{
 		$repository = $this->repository();

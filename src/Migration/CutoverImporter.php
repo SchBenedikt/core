@@ -1442,7 +1442,9 @@ final class CutoverImporter
 				attachmentIds: $attachmentIds,
 				editedAt: isset($row['edited_at']) && is_string($row['edited_at']) ? Time::parse($row['edited_at']) : null,
 				revision: (int) ($row['revision'] ?? 1),
+				recipientIds: $this->stringList($row['recipient_ids'] ?? null),
 				poll: $poll,
+				archivedAt: isset($row['archived_at']) && is_string($row['archived_at']) ? Time::parse($row['archived_at']) : null,
 				quotedObjectId: $quoteRow !== null ? (string) $quoteRow['quoted_url'] : null,
 				quoteState: $quoteState,
 				quoteAuthorizationId: $authorization,
@@ -1503,6 +1505,8 @@ final class CutoverImporter
 			&& $a->quotedObjectId === $b->quotedObjectId
 			&& $a->quoteState === $b->quoteState
 			&& $a->quoteAuthorizationId === $b->quoteAuthorizationId
+			&& $a->recipientIds === $b->recipientIds
+			&& $this->sameNullableTime($a->archivedAt, $b->archivedAt)
 			&& $this->samePoll($a->poll, $b->poll);
 	}
 
