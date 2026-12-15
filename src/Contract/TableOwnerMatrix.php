@@ -13,14 +13,25 @@ use JsonException;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 
+use function array_diff;
+use function array_intersect;
 use function array_keys;
+use function array_values;
+use function count;
 use function file_get_contents;
 use function in_array;
 use function json_encode;
+use function ksort;
+use function ltrim;
+use function method_exists;
+use function preg_match;
 use function preg_match_all;
 use function sort;
 use function str_ends_with;
 use function str_starts_with;
+use function strlen;
+use function strtolower;
+use function trim;
 
 use const JSON_PRETTY_PRINT;
 use const JSON_THROW_ON_ERROR;
@@ -114,9 +125,11 @@ final class TableOwnerMatrix
 	 *
 	 * @param list<string> $coreTables
 	 * @param list<string> $nextcloudTables
+	 * @param array<string, list<string>> $coreColumns inventoried columns per shared table (core side, live scan)
+	 * @param array<string, list<string>> $nextcloudColumns inventoried columns per shared table (Nextcloud fixture)
 	 * @return array<string, mixed>
 	 */
-	public static function expected(array $coreTables, array $nextcloudTables): array
+	public static function expected(array $coreTables, array $nextcloudTables, array $coreColumns = [], array $nextcloudColumns = []): array
 	{
 		$nextcloud = [];
 		foreach ($nextcloudTables as $table) {
@@ -147,12 +160,25 @@ final class TableOwnerMatrix
 		}
 		sort($nextcloudOnly, SORT_STRING);
 
+		$sharedColumns = [];
+		foreach ($shared as $table) {
+			$core = $coreColumns[$table] ?? [];
+			$nextcloudCols = $nextcloudColumns[$table] ?? [];
+			$sharedColumns[$table] = [
+				'core' => $core,
+				'nextcloud' => $nextcloudCols,
+				'only_core' => array_values(array_diff($core, $nextcloudCols)),
+				'only_nextcloud' => array_values(array_diff($nextcloudCols, $core)),
+			];
+		}
+
 		return [
 			'core_count' => count($coreTables),
 			'nextcloud_count' => count($nextcloudTables),
 			'shared_names' => $shared,
 			'core_only' => $coreOnly,
 			'nextcloud_only' => $nextcloudOnly,
+			'shared_columns' => $sharedColumns,
 			'tables' => $tables,
 		];
 	}
@@ -160,17 +186,221 @@ final class TableOwnerMatrix
 	/**
 	 * @param list<string> $coreTables
 	 * @param list<string> $nextcloudTables
+	 * @param array<string, list<string>> $coreColumns
+	 * @param array<string, list<string>> $nextcloudColumns
 	 * @return array<string, mixed>
 	 */
-	public static function baseline(?string $nextcloudRef, array $coreTables, array $nextcloudTables): array
+	public static function baseline(?string $nextcloudRef, array $coreTables, array $nextcloudTables, array $coreColumns = [], array $nextcloudColumns = []): array
 	{
 		return [
 			'format' => self::FORMAT,
 			'version' => self::VERSION,
 			'nextcloud_ref' => $nextcloudRef,
 			'nextcloud_tables' => $nextcloudTables,
-			'expected' => self::expected($coreTables, $nextcloudTables),
+			'nextcloud_columns' => $nextcloudColumns,
+			'expected' => self::expected($coreTables, $nextcloudTables, $coreColumns, $nextcloudColumns),
 		];
+	}
+
+	/**
+	 * Primary-key and index clauses that are not columns.
+	 */
+	private const NON_COLUMN_FIRST_WORDS = [
+		'primary', 'key', 'index', 'unique', 'constraint', 'foreign', 'check', 'exclude',
+	];
+
+	/**
+	 * The columns of the given tables as this core's schema classes
+	 * declare them: each `*Schema.php` class's `statements()` is
+	 * executed and its CREATE TABLE bodies parsed. Only tables named in
+	 * $tables are returned.
+	 *
+	 * @param list<string> $tables
+	 * @return array<string, list<string>> table => sorted column names
+	 */
+	public static function coreColumns(string $srcDir, array $tables): array
+	{
+		$wanted = [];
+		foreach ($tables as $table) {
+			$wanted[$table] = true;
+		}
+
+		$columns = [];
+		foreach (self::phpFiles($srcDir) as $file) {
+			if (!str_ends_with($file, 'Schema.php')) {
+				continue;
+			}
+			$source = file_get_contents($file);
+			if ($source === false) {
+				continue;
+			}
+			$ownTables = array_intersect($tables, self::tableConstants($source));
+			if ($ownTables === []) {
+				continue;
+			}
+			$class = self::classNameOf($source);
+			if ($class === null || !method_exists($class, 'statements')) {
+				continue;
+			}
+			foreach (self::parseCreateTableColumns($class::statements()) as $table => $cols) {
+				if (isset($wanted[$table])) {
+					$columns[$table] = $cols;
+				}
+			}
+		}
+		ksort($columns, SORT_STRING);
+
+		return $columns;
+	}
+
+	/**
+	 * The columns of the given tables as a Nextcloud checkout declares
+	 * them across all of its migrations: `createTable`/`getTable`
+	 * variable assignments are tracked per file and every literal
+	 * `addColumn('name', ...)` on a tracked variable is collected.
+	 * Columns added through computed names (loops over variables) are
+	 * not inventoried — the baseline generator asserts every requested
+	 * table produced at least one column so a parser blind spot fails
+	 * loudly instead of silently emptying a table.
+	 *
+	 * @param list<string> $tables
+	 * @return array<string, list<string>> table => sorted column names
+	 */
+	public static function nextcloudColumnsFromCheckout(string $root, array $tables): array
+	{
+		$wanted = [];
+		foreach ($tables as $table) {
+			$wanted[$table] = true;
+		}
+
+		$columns = [];
+		$migrationsDir = rtrim($root, '/') . '/lib/Migration';
+		foreach (self::phpFiles($migrationsDir) as $file) {
+			$source = file_get_contents($file);
+			if ($source === false) {
+				continue;
+			}
+			$bound = [];
+			if (preg_match_all('/\$(\w+)\s*=\s*\$schema->(?:createTable|getTable)\(\'([^\']+)\'\)|\$(\w+)->addColumn\(\'([^\']+)\'/', $source, $matches, PREG_SET_ORDER) < 1) {
+				continue;
+			}
+			foreach ($matches as $match) {
+				if (($match[2] ?? '') !== '') {
+					$bound[$match[1]] = $match[2];
+					continue;
+				}
+				$tableName = $bound[$match[3]] ?? null;
+				if ($tableName !== null && isset($wanted[$tableName])) {
+					$columns[$tableName][$match[4]] = true;
+				}
+			}
+		}
+
+		$result = [];
+		foreach ($columns as $table => $set) {
+			$list = array_keys($set);
+			sort($list, SORT_STRING);
+			$result[$table] = $list;
+		}
+		ksort($result, SORT_STRING);
+
+		return $result;
+	}
+
+	/**
+	 * Parses CREATE TABLE statements into table => column names.
+	 * Constraint/index clauses inside the body are skipped.
+	 *
+	 * @param list<string> $statements
+	 * @return array<string, list<string>>
+	 */
+	public static function parseCreateTableColumns(array $statements): array
+	{
+		$columns = [];
+		foreach ($statements as $statement) {
+			if (preg_match('/CREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?[`"\\[]?([a-zA-Z0-9_]+)[`"\\]]?\\s*\\((.*)\\)\\s*;?$/s', $statement, $matches) !== 1) {
+				continue;
+			}
+			$table = strtolower($matches[1]);
+			foreach (self::splitTopLevel($matches[2]) as $part) {
+				$part = ltrim($part);
+				if (preg_match('/^([a-zA-Z_][a-zA-Z0-9_]*)/', $part, $col) !== 1) {
+					continue;
+				}
+				$name = strtolower($col[1]);
+				if (in_array($name, self::NON_COLUMN_FIRST_WORDS, true)) {
+					continue;
+				}
+				$columns[$table][$name] = true;
+			}
+		}
+
+		$result = [];
+		foreach ($columns as $table => $set) {
+			$list = array_keys($set);
+			sort($list, SORT_STRING);
+			$result[$table] = $list;
+		}
+		ksort($result, SORT_STRING);
+
+		return $result;
+	}
+
+	/**
+	 * Splits a CREATE TABLE body on top-level commas (paren- and
+	 * quote-aware).
+	 *
+	 * @return list<string>
+	 */
+	private static function splitTopLevel(string $body): array
+	{
+		$parts = [];
+		$depth = 0;
+		$quote = null;
+		$current = '';
+		$length = strlen($body);
+		for ($i = 0; $i < $length; $i++) {
+			$char = $body[$i];
+			if ($quote !== null) {
+				$current .= $char;
+				if ($char === '\\' && $i + 1 < $length) {
+					$current .= $body[++$i];
+				} elseif ($char === $quote) {
+					$quote = null;
+				}
+				continue;
+			}
+			if ($char === "'" || $char === '"' || $char === '`') {
+				$quote = $char;
+			} elseif ($char === '(') {
+				$depth++;
+			} elseif ($char === ')') {
+				$depth--;
+			} elseif ($char === ',' && $depth === 0) {
+				$parts[] = $current;
+				$current = '';
+				continue;
+			}
+			$current .= $char;
+		}
+		if (trim($current) !== '') {
+			$parts[] = $current;
+		}
+
+		return $parts;
+	}
+
+	private static function classNameOf(string $source): ?string
+	{
+		if (preg_match('/^namespace\s+([^;]+);/m', $source, $ns) !== 1) {
+			return null;
+		}
+		if (preg_match('/^final\s+class\s+(\w+)/m', $source, $cl) !== 1
+			&& preg_match('/^class\s+(\w+)/m', $source, $cl) !== 1) {
+			return null;
+		}
+
+		return trim($ns[1]) . '\\' . $cl[1];
 	}
 
 	/**

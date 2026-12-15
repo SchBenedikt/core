@@ -72,11 +72,17 @@ try {
 		if (is_string($gitRef) && trim($gitRef) !== '') {
 			$ref = trim($gitRef);
 		}
-		$baseline = TableOwnerMatrix::baseline(
-			$ref,
-			TableOwnerMatrix::coreTables($srcDir),
-			$nextcloud,
-		);
+		$coreTables = TableOwnerMatrix::coreTables($srcDir);
+		$shared = TableOwnerMatrix::expected($coreTables, $nextcloud)['shared_names'];
+		$coreColumns = TableOwnerMatrix::coreColumns($srcDir, $shared);
+		$nextcloudColumns = TableOwnerMatrix::nextcloudColumnsFromCheckout($writeBaselineFrom, $shared);
+		foreach ($shared as $table) {
+			if (($coreColumns[$table] ?? []) === [] || ($nextcloudColumns[$table] ?? []) === []) {
+				fwrite(STDERR, "Column inventory incomplete for shared table {$table}; refusing to write a partial baseline.\n");
+				exit(2);
+			}
+		}
+		$baseline = TableOwnerMatrix::baseline($ref, $coreTables, $nextcloud, $coreColumns, $nextcloudColumns);
 		file_put_contents($baselinePath, TableOwnerMatrix::toJson($baseline) . "\n");
 		$expected = $baseline['expected'];
 		echo 'Wrote ' . TableOwnerMatrix::BASELINE_PATH . ' from ' . $writeBaselineFrom
@@ -98,9 +104,13 @@ try {
 		exit(2);
 	}
 
+	$nextcloudColumns = is_array($baseline['nextcloud_columns'] ?? null) ? $baseline['nextcloud_columns'] : [];
+	$sharedNames = $baseline['expected']['shared_names'] ?? [];
 	$expected = TableOwnerMatrix::expected(
 		TableOwnerMatrix::coreTables($srcDir),
 		$baseline['nextcloud_tables'],
+		TableOwnerMatrix::coreColumns($srcDir, is_array($sharedNames) ? $sharedNames : []),
+		$nextcloudColumns,
 	);
 
 	if ($summary) {
@@ -109,6 +119,7 @@ try {
 		echo 'Shared names: ' . count($expected['shared_names']) . ' (' . implode(', ', $expected['shared_names']) . ")\n";
 		echo 'Core-only: ' . count($expected['core_only']) . "\n";
 		echo 'Nextcloud-only: ' . count($expected['nextcloud_only']) . "\n";
+		echo 'Shared tables with column drift: ' . count(array_filter($expected['shared_columns'], static fn (array $c): bool => $c['only_core'] !== [] || $c['only_nextcloud'] !== [])) . "\n";
 		exit(0);
 	}
 
