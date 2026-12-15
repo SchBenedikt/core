@@ -163,12 +163,19 @@ use function trim;
  * rows, so they need no section of their own. Version-8 exports
  * validate exactly as before.
  *
- * Version 10 adds `media_collections` with
- * `media_collection_items`: owners resolve against the exported
- * accounts, audiences follow the domain visibility rules, and
- * items must reference the owner's own exported posts with
- * unique pairs and positions, so curation state survives the
- * move unchanged. Version-9 exports validate exactly as before.
+ * Version 10 adds `media_collections` with `media_collection_items`:
+ * owners resolve against the exported accounts, audiences follow the
+ * domain visibility rules, and items must reference the owner's own
+ * exported posts with unique pairs and positions, so curation state
+ * survives the move unchanged. Version-9 exports validate exactly
+ * as before.
+ *
+ * Version 11 adds `keyword_filters`: owners resolve against the
+ * exported accounts, and name/action/context/keyword rules mirror
+ * the domain object (bounded counts, no repeated contexts or
+ * normalized keywords, expiry strictly after creation), so
+ * per-reader hiding and warning policy survives the move instead
+ * of resetting. Version-10 exports validate exactly as before.
  *
  * Version 4 adds `polls` (one poll per known post, with the domain's
  * option-count/title/count rules) and `post_pins` (known user and
@@ -201,7 +208,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -420,6 +427,10 @@ final class CutoverValidator
 
 			if ($version >= 10) {
 				$this->validateVersionTen($dataset, $violations, $postIds, $accountKeys, $counts);
+			}
+
+			if ($version >= 11) {
+				$this->validateVersionEleven($dataset, $violations, $accountKeys, $counts);
 			}
 
 			$this->validateCounts($dataset, $violations, $counts);
@@ -3381,6 +3392,235 @@ final class CutoverValidator
 		}
 		$itemPositions[$positionKey] = true;
 		$itemCounts[$collectionId] = ($itemCounts[$collectionId] ?? 0) + 1;
+	}
+
+	/**
+	 * Version 11 section: per-reader keyword filters. Owners resolve
+	 * against the exported accounts; name, action, context and
+	 * keyword rules mirror the FilterRule domain object, including
+	 * keyword normalization for duplicate detection (case-folded and
+	 * trimmed; the domain additionally compatibility-normalizes,
+	 * which only widens duplicate detection for exotic spellings).
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, int> $counts
+	 */
+	private function validateVersionEleven(
+		array $dataset,
+		array &$violations,
+		array $accountKeys,
+		array &$counts,
+	): void
+	{
+		/** @var array<string, true> $filterIds */
+		$filterIds = [];
+		/** @var array<string, int> $rulesByUser */
+		$rulesByUser = [];
+		$filterRows = 0;
+		foreach ($this->optionalRecords($dataset, 'keyword_filters') as $index => $entry) {
+			$filterRows++;
+			$this->validateKeywordFilter(
+				$this->record($entry, 'keyword_filters[' . $index . ']'),
+				'keyword_filters[' . $index . ']',
+				$violations,
+				$accountKeys,
+				$filterIds,
+				$rulesByUser,
+			);
+		}
+
+		foreach ($rulesByUser as $userId => $count) {
+			if ($count > 100) {
+				$violations[] = new MigrationViolation(
+					'keyword_filters',
+					'user_id',
+					'An account has more filter rules than the domain allows.',
+					'<= 100 rules per account',
+					$userId . ': ' . $count . ' rules',
+				);
+			}
+		}
+
+		$counts['keyword_filters'] = $filterRows;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, true> $filterIds
+	 * @param array<string, int> $rulesByUser
+	 */
+	private function validateKeywordFilter(
+		array $row,
+		string $record,
+		array &$violations,
+		array $accountKeys,
+		array &$filterIds,
+		array &$rulesByUser,
+	): void
+	{
+		$id = $this->requiredString($row, 'id', $record);
+		$userId = $this->requiredString($row, 'user_id', $record);
+		$name = trim($this->stringValue($row, 'name', $record));
+		$action = $this->requiredString($row, 'action', $record);
+		$contexts = $row['contexts'] ?? null;
+		$keywords = $row['keywords'] ?? null;
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+		$expiresValue = $this->nullableString($row, 'expires_at', $record);
+
+		$this->checkLength($record, 'id', $id, 64, $violations);
+		$this->checkLength($record, 'user_id', $userId, 255, $violations);
+
+		if ($name === '' || mb_strlen($name) > 100) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'name',
+				'A filter needs a bounded title.',
+				'a non-empty name up to 100 characters',
+				$name === '' ? '(empty)' : mb_strlen($name) . ' characters',
+			);
+		}
+
+		if (!in_array(strtolower(trim($action)), ['hide', 'warn'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'action',
+				'Unsupported filter action.',
+				'hide or warn',
+				$action,
+			);
+		}
+
+		if (!array_key_exists($userId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'user_id',
+				'Filter points at an account that is not in the export.',
+				'a known local_user_id',
+				$userId,
+			);
+		}
+
+		if (!is_array($contexts) || !array_is_list($contexts) || $contexts === []) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'contexts',
+				'A filter needs at least one context.',
+				'a non-empty list of contexts',
+				is_array($contexts) ? count($contexts) . ' contexts' : gettype($contexts),
+			);
+		} else {
+			$seenContexts = [];
+			foreach ($contexts as $contextIndex => $context) {
+				$contextRecord = $record . '.contexts[' . $contextIndex . ']';
+				if (!is_string($context) || !in_array(strtolower(trim($context)), ['home', 'public', 'notifications', 'thread', 'account'], true)) {
+					$violations[] = new MigrationViolation(
+						$contextRecord,
+						'context',
+						'Unknown filter context.',
+						'home, public, notifications, thread or account',
+						is_string($context) ? $context : gettype($context),
+					);
+					continue;
+				}
+				$normalizedContext = strtolower(trim($context));
+				if (isset($seenContexts[$normalizedContext])) {
+					$violations[] = new MigrationViolation(
+						$contextRecord,
+						'context',
+						'A filter cannot repeat a context.',
+						'each context once',
+						$context,
+					);
+				}
+				$seenContexts[$normalizedContext] = true;
+			}
+		}
+
+		if (!is_array($keywords) || !array_is_list($keywords) || $keywords === []) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'keywords',
+				'A filter needs at least one keyword.',
+				'a non-empty list of keywords',
+				is_array($keywords) ? count($keywords) . ' keywords' : gettype($keywords),
+			);
+		} else {
+			if (count($keywords) > 20) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'keywords',
+					'A filter has too many keywords.',
+					'<= 20 keywords',
+					count($keywords) . ' keywords',
+				);
+			}
+			$seenKeywords = [];
+			foreach ($keywords as $keywordIndex => $keywordEntry) {
+				$keywordRecord = $record . '.keywords[' . $keywordIndex . ']';
+				$keywordRow = $this->record($keywordEntry, $keywordRecord);
+				$text = trim($this->stringValue($keywordRow, 'text', $keywordRecord));
+				$wholeWord = $keywordRow['whole_word'] ?? null;
+				if ($text === '' || mb_strlen($text) > 100 || preg_match('/[\x00-\x1F\x7F]/u', $text) === 1) {
+					$violations[] = new MigrationViolation(
+						$keywordRecord,
+						'text',
+						'A filter keyword is invalid.',
+						'a non-empty keyword of at most 100 characters without control characters',
+						$text === '' ? '(empty)' : mb_strlen($text) . ' characters',
+					);
+				}
+				if (!is_bool($wholeWord)) {
+					$violations[] = new MigrationViolation(
+						$keywordRecord,
+						'whole_word',
+						'The whole_word flag must be a boolean.',
+						'true or false',
+						gettype($wholeWord),
+					);
+				}
+				$normalizedKeyword = mb_strtolower($text, 'UTF-8');
+				if (isset($seenKeywords[$normalizedKeyword])) {
+					$violations[] = new MigrationViolation(
+						$keywordRecord,
+						'text',
+						'A filter cannot repeat a keyword.',
+						'each normalized keyword once',
+						$text,
+					);
+				}
+				$seenKeywords[$normalizedKeyword] = true;
+			}
+		}
+
+		$createdAt = $this->timestamp($createdValue, $record, 'created_at', $violations);
+		if ($expiresValue !== null) {
+			$expiresAt = $this->timestamp($expiresValue, $record, 'expires_at', $violations);
+			if ($createdAt !== null && $expiresAt !== null && $expiresAt <= $createdAt) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'expires_at',
+					'A filter expiry must be after its creation.',
+					'expires_at after created_at',
+					$expiresValue . ' <= ' . $createdValue,
+				);
+			}
+		}
+
+		if (array_key_exists($id, $filterIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'id',
+				'Duplicate keyword filter id in the export.',
+				'unique filter id',
+				$id,
+			);
+		}
+		$filterIds[$id] = true;
+		$rulesByUser[$userId] = ($rulesByUser[$userId] ?? 0) + 1;
 	}
 
 	/**
