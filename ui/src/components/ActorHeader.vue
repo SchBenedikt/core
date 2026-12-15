@@ -18,7 +18,11 @@ const initials = computed(() => {
 	return Array.from(name).slice(0, 2).join('').toUpperCase();
 });
 
-const canFollow = computed(() => account.value?.relationship != null);
+const blocked = computed(() => account.value?.relationship?.blocking === true);
+const muted = computed(() => account.value?.relationship?.muting === true);
+// A blocked account cannot be followed; hiding the control beats
+// offering a gesture the core will refuse.
+const canFollow = computed(() => account.value?.relationship != null && !blocked.value);
 const following = computed(() => account.value?.relationship?.following === true);
 </script>
 
@@ -59,6 +63,8 @@ const following = computed(() => account.value?.relationship?.following === true
 			<p class="aloha-actor__counts">
 				<span><strong>{{ account.followers_count }}</strong> followers</span>
 				<span><strong>{{ account.following_count }}</strong> following</span>
+				<span v-if="blocked" class="aloha-actor__state">Blocked</span>
+				<span v-else-if="muted" class="aloha-actor__state">Muted</span>
 			</p>
 
 			<p v-if="error" class="aloha-actor__error" role="alert">{{ error.message }}</p>
@@ -137,6 +143,15 @@ const following = computed(() => account.value?.relationship?.following === true
 	gap: 1rem;
 	margin: 0;
 	color: var(--aloha-muted-text, #5f6b7a);
+}
+
+.aloha-actor__state {
+	padding: 0.1rem 0.5rem;
+	border: 1px solid var(--aloha-border-color, #d9dee7);
+	border-radius: 999px;
+	color: var(--aloha-muted-text, #5f6b7a);
+	font-size: 0.8125rem;
+	font-weight: 600;
 }
 
 .aloha-actor__status,
