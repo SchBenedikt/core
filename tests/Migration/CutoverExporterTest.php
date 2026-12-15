@@ -13,6 +13,7 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoAccountStatus;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublication;
 use AlohaSocial\Core\Domain\Atproto\AtprotoPublicationSchema;
 use AlohaSocial\Core\Domain\Atproto\AtprotoRemoteAccount;
+use AlohaSocial\Core\Domain\Atproto\AtprotoRemoteRecord;
 use AlohaSocial\Core\Domain\Atproto\AtprotoSyncCheckpoint;
 use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoInboundRepository;
 use AlohaSocial\Core\Domain\Atproto\InMemoryAtprotoPublicationRepository;
@@ -222,11 +223,14 @@ final class CutoverExporterTest extends TestCase
 
 		$report = $exporter->export(Time::parse('2026-11-11T15:00:00Z'));
 
-		foreach (['queue', 'activity_log', 'atproto_remote_records', 'atproto_remote_accounts'] as $section) {
+		foreach (['queue', 'activity_log'] as $section) {
 			self::assertContains($section, $report->omittedSections, $section);
 		}
 		self::assertNotContains('posts', $report->omittedSections);
 		self::assertNotContains('account_moves', $report->omittedSections);
+		self::assertNotContains('atproto_remote_records', $report->omittedSections);
+		self::assertSame(1, $report->counts()['atproto_remote_records'] ?? null);
+		self::assertSame(1, $report->counts()['atproto_remote_accounts'] ?? null);
 		self::assertSame(1, $report->counts()['account_moves'] ?? null);
 		self::assertSame(22, $report->dataset['version']);
 		self::assertSame(1, $report->counts()['posts'] ?? null);
@@ -281,6 +285,8 @@ final class CutoverExporterTest extends TestCase
 		self::assertSame($sourceIdentity->head?->toString(), $destinationIdentity->head?->toString());
 		self::assertNotNull($destination['pds']->record('did:plc:alice', 'app.bsky.feed.post', '3kxyzabc123'));
 		self::assertNotNull($destination['accountMoves']->find('https://remote.example/activities/move-1'));
+		self::assertNotNull($destination['inbound']->record('relay', 'at://did:plc:bob/app.bsky.feed.post/3kxyzremote1'));
+		self::assertNotNull($destination['inbound']->account('relay', 'did:plc:bob'));
 	}
 
 	public function testExportWithoutPortsReportsEverythingOmitted(): void
@@ -565,6 +571,7 @@ final class CutoverExporterTest extends TestCase
 		$w['publications']->insert(new AtprotoPublication('alice', 'post-1', '3kxyzabc123', 'at://did:plc:alice/app.bsky.feed.post/3kxyzabc123', Time::parse('2026-11-11T14:30:00Z'), pdsUrl: 'https://pds.example', cid: 'bafy-test-cid'));
 		$w['inbound']->saveCheckpoint(new AtprotoSyncCheckpoint('relay', '3abc-cursor', 42, Time::parse('2026-11-11T14:35:00Z'), Time::parse('2026-11-11T14:36:00Z'), null, false, false));
 		$w['inbound']->saveAccount(new AtprotoRemoteAccount('relay', 'did:plc:bob', 'bob.example', AtprotoAccountStatus::Active, true, Time::parse('2026-11-11T14:34:00Z')));
+		$w['inbound']->saveRecord(new AtprotoRemoteRecord('relay', 'did:plc:bob', 'app.bsky.feed.post', '3kxyzremote1', 'at://did:plc:bob/app.bsky.feed.post/3kxyzremote1', 'bafy-remote-cid', 'rev1', 7, ['text' => 'hi from bob'], false, Time::parse('2026-11-11T14:32:00Z'), Time::parse('2026-11-11T14:33:00Z'), Time::parse('2026-11-11T14:33:00Z')));
 
 		$w['accountMoves']->insert(new AccountMove('https://remote.example/activities/move-1', 'https://remote.example/users/bob', 'https://remote.example/users/bob-new', 'https://remote.example/users/bob-new/inbox', AccountMoveDirection::Inbound, AccountMoveState::Pending, [], ['follower-1'], Time::parse('2026-11-11T13:45:00Z'), Time::parse('2026-11-11T13:46:00Z')));
 

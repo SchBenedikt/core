@@ -18,6 +18,8 @@ use AlohaSocial\Core\Domain\Atproto\AtprotoSyncCheckpoint;
 use AlohaSocial\Core\Support\Time;
 use PHPUnit\Framework\TestCase;
 
+use function array_map;
+
 abstract class AtprotoInboundRepositoryTestCase extends TestCase
 {
 	abstract protected function repository(): AtprotoInboundRepository;
@@ -41,6 +43,34 @@ abstract class AtprotoInboundRepositoryTestCase extends TestCase
 		$failed = $repository->checkpoint('relay');
 		self::assertTrue($failed?->stale);
 		self::assertSame('relay down', $failed?->lastError);
+	}
+
+	public function testRecordsAndAccountsEnumerateBySource(): void
+	{
+		$repository = $this->repository();
+		self::assertSame([], $repository->recordsBySource('relay'));
+		self::assertSame([], $repository->accountsBySource('relay'));
+
+		$second = $this->record('xyz', 'cid-2', '2026-11-15T10:05:00Z');
+		$repository->saveRecord($second);
+		$repository->saveRecord($this->record('abc', 'cid-1', '2026-11-15T10:00:00Z'));
+		$repository->saveAccount(new AtprotoRemoteAccount('relay', 'did:plc:carol', 'carol.example', AtprotoAccountStatus::Active, true, $this->at('2026-11-15T10:00:00Z')));
+		$repository->saveAccount(new AtprotoRemoteAccount('relay', 'did:plc:bob', 'bob.example', AtprotoAccountStatus::Suspended, false, $this->at('2026-11-15T10:00:00Z')));
+		$repository->saveAccount(new AtprotoRemoteAccount('jetstream', 'did:plc:alice', 'alice.example', AtprotoAccountStatus::Active, true, $this->at('2026-11-15T10:00:00Z')));
+
+		$records = $repository->recordsBySource('relay');
+		self::assertCount(2, $records);
+		self::assertSame(
+			[$this->record('abc', 'cid-1', '2026-11-15T10:00:00Z')->uri, $second->uri],
+			array_map(static fn (AtprotoRemoteRecord $r): string => $r->uri, $records),
+		);
+		self::assertSame([], $repository->recordsBySource('jetstream'));
+
+		$accounts = $repository->accountsBySource('relay');
+		self::assertSame(
+			['did:plc:bob', 'did:plc:carol'],
+			array_map(static fn (AtprotoRemoteAccount $a): string => $a->did, $accounts),
+		);
 	}
 
 	public function testRecordRoundTripsAndTombstonesAreNotLive(): void
