@@ -45,7 +45,8 @@ use const JSON_UNESCAPED_UNICODE;
  * version-9 sections (stories with views/reactions/replies), `v10` by
  * the version-10 sections (media collections), `v11` by the version-11
  * sections (keyword_filters), `v12` by the version-12 sections (account
- * moves), `inventory-only` by none of them (the host still has to
+ * moves), `v13` by the version-13 sections (reports, moderation actions,
+ * held posts), `inventory-only` by none of them (the host still has to
  * preserve it, but the neutral validator cannot see it yet).
  */
 final class MigrationInventory
@@ -334,7 +335,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_report, social_moderation_action and social_held_post with the host-neutral review and actor/domain policy services',
 				self::STATUS_SUPPORTED,
-				'inventory-only',
+				'v13',
 			),
 			self::entry(
 				'keyword_filters',
