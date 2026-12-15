@@ -79,7 +79,7 @@ final class CutoverRunnerTest extends TestCase
 		self::assertSame(1, $roundTrip->import->skipped['atproto_sync_checkpoints'] ?? null);
 		self::assertSame(1, $roundTrip->import->skipped['atproto_pds_identities'] ?? null);
 		self::assertSame(0, $roundTrip->import->imported['posts'] ?? null);
-		foreach (['queue', 'activity_log', 'account_moves', 'atproto_remote_records', 'atproto_remote_accounts', 'followers'] as $section) {
+		foreach (['queue', 'activity_log', 'account_moves', 'followers'] as $section) {
 			self::assertContains($section, $roundTrip->export->omittedSections, $section);
 		}
 		// Empty omitted sections are not deferred on the way back in:

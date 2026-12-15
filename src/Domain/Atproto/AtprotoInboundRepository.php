@@ -62,5 +62,22 @@ interface AtprotoInboundRepository
 
 	public function accountByHandle(string $source, string $handle): ?AtprotoRemoteAccount;
 
+	/**
+	 * Every stored record of one source (tombstones included),
+	 * ordered by URI. This is the cutover-export enumeration;
+	 * {@see listRecords()} stays the timeline read.
+	 *
+	 * @return list<AtprotoRemoteRecord>
+	 */
+	public function recordsBySource(string $source): array;
+
+	/**
+	 * Every stored remote account of one source, ordered by DID.
+	 * This is the cutover-export enumeration.
+	 *
+	 * @return list<AtprotoRemoteAccount>
+	 */
+	public function accountsBySource(string $source): array;
+
 	public function saveAccount(AtprotoRemoteAccount $account): void;
 }

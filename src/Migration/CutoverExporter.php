@@ -69,8 +69,8 @@ use const JSON_THROW_ON_ERROR;
  *
  * Sections the ports cannot enumerate are omitted and named in the
  * report instead of being silently dropped: the delivery queue and
- * the activity replay log have no read side, and remote ATProto
- * records/accounts cannot be enumerated by DID/collection. Within enumerated sections the
+ * the activity replay log have no read side. Remote ATProto
+ * records/accounts enumerate per configured source. Within enumerated sections the
  * export is best-effort by port semantics: reports/held posts come
  * from their pending queues, moderation actions are the active
  * ones, stories are the currently active ones, and blob references
@@ -140,7 +140,7 @@ final class CutoverExporter
 	public function export(DateTimeImmutable $now): CutoverExportReport
 	{
 		$instanceUrl = rtrim($this->instanceUrl, '/');
-		$omitted = ['queue', 'activity_log', 'atproto_remote_records', 'atproto_remote_accounts'];
+		$omitted = ['queue', 'activity_log'];
 		$dataset = [
 			'format' => CutoverValidator::FORMAT,
 			'version' => 22,
@@ -252,6 +252,10 @@ final class CutoverExporter
 
 		$dataset['atproto_sync_checkpoints'] = $this->exportSyncCheckpoints($omitted);
 		$counts['atproto_sync_checkpoints'] = count($dataset['atproto_sync_checkpoints']);
+		$dataset['atproto_remote_records'] = $this->exportAtprotoRemoteRecords($omitted);
+		$counts['atproto_remote_records'] = count($dataset['atproto_remote_records']);
+		$dataset['atproto_remote_accounts'] = $this->exportAtprotoRemoteAccounts($omitted);
+		$counts['atproto_remote_accounts'] = count($dataset['atproto_remote_accounts']);
 		if ($this->atprotoInbound === null) {
 			$omitted[] = 'atproto_sync_checkpoints';
 		}
@@ -1364,6 +1368,80 @@ final class CutoverExporter
 			'atproto_pds_plc_operations' => $plcOps,
 			'atproto_pds_blocks' => $blocks,
 		];
+	}
+
+	/**
+	 * @param list<string> $omitted
+	 * @return list<array<string, mixed>>
+	 */
+	private function exportAtprotoRemoteRecords(array &$omitted): array
+	{
+		if ($this->atprotoInbound === null) {
+			$omitted[] = 'atproto_remote_records';
+
+			return [];
+		}
+		$rows = [];
+		foreach ($this->atprotoSources as $source) {
+			foreach ($this->atprotoInbound->recordsBySource($source) as $record) {
+				$labels = [];
+				foreach ($record->labels as $label) {
+					$labels[] = [
+						'value' => $label->value,
+						'labeler_did' => $label->labelerDid,
+						'subject' => $label->subject,
+						'negated' => $label->negated,
+						'expires_at' => $label->expiresAt === null ? null : Time::format($label->expiresAt),
+					];
+				}
+				$rows[] = [
+					'source' => $record->source,
+					'did' => $record->did,
+					'collection' => $record->collection,
+					'rkey' => $record->rkey,
+					'uri' => $record->uri,
+					'cid' => $record->cid,
+					'rev' => $record->rev,
+					'sequence' => $record->sequence,
+					'record' => $record->record,
+					'deleted' => $record->deleted,
+					'published_at' => $record->publishedAt === null ? null : Time::format($record->publishedAt),
+					'received_at' => Time::format($record->receivedAt),
+					'updated_at' => Time::format($record->updatedAt),
+					'labels' => $labels,
+				];
+			}
+		}
+
+		return $rows;
+	}
+
+	/**
+	 * @param list<string> $omitted
+	 * @return list<array<string, mixed>>
+	 */
+	private function exportAtprotoRemoteAccounts(array &$omitted): array
+	{
+		if ($this->atprotoInbound === null) {
+			$omitted[] = 'atproto_remote_accounts';
+
+			return [];
+		}
+		$rows = [];
+		foreach ($this->atprotoSources as $source) {
+			foreach ($this->atprotoInbound->accountsBySource($source) as $account) {
+				$rows[] = [
+					'source' => $account->source,
+					'did' => $account->did,
+					'handle' => $account->handle,
+					'status' => $account->status->value,
+					'active' => $account->active,
+					'updated_at' => Time::format($account->updatedAt),
+				];
+			}
+		}
+
+		return $rows;
 	}
 
 	/**

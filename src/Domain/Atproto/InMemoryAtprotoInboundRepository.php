@@ -106,6 +106,28 @@ final class InMemoryAtprotoInboundRepository implements AtprotoInboundRepository
 		return $this->accounts[$this->key($source, $did)] ?? null;
 	}
 
+	public function recordsBySource(string $source): array
+	{
+		$records = array_values(array_filter(
+			$this->records,
+			static fn (AtprotoRemoteRecord $record): bool => $record->source === $source,
+		));
+		usort($records, static fn (AtprotoRemoteRecord $a, AtprotoRemoteRecord $b): int => strcmp($a->uri, $b->uri));
+
+		return $records;
+	}
+
+	public function accountsBySource(string $source): array
+	{
+		$accounts = array_values(array_filter(
+			$this->accounts,
+			static fn (AtprotoRemoteAccount $account): bool => $account->source === $source,
+		));
+		usort($accounts, static fn (AtprotoRemoteAccount $a, AtprotoRemoteAccount $b): int => strcmp($a->did, $b->did));
+
+		return $accounts;
+	}
+
 	public function accountByHandle(string $source, string $handle): ?AtprotoRemoteAccount
 	{
 		foreach ($this->accounts as $account) {

@@ -208,6 +208,28 @@ final class PdoAtprotoInboundRepository implements AtprotoInboundRepository
 		return $row === null ? null : $this->hydrateAccount($row);
 	}
 
+	public function recordsBySource(string $source): array
+	{
+		$rows = $this->db->fetchAll(
+			'SELECT ' . self::RECORD_COLUMNS . ' FROM ' . AtprotoInboundSchema::RECORD_TABLE
+			. ' WHERE source = :source ORDER BY uri ASC',
+			['source' => $source],
+		);
+
+		return array_map($this->hydrateRecord(...), $rows);
+	}
+
+	public function accountsBySource(string $source): array
+	{
+		$rows = $this->db->fetchAll(
+			'SELECT ' . self::ACCOUNT_COLUMNS . ' FROM ' . AtprotoInboundSchema::ACCOUNT_TABLE
+			. ' WHERE source = :source ORDER BY did ASC',
+			['source' => $source],
+		);
+
+		return array_map($this->hydrateAccount(...), $rows);
+	}
+
 	public function accountByHandle(string $source, string $handle): ?AtprotoRemoteAccount
 	{
 		$row = $this->db->fetchOne(
