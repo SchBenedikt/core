@@ -94,6 +94,38 @@ final class PdoPdsRepository implements PdsRepository
 		);
 	}
 
+	public function deleteIdentity(string $did, ?PdsEvent $deletionEvent = null): bool
+	{
+		return $this->database->transaction(function (Connection $database) use ($did, $deletionEvent): bool {
+			$existing = $database->fetchValue(
+				'SELECT did FROM ' . PdsSchema::IDENTITY_TABLE . ' WHERE did = ?',
+				[$did],
+			);
+			if ($existing === null) {
+				return false;
+			}
+
+			foreach ([
+				PdsSchema::KEY_TABLE,
+				PdsSchema::RECORD_TABLE,
+				PdsSchema::COMMIT_TABLE,
+				PdsSchema::BLOCK_TABLE,
+				PdsSchema::BLOB_REF_TABLE,
+				PdsSchema::BLOB_TABLE,
+				PdsSchema::META_TABLE,
+			] as $table) {
+				$database->execute('DELETE FROM ' . $table . ' WHERE did = ?', [$did]);
+			}
+			$database->execute('DELETE FROM ' . PdsSchema::IDENTITY_TABLE . ' WHERE did = ?', [$did]);
+
+			if ($deletionEvent !== null) {
+				$this->insertEvent($database, $deletionEvent);
+			}
+
+			return true;
+		});
+	}
+
 	public function rotateIdentity(
 		PdsIdentity $identity,
 		PdsKey $signingKey,

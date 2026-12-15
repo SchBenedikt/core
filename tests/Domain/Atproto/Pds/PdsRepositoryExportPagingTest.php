@@ -94,6 +94,34 @@ final class PdsRepositoryExportPagingTest extends TestCase
 	}
 
 	#[DataProvider('repositories')]
+	public function testDeleteIdentityRemovesStateAndAppendsDeletionEvent(PdsRepository $repository): void
+	{
+		[$service, $did] = $this->world($repository);
+		$this->createPost($service, 'one', 'first');
+
+		self::assertFalse($repository->deleteIdentity('did:plc:unknown'));
+		self::assertTrue($repository->deleteIdentity(
+			$did,
+			PdsEvent::accountDeleted(0, $did, '2026-11-11T15:00:00Z'),
+		));
+
+		self::assertNull($repository->identityByDid($did));
+		self::assertSame([], $repository->keys($did));
+		self::assertSame(0, $repository->countRecords($did));
+		self::assertSame([], $repository->commits($did));
+
+		// The deletion is observable on the firehose and history is kept.
+		$events = $repository->eventsAfter(0, 100);
+		self::assertNotEmpty($events);
+		$last = $events[array_key_last($events)];
+		self::assertSame($did, $last->did);
+		self::assertSame('', $last->rev);
+		self::assertSame('deleted', $last->sinceRev);
+
+		self::assertFalse($repository->deleteIdentity($did));
+	}
+
+	#[DataProvider('repositories')]
 	public function testFullExportIsPinnedAgainstConcurrentWrites(PdsRepository $repository): void
 	{
 		[$service, $did] = $this->world($repository);
