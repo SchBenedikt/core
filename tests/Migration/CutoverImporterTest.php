@@ -171,6 +171,7 @@ final class CutoverImporterTest extends TestCase
 		self::assertSame(CutoverImportReport::STATUS_ROLLED_BACK, $report->status());
 		self::assertNull($repository->blob('did:plc:alice', $this->blobCid()));
 		self::assertCount(1, $repository->plcOperations('did:plc:alice'));
+		self::assertSame(0, $repository->sequenceValue('firehose'));
 	}
 
 	#[DataProvider('repositories')]
@@ -186,6 +187,14 @@ final class CutoverImporterTest extends TestCase
 		self::assertSame(2, $report->imported['atproto_pds_records'] ?? null);
 		self::assertNotContains('atproto_pds_commits', $report->deferredSections);
 		self::assertNotContains('atproto_pds_events', $report->deferredSections);
+		self::assertSame(1, $report->imported['atproto_pds_sequences'] ?? null);
+		self::assertSame(5, $repository->sequenceValue('firehose'));
+		self::assertSame(1, $report->imported['atproto_pds_blob_refs'] ?? null);
+		$references = $repository->blobReferencePage('did:plc:alice', 10, null);
+		self::assertCount(1, $references);
+		self::assertSame($this->blobCid(), $references[0]->cid);
+		self::assertSame('at://did:plc:alice/app.bsky.feed.post/3kbbb', $references[0]->recordUri);
+		self::assertTrue($repository->blobReferenceIndexReady('did:plc:alice'));
 
 		$identity = $repository->identityByDid('did:plc:alice');
 		self::assertNotNull($identity);
@@ -200,6 +209,9 @@ final class CutoverImporterTest extends TestCase
 		self::assertTrue($second->accepted());
 		self::assertSame(0, $second->imported['atproto_pds_commits'] ?? null);
 		self::assertSame(3, $second->skipped['atproto_pds_commits'] ?? null);
+		self::assertSame(1, $second->skipped['atproto_pds_sequences'] ?? null);
+		self::assertSame(1, $second->skipped['atproto_pds_blob_refs'] ?? null);
+		self::assertSame(0, $second->imported['atproto_pds_blob_refs'] ?? null);
 		self::assertCount(3, $repository->commits('did:plc:alice'));
 	}
 
@@ -218,6 +230,8 @@ final class CutoverImporterTest extends TestCase
 		self::assertSame($dataset['atproto_pds_commits'][0]['cid'], $identity->head?->toString());
 		self::assertCount(1, $repository->commits('did:plc:alice'));
 		self::assertNull($repository->record('did:plc:alice', 'app.bsky.feed.post', '3kbbb'));
+		self::assertContains('atproto_pds_blob_refs', $report->deferredSections);
+		self::assertFalse($repository->blobReferenceIndexReady('did:plc:alice'));
 	}
 
 	/**
@@ -305,6 +319,15 @@ final class CutoverImporterTest extends TestCase
 				'created_at' => '2026-11-11T14:46:00Z',
 			],
 		];
+		$dataset['atproto_pds_blob_refs'] = [[
+			'did' => 'did:plc:alice',
+			'cid' => $this->blobCid(),
+			'collection' => 'app.bsky.feed.post',
+			'rkey' => '3kbbb',
+			'record_uri' => 'at://did:plc:alice/app.bsky.feed.post/3kbbb',
+			'record_cid' => $recordBCid,
+		]];
+		$dataset['counts']['atproto_pds_blob_refs'] = 1;
 		$dataset['counts']['atproto_pds_commits'] = 3;
 		$dataset['counts']['atproto_pds_blocks'] = 3;
 		$dataset['counts']['atproto_pds_records'] = 1;
@@ -460,6 +483,10 @@ final class CutoverImporterTest extends TestCase
 				'operation_cbor' => base64_encode($this->plcBytes()),
 				'created_at' => '2026-11-11T14:39:00Z',
 			]],
+			'atproto_pds_sequences' => [[
+				'name' => 'firehose',
+				'value' => 5,
+			]],
 			'counts' => [
 				'accounts' => 1,
 				'posts' => 1,
@@ -473,6 +500,7 @@ final class CutoverImporterTest extends TestCase
 				'atproto_pds_blocks' => 1,
 				'atproto_pds_blobs' => 1,
 				'atproto_pds_plc_operations' => 1,
+				'atproto_pds_sequences' => 1,
 			],
 		];
 	}
