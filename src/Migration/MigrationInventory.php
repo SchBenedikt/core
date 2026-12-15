@@ -44,9 +44,9 @@ use const JSON_UNESCAPED_UNICODE;
  * `v8` by the version-8 sections (scheduled_posts), `v9` by the
  * version-9 sections (stories with views/reactions/replies), `v10` by
  * the version-10 sections (media collections), `v11` by the version-11
- * sections (keyword_filters), `inventory-only` by none of them (the
- * host still has to preserve it, but the neutral validator cannot see
- * it yet).
+ * sections (keyword_filters), `v12` by the version-12 sections (account
+ * moves), `inventory-only` by none of them (the host still has to
+ * preserve it, but the neutral validator cannot see it yet).
  */
 final class MigrationInventory
 {
@@ -141,7 +141,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_account_move rows with the stable activity id, destination and processed follow ids; actor URLs and keys stay untouched',
 				self::STATUS_SUPPORTED,
-				'inventory-only',
+				'v12',
 			),
 			self::entry(
 				'profile_metadata',
