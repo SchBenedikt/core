@@ -141,6 +141,14 @@ final class InMemoryHeldPostRepository implements HeldPostRepository
 			createdAt: $post->createdAt,
 		);
 	}
+	public function allHeldPosts(): array
+	{
+		$posts = array_values($this->posts);
+		usort($posts, static fn (HeldPost $a, HeldPost $b): int => [$a->createdAt, $a->id] <=> [$b->createdAt, $b->id]);
+
+		return $posts;
+	}
+
 
 	private function transition(
 		HeldPost $post,

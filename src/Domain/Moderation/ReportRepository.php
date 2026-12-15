@@ -66,4 +66,13 @@ interface ReportRepository
 	public function release(string $id): void;
 
 	public function countOpen(): int;
+
+	/**
+	 * Every stored report (including resolved/rejected ones),
+	 * oldest first. This is the cutover-export enumeration;
+	 * queue() stays the reviewer read.
+	 *
+	 * @return list<Report>
+	 */
+	public function allReports(): array;
 }

@@ -16,6 +16,7 @@ use JsonException;
 
 use function json_decode;
 use function json_encode;
+use function array_map;
 
 use const JSON_THROW_ON_ERROR;
 
@@ -141,6 +142,15 @@ final class PdoReportRepository implements ReportRepository
 				'moderator_id' => $moderatorId,
 			],
 		) > 0;
+	}
+
+	public function allReports(): array
+	{
+		$rows = $this->db->fetchAll(
+			'SELECT ' . self::COLUMNS . ' FROM ' . ReportSchema::TABLE . ' ORDER BY created_at ASC, id ASC',
+		);
+
+		return array_map($this->hydrate(...), $rows);
 	}
 
 	public function release(string $id): void

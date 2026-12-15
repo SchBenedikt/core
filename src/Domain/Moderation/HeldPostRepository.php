@@ -54,4 +54,13 @@ interface HeldPostRepository
 	 * reviewing -> pending after a failed publication.
 	 */
 	public function release(string $id): void;
+
+	/**
+	 * Every held post (including reviewed ones), oldest first.
+	 * This is the cutover-export enumeration; queue() stays the
+	 * reviewer read.
+	 *
+	 * @return list<HeldPost>
+	 */
+	public function allHeldPosts(): array;
 }

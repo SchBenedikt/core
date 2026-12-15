@@ -16,6 +16,8 @@ use AlohaSocial\Core\Domain\Story\StoryRepository;
 use AlohaSocial\Core\Support\Time;
 use PHPUnit\Framework\TestCase;
 
+use function array_map;
+
 /**
  * The contract both story repositories must satisfy.
  */
@@ -48,6 +50,22 @@ abstract class StoryRepositoryTestCase extends TestCase
 
 		self::assertCount(1, $active);
 		self::assertSame('fresh', $active[0]->id);
+	}
+
+	public function testAllStoriesIncludesExpiredAndDeletedRowsOldestFirst(): void
+	{
+		$repository = $this->repository();
+		self::assertSame([], $repository->allStories());
+
+		$repository->insert($this->story('fresh', 'alice', '2026-11-11T10:00:00Z', '2026-11-12T10:00:00Z'));
+		$repository->insert($this->story('old', 'alice', '2026-11-10T08:00:00Z', '2026-11-11T08:00:00Z'));
+		$repository->insert($this->story('deleted', 'alice', '2026-11-11T09:00:00Z', '2026-11-12T09:00:00Z'));
+		$repository->softDelete('deleted', Time::parse('2026-11-11T10:30:00Z'));
+
+		self::assertSame(
+			['old', 'deleted', 'fresh'],
+			array_map(static fn (Story $story): string => $story->id, $repository->allStories()),
+		);
 	}
 
 	public function testExpiredBeforeReturnsOnlyUndeletedRows(): void

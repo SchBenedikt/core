@@ -123,6 +123,15 @@ final class PdoHeldPostRepository implements HeldPostRepository
 		) > 0;
 	}
 
+	public function allHeldPosts(): array
+	{
+		$rows = $this->db->fetchAll(
+			'SELECT ' . self::COLUMNS . ' FROM ' . HeldPostSchema::TABLE . ' ORDER BY created_at ASC, id ASC',
+		);
+
+		return array_map($this->hydrate(...), $rows);
+	}
+
 	public function release(string $id): void
 	{
 		$this->db->execute(

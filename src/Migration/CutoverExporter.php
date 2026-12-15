@@ -76,9 +76,7 @@ use const JSON_THROW_ON_ERROR;
  * key id); reservations do not survive the move (a reserved job
  * exports as pending). Remote ATProto records/accounts enumerate
  * per configured source. Within enumerated sections the
- * export is best-effort by port semantics: reports/held posts come
- * from their pending queues, moderation actions are the active
- * ones, stories are the currently active ones, and blob references
+ * export is complete by port enumeration; blob references
  * carry the representative record per CID (the only shape the read
  * port exposes). Following edges without a stored Follow activity
  * id cannot be represented and are skipped.
@@ -924,7 +922,10 @@ final class CutoverExporter
 		$views = [];
 		$reactions = [];
 		$replies = [];
-		foreach ($this->stories->activeForOwners($this->localUserIds, $now, 1000000) as $story) {
+		foreach ($this->stories->allStories() as $story) {
+			if (!in_array($story->ownerId, $this->localUserIds, true)) {
+				continue;
+			}
 			$stories[] = $story->toArray();
 			foreach ($this->stories->viewers($story->id) as $viewer) {
 				$views[] = [
@@ -1018,7 +1019,7 @@ final class CutoverExporter
 			return [];
 		}
 		$rows = [];
-		foreach ($this->reports->queue(1000000) as $report) {
+		foreach ($this->reports->allReports() as $report) {
 			$rows[] = [
 				'id' => $report->id,
 				'reporter_id' => $report->reporterId,
@@ -1051,7 +1052,7 @@ final class CutoverExporter
 			return [];
 		}
 		$rows = [];
-		foreach ($this->moderationActions->active(null, 1000000) as $action) {
+		foreach ($this->moderationActions->allActions() as $action) {
 			$rows[] = $action->toArray();
 		}
 
@@ -1070,7 +1071,7 @@ final class CutoverExporter
 			return [];
 		}
 		$rows = [];
-		foreach ($this->heldPosts->queue(1000000) as $held) {
+		foreach ($this->heldPosts->allHeldPosts() as $held) {
 			$rows[] = $held->toArray();
 		}
 

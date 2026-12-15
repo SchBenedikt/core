@@ -26,6 +26,15 @@ interface StoryRepository
 
 	public function findByObjectId(string $objectId): ?Story;
 
+	/**
+	 * Every stored story (including expired and soft-deleted
+	 * rows), oldest first. This is the cutover-export
+	 * enumeration; activeForOwners() stays the timeline read.
+	 *
+	 * @return list<Story>
+	 */
+	public function allStories(): array;
+
 	public function findByAttachmentId(string $attachmentId): ?Story;
 
 	/**
