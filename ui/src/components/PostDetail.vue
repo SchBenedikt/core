@@ -10,10 +10,15 @@ const props = defineProps<{ postId: string }>();
 const detail = usePostDetail(computed(() => props.postId));
 const { post, loading, error, reload, replies, repliesLoading, repliesError, hasMoreReplies, reloadReplies, loadMoreReplies } = detail;
 const replying = ref(false);
+const quoting = ref(false);
 
-async function onReplyCreated(): Promise<void> {
+async function onComposerCreated(): Promise<void> {
+	const wasReply = replying.value;
 	replying.value = false;
-	await reloadReplies();
+	quoting.value = false;
+	if (wasReply) {
+		await reloadReplies();
+	}
 }
 </script>
 
@@ -35,19 +40,29 @@ async function onReplyCreated(): Promise<void> {
 		<template v-else>
 			<PostCard :post="post" />
 
-			<button
-				v-if="!replying"
-				type="button"
-				class="aloha-post-detail__reply-toggle"
-				@click="replying = true"
-			>
-				Reply
-			</button>
+			<div v-if="!replying && !quoting" class="aloha-post-detail__actions">
+				<button
+					type="button"
+					class="aloha-post-detail__reply-toggle"
+					@click="replying = true"
+				>
+					Reply
+				</button>
+				<button
+					type="button"
+					class="aloha-post-detail__quote-toggle"
+					@click="quoting = true"
+				>
+					Quote
+				</button>
+			</div>
 			<PostComposer
 				v-else
-				:in-reply-to-id="post.id"
-				@created="onReplyCreated"
+				:in-reply-to-id="replying ? post.id : null"
+				:quoted-post-id="quoting ? post.id : null"
+				@created="onComposerCreated"
 				@cancel-reply="replying = false"
+				@cancel-quote="quoting = false"
 			/>
 
 			<section class="aloha-post-detail__replies" aria-label="Replies">
@@ -122,9 +137,15 @@ async function onReplyCreated(): Promise<void> {
 	margin-top: 1rem;
 }
 
-.aloha-post-detail__reply-toggle {
-	justify-self: start;
+.aloha-post-detail__actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
 	margin-top: 0.75rem;
+}
+
+.aloha-post-detail__reply-toggle,
+.aloha-post-detail__quote-toggle {
 	padding: 0.5rem 0.9rem;
 	border: 1px solid var(--aloha-border-color, #d9dee7);
 	border-radius: 0.5rem;
@@ -132,7 +153,8 @@ async function onReplyCreated(): Promise<void> {
 	cursor: pointer;
 }
 
-.aloha-post-detail__reply-toggle:focus-visible {
+.aloha-post-detail__reply-toggle:focus-visible,
+.aloha-post-detail__quote-toggle:focus-visible {
 	outline: 2px solid var(--aloha-focus-color, #2457a6);
 	outline-offset: 2px;
 }

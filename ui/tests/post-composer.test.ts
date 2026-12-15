@@ -297,4 +297,42 @@ describe('PostComposer', () => {
 		expect(postCalls(bridge)[0]?.body).not.toHaveProperty('recipient_ids');
 	});
 
+	it('shows the quote context, cancels back to the host and sends the quote target', async () => {
+		const bridge = new FakeHostBridge({
+			user: { id: 'alice', handle: 'alice' },
+			responses: {
+				'POST /api/v1/posts': createdResponse(),
+			},
+		});
+		const wrapper = mountComposer(bridge, { quotedPostId: 'parent' });
+		await flushPromises();
+
+		expect(wrapper.get('.aloha-composer__quote-context').text()).toContain('Quoting a post');
+		expect(wrapper.get('label').text()).toContain('Write a quote post');
+
+		await wrapper.get('textarea').setValue('Worth quoting');
+		await wrapper.get('form').trigger('submit');
+		await flushPromises();
+
+		expect(postCalls(bridge)[0]?.body).toMatchObject({
+			content: 'Worth quoting',
+			quoted_post_id: 'parent',
+		});
+		expect(postCalls(bridge)[0]?.body).not.toHaveProperty('in_reply_to_id');
+		expect(wrapper.emitted('created')).toHaveLength(1);
+	});
+
+	it('cancels a quote back to the host without posting', async () => {
+		const bridge = new FakeHostBridge({
+			user: { id: 'alice', handle: 'alice' },
+		});
+		const wrapper = mountComposer(bridge, { quotedPostId: 'parent' });
+		await flushPromises();
+
+		await wrapper.get('.aloha-composer__quote-cancel').trigger('click');
+
+		expect(wrapper.emitted('cancelQuote')).toHaveLength(1);
+		expect(postCalls(bridge)).toHaveLength(0);
+	});
+
 });

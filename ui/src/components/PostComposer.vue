@@ -15,15 +15,17 @@ import type { Post, PostVisibility } from '../types.js';
 
 const props = withDefaults(defineProps<{
 	inReplyToId?: string | null;
+	quotedPostId?: string | null;
 	defaultVisibility?: PostVisibility;
 	defaultRecipientIds?: string[];
 }>(), {
 	inReplyToId: null,
+	quotedPostId: null,
 	defaultVisibility: 'public',
 	defaultRecipientIds: () => [],
 });
 
-const emit = defineEmits<{ created: [post: Post]; cancelReply: [] }>();
+const emit = defineEmits<{ created: [post: Post]; cancelReply: []; cancelQuote: [] }>();
 
 const bridge = useHostBridge();
 const capabilities = useCapabilities();
@@ -113,6 +115,7 @@ async function onSubmit(): Promise<void> {
 		contentWarning: showWarning.value ? contentWarning.value : null,
 		inReplyToId: props.inReplyToId,
 		replyPolicy: replyPolicy.value === 'everyone' ? null : replyPolicy.value,
+		quotedPostId: props.quotedPostId,
 		recipientIds: visibility.value === 'direct' ? parsedRecipientIds.value : undefined,
 	});
 
@@ -159,7 +162,14 @@ function currentPath(): string {
 				</button>
 			</div>
 
-			<label :for="`${fieldId}-content`" class="aloha-composer__label">{{ inReplyToId !== null ? 'Write a reply' : "What's new?" }}</label>
+			<div v-if="quotedPostId !== null" class="aloha-composer__quote-context">
+				<span>Quoting a post</span>
+				<button type="button" class="aloha-composer__quote-cancel" @click="emit('cancelQuote')">
+					Cancel quote
+				</button>
+			</div>
+
+			<label :for="`${fieldId}-content`" class="aloha-composer__label">{{ inReplyToId !== null ? 'Write a reply' : quotedPostId !== null ? 'Write a quote post' : "What's new?" }}</label>
 			<textarea
 				:id="`${fieldId}-content`"
 				v-model="content"
@@ -267,7 +277,8 @@ function currentPath(): string {
 	font-weight: 700;
 }
 
-.aloha-composer__reply-context {
+.aloha-composer__reply-context,
+.aloha-composer__quote-context {
 	display: flex;
 	align-items: center;
 	gap: 0.5rem;
@@ -275,7 +286,8 @@ function currentPath(): string {
 	font-size: 0.875rem;
 }
 
-.aloha-composer__reply-cancel {
+.aloha-composer__reply-cancel,
+.aloha-composer__quote-cancel {
 	padding: 0.25rem 0.6rem;
 	border: 1px solid var(--aloha-border-color, #d9dee7);
 	border-radius: 0.5rem;
@@ -284,7 +296,8 @@ function currentPath(): string {
 	cursor: pointer;
 }
 
-.aloha-composer__reply-cancel:focus-visible {
+.aloha-composer__reply-cancel:focus-visible,
+.aloha-composer__quote-cancel:focus-visible {
 	outline: 2px solid var(--aloha-focus-color, #2457a6);
 	outline-offset: 2px;
 }

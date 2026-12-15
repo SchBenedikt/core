@@ -412,6 +412,21 @@ describe('CoreApi local interactions', () => {
 		expect(bridge.calls[0]?.body).not.toHaveProperty('recipient_ids');
 	});
 
+	it('sends a quoted post id and omits a blank one', async () => {
+		const bridge = new FakeHostBridge({
+			responses: {
+				'POST /api/v1/posts': { status: 201, body: JSON.stringify({ post: post('new') }) },
+			},
+		});
+		const api = new CoreApi(bridge);
+
+		await api.createPost({ content: 'My take', quotedPostId: ' parent ' });
+		await api.createPost({ content: 'No quote', quotedPostId: '   ' });
+
+		expect(bridge.calls[0]?.body).toMatchObject({ quoted_post_id: 'parent' });
+		expect(bridge.calls[1]?.body).not.toHaveProperty('quoted_post_id');
+	});
+
 	it('rejects an empty or over-limit post before asking the bridge', async () => {
 		const bridge = new FakeHostBridge();
 		const api = new CoreApi(bridge);

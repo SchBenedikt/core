@@ -114,3 +114,56 @@ describe('PostCard attachments', () => {
 		expect(image.attributes('alt')).toBe('A sunset');
 	});
 });
+
+describe('PostCard quote reference', () => {
+	it('links an accepted http quote target', () => {
+		const wrapper = mount(PostCard, {
+			props: {
+				post: post('one', {
+					quoted_object_id: 'https://remote.example/posts/9',
+					quote_state: 'accepted',
+				}),
+			},
+		});
+
+		const link = wrapper.get('.aloha-post-card__quote a');
+		expect(link.attributes('href')).toBe('https://remote.example/posts/9');
+		expect(link.attributes('target')).toBe('_blank');
+		expect(wrapper.text()).toContain('Quoting');
+		expect(wrapper.text()).not.toContain('authorization pending');
+	});
+
+	it('labels a pending quote authorization', () => {
+		const wrapper = mount(PostCard, {
+			props: {
+				post: post('one', {
+					quoted_object_id: 'https://remote.example/posts/9',
+					quote_state: 'pending',
+				}),
+			},
+		});
+
+		expect(wrapper.text()).toContain('(authorization pending)');
+	});
+
+	it('shows non-http quote ids as plain text without a link', () => {
+		const wrapper = mount(PostCard, {
+			props: {
+				post: post('one', {
+					quoted_object_id: 'javascript:alert(1)',
+					quote_state: 'revoked',
+				}),
+			},
+		});
+
+		expect(wrapper.find('.aloha-post-card__quote a').exists()).toBe(false);
+		expect(wrapper.text()).toContain('javascript:alert(1)');
+		expect(wrapper.text()).toContain('(quote revoked)');
+	});
+
+	it('renders no quote block without a quoted object', () => {
+		const wrapper = mount(PostCard, { props: { post: post('one') } });
+
+		expect(wrapper.find('.aloha-post-card__quote').exists()).toBe(false);
+	});
+});
