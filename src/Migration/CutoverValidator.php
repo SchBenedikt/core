@@ -139,6 +139,13 @@ use function trim;
  * so a cutover cannot silently drop or duplicate curation state.
  * Version-5 exports validate exactly as before.
  *
+ * Version 7 adds `notifications`: recipient and (for local posts)
+ * post references resolve against the export, the type/post
+ * presence rules mirror the domain object (follows carry no post,
+ * every other type does), and ids are unique — unread state and
+ * held-request policy survive the move instead of resetting.
+ * Version-6 exports validate exactly as before.
+ *
  * Version 4 adds `polls` (one poll per known post, with the domain's
  * option-count/title/count rules) and `post_pins` (known user and
  * post per pin, explicit positions contiguous from one per user, so
@@ -170,7 +177,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6];
+	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -373,6 +380,10 @@ final class CutoverValidator
 
 			if ($version >= 6) {
 				$this->validateVersionSix($dataset, $violations, $accountKeys, $counts);
+			}
+
+			if ($version >= 7) {
+				$this->validateVersionSeven($dataset, $violations, $postIds, $accountKeys, $counts);
 			}
 
 			$this->validateCounts($dataset, $violations, $counts);
@@ -2074,6 +2085,179 @@ final class CutoverValidator
 			);
 		}
 		$hashtagPairs[$pair] = true;
+	}
+
+	/**
+	 * Version 7 section: notifications. Recipients must be exported
+	 * accounts; a local post reference must be an exported post (remote
+	 * object URLs are accepted as-is, like reaction object ids). The
+	 * type/post presence rules mirror the Notification domain object:
+	 * follows carry no post, every other type must carry one.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $postIds
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, int> $counts
+	 */
+	private function validateVersionSeven(
+		array $dataset,
+		array &$violations,
+		array $postIds,
+		array $accountKeys,
+		array &$counts,
+	): void
+	{
+		/** @var array<string, true> $notificationIds */
+		$notificationIds = [];
+		$notificationRows = 0;
+		foreach ($this->optionalRecords($dataset, 'notifications') as $index => $entry) {
+			$notificationRows++;
+			$this->validateNotification(
+				$this->record($entry, 'notifications[' . $index . ']'),
+				'notifications[' . $index . ']',
+				$violations,
+				$postIds,
+				$accountKeys,
+				$notificationIds,
+			);
+		}
+
+		$counts['notifications'] = $notificationRows;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $postIds
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, true> $notificationIds
+	 */
+	private function validateNotification(
+		array $row,
+		string $record,
+		array &$violations,
+		array $postIds,
+		array $accountKeys,
+		array &$notificationIds,
+	): void
+	{
+		$id = $this->requiredString($row, 'id', $record);
+		$recipientId = $this->requiredString($row, 'recipient_id', $record);
+		$actorId = $this->requiredString($row, 'actor_id', $record);
+		$type = $this->requiredString($row, 'type', $record);
+		$postId = $this->nullableString($row, 'post_id', $record);
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+		$readAtValue = $this->nullableString($row, 'read_at', $record);
+		$status = $this->nullableString($row, 'status', $record);
+		$conversationId = $this->nullableString($row, 'conversation_id', $record);
+		$policyCategory = $this->nullableString($row, 'policy_category', $record);
+		$policyAction = $this->nullableString($row, 'policy_action', $record);
+
+		$this->checkLength($record, 'id', $id, 64, $violations);
+		$this->checkLength($record, 'recipient_id', $recipientId, 255, $violations);
+		$this->checkLength($record, 'actor_id', $actorId, 255, $violations);
+
+		if (!in_array($type, ['favourite', 'follow', 'mention', 'reblog'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'type',
+				'Unsupported notification type.',
+				'favourite, follow, mention or reblog',
+				$type,
+			);
+		}
+
+		if ($type === 'follow' && $postId !== null) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'post_id',
+				'A follow notification cannot point at a post.',
+				'no post_id on a follow',
+				$postId,
+			);
+		} elseif ($type !== 'follow' && $postId === null && in_array($type, ['favourite', 'mention', 'reblog'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'post_id',
+				'This notification type needs a post.',
+				'a post_id',
+				null,
+			);
+		}
+
+		if ($postId !== null && $postId !== '') {
+			$this->checkLength($record, 'post_id', $postId, 1024, $violations);
+			if (!$this->isHttpUrl($postId) && !array_key_exists($postId, $postIds)) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'post_id',
+					'Notification points at a local post that is not in the export.',
+					'a known post id or a remote object URL',
+					$postId,
+				);
+			}
+		}
+
+		if (!array_key_exists($recipientId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'recipient_id',
+				'Notification points at an account that is not in the export.',
+				'a known local_user_id',
+				$recipientId,
+			);
+		}
+
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+		if ($readAtValue !== null) {
+			$this->timestamp($readAtValue, $record, 'read_at', $violations);
+		}
+
+		if ($status !== null && !in_array($status, ['visible', 'held', 'dropped'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'status',
+				'Unsupported notification record status.',
+				'visible, held or dropped',
+				$status,
+			);
+		}
+
+		if ($conversationId !== null) {
+			$this->checkLength($record, 'conversation_id', $conversationId, 512, $violations);
+		}
+
+		if ($policyCategory !== null && !in_array($policyCategory, ['mutual', 'following', 'follower', 'new', 'stranger'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'policy_category',
+				'Unsupported notification sender category.',
+				'mutual, following, follower, new or stranger',
+				$policyCategory,
+			);
+		}
+
+		if ($policyAction !== null && !in_array($policyAction, ['allow', 'hold', 'drop'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'policy_action',
+				'Unsupported notification policy action.',
+				'allow, hold or drop',
+				$policyAction,
+			);
+		}
+
+		if (array_key_exists($id, $notificationIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'id',
+				'Duplicate notification id in the export.',
+				'unique notification id',
+				$id,
+			);
+		}
+		$notificationIds[$id] = true;
 	}
 
 	/**
