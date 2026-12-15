@@ -51,9 +51,9 @@ use const JSON_UNESCAPED_UNICODE;
  * version-16 sections (recommendation preferences, feedback and
  * signals), `v17` by the version-17 sections (atproto publications),
  * `v18` by the version-18 sections (atproto inbound sync), `v19` by
- * the version-19 sections (native PDS state), `inventory-only` by none
- * of them (the host still has to preserve it, but the neutral validator
- * cannot see it yet).
+ * the version-19 sections (native PDS state), `v20` by the version-20
+ * sections (PDS blocks), `inventory-only` by none of them (the host
+ * still has to preserve it, but the neutral validator cannot see it yet).
  */
 final class MigrationInventory
 {
@@ -390,7 +390,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_pds_identity, social_pds_key (sealed private keys), social_pds_record, social_pds_commit, social_pds_block, social_pds_blob, social_pds_event, social_pds_sequence and social_pds_plc_operation; the host owns the HTTP process, account auth, blob store and secret-box key',
 				self::STATUS_SUPPORTED,
-				'v19',
+				'v20',
 			),
 			self::entry(
 				'queue',
