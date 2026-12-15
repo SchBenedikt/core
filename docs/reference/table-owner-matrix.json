@@ -1,0 +1,751 @@
+{
+    "format": "alohasocial.table-owner-matrix",
+    "version": 1,
+    "nextcloud_ref": "3fde899b2760980d88a60003ea6bb4e1a9a65a83",
+    "nextcloud_tables": [
+        "social_access_block",
+        "social_account_note",
+        "social_action",
+        "social_actor",
+        "social_actor_relation",
+        "social_announce_react",
+        "social_announce_read",
+        "social_announcement",
+        "social_atp_chat_message",
+        "social_atproto_app_password",
+        "social_atproto_blob",
+        "social_atproto_block",
+        "social_atproto_blocklist",
+        "social_atproto_chat_cursor",
+        "social_atproto_event",
+        "social_atproto_identity",
+        "social_atproto_instance_key",
+        "social_atproto_labeler",
+        "social_atproto_move",
+        "social_atproto_notify_cursor",
+        "social_atproto_oauth_replay",
+        "social_atproto_oauth_request",
+        "social_atproto_oauth_session",
+        "social_atproto_plc_log",
+        "social_atproto_record",
+        "social_atproto_repo",
+        "social_atproto_session",
+        "social_atproto_video",
+        "social_atproto_watch",
+        "social_cache_actor",
+        "social_cache_doc",
+        "social_channel",
+        "social_client",
+        "social_client_auth",
+        "social_client_refresh_spent",
+        "social_collection",
+        "social_collection_item",
+        "social_convo_state",
+        "social_device_auth",
+        "social_discover_cat",
+        "social_domain_block",
+        "social_durable_cache",
+        "social_emoji",
+        "social_ext_invite",
+        "social_ext_signup",
+        "social_ext_user",
+        "social_featured_tag",
+        "social_file_comment",
+        "social_file_post",
+        "social_filter",
+        "social_filter_kw",
+        "social_filter_st",
+        "social_follow",
+        "social_followed_tag",
+        "social_gif",
+        "social_hashtag",
+        "social_host_breaker",
+        "social_import",
+        "social_import_post",
+        "social_instance",
+        "social_interest",
+        "social_interest_hide",
+        "social_list",
+        "social_list_member",
+        "social_media_block",
+        "social_media_tag",
+        "social_moderation",
+        "social_mute_expiry",
+        "social_place",
+        "social_post_hold",
+        "social_quote_grant",
+        "social_reaction",
+        "social_rec_discovery",
+        "social_rec_epoch",
+        "social_rec_event",
+        "social_rec_feedback",
+        "social_rec_pref",
+        "social_rec_profile",
+        "social_rec_seen",
+        "social_rec_signal",
+        "social_relay",
+        "social_report",
+        "social_req_queue",
+        "social_scheduled",
+        "social_search_term",
+        "social_server_block",
+        "social_starter_pack",
+        "social_story",
+        "social_story_react",
+        "social_story_view",
+        "social_stream",
+        "social_stream_act",
+        "social_stream_card",
+        "social_stream_del",
+        "social_stream_dest",
+        "social_stream_media",
+        "social_stream_queue",
+        "social_stream_rev",
+        "social_stream_tag",
+        "social_stream_view",
+        "social_strike",
+        "social_tag_dirty",
+        "social_tag_hour",
+        "social_team",
+        "social_team_post",
+        "social_trend_review",
+        "social_verification",
+        "social_video_rendition",
+        "social_video_seen",
+        "social_video_views",
+        "social_watch"
+    ],
+    "expected": {
+        "core_count": 104,
+        "nextcloud_count": 111,
+        "shared_names": [
+            "social_account_note",
+            "social_emoji",
+            "social_featured_tag",
+            "social_filter",
+            "social_gif",
+            "social_quote_grant",
+            "social_reaction",
+            "social_report",
+            "social_story",
+            "social_story_view"
+        ],
+        "core_only": [
+            "social_account_deletion",
+            "social_account_endorsement",
+            "social_account_list",
+            "social_account_list_member",
+            "social_account_move",
+            "social_activity_log",
+            "social_atproto_feed_subscription",
+            "social_atproto_follow",
+            "social_atproto_interaction",
+            "social_atproto_label_preference",
+            "social_atproto_labeler_subscription",
+            "social_atproto_pending_event",
+            "social_atproto_publication",
+            "social_atproto_remote_account",
+            "social_atproto_remote_record",
+            "social_atproto_sync_checkpoint",
+            "social_attachment",
+            "social_block",
+            "social_bookmark",
+            "social_boost",
+            "social_conversation_marker",
+            "social_conversation_mute",
+            "social_domain_hide",
+            "social_favourite",
+            "social_feed_marker",
+            "social_feed_preference",
+            "social_followed_hashtag",
+            "social_follower",
+            "social_following",
+            "social_held_post",
+            "social_inbound_block",
+            "social_interaction_delivery",
+            "social_job",
+            "social_link_card",
+            "social_media_collection",
+            "social_media_collection_item",
+            "social_media_rendition",
+            "social_moderation_action",
+            "social_mute",
+            "social_notification",
+            "social_notification_policy",
+            "social_notification_sender",
+            "social_pds_blob",
+            "social_pds_blob_ref",
+            "social_pds_block",
+            "social_pds_commit",
+            "social_pds_event",
+            "social_pds_identity",
+            "social_pds_key",
+            "social_pds_meta",
+            "social_pds_migration",
+            "social_pds_plc_operation",
+            "social_pds_record",
+            "social_pds_sequence",
+            "social_peer_capability",
+            "social_photo_tag",
+            "social_poll",
+            "social_poll_option",
+            "social_poll_vote",
+            "social_post",
+            "social_post_attachment",
+            "social_post_delegation",
+            "social_post_delivery",
+            "social_post_hashtag",
+            "social_post_link",
+            "social_post_pin",
+            "social_post_recipient",
+            "social_post_revision",
+            "social_recommendation_feedback",
+            "social_recommendation_preference",
+            "social_recommendation_signal",
+            "social_remote_backfill_checkpoint",
+            "social_remote_emoji",
+            "social_remote_engagement_totals",
+            "social_remote_object_tombstone",
+            "social_remote_pending_update",
+            "social_remote_poll",
+            "social_remote_poll_vote",
+            "social_remote_post",
+            "social_remote_post_attachment",
+            "social_remote_post_tag",
+            "social_remote_thread_post",
+            "social_reply_grant",
+            "social_scheduled_post",
+            "social_search_index",
+            "social_search_trend",
+            "social_story_reaction",
+            "social_story_reply",
+            "social_story_tombstone",
+            "social_suggestion_dismissal",
+            "social_team_account",
+            "social_team_audit",
+            "social_team_membership",
+            "social_user_preference"
+        ],
+        "nextcloud_only": [
+            "social_access_block",
+            "social_action",
+            "social_actor",
+            "social_actor_relation",
+            "social_announce_react",
+            "social_announce_read",
+            "social_announcement",
+            "social_atp_chat_message",
+            "social_atproto_app_password",
+            "social_atproto_blob",
+            "social_atproto_block",
+            "social_atproto_blocklist",
+            "social_atproto_chat_cursor",
+            "social_atproto_event",
+            "social_atproto_identity",
+            "social_atproto_instance_key",
+            "social_atproto_labeler",
+            "social_atproto_move",
+            "social_atproto_notify_cursor",
+            "social_atproto_oauth_replay",
+            "social_atproto_oauth_request",
+            "social_atproto_oauth_session",
+            "social_atproto_plc_log",
+            "social_atproto_record",
+            "social_atproto_repo",
+            "social_atproto_session",
+            "social_atproto_video",
+            "social_atproto_watch",
+            "social_cache_actor",
+            "social_cache_doc",
+            "social_channel",
+            "social_client",
+            "social_client_auth",
+            "social_client_refresh_spent",
+            "social_collection",
+            "social_collection_item",
+            "social_convo_state",
+            "social_device_auth",
+            "social_discover_cat",
+            "social_domain_block",
+            "social_durable_cache",
+            "social_ext_invite",
+            "social_ext_signup",
+            "social_ext_user",
+            "social_file_comment",
+            "social_file_post",
+            "social_filter_kw",
+            "social_filter_st",
+            "social_follow",
+            "social_followed_tag",
+            "social_hashtag",
+            "social_host_breaker",
+            "social_import",
+            "social_import_post",
+            "social_instance",
+            "social_interest",
+            "social_interest_hide",
+            "social_list",
+            "social_list_member",
+            "social_media_block",
+            "social_media_tag",
+            "social_moderation",
+            "social_mute_expiry",
+            "social_place",
+            "social_post_hold",
+            "social_rec_discovery",
+            "social_rec_epoch",
+            "social_rec_event",
+            "social_rec_feedback",
+            "social_rec_pref",
+            "social_rec_profile",
+            "social_rec_seen",
+            "social_rec_signal",
+            "social_relay",
+            "social_req_queue",
+            "social_scheduled",
+            "social_search_term",
+            "social_server_block",
+            "social_starter_pack",
+            "social_story_react",
+            "social_stream",
+            "social_stream_act",
+            "social_stream_card",
+            "social_stream_del",
+            "social_stream_dest",
+            "social_stream_media",
+            "social_stream_queue",
+            "social_stream_rev",
+            "social_stream_tag",
+            "social_stream_view",
+            "social_strike",
+            "social_tag_dirty",
+            "social_tag_hour",
+            "social_team",
+            "social_team_post",
+            "social_trend_review",
+            "social_verification",
+            "social_video_rendition",
+            "social_video_seen",
+            "social_video_views",
+            "social_watch"
+        ],
+        "tables": {
+            "social_account_deletion": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_account_endorsement": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_account_list": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_account_list_member": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_account_move": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_account_note": {
+                "owner": "shared-name",
+                "nextcloud_table": "social_account_note"
+            },
+            "social_activity_log": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_atproto_feed_subscription": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_atproto_follow": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_atproto_interaction": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_atproto_label_preference": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_atproto_labeler_subscription": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_atproto_pending_event": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_atproto_publication": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_atproto_remote_account": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_atproto_remote_record": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_atproto_sync_checkpoint": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_attachment": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_block": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_bookmark": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_boost": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_conversation_marker": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_conversation_mute": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_domain_hide": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_emoji": {
+                "owner": "shared-name",
+                "nextcloud_table": "social_emoji"
+            },
+            "social_favourite": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_featured_tag": {
+                "owner": "shared-name",
+                "nextcloud_table": "social_featured_tag"
+            },
+            "social_feed_marker": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_feed_preference": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_filter": {
+                "owner": "shared-name",
+                "nextcloud_table": "social_filter"
+            },
+            "social_followed_hashtag": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_follower": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_following": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_gif": {
+                "owner": "shared-name",
+                "nextcloud_table": "social_gif"
+            },
+            "social_held_post": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_inbound_block": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_interaction_delivery": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_job": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_link_card": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_media_collection": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_media_collection_item": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_media_rendition": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_moderation_action": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_mute": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_notification": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_notification_policy": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_notification_sender": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_pds_blob": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_pds_blob_ref": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_pds_block": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_pds_commit": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_pds_event": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_pds_identity": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_pds_key": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_pds_meta": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_pds_migration": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_pds_plc_operation": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_pds_record": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_pds_sequence": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_peer_capability": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_photo_tag": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_poll": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_poll_option": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_poll_vote": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_post": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_post_attachment": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_post_delegation": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_post_delivery": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_post_hashtag": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_post_link": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_post_pin": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_post_recipient": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_post_revision": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_quote_grant": {
+                "owner": "shared-name",
+                "nextcloud_table": "social_quote_grant"
+            },
+            "social_reaction": {
+                "owner": "shared-name",
+                "nextcloud_table": "social_reaction"
+            },
+            "social_recommendation_feedback": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_recommendation_preference": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_recommendation_signal": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_remote_backfill_checkpoint": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_remote_emoji": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_remote_engagement_totals": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_remote_object_tombstone": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_remote_pending_update": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_remote_poll": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_remote_poll_vote": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_remote_post": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_remote_post_attachment": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_remote_post_tag": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_remote_thread_post": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_reply_grant": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_report": {
+                "owner": "shared-name",
+                "nextcloud_table": "social_report"
+            },
+            "social_scheduled_post": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_search_index": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_search_trend": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_story": {
+                "owner": "shared-name",
+                "nextcloud_table": "social_story"
+            },
+            "social_story_reaction": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_story_reply": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_story_tombstone": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_story_view": {
+                "owner": "shared-name",
+                "nextcloud_table": "social_story_view"
+            },
+            "social_suggestion_dismissal": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_team_account": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_team_audit": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_team_membership": {
+                "owner": "core",
+                "nextcloud_table": null
+            },
+            "social_user_preference": {
+                "owner": "core",
+                "nextcloud_table": null
+            }
+        }
+    }
+}

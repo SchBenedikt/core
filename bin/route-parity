@@ -1,0 +1,129 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Aloha Social contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+use AlohaSocial\Core\Contract\RouteParity;
+use AlohaSocial\Core\Contract\Routes;
+
+require dirname(__DIR__) . '/vendor/autoload.php';
+
+// $argv is unset when register_argc_argv=Off; do not depend on that ini.
+$argv ??= [];
+
+$args = array_slice($argv, 1);
+
+$check = false;
+$summary = false;
+$writeBaselineFrom = null;
+
+foreach ($args as $index => $arg) {
+	if ($arg === '--help' || $arg === '-h') {
+		fwrite(
+			STDOUT,
+			"Usage: bin/route-parity [--check|--summary|--write-baseline <nextcloud-checkout>]\n"
+			. "\n"
+			. "Route-syntax diff gate between this manifest and the Nextcloud\n"
+			. "Social app. The committed baseline (" . RouteParity::BASELINE_PATH . ")\n"
+			. "carries the inventoried Nextcloud routes as a dated fixture.\n"
+			. "\n"
+			. "--check                exit 1 when the diff recomputed from the fixture\n"
+			. "                       plus the live manifest differs from the baseline\n"
+			. "--write-baseline <dir> re-inventory the Nextcloud checkout at <dir>\n"
+			. "                       (FrontpageRoute attributes + appinfo/routes.php)\n"
+			. "                       and rewrite the baseline, recording its git ref\n"
+			. "--summary              print counts instead of the JSON\n",
+		);
+		exit(0);
+	}
+
+	if ($arg === '--check') {
+		$check = true;
+		continue;
+	}
+
+	if ($arg === '--summary') {
+		$summary = true;
+		continue;
+	}
+
+	if ($arg === '--write-baseline') {
+		$writeBaselineFrom = $args[$index + 1] ?? null;
+		if ($writeBaselineFrom === null || $writeBaselineFrom === '') {
+			fwrite(STDERR, "--write-baseline needs a Nextcloud checkout path.\n");
+			exit(2);
+		}
+		continue;
+	}
+}
+
+$baselinePath = dirname(__DIR__) . '/' . RouteParity::BASELINE_PATH;
+
+try {
+	if ($writeBaselineFrom !== null) {
+		$nextcloud = RouteParity::nextcloudRoutesFromCheckout($writeBaselineFrom);
+		$ref = null;
+		$gitRef = @shell_exec('git -C ' . escapeshellarg($writeBaselineFrom) . ' rev-parse HEAD 2>/dev/null');
+		if (is_string($gitRef) && trim($gitRef) !== '') {
+			$ref = trim($gitRef);
+		}
+		$baseline = RouteParity::baseline($ref, RouteParity::coreRoutes(Routes::manifest()), $nextcloud);
+		file_put_contents($baselinePath, RouteParity::toJson($baseline) . "\n");
+		$expected = $baseline['expected'];
+		echo 'Wrote ' . RouteParity::BASELINE_PATH . ' from ' . $writeBaselineFrom
+			. ' (ref ' . ($ref ?? 'unknown') . ")\n";
+		echo 'Core routes: ' . $expected['core_count']
+			. ', Nextcloud routes: ' . $expected['nextcloud_count']
+			. ', verbatim intersection: ' . count($expected['intersection_verbatim'])
+			. ', mapped intersection: ' . count($expected['intersection_mapped']) . "\n";
+		exit(0);
+	}
+
+	if (!is_file($baselinePath)) {
+		fwrite(STDERR, RouteParity::BASELINE_PATH . " is missing; regenerate it with --write-baseline <nextcloud-checkout>.\n");
+		exit(1);
+	}
+
+	$baseline = json_decode((string) file_get_contents($baselinePath), true, 512, JSON_THROW_ON_ERROR);
+	if (!is_array($baseline) || !is_array($baseline['nextcloud_routes'] ?? null) || !is_array($baseline['expected'] ?? null)) {
+		fwrite(STDERR, RouteParity::BASELINE_PATH . " is malformed.\n");
+		exit(2);
+	}
+
+	$expected = RouteParity::expected(
+		RouteParity::coreRoutes(Routes::manifest()),
+		$baseline['nextcloud_routes'],
+	);
+
+	if ($summary) {
+		echo 'Core routes: ' . $expected['core_count'] . "\n";
+		echo 'Nextcloud routes (fixture): ' . $expected['nextcloud_count'] . "\n";
+		echo 'Verbatim intersection: ' . count($expected['intersection_verbatim']) . "\n";
+		echo 'Mapped intersection (/api/mastodon/v1 -> /api/v1): ' . count($expected['intersection_mapped']) . "\n";
+		echo 'Core-only: ' . count($expected['core_only']) . "\n";
+		echo 'Nextcloud-only: ' . count($expected['nextcloud_only']) . "\n";
+		exit(0);
+	}
+
+	if ($expected === $baseline['expected']) {
+		exit(0);
+	}
+
+	fwrite(
+		STDERR,
+		RouteParity::BASELINE_PATH . " is stale: the core route manifest changed\n"
+		. "relative to the inventoried Nextcloud routes (or the fixture was edited).\n"
+		. "Review the drift, then regenerate the expected half with\n"
+		. "bin/route-parity --write-baseline <nextcloud-checkout> (or update the\n"
+		. "fixture section by hand if only the Nextcloud side moved).\n",
+	);
+	exit(1);
+} catch (Throwable $exception) {
+	fwrite(STDERR, 'Route parity failed: ' . $exception->getMessage() . "\n");
+	exit(2);
+}
