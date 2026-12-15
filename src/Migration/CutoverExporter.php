@@ -148,7 +148,7 @@ final class CutoverExporter
 		$omitted = [];
 		$dataset = [
 			'format' => CutoverValidator::FORMAT,
-			'version' => 22,
+			'version' => 23,
 			'instance_url' => $instanceUrl,
 			'accounts' => $this->accounts,
 		];
@@ -462,6 +462,25 @@ final class CutoverExporter
 		foreach ($posts['attachmentIdsByPost'] as $postId => $attachmentIds) {
 			foreach ($attachmentIds as $attachmentId) {
 				$attachmentPost[$attachmentId] ??= $postId;
+			}
+		}
+		// Attachments referenced only by scheduled posts or stories
+		// belong to no exported post: format v23 carries them with
+		// a null post_id instead of dropping them.
+		if ($this->scheduledPosts !== null) {
+			foreach ($this->localUserIds as $userId) {
+				foreach ($this->scheduledPosts->forAuthor($userId, 1000000) as $scheduled) {
+					foreach ($scheduled->attachmentIds as $attachmentId) {
+						$attachmentPost[$attachmentId] ??= null;
+					}
+				}
+			}
+		}
+		if ($this->stories !== null) {
+			foreach ($this->stories->allStories() as $story) {
+				if ($story->attachmentId !== null) {
+					$attachmentPost[$story->attachmentId] ??= null;
+				}
 			}
 		}
 		$rows = [];
