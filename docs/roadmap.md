@@ -349,8 +349,9 @@ local gaps. The detailed lists live in the guides.
   and transport for six channels; Core owns the event contract, while a
   Nextcloud transport and live third-party client compatibility run remain.
   Remote notifications outside the imported event subset remain open. Cached,
-  followed remote `Question` polls can be read and voted on; unbounded remote
-  `Question` fetching and federation of polls created locally remain open.
+  followed remote `Question` polls can be read and voted on, and locally
+  created polls federate as `Question` objects with signed inbound votes
+  recorded locally; unbounded remote `Question` fetching remains open.
   Search across a global remote corpus (exact remote handle lookup and a
   bounded local/cached index exist). See
   [Mastodon-compatible API](guides/mastodon-api.md#what-remains-external).
