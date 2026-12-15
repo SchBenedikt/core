@@ -209,3 +209,19 @@ contract; `ui/tests/compatibility.test.ts` checks them against the package and
 lockfile and rejects an incompatible bridge. Host bridges and mount pages are
 open; M5 in [the roadmap](../roadmap.md) tracks them. This note records
 progress; it does not change the decision.
+
+## Update (2026-12-14): adoption status
+
+The standalone bridge now exists (`AlohaSocial/server/ui/src/bridge.ts`) and
+adopts the contract pieces — `HostBridge`, the `createAlohaUi` plugin,
+`useHostBridge`, the `Ui*` types, error shapes and `style.css`. It does not
+adopt the shared components or composables: every standalone surface
+(post card, composer, timelines, notifications, profile, detail) is a
+strict superset that renders richer projections (Mastodon-surface
+account/status embeds, sender requests, conversation controls, live
+updates, feed markers) than the shared minimal `Post`/`Notification` types
+carry. The shared screens therefore remain the Nextcloud host's and the
+core demo's portable slice; the per-surface verdicts are recorded in
+`AlohaSocial/server/docs/ui-parity.md` and the package README's adoption
+table. The decision above is unchanged: portable behaviour still lands in
+the shared package first.

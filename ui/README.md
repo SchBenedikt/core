@@ -1,7 +1,8 @@
 # @alohasocial/ui
 
 Shared Vue 3 components, composables and the `HostBridge` contract for the
-Nextcloud and standalone Aloha Social hosts. The package is a separate npm
+Nextcloud host and the core demo screens. The standalone server adopts
+the contract pieces only (see Host adoption below). The package is a separate npm
 artifact under `ui/`; it never imports a host, OCP, a server runtime or a
 database.
 
@@ -20,16 +21,30 @@ See [ADR 0005](../docs/adr/0005-shared-ui.md) and the
 - `CoreApi`: typed reads and writes over the core HTTP contract, including the
   documented JSON error shape, the public-timeline `before`/`limit` cursor and
   the notification id cursor.
-- `PublicTimeline` (public or `tag`-scoped), `PostDetail` and `PostCard`: the read-only shared screens.
+- `PublicTimeline` (public or `tag`-scoped), `PostDetail` and `PostCard`: the read-only shared screens (Nextcloud host and core demo; not adopted by the standalone server, see Host adoption).
   The timeline covers loading, empty, error, retry and load-more states; the
   detail screen reads one existing post by id and covers loading, not-found,
   error and retry states.
 - `ActorHeader`, `PostComposer` and `NotificationList`: the shared write
-  screens. The actor header loads a local profile and toggles the follow edge;
+  screens (same adoption status as above). The actor header loads a local profile and toggles the follow edge;
   the composer writes a post with visibility and content warning; the
   notification list pages unread events and dismisses or clears them. Each
   uses the neutral `/api/v1` routes and covers signed-out/401 states.
 - `FakeHostBridge`: a deterministic, network-free bridge for component tests.
+
+## Host adoption
+
+| Export group | Nextcloud host | Standalone server |
+| --- | --- | --- |
+| `HostBridge` contract, `createAlohaUi`/`useHostBridge`, `Ui*` types, error shapes, `style.css` | adopted | adopted (its own bridge in `AlohaSocial/server/ui/src/bridge.ts`, plus a host-local `uploadMedia` extension) |
+| Components (`PublicTimeline`, `PostDetail`, `PostCard`, `ActorHeader`, `PostComposer`, `NotificationList`) | adopted | not adopted — standalone product screens are strict supersets (rich Mastodon-surface projections, live updates, drafts/scheduling, sender requests) |
+| Composables (`usePublicTimeline`, `usePostDetail`, `useActorProfile`, `useNotifications`, `useComposer`, `useCapabilities`) and `CoreApi` | adopted | not adopted — they target the shared minimal `Post`/`Notification` types the standalone views do not render |
+
+This split is deliberate: the shared screens are the portable slice for
+the Nextcloud host and the core demo. The standalone verdicts per surface
+live in `AlohaSocial/server/docs/ui-parity.md`. New portable behaviour
+should still land here first (ADR 0005); the standalone then adopts the
+contract pieces it needs.
 
 The package does not add a host page, a Nextcloud bridge or a standalone
 bridge; those stay in the host repositories. It has no persistence layer,
