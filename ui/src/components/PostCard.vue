@@ -8,6 +8,30 @@ const props = defineProps<{ post: Post }>();
 
 const formattedDate = computed(() => formatDate(props.post.published_at));
 
+// Poll totals stay hidden until expiry when the author chose
+// hide_totals (Mastodon semantics); the counts still arrive in
+// the payload, so the UI is the last line that can honour it.
+const pollEnded = computed(() => {
+	const poll = props.post.poll;
+	if (!poll) {
+		return false;
+	}
+	const expires = new Date(poll.expires_at).getTime();
+	return !Number.isNaN(expires) && expires <= Date.now();
+});
+const showPollTotals = computed(() => {
+	const poll = props.post.poll;
+	return poll !== undefined && poll !== null && (!poll.hide_totals || pollEnded.value);
+});
+
+function pollPercent(votes: number): number {
+	const poll = props.post.poll;
+	if (!poll || poll.votes_count <= 0) {
+		return 0;
+	}
+	return Math.round((votes / poll.votes_count) * 100);
+}
+
 function formatDate(value: string): string {
 	const date = new Date(value);
 	if (Number.isNaN(date.getTime())) {
@@ -38,17 +62,47 @@ function formatDate(value: string): string {
 		<p v-else class="aloha-post-card__content">{{ post.content }}</p>
 
 		<fieldset v-if="post.poll" class="aloha-post-card__poll">
-			<legend>{{ post.poll.multiple ? 'Poll (multiple choice)' : 'Poll' }}</legend>
+			<legend>
+				{{ post.poll.multiple ? 'Poll (multiple choice)' : 'Poll' }}<span v-if="pollEnded"> (ended)</span>
+			</legend>
 			<ul>
 				<li v-for="(option, index) in post.poll.options" :key="index">
-					{{ option.title }} <span>({{ option.votes_count }} votes)</span>
+					{{ option.title }}
+					<template v-if="showPollTotals">
+						<span>({{ option.votes_count }} votes, {{ pollPercent(option.votes_count) }}%)</span>
+						<span
+							v-if="post.poll.votes_count > 0"
+							class="aloha-post-card__poll-bar"
+							role="presentation"
+							:style="{ width: `${pollPercent(option.votes_count)}%` }"
+						/>
+					</template>
 				</li>
 			</ul>
+			<p v-if="showPollTotals" class="aloha-post-card__poll-total">
+				{{ post.poll.votes_count }} votes · {{ post.poll.voters_count }} voters
+			</p>
 		</fieldset>
 
 		<ul v-if="post.attachments?.length" class="aloha-post-card__attachments" aria-label="Attachments">
 			<li v-for="attachment in post.attachments" :key="attachment.id">
+				<video
+					v-if="attachment.media_type === 'video'"
+					:src="attachment.url"
+					:poster="attachment.thumbnail_url ?? undefined"
+					:aria-label="attachment.alt_text ?? undefined"
+					controls
+					preload="none"
+				/>
+				<audio
+					v-else-if="attachment.media_type === 'audio'"
+					:src="attachment.url"
+					:aria-label="attachment.alt_text ?? undefined"
+					controls
+					preload="none"
+				/>
 				<img
+					v-else
 					:src="attachment.thumbnail_url ?? attachment.url"
 					:alt="attachment.alt_text ?? ''"
 					loading="lazy"
@@ -125,10 +179,26 @@ function formatDate(value: string): string {
 	padding: 0;
 }
 
-.aloha-post-card__attachments img {
+.aloha-post-card__attachments img,
+.aloha-post-card__attachments video,
+.aloha-post-card__attachments audio {
 	display: block;
 	width: 100%;
 	height: auto;
 	border-radius: 0.5rem;
+}
+
+.aloha-post-card__poll-bar {
+	display: block;
+	height: 0.375rem;
+	margin-top: 0.25rem;
+	border-radius: 999px;
+	background: var(--aloha-accent-color, #2457a6);
+}
+
+.aloha-post-card__poll-total {
+	margin: 0.5rem 0 0;
+	color: var(--aloha-muted-text, #5f6b7a);
+	font-size: 0.875rem;
 }
 </style>
