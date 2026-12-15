@@ -8,7 +8,7 @@ import {
 	FakeHostBridge,
 	PostDetail,
 } from '../src/index.js';
-import { errorResponse, post } from './support.js';
+import { capabilitiesResponse, errorResponse, post } from './support.js';
 
 function mountDetail(bridge: FakeHostBridge, postId = 'one') {
 	return mount(PostDetail, {
@@ -31,6 +31,14 @@ function repliesResponse(
 			next_before: cursor.nextBefore === undefined ? (last?.published_at ?? null) : cursor.nextBefore,
 			next_before_id: cursor.nextBeforeId === undefined ? (last?.id ?? null) : cursor.nextBeforeId,
 		}),
+	};
+}
+
+function createdResponse() {
+	return {
+		status: 201,
+		headers: { 'content-type': 'application/json', location: '/api/v1/posts/new' },
+		body: JSON.stringify({ post: post('new') }),
 	};
 }
 
@@ -234,6 +242,62 @@ describe('PostDetail', () => {
 		const paged = bridge.calls.filter((call) => call.path === '/api/v1/posts/one/replies');
 		expect(paged).toHaveLength(2);
 		expect(paged[1]?.query).toEqual({ limit: '20', before: '2026-11-11T10:00:00Z', before_id: 'reply-1' });
+	});
+
+	it('opens the reply composer from the detail view and reloads replies after posting', async () => {
+		const bridge = new FakeHostBridge({
+			user: { id: 'alice', handle: 'alice' },
+			responses: {
+				'GET /api/v1/capabilities': capabilitiesResponse(),
+				'GET /api/v1/posts/one': postResponse('one'),
+				'GET /api/v1/posts/one/replies': repliesResponse([post('reply-1')]),
+				'POST /api/v1/posts': createdResponse(),
+			},
+		});
+		const wrapper = mountDetail(bridge);
+		await flushPromises();
+
+		expect(wrapper.findAll('article')).toHaveLength(2);
+		expect(wrapper.find('textarea').exists()).toBe(false);
+
+		await wrapper.get('.aloha-post-detail__reply-toggle').trigger('click');
+		await flushPromises();
+
+		expect(wrapper.find('.aloha-composer__reply-context').exists()).toBe(true);
+		await wrapper.get('textarea').setValue('My reply');
+		await wrapper.get('.aloha-composer__form').trigger('submit');
+		await flushPromises();
+
+		expect(wrapper.find('textarea').exists()).toBe(false);
+		const posts = bridge.calls.filter((call) => call.method === 'POST');
+		expect(posts).toHaveLength(1);
+		expect(posts[0]?.body).toMatchObject({ content: 'My reply', in_reply_to_id: 'one' });
+		// Replies reload after the create (first page was fetched twice).
+		const replyReads = bridge.calls.filter((call) => call.path === '/api/v1/posts/one/replies');
+		expect(replyReads).toHaveLength(2);
+	});
+
+	it('cancelling the reply composer closes it without reloading replies', async () => {
+		const bridge = new FakeHostBridge({
+			user: { id: 'alice', handle: 'alice' },
+			responses: {
+				'GET /api/v1/capabilities': capabilitiesResponse(),
+				'GET /api/v1/posts/one': postResponse('one'),
+				'GET /api/v1/posts/one/replies': repliesResponse([]),
+			},
+		});
+		const wrapper = mountDetail(bridge);
+		await flushPromises();
+
+		await wrapper.get('.aloha-post-detail__reply-toggle').trigger('click');
+		await flushPromises();
+		await wrapper.get('.aloha-composer__reply-cancel').trigger('click');
+		await flushPromises();
+
+		expect(wrapper.find('textarea').exists()).toBe(false);
+		expect(wrapper.find('.aloha-post-detail__reply-toggle').exists()).toBe(true);
+		const replyReads = bridge.calls.filter((call) => call.path === '/api/v1/posts/one/replies');
+		expect(replyReads).toHaveLength(1);
 	});
 
 });

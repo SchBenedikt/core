@@ -21,7 +21,7 @@ const props = withDefaults(defineProps<{
 	defaultVisibility: 'public',
 });
 
-const emit = defineEmits<{ created: [post: Post] }>();
+const emit = defineEmits<{ created: [post: Post]; cancelReply: [] }>();
 
 const bridge = useHostBridge();
 const capabilities = useCapabilities();
@@ -138,7 +138,14 @@ function currentPath(): string {
 		</p>
 
 		<form v-else class="aloha-composer__form" @submit.prevent="onSubmit">
-			<label :for="`${fieldId}-content`" class="aloha-composer__label">What's new?</label>
+			<div v-if="inReplyToId !== null" class="aloha-composer__reply-context">
+				<span>Replying to a post</span>
+				<button type="button" class="aloha-composer__reply-cancel" @click="emit('cancelReply')">
+					Cancel reply
+				</button>
+			</div>
+
+			<label :for="`${fieldId}-content`" class="aloha-composer__label">{{ inReplyToId !== null ? 'Write a reply' : "What's new?" }}</label>
 			<textarea
 				:id="`${fieldId}-content`"
 				v-model="content"
@@ -223,6 +230,28 @@ function currentPath(): string {
 
 .aloha-composer__label {
 	font-weight: 700;
+}
+
+.aloha-composer__reply-context {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	color: var(--aloha-muted-text, #5f6b7a);
+	font-size: 0.875rem;
+}
+
+.aloha-composer__reply-cancel {
+	padding: 0.25rem 0.6rem;
+	border: 1px solid var(--aloha-border-color, #d9dee7);
+	border-radius: 0.5rem;
+	background: var(--aloha-button-background, transparent);
+	color: inherit;
+	cursor: pointer;
+}
+
+.aloha-composer__reply-cancel:focus-visible {
+	outline: 2px solid var(--aloha-focus-color, #2457a6);
+	outline-offset: 2px;
 }
 
 .aloha-composer__content,

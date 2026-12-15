@@ -1,13 +1,20 @@
 <script setup lang="ts">
 // SPDX-FileCopyrightText: 2026 Aloha Social contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { usePostDetail } from '../composables/use-post-detail.js';
 import PostCard from './PostCard.vue';
+import PostComposer from './PostComposer.vue';
 
 const props = defineProps<{ postId: string }>();
 const detail = usePostDetail(computed(() => props.postId));
 const { post, loading, error, reload, replies, repliesLoading, repliesError, hasMoreReplies, reloadReplies, loadMoreReplies } = detail;
+const replying = ref(false);
+
+async function onReplyCreated(): Promise<void> {
+	replying.value = false;
+	await reloadReplies();
+}
 </script>
 
 <template>
@@ -27,6 +34,21 @@ const { post, loading, error, reload, replies, repliesLoading, repliesError, has
 
 		<template v-else>
 			<PostCard :post="post" />
+
+			<button
+				v-if="!replying"
+				type="button"
+				class="aloha-post-detail__reply-toggle"
+				@click="replying = true"
+			>
+				Reply
+			</button>
+			<PostComposer
+				v-else
+				:in-reply-to-id="post.id"
+				@created="onReplyCreated"
+				@cancel-reply="replying = false"
+			/>
 
 			<section class="aloha-post-detail__replies" aria-label="Replies">
 				<h3>Replies</h3>
@@ -98,6 +120,21 @@ const { post, loading, error, reload, replies, repliesLoading, repliesError, has
 
 .aloha-post-detail__replies {
 	margin-top: 1rem;
+}
+
+.aloha-post-detail__reply-toggle {
+	justify-self: start;
+	margin-top: 0.75rem;
+	padding: 0.5rem 0.9rem;
+	border: 1px solid var(--aloha-border-color, #d9dee7);
+	border-radius: 0.5rem;
+	background: var(--aloha-button-background, transparent);
+	cursor: pointer;
+}
+
+.aloha-post-detail__reply-toggle:focus-visible {
+	outline: 2px solid var(--aloha-focus-color, #2457a6);
+	outline-offset: 2px;
 }
 
 .aloha-post-detail__replies h3 {

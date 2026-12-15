@@ -197,4 +197,20 @@ describe('PostComposer', () => {
 			in_reply_to_id: 'parent',
 		});
 	});
+	it('shows the reply context and cancels back to the host', async () => {
+		const bridge = new FakeHostBridge({
+			user: { id: 'alice', handle: 'alice' },
+		});
+		const wrapper = mountComposer(bridge, { inReplyToId: 'parent' });
+		await flushPromises();
+
+		expect(wrapper.get('.aloha-composer__reply-context').text()).toContain('Replying to a post');
+		expect(wrapper.get('label').text()).toContain('Write a reply');
+
+		await wrapper.get('.aloha-composer__reply-cancel').trigger('click');
+
+		expect(wrapper.emitted('cancelReply')).toHaveLength(1);
+		expect(postCalls(bridge)).toHaveLength(0);
+	});
+
 });
