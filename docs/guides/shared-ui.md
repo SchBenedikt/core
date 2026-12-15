@@ -1,7 +1,10 @@
 # Shared UI and HostBridge
 
 The shared front end is `@alohasocial/ui`, a Vue 3 package used by the
-Nextcloud app and the standalone server. This guide is the practical contract
+Nextcloud app. The standalone server adopts the `HostBridge` contract,
+plugin, types and styles only; its product screens are strict supersets
+and deliberately do not adopt the shared components/composables (see
+[Host adoption](../../ui/README.md#host-adoption)). This guide is the practical contract
 for that package; [ADR 0005](../adr/0005-shared-ui.md) explains why the
 boundary is drawn this way.
 
@@ -341,7 +344,12 @@ A host smoke test is not a replacement for the package tests.
 3. **Next:** add the Nextcloud bridge behind a feature flag, mount the screens
    one at a time and verify login, request, 401 and logout in the real page.
    Each screen still needs its real-host smoke test.
-4. **Next:** add the standalone bridge once its auth flow exists.
+4. **Done:** the standalone bridge exists in `AlohaSocial/server`
+   (`ui/src/bridge.ts`) and adopts the contract pieces (plugin, types,
+   styles). Component/composable adoption there was evaluated and declined
+   per surface — the standalone screens need richer projections than the
+   shared minimal types carry; see the adoption table in the package
+   README and `AlohaSocial/server/docs/ui-parity.md`.
 5. **Later:** remove the old host screen when parity is confirmed.
 
 The backend slice must be migrated first. A shared component is not a reason to
