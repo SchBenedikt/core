@@ -214,7 +214,12 @@ object, matching what `/statuses/{id}/rebloggers` already lists. Both
 order, and the `Link` header's `max_id` continues the list.
 
 Remote poll reads and votes are supported for cached Questions when the local
-account follows the author and the poll has not expired. They use the shared
+account follows the author and the poll has not expired; on a cache miss the
+read (and vote) path may fetch the Question once through the guarded remote
+fetcher — bounded by `social.polls.remote_fetch_*` config (enabled by
+default when the host wires a bounded HTTP client), identity-checked
+against the requested URL, and imported through the same storage rules as
+inbox delivery. They use the shared
 ActivityPub poll lifecycle and signed delivery. A host without remote actor
 lookup or delivery configured returns `503` rather than reporting a vote as
 successful. Locally created polls federate as ActivityPub `Question`
@@ -756,8 +761,14 @@ audience, so remote reads and votes are available only to a local account with
 an accepted follow of the Question author; other requests receive `404`.
 Remote votes use the existing signed ActivityPub `Create(Note)` delivery. A
 host without remote actor lookup/delivery configured receives `503
-delivery_unavailable` instead of a successful-looking vote. This endpoint
-does not fetch Questions itself. Locally created polls do federate: the
+delivery_unavailable` instead of a successful-looking vote. On a cache
+miss this endpoint fetches the Question at most once through the guarded
+remote fetcher (size/timeout/redirect bounds from
+`social.polls.remote_fetch_*`, fetched `id` must equal the requested URL,
+author from `attributedTo`, audience derived from addressing and enforced
+fail-closed); hosts that wire no bounded HTTP client — or set
+`polls.remote_fetch_enabled=false` — keep the cache-only behavior.
+Locally created polls do federate: the
 `Create` activity carries a `Question` object, and signed vote replies on
 it are recorded against the local poll.
 
