@@ -52,6 +52,7 @@ use AlohaSocial\Core\Domain\Interaction\ReactionKind;
 use AlohaSocial\Core\Domain\Interaction\ReactionRepository;
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Media\AttachmentRepository;
+use AlohaSocial\Core\Domain\Media\MediaProcessingState;
 use AlohaSocial\Core\Domain\Media\MediaKind;
 use AlohaSocial\Core\Domain\Post\Bookmark;
 use AlohaSocial\Core\Domain\Post\BookmarkRepository;
@@ -217,6 +218,7 @@ final class CutoverImporter
 		'moderation_actions',
 		'held_posts',
 		'profile_metadata',
+		'media_processing',
 	];
 
 	public function __construct(
@@ -338,6 +340,7 @@ final class CutoverImporter
 			'moderation_actions',
 			'held_posts',
 			'profile_metadata',
+			'media_processing',
 		];
 		$imported = array_fill_keys($sections, 0);
 		$skipped = array_fill_keys($sections, 0);
@@ -431,6 +434,7 @@ final class CutoverImporter
 		$queueDeferred = $this->importQueue($dataset, $imported, $skipped);
 		$revisionsDeferred = $this->importRevisions($dataset, $imported, $skipped, $conflicts);
 		$mediaDeferred = $this->importMedia($dataset, $imported, $skipped, $conflicts);
+		$mediaProcessingDeferred = $this->importMediaProcessing($dataset, $imported, $skipped, $conflicts);
 		$reactionsDeferred = $this->importReactions($dataset, $imported, $skipped);
 		$favouritesDeferred = $this->importFavourites($dataset, $imported, $skipped);
 		$boostsDeferred = $this->importBoosts($dataset, $imported, $skipped, $conflicts);
@@ -500,6 +504,9 @@ final class CutoverImporter
 		}
 		if ($mediaDeferred && array_key_exists('media', $dataset)) {
 			$extraDeferred[] = 'media';
+		}
+		if ($mediaProcessingDeferred && array_key_exists('media_processing', $dataset)) {
+			$extraDeferred[] = 'media_processing';
 		}
 		if ($reactionsDeferred && array_key_exists('reactions', $dataset)) {
 			$extraDeferred[] = 'reactions';
@@ -3379,6 +3386,59 @@ final class CutoverImporter
 		}
 
 		return true;
+	}
+
+	/**
+	 * Import media processing state onto already-imported
+	 * attachments through the attachment port's transition write.
+	 * The exported state is the final truth (a cutover restores
+	 * state, it does not replay the lifecycle); an unknown state
+	 * conflicts, and attachments that did not land defer their
+	 * processing row with them.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 */
+	private function importMediaProcessing(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$rows = $this->rows($dataset, 'media_processing');
+		if ($this->media === null) {
+			return $rows !== [];
+		}
+
+		$deferred = false;
+		foreach ($rows as $row) {
+			$attachmentId = (string) $row['attachment_id'];
+			$state = MediaProcessingState::tryFrom((string) ($row['state'] ?? ''));
+			if ($state === null) {
+				$conflicts[] = 'Media processing for ' . $attachmentId . ' has an unknown state.';
+
+				continue;
+			}
+			$existing = $this->media->find($attachmentId);
+			if ($existing === null) {
+				$deferred = true;
+
+				continue;
+			}
+			$error = isset($row['error']) && is_string($row['error']) ? $row['error'] : null;
+			$attempts = (int) ($row['attempts'] ?? 0);
+			if (
+				$existing->processingState === $state
+				&& $existing->processingError === $error
+				&& $existing->processingAttempts === $attempts
+			) {
+				$skipped['media_processing']++;
+
+				continue;
+			}
+			$this->media->updateProcessing($attachmentId, $state, $error, $attempts);
+			$imported['media_processing']++;
+		}
+
+		return $deferred;
 	}
 
 	/**
