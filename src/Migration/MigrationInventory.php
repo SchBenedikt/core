@@ -53,7 +53,8 @@ use const JSON_UNESCAPED_UNICODE;
  * `v18` by the version-18 sections (atproto inbound sync), `v19` by
  * the version-19 sections (native PDS state), `v20` by the version-20
  * sections (PDS blocks), `v21` by the version-21 sections (queue job
- * payloads), `inventory-only` by none of them (the host
+ * payloads), `v22` by the version-22 sections (favourites and the
+ * v2 import fields), `inventory-only` by none of them (the host
  * still has to preserve it, but the neutral validator cannot see it yet).
  */
 final class MigrationInventory
@@ -198,7 +199,7 @@ final class MigrationInventory
 				self::OWNER_CORE,
 				'social_favourite for local posts plus social_reaction inbound Likes; outbound Like/Undo for remote posts',
 				self::STATUS_SUPPORTED,
-				'v2',
+				'v22',
 			),
 							self::entry(
 				'emoji_reactions',

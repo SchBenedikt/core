@@ -258,6 +258,14 @@ use function trim;
  * restore queue rows that carry their payload. Version-20 exports
  * validate exactly as before.
  *
+ * Version 22 completes the v2 import surface: revision rows may
+ * carry `visibility`, `attachment_ids` and `language`, media rows
+ * their `owner_id`, `thumbnail_key`, `width`, `height` and
+ * `created_at`, quote rows their lifecycle `state`, and a new
+ * `favourites` section records local favourites the v2 format
+ * previously expressed only as inbound Likes. Version-21 exports
+ * validate exactly as before.
+ *
  * Version 4 adds `polls` (one poll per known post, with the domain's
  * option-count/title/count rules) and `post_pins` (known user and
  * post per pin, explicit positions contiguous from one per user, so
@@ -289,7 +297,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
+	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -552,6 +560,10 @@ final class CutoverValidator
 
 			if ($version >= 21) {
 				$this->validateVersionTwentyOne($dataset, $violations);
+			}
+
+			if ($version >= 22) {
+				$this->validateVersionTwentyTwo($dataset, $violations, $postIds, $accountKeys, $counts);
 			}
 
 			$this->validateCounts($dataset, $violations, $counts);
@@ -7022,6 +7034,198 @@ final class CutoverValidator
 				);
 			}
 		}
+	}
+
+	/**
+	 * Version 22 sections: the optional per-revision/per-media/quote
+	 * import fields, plus the `favourites` section. Optional fields
+	 * are type-checked when present; their absence keeps the v2
+	 * meaning exactly as before.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $postIds
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, int> $counts
+	 */
+	private function validateVersionTwentyTwo(
+		array $dataset,
+		array &$violations,
+		array $postIds,
+		array $accountKeys,
+		array &$counts,
+	): void
+	{
+		foreach ($this->optionalRecords($dataset, 'revisions') as $index => $entry) {
+			$record = 'revisions[' . $index . ']';
+			$row = $this->record($entry, $record);
+			if (array_key_exists('visibility', $row) && $row['visibility'] !== null) {
+				$visibility = $row['visibility'];
+				if (!is_string($visibility) || !in_array($visibility, ['public', 'unlisted', 'followers', 'direct'], true)) {
+					$violations[] = new MigrationViolation(
+						$record,
+						'visibility',
+						'A revision visibility must be a known visibility.',
+						'public, unlisted, followers or direct',
+						is_string($visibility) ? $visibility : gettype($visibility),
+					);
+				}
+				}
+				if (array_key_exists('attachment_ids', $row)) {
+					$this->attachmentIds($row, $record, $violations);
+				}
+				if (array_key_exists('language', $row) && $row['language'] !== null) {
+					$language = $row['language'];
+					$languageActual = is_string($language) ? $language : gettype($language);
+					if (!is_string($language) || mb_strlen($language) > 35) {
+						$violations[] = new MigrationViolation(
+							$record,
+							'language',
+							'A revision language must be a string of at most 35 characters.',
+							'a language tag of at most 35 characters',
+							$languageActual,
+						);
+					}
+				}
+			}
+
+		foreach ($this->optionalRecords($dataset, 'media') as $index => $entry) {
+			$record = 'media[' . $index . ']';
+			$row = $this->record($entry, $record);
+			if (array_key_exists('owner_id', $row) && $row['owner_id'] !== null) {
+				$ownerId = $row['owner_id'];
+				if (!is_string($ownerId) || $ownerId === '' || mb_strlen($ownerId) > 255) {
+					$violations[] = new MigrationViolation(
+							$record,
+							'owner_id',
+							'A media owner must be a non-empty string of at most 255 characters.',
+							'an owner id of at most 255 characters',
+							is_string($ownerId) ? $ownerId : gettype($ownerId),
+						);
+				}
+				}
+				if (array_key_exists('thumbnail_key', $row) && $row['thumbnail_key'] !== null && is_string($row['thumbnail_key'])) {
+					$this->checkLength($record, 'thumbnail_key', $row['thumbnail_key'], 512, $violations);
+				}
+				foreach (['width', 'height'] as $dimension) {
+					if (!array_key_exists($dimension, $row) || $row[$dimension] === null) {
+						continue;
+					}
+					$value = $row[$dimension];
+					if (!is_int($value) || $value < 0 || $value > 10000) {
+						$violations[] = new MigrationViolation(
+							$record,
+							$dimension,
+							'A media dimension must be an integer between 0 and 10000.',
+							'an integer dimension',
+							$value,
+						);
+					}
+				}
+				if (array_key_exists('created_at', $row) && $row['created_at'] !== null) {
+					$createdValue = $row['created_at'];
+					if (!is_string($createdValue)) {
+						$violations[] = new MigrationViolation(
+							$record,
+							'created_at',
+							'A media creation time must be a timestamp string.',
+							'an ISO-8601 timestamp',
+							gettype($createdValue),
+						);
+					} else {
+						$this->timestamp($createdValue, $record, 'created_at', $violations);
+					}
+				}
+			}
+
+		foreach ($this->optionalRecords($dataset, 'quotes') as $index => $entry) {
+			$record = 'quotes[' . $index . ']';
+			$row = $this->record($entry, $record);
+			if (!array_key_exists('state', $row) || $row['state'] === null) {
+				continue;
+				}
+				$state = $row['state'];
+				if (!is_string($state) || !in_array($state, ['pending', 'accepted', 'rejected', 'revoked'], true)) {
+					$violations[] = new MigrationViolation(
+							$record,
+							'state',
+							'A quote lifecycle state must be a known state.',
+							'pending, accepted, rejected or revoked',
+							is_string($state) ? $state : gettype($state),
+						);
+					}
+		}
+
+		/** @var array<string, true> $favouritePairs */
+		$favouritePairs = [];
+		$favouriteRows = 0;
+		foreach ($this->optionalRecords($dataset, 'favourites') as $index => $entry) {
+			$favouriteRows++;
+			$this->validateFavourite(
+				$this->record($entry, 'favourites[' . $index . ']'),
+				'favourites[' . $index . ']',
+				$violations,
+				$postIds,
+				$accountKeys,
+				$favouritePairs,
+			);
+		}
+
+		$counts['favourites'] = $favouriteRows;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $postIds
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, true> $favouritePairs
+	 */
+	private function validateFavourite(
+		array $row,
+		string $record,
+		array &$violations,
+		array $postIds,
+		array $accountKeys,
+		array &$favouritePairs,
+	): void
+	{
+		$userId = $this->requiredString($row, 'user_id', $record);
+		$postId = $this->requiredString($row, 'post_id', $record);
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+
+		if (!array_key_exists($userId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'user_id',
+				'A favourite points at a user that is not in the exported accounts.',
+				'a known user id',
+				$userId,
+			);
+		}
+		if (!array_key_exists($postId, $postIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'post_id',
+				'A favourite points at a post that is not in the export.',
+				'a known post id',
+				$postId,
+			);
+		}
+
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+
+		$pair = $userId . "\0" . $postId;
+		if (array_key_exists($pair, $favouritePairs)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'user_id',
+				'Duplicate favourite for this user and post in the export.',
+				'one favourite per user and post',
+				$userId . ' -> ' . $postId,
+			);
+		}
+		$favouritePairs[$pair] = true;
 	}
 
 	/**
