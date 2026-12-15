@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Migration;
 
 use AlohaSocial\Core\Domain\Atproto\AtprotoIdentifiers;
+use AlohaSocial\Core\Protocol\Atproto\Repository\Cid;
 use AlohaSocial\Core\Domain\Federation\FollowedActor;
 use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Post\Post;
@@ -232,6 +233,20 @@ use function trim;
  * sync resumes after the move instead of replaying or skipping
  * history. Version-17 exports validate exactly as before.
  *
+ * Version 19 adds the native PDS state: `atproto_pds_identities`,
+ * `atproto_pds_keys`, `atproto_pds_records`, `atproto_pds_commits`,
+ * `atproto_pds_blobs`, `atproto_pds_blob_refs`,
+ * `atproto_pds_events`, `atproto_pds_sequences` and
+ * `atproto_pds_plc_operations`. Identities resolve their local
+ * user; keys/records/commits/blobs resolve their DID against the
+ * exported identities, record and commit CIDs must be the
+ * content hash of their exported bytes, commit chains must link,
+ * and blob references must resolve to exported blobs and records
+ * — a repository that cannot be re-served byte-identically after
+ * the move fails here, not in production. The meta/backfill
+ * markers are derived state and are not migrated. Version-18
+ * exports validate exactly as before.
+ *
  * Version 4 adds `polls` (one poll per known post, with the domain's
  * option-count/title/count rules) and `post_pins` (known user and
  * post per pin, explicit positions contiguous from one per user, so
@@ -263,7 +278,7 @@ final class CutoverValidator
 	public const VERSION = 1;
 
 	/** @var list<int> */
-	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
+	public const SUPPORTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
 
 	private const ACTIVITY_TYPES = ['Create', 'Delete', 'Follow', 'Undo', 'Accept'];
 
@@ -514,6 +529,10 @@ final class CutoverValidator
 
 			if ($version >= 18) {
 				$this->validateVersionEighteen($dataset, $violations, $counts);
+			}
+
+			if ($version >= 19) {
+				$this->validateVersionNineteen($dataset, $violations, $accountKeys, $counts);
 			}
 
 			$this->validateCounts($dataset, $violations, $counts);
@@ -5671,6 +5690,1172 @@ final class CutoverValidator
 			}
 			$remoteHandles[$handleKey] = true;
 		}
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<int, true> $eventSeqs
+	 */
+	private function validatePdsEvent(
+		array $row,
+		string $record,
+		array &$violations,
+		array &$eventSeqs,
+	): void
+	{
+		$seq = $this->requiredInt($row, 'seq', $record);
+		$did = $this->requiredString($row, 'did', $record);
+		$commitCid = $this->stringValue($row, 'commit_cid', $record);
+		$rev = $this->stringValue($row, 'rev', $record);
+		$sinceRev = $this->stringValue($row, 'since_rev', $record);
+		$ops = $row['ops'] ?? [];
+		$blocks = $row['blocks'] ?? '';
+		$blobs = $row['blobs'] ?? [];
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+
+		$this->checkLength($record, 'did', $did, 255, $violations);
+		$this->checkLength($record, 'commit_cid', $commitCid, 255, $violations);
+		$this->checkLength($record, 'rev', $rev, 64, $violations);
+		$this->checkLength($record, 'since_rev', $sinceRev, 64, $violations);
+
+		if ($seq < 0) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'seq',
+				'A firehose sequence cannot be negative.',
+				'>= 0',
+				$seq,
+			);
+		}
+		if (!AtprotoIdentifiers::isDid($did)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'did',
+				'A firehose event needs a valid DID.',
+				'a did:method:identifier value',
+				$did,
+			);
+		}
+
+		if ($rev === '' && ($commitCid !== '' || $sinceRev !== 'deleted' || $ops !== [] || $blocks !== '' || $blobs !== [])) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'rev',
+				'An account deletion event has an invalid payload.',
+				'empty commit fields with deleted since_rev',
+				$rev,
+			);
+		}
+		if ($rev !== '' && $commitCid === '') {
+			$violations[] = new MigrationViolation(
+				$record,
+				'commit_cid',
+				'A repository commit event needs a commit CID.',
+				'a commit CID',
+				$commitCid,
+			);
+		}
+		if ($commitCid !== '') {
+			$this->requireCid($commitCid, $record, 'commit_cid', $violations);
+		}
+
+		if (!is_array($ops) || !array_is_list($ops)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'ops',
+				'Firehose ops must be a list.',
+				'a list of operations',
+				is_array($ops) ? 'not a list' : gettype($ops),
+			);
+		} else {
+			foreach ($ops as $opIndex => $opEntry) {
+				$opRecord = $record . '.ops[' . $opIndex . ']';
+				$opRow = $this->record($opEntry, $opRecord);
+				$this->requiredString($opRow, 'action', $opRecord);
+				$this->requiredString($opRow, 'path', $opRecord);
+				$opCid = $this->nullableString($opRow, 'cid', $opRecord);
+				if ($opCid !== null) {
+					$this->requireCid($opCid, $opRecord, 'cid', $violations);
+				}
+			}
+		}
+
+		if (!is_string($blocks)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'blocks',
+				'Firehose blocks must be a base64 string.',
+				'base64-encoded CAR bytes',
+				gettype($blocks),
+			);
+		} elseif ($blocks !== '' && base64_decode($blocks, true) === false) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'blocks',
+				'Firehose blocks must be base64.',
+				'base64-encoded CAR bytes',
+				'not base64',
+			);
+		}
+
+		if (!is_array($blobs) || !array_is_list($blobs)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'blobs',
+				'Firehose blobs must be a list.',
+				'a list of blob CIDs',
+				is_array($blobs) ? 'not a list' : gettype($blobs),
+			);
+		} else {
+			foreach ($blobs as $blobIndex => $blobCid) {
+				if (!is_string($blobCid)) {
+					$violations[] = new MigrationViolation(
+						$record . '.blobs[' . $blobIndex . ']',
+						'blobs',
+						'A firehose blob reference must be a CID string.',
+						'a CID string',
+						gettype($blobCid),
+					);
+				} else {
+					$this->requireCid($blobCid, $record . '.blobs[' . $blobIndex . ']', 'blobs', $violations);
+				}
+			}
+		}
+
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+
+		if (array_key_exists($seq, $eventSeqs)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'seq',
+				'Duplicate firehose sequence in the export.',
+				'unique sequence',
+				$seq,
+			);
+		}
+		$eventSeqs[$seq] = true;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true> $sequenceNames
+	 */
+	private function validatePdsSequence(
+		array $row,
+		string $record,
+		array &$violations,
+		array &$sequenceNames,
+	): void
+	{
+		$name = $this->requiredString($row, 'name', $record);
+		$value = $this->requiredInt($row, 'value', $record);
+
+		$this->checkLength($record, 'name', $name, 32, $violations);
+		if ($value < 0) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'value',
+				'A sequence value cannot be negative.',
+				'>= 0',
+				$value,
+			);
+		}
+
+		if (array_key_exists($name, $sequenceNames)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'name',
+				'Duplicate PDS sequence name in the export.',
+				'unique sequence name',
+				$name,
+			);
+		}
+		$sequenceNames[$name] = true;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true>|null $identityDids
+	 * @param array<string, true> $plcKeys
+	 * @param array<string, true> $plcSeqs
+	 */
+	private function validatePdsPlcOperation(
+		array $row,
+		string $record,
+		array &$violations,
+		?array $identityDids,
+		array &$plcKeys,
+		array &$plcSeqs,
+	): void
+	{
+		$did = $this->requiredString($row, 'did', $record);
+		$cid = $this->requiredString($row, 'cid', $record);
+		$seq = $this->requiredInt($row, 'seq', $record);
+		$cbor = $this->requiredString($row, 'operation_cbor', $record);
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+
+		$this->checkLength($record, 'did', $did, 255, $violations);
+		$this->checkLength($record, 'cid', $cid, 255, $violations);
+		$this->requireCid($cid, $record, 'cid', $violations);
+
+		if (!AtprotoIdentifiers::isDid($did)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'did',
+				'A PLC operation needs a valid DID.',
+				'a did:method:identifier value',
+				$did,
+			);
+		} elseif ($identityDids !== null && !array_key_exists($did, $identityDids)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'did',
+				'PLC operation points at a DID that is not in the exported identities.',
+				'an exported identity DID',
+				$did,
+			);
+		}
+
+		if ($seq < 0) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'seq',
+				'A PLC operation sequence cannot be negative.',
+				'>= 0',
+				$seq,
+			);
+		}
+
+		$decoded = base64_decode($cbor, true);
+		if ($decoded === false || $decoded === '') {
+			$violations[] = new MigrationViolation(
+				$record,
+				'operation_cbor',
+				'A PLC operation body must be non-empty base64.',
+				'base64-encoded operation bytes',
+				$cbor === '' ? '(empty)' : 'not base64',
+			);
+		} elseif (Cid::forData($decoded)->toString() !== $cid) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'cid',
+				'The PLC operation CID does not match its exported bytes.',
+				'the CID of operation_cbor',
+				$cid,
+			);
+		}
+
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+
+		$key = $did . "\0" . $cid;
+		if (array_key_exists($key, $plcKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'cid',
+				'Duplicate PLC operation for this DID and CID in the export.',
+				'one operation per DID and CID',
+				$did . ' ' . $cid,
+			);
+		}
+		$plcKeys[$key] = true;
+
+		$seqKey = $did . "\0" . $seq;
+		if (array_key_exists($seqKey, $plcSeqs)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'seq',
+				'Two PLC operations share one sequence for this DID in the export.',
+				'one operation per DID and sequence',
+				$did . '#' . $seq,
+			);
+		}
+		$plcSeqs[$seqKey] = true;
+	}
+
+	/**
+	 * @param list<MigrationViolation> $violations
+	 */
+	private function requireCid(string $cid, string $record, string $field, array &$violations): void
+	{
+		try {
+			Cid::fromString($cid);
+		} catch (\Throwable) {
+			$violations[] = new MigrationViolation(
+				$record,
+				$field,
+				'Not a parseable CID.',
+				'a CID string',
+				$cid,
+			);
+		}
+	}
+
+	/**
+	 * Version 19 sections: native PDS state. Identities resolve their
+	 * local user; keys, records, commits and blobs resolve their DID
+	 * against the exported identities when that section is present.
+	 * Record/commit/PLC-operation CIDs must be the content hash of
+	 * their exported bytes, commit chains must link by sequence, and
+	 * blob references must resolve to exported blobs and records.
+	 * Sealed private keys are shape-checked only — never unsealed.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, int> $counts
+	 */
+	private function validateVersionNineteen(
+		array $dataset,
+		array &$violations,
+		array $accountKeys,
+		array &$counts,
+	): void
+	{
+		$identityDids = array_key_exists('atproto_pds_identities', $dataset) ? [] : null;
+		$identityUsers = [];
+		$identityHandles = [];
+		$identityCount = 0;
+		foreach ($this->optionalRecords($dataset, 'atproto_pds_identities') as $index => $entry) {
+			$identityCount++;
+			$this->validatePdsIdentity(
+				$this->record($entry, 'atproto_pds_identities[' . $index . ']'),
+				'atproto_pds_identities[' . $index . ']',
+				$violations,
+				$accountKeys,
+				$identityDids,
+				$identityUsers,
+				$identityHandles,
+			);
+		}
+
+		/** @var array<string, array{did: string, role: string}>|null $keysById */
+		$keysById = null;
+		if (array_key_exists('atproto_pds_keys', $dataset)) {
+			$keysById = [];
+			foreach ($this->optionalRecords($dataset, 'atproto_pds_keys') as $entry) {
+				if (is_array($entry) && is_string($entry['id'] ?? null) && is_string($entry['did'] ?? null) && is_string($entry['role'] ?? null)) {
+					$keysById[$entry['id']] = ['did' => $entry['did'], 'role' => $entry['role']];
+				}
+			}
+		}
+		if ($identityDids !== null && $keysById !== null) {
+			foreach ($this->optionalRecords($dataset, 'atproto_pds_identities') as $entry) {
+				if (!is_array($entry)) {
+					continue;
+				}
+				$didValue = is_string($entry['did'] ?? null) ? $entry['did'] : '';
+				foreach (['signing_key_id', 'rotation_key_id'] as $keyField) {
+					$keyId = $entry[$keyField] ?? null;
+					if (is_string($keyId) && $keyId !== '') {
+						$known = $keysById[$keyId] ?? null;
+						$expectedRole = $keyField === 'signing_key_id' ? 'signing' : 'rotation';
+						if ($known === null || $known['did'] !== $didValue || $known['role'] !== $expectedRole) {
+							$violations[] = new MigrationViolation(
+								'atproto_pds_identities',
+								$keyField,
+								'Identity key id does not reference an exported key for this DID and role.',
+								'a signing/rotation key of this DID',
+								$keyId,
+							);
+						}
+					}
+				}
+			}
+		}
+
+		$keyIds = [];
+		$keyRows = 0;
+		foreach ($this->optionalRecords($dataset, 'atproto_pds_keys') as $index => $entry) {
+			$keyRows++;
+			$this->validatePdsKey(
+				$this->record($entry, 'atproto_pds_keys[' . $index . ']'),
+				'atproto_pds_keys[' . $index . ']',
+				$violations,
+				$accountKeys,
+				$identityDids,
+				$keyIds,
+			);
+		}
+
+		$recordKeys = [];
+		/** @var array<string, string> $recordCids */
+		$recordCids = [];
+		$recordRows = 0;
+		foreach ($this->optionalRecords($dataset, 'atproto_pds_records') as $index => $entry) {
+			$recordRows++;
+			$this->validatePdsRecord(
+				$this->record($entry, 'atproto_pds_records[' . $index . ']'),
+				'atproto_pds_records[' . $index . ']',
+				$violations,
+				$identityDids,
+				$recordKeys,
+				$recordCids,
+			);
+		}
+
+		/** @var array<string, true> $commitKeys */
+		$commitKeys = [];
+		/** @var array<string, true> $commitSeqs */
+		$commitSeqs = [];
+		/** @var array<string, list<array{seq: int, cid: string, prev: ?string, record: string}>> $commitsByDid */
+		$commitsByDid = [];
+		$commitRows = 0;
+		foreach ($this->optionalRecords($dataset, 'atproto_pds_commits') as $index => $entry) {
+			$commitRows++;
+			$this->validatePdsCommit(
+				$this->record($entry, 'atproto_pds_commits[' . $index . ']'),
+				'atproto_pds_commits[' . $index . ']',
+				$violations,
+				$identityDids,
+				$keysById,
+				$commitKeys,
+				$commitSeqs,
+				$commitsByDid,
+			);
+		}
+		$this->validatePdsCommitChains($commitsByDid, $violations);
+
+		/** @var array<string, true> $blobKeys */
+		$blobKeys = [];
+		$blobRows = 0;
+		$hasBlobs = array_key_exists('atproto_pds_blobs', $dataset);
+		foreach ($this->optionalRecords($dataset, 'atproto_pds_blobs') as $index => $entry) {
+			$blobRows++;
+			$this->validatePdsBlob(
+				$this->record($entry, 'atproto_pds_blobs[' . $index . ']'),
+				'atproto_pds_blobs[' . $index . ']',
+				$violations,
+				$identityDids,
+				$blobKeys,
+			);
+		}
+
+		/** @var array<string, true> $blobRefKeys */
+		$blobRefKeys = [];
+		$blobRefRows = 0;
+		foreach ($this->optionalRecords($dataset, 'atproto_pds_blob_refs') as $index => $entry) {
+			$blobRefRows++;
+			$this->validatePdsBlobReference(
+				$this->record($entry, 'atproto_pds_blob_refs[' . $index . ']'),
+				'atproto_pds_blob_refs[' . $index . ']',
+				$violations,
+				$hasBlobs ? $blobKeys : null,
+				$recordCids,
+				$blobRefKeys,
+			);
+		}
+
+		/** @var array<int, true> $eventSeqs */
+		$eventSeqs = [];
+		$eventRows = 0;
+		foreach ($this->optionalRecords($dataset, 'atproto_pds_events') as $index => $entry) {
+			$eventRows++;
+			$this->validatePdsEvent(
+				$this->record($entry, 'atproto_pds_events[' . $index . ']'),
+				'atproto_pds_events[' . $index . ']',
+				$violations,
+				$eventSeqs,
+			);
+		}
+
+		/** @var array<string, true> $sequenceNames */
+		$sequenceNames = [];
+		$sequenceRows = 0;
+		foreach ($this->optionalRecords($dataset, 'atproto_pds_sequences') as $index => $entry) {
+			$sequenceRows++;
+			$this->validatePdsSequence(
+				$this->record($entry, 'atproto_pds_sequences[' . $index . ']'),
+				'atproto_pds_sequences[' . $index . ']',
+				$violations,
+				$sequenceNames,
+			);
+		}
+
+		/** @var array<string, true> $plcKeys */
+		$plcKeys = [];
+		/** @var array<string, true> $plcSeqs */
+		$plcSeqs = [];
+		$plcRows = 0;
+		foreach ($this->optionalRecords($dataset, 'atproto_pds_plc_operations') as $index => $entry) {
+			$plcRows++;
+			$this->validatePdsPlcOperation(
+				$this->record($entry, 'atproto_pds_plc_operations[' . $index . ']'),
+				'atproto_pds_plc_operations[' . $index . ']',
+				$violations,
+				$identityDids,
+				$plcKeys,
+				$plcSeqs,
+			);
+		}
+
+		$counts['atproto_pds_identities'] = $identityCount;
+		$counts['atproto_pds_keys'] = $keyRows;
+		$counts['atproto_pds_records'] = $recordRows;
+		$counts['atproto_pds_commits'] = $commitRows;
+		$counts['atproto_pds_blobs'] = $blobRows;
+		$counts['atproto_pds_blob_refs'] = $blobRefRows;
+		$counts['atproto_pds_events'] = $eventRows;
+		$counts['atproto_pds_sequences'] = $sequenceRows;
+		$counts['atproto_pds_plc_operations'] = $plcRows;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, true>|null $identityDids exported identity DIDs, or null when the section is absent
+	 * @param array<string, true> $identityUsers
+	 * @param array<string, true> $identityHandles
+	 */
+	private function validatePdsIdentity(
+		array $row,
+		string $record,
+		array &$violations,
+		array $accountKeys,
+		?array &$identityDids,
+		array &$identityUsers,
+		array &$identityHandles,
+	): void
+	{
+		$userId = $this->requiredString($row, 'local_user_id', $record);
+		$did = $this->requiredString($row, 'did', $record);
+		$handle = $this->requiredString($row, 'handle', $record);
+		$signingKeyId = $this->requiredString($row, 'signing_key_id', $record);
+		$rotationKeyId = $this->requiredString($row, 'rotation_key_id', $record);
+		$headCid = $this->nullableString($row, 'head_cid', $record);
+		$headRev = $this->nullableString($row, 'head_rev', $record);
+		$seq = $this->requiredInt($row, 'seq', $record);
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+		$updatedValue = $this->requiredString($row, 'updated_at', $record);
+
+		$this->checkLength($record, 'local_user_id', $userId, 255, $violations);
+		$this->checkLength($record, 'did', $did, 255, $violations);
+		$this->checkLength($record, 'handle', $handle, 253, $violations);
+		$this->checkLength($record, 'signing_key_id', $signingKeyId, 64, $violations);
+		$this->checkLength($record, 'rotation_key_id', $rotationKeyId, 64, $violations);
+		if (!array_key_exists($userId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'local_user_id',
+				'PDS identity points at an account that is not in the export.',
+				'a known local_user_id',
+				$userId,
+			);
+		}
+		if (!AtprotoIdentifiers::isDid($did)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'did',
+				'A PDS identity needs a valid DID.',
+				'a did:method:identifier value',
+				$did,
+			);
+		}
+		if (!AtprotoIdentifiers::isHandle($handle)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'handle',
+				'A PDS identity needs a valid handle.',
+				'a dotted handle',
+				$handle,
+			);
+		}
+		if ($seq < 0) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'seq',
+				'A PDS identity sequence cannot be negative.',
+				'>= 0',
+				$seq,
+			);
+		}
+		if (($headCid === null) !== ($headRev === null)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'head_cid',
+				'A PDS identity head needs a CID and a revision together.',
+				'head_cid and head_rev together',
+				($headCid === null ? 'head_rev only' : 'head_cid only'),
+			);
+		}
+		if ($headCid !== null) {
+			$this->checkLength($record, 'head_cid', $headCid, 255, $violations);
+			$this->requireCid($headCid, $record, 'head_cid', $violations);
+		}
+		if ($headRev !== null) {
+			$this->checkLength($record, 'head_rev', $headRev, 64, $violations);
+		}
+
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+		$this->timestamp($updatedValue, $record, 'updated_at', $violations);
+
+		if (array_key_exists($userId, $identityUsers)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'local_user_id',
+				'Duplicate PDS identity for this account in the export.',
+				'one identity per local user',
+				$userId,
+			);
+		}
+		$identityUsers[$userId] = true;
+		if ($identityDids !== null && array_key_exists($did, $identityDids)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'did',
+				'Duplicate PDS identity DID in the export.',
+				'unique DID',
+				$did,
+			);
+		}
+		if ($identityDids !== null) {
+			$identityDids[$did] = true;
+		}
+		if (array_key_exists($handle, $identityHandles)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'handle',
+				'Duplicate PDS identity handle in the export.',
+				'unique handle',
+				$handle,
+			);
+		}
+		$identityHandles[$handle] = true;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, string> $accountKeys
+	 * @param array<string, true>|null $identityDids
+	 * @param array<string, true> $keyIds
+	 */
+	private function validatePdsKey(
+		array $row,
+		string $record,
+		array &$violations,
+		array $accountKeys,
+		?array $identityDids,
+		array &$keyIds,
+	): void
+	{
+		$id = $this->requiredString($row, 'id', $record);
+		$userId = $this->requiredString($row, 'local_user_id', $record);
+		$did = $this->requiredString($row, 'did', $record);
+		$role = $this->requiredString($row, 'role', $record);
+		$sealed = $this->requiredString($row, 'sealed_private_key', $record);
+		$publicKey = $this->requiredString($row, 'public_key', $record);
+		$multibase = $this->requiredString($row, 'public_key_multibase', $record);
+		$active = $row['active'] ?? null;
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+		$retiredValue = $this->nullableString($row, 'retired_at', $record);
+
+		$this->checkLength($record, 'id', $id, 64, $violations);
+		$this->checkLength($record, 'local_user_id', $userId, 255, $violations);
+		$this->checkLength($record, 'did', $did, 255, $violations);
+		$this->checkLength($record, 'public_key_multibase', $multibase, 512, $violations);
+
+		if (!in_array($role, ['signing', 'rotation'], true)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'role',
+				'A PDS key role must be signing or rotation.',
+				'signing or rotation',
+				$role,
+			);
+		}
+		if (!array_key_exists($userId, $accountKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'local_user_id',
+				'PDS key points at an account that is not in the export.',
+				'a known local_user_id',
+				$userId,
+			);
+		}
+		if (!AtprotoIdentifiers::isDid($did)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'did',
+				'A PDS key needs a valid DID.',
+				'a did:method:identifier value',
+				$did,
+			);
+		} elseif ($identityDids !== null && !array_key_exists($did, $identityDids)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'did',
+				'PDS key points at a DID that is not in the exported identities.',
+				'an exported identity DID',
+				$did,
+			);
+		}
+
+		if (!is_bool($active)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'active',
+				'The active flag must be a boolean.',
+				'true or false',
+				gettype($active),
+			);
+		}
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+		if ($retiredValue !== null) {
+			$this->timestamp($retiredValue, $record, 'retired_at', $violations);
+			if ($active === true) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'retired_at',
+					'A retired PDS key cannot still be active.',
+					'retired keys are inactive',
+					$retiredValue,
+				);
+			}
+		}
+
+		if (array_key_exists($id, $keyIds)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'id',
+				'Duplicate PDS key id in the export.',
+				'unique key id',
+				$id,
+			);
+		}
+		$keyIds[$id] = true;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true>|null $identityDids
+	 * @param array<string, true> $recordKeys
+	 * @param array<string, string> $recordCids "did\0collection\0rkey" => cid
+	 */
+	private function validatePdsRecord(
+		array $row,
+		string $record,
+		array &$violations,
+		?array $identityDids,
+		array &$recordKeys,
+		array &$recordCids,
+	): void
+	{
+		$did = $this->requiredString($row, 'did', $record);
+		$collection = $this->requiredString($row, 'collection', $record);
+		$rkey = $this->requiredString($row, 'rkey', $record);
+		$cid = $this->requiredString($row, 'cid', $record);
+		$cbor = $this->requiredString($row, 'record_cbor', $record);
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+		$updatedValue = $this->requiredString($row, 'updated_at', $record);
+
+		$this->checkLength($record, 'did', $did, 255, $violations);
+		$this->checkLength($record, 'collection', $collection, 128, $violations);
+		$this->checkLength($record, 'rkey', $rkey, 512, $violations);
+		$this->checkLength($record, 'cid', $cid, 255, $violations);
+		$this->requireCid($cid, $record, 'cid', $violations);
+
+		if (!AtprotoIdentifiers::isDid($did)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'did',
+				'A PDS record needs a valid DID.',
+				'a did:method:identifier value',
+				$did,
+			);
+		} elseif ($identityDids !== null && !array_key_exists($did, $identityDids)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'did',
+				'PDS record points at a DID that is not in the exported identities.',
+				'an exported identity DID',
+				$did,
+			);
+		}
+		if (!AtprotoIdentifiers::isCollection($collection)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'collection',
+				'A PDS record needs a valid collection.',
+				'a dotted collection NSID',
+				$collection,
+			);
+		}
+		if (!AtprotoIdentifiers::isRkey($rkey)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'rkey',
+				'A PDS record needs a valid record key.',
+				'a bounded record key',
+				$rkey,
+			);
+		}
+
+		$decoded = base64_decode($cbor, true);
+		if ($decoded === false || $decoded === '') {
+			$violations[] = new MigrationViolation(
+				$record,
+				'record_cbor',
+				'A PDS record body must be non-empty base64.',
+				'base64-encoded record bytes',
+				$cbor === '' ? '(empty)' : 'not base64',
+			);
+		} elseif (!AtprotoIdentifiers::isDid($did) || Cid::forData($decoded)->toString() !== $cid) {
+			if (AtprotoIdentifiers::isDid($did)) {
+				$violations[] = new MigrationViolation(
+					$record,
+					'cid',
+					'The record CID does not match its exported bytes.',
+					'the CID of record_cbor',
+					$cid,
+				);
+			}
+		}
+
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+		$this->timestamp($updatedValue, $record, 'updated_at', $violations);
+
+		$key = $did . "\0" . $collection . "\0" . $rkey;
+		if (array_key_exists($key, $recordKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'rkey',
+				'Duplicate PDS record for this DID, collection and record key in the export.',
+				'one record per DID, collection and record key',
+				$did . '/' . $collection . '/' . $rkey,
+			);
+		}
+		$recordKeys[$key] = true;
+		$recordCids[$key] = $cid;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true>|null $identityDids
+	 * @param array<string, array{did: string, role: string}>|null $keysById
+	 * @param array<string, true> $commitKeys
+	 * @param array<string, true> $commitSeqs
+	 * @param array<string, list<array{seq: int, cid: string, prev: ?string, record: string}>> $commitsByDid
+	 */
+	private function validatePdsCommit(
+		array $row,
+		string $record,
+		array &$violations,
+		?array $identityDids,
+		?array $keysById,
+		array &$commitKeys,
+		array &$commitSeqs,
+		array &$commitsByDid,
+	): void
+	{
+		$did = $this->requiredString($row, 'did', $record);
+		$cid = $this->requiredString($row, 'cid', $record);
+		$seq = $this->requiredInt($row, 'seq', $record);
+		$rev = $this->requiredString($row, 'rev', $record);
+		$dataCid = $this->requiredString($row, 'data_cid', $record);
+		$previousCid = $this->nullableString($row, 'prev_cid', $record);
+		$signingKeyId = $this->requiredString($row, 'signing_key_id', $record);
+		$cbor = $this->requiredString($row, 'commit_cbor', $record);
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+
+		$this->checkLength($record, 'did', $did, 255, $violations);
+		$this->checkLength($record, 'cid', $cid, 255, $violations);
+		$this->checkLength($record, 'rev', $rev, 64, $violations);
+		$this->checkLength($record, 'data_cid', $dataCid, 255, $violations);
+		$this->checkLength($record, 'signing_key_id', $signingKeyId, 64, $violations);
+		$this->requireCid($cid, $record, 'cid', $violations);
+		$this->requireCid($dataCid, $record, 'data_cid', $violations);
+		if ($previousCid !== null) {
+			$this->checkLength($record, 'prev_cid', $previousCid, 255, $violations);
+			$this->requireCid($previousCid, $record, 'prev_cid', $violations);
+		}
+
+		if (!AtprotoIdentifiers::isDid($did)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'did',
+				'A PDS commit needs a valid DID.',
+				'a did:method:identifier value',
+				$did,
+			);
+		} elseif ($identityDids !== null && !array_key_exists($did, $identityDids)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'did',
+				'PDS commit points at a DID that is not in the exported identities.',
+				'an exported identity DID',
+				$did,
+			);
+		}
+
+		if ($seq < 0) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'seq',
+				'A PDS commit sequence cannot be negative.',
+				'>= 0',
+				$seq,
+			);
+		}
+
+		if ($keysById !== null) {
+			$signingKey = $keysById[$signingKeyId] ?? null;
+			if ($signingKey === null || $signingKey['did'] !== $did || $signingKey['role'] !== 'signing') {
+				$violations[] = new MigrationViolation(
+					$record,
+					'signing_key_id',
+					'Commit signing key does not reference an exported signing key of this DID.',
+					'a signing key of this DID',
+					$signingKeyId,
+				);
+			}
+		}
+
+		$decoded = base64_decode($cbor, true);
+		if ($decoded === false || $decoded === '') {
+			$violations[] = new MigrationViolation(
+				$record,
+				'commit_cbor',
+				'A PDS commit body must be non-empty base64.',
+				'base64-encoded commit bytes',
+				$cbor === '' ? '(empty)' : 'not base64',
+			);
+		} elseif (Cid::forData($decoded)->toString() !== $cid) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'cid',
+				'The commit CID does not match its exported bytes.',
+				'the CID of commit_cbor',
+				$cid,
+			);
+		}
+
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+
+		$key = $did . "\0" . $cid;
+		if (array_key_exists($key, $commitKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'cid',
+				'Duplicate PDS commit for this DID and CID in the export.',
+				'one commit per DID and CID',
+				$did . ' ' . $cid,
+			);
+		}
+		$commitKeys[$key] = true;
+
+		$seqKey = $did . "\0" . $seq;
+		if (array_key_exists($seqKey, $commitSeqs)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'seq',
+				'Two commits share one sequence for this DID in the export.',
+				'one commit per DID and sequence',
+				$did . '#' . $seq,
+			);
+		}
+		$commitSeqs[$seqKey] = true;
+		$commitsByDid[$did][] = ['seq' => $seq, 'cid' => $cid, 'prev' => $previousCid, 'record' => $record];
+	}
+
+	/**
+	 * @param array<string, list<array{seq: int, cid: string, prev: ?string, record: string}>> $commitsByDid
+	 * @param list<MigrationViolation> $violations
+	 */
+	private function validatePdsCommitChains(array $commitsByDid, array &$violations): void
+	{
+		foreach ($commitsByDid as $commits) {
+			usort($commits, static fn (array $a, array $b): int => $a['seq'] <=> $b['seq']);
+			$previousCid = null;
+			foreach ($commits as $commit) {
+				if ($commit['prev'] !== $previousCid) {
+					$violations[] = new MigrationViolation(
+						$commit['record'],
+						'prev_cid',
+						'PDS commit chain does not link to the previous commit.',
+						'the previous commit CID in sequence order',
+						$commit['prev'] ?? '(genesis)',
+					);
+				}
+				$previousCid = $commit['cid'];
+			}
+		}
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true>|null $identityDids
+	 * @param array<string, true> $blobKeys
+	 */
+	private function validatePdsBlob(
+		array $row,
+		string $record,
+		array &$violations,
+		?array $identityDids,
+		array &$blobKeys,
+	): void
+	{
+		$did = $this->requiredString($row, 'did', $record);
+		$cid = $this->requiredString($row, 'cid', $record);
+		$mimeType = $this->requiredString($row, 'mime_type', $record);
+		$size = $this->requiredInt($row, 'size', $record);
+		$createdValue = $this->requiredString($row, 'created_at', $record);
+
+		$this->checkLength($record, 'did', $did, 255, $violations);
+		$this->checkLength($record, 'cid', $cid, 255, $violations);
+		$this->checkLength($record, 'mime_type', $mimeType, 255, $violations);
+		$this->requireCid($cid, $record, 'cid', $violations);
+
+		if (!AtprotoIdentifiers::isDid($did)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'did',
+				'A PDS blob needs a valid DID.',
+				'a did:method:identifier value',
+				$did,
+			);
+		} elseif ($identityDids !== null && !array_key_exists($did, $identityDids)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'did',
+				'PDS blob points at a DID that is not in the exported identities.',
+				'an exported identity DID',
+				$did,
+			);
+		}
+
+		if ($size < 0) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'size',
+				'A PDS blob size cannot be negative.',
+				'>= 0',
+				$size,
+			);
+		}
+
+		$this->timestamp($createdValue, $record, 'created_at', $violations);
+
+		$key = $did . "\0" . $cid;
+		if (array_key_exists($key, $blobKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'cid',
+				'Duplicate PDS blob for this DID and CID in the export.',
+				'one blob per DID and CID',
+				$did . ' ' . $cid,
+			);
+		}
+		$blobKeys[$key] = true;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @param list<MigrationViolation> $violations
+	 * @param array<string, true>|null $blobKeys exported blob (did,cid) keys, or null when the blobs section is absent
+	 * @param array<string, string> $recordCids "did\0collection\0rkey" => cid for exported records
+	 * @param array<string, true> $blobRefKeys
+	 */
+	private function validatePdsBlobReference(
+		array $row,
+		string $record,
+		array &$violations,
+		?array $blobKeys,
+		array $recordCids,
+		array &$blobRefKeys,
+	): void
+	{
+		$did = $this->requiredString($row, 'did', $record);
+		$cid = $this->requiredString($row, 'cid', $record);
+		$collection = $this->requiredString($row, 'collection', $record);
+		$rkey = $this->requiredString($row, 'rkey', $record);
+		$recordUri = $this->requiredString($row, 'record_uri', $record);
+		$recordCid = $this->requiredString($row, 'record_cid', $record);
+
+		$this->checkLength($record, 'did', $did, 255, $violations);
+		$this->checkLength($record, 'cid', $cid, 255, $violations);
+		$this->checkLength($record, 'collection', $collection, 128, $violations);
+		$this->checkLength($record, 'rkey', $rkey, 512, $violations);
+		$this->checkLength($record, 'record_uri', $recordUri, 1024, $violations);
+		$this->checkLength($record, 'record_cid', $recordCid, 255, $violations);
+		$this->requireCid($cid, $record, 'cid', $violations);
+		$this->requireCid($recordCid, $record, 'record_cid', $violations);
+
+		if (!AtprotoIdentifiers::isDid($did)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'did',
+				'A PDS blob reference needs a valid DID.',
+				'a did:method:identifier value',
+				$did,
+			);
+		}
+		if (!AtprotoIdentifiers::isCollection($collection)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'collection',
+				'A PDS blob reference needs a valid collection.',
+				'a dotted collection NSID',
+				$collection,
+			);
+		}
+		if (!AtprotoIdentifiers::isRkey($rkey)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'rkey',
+				'A PDS blob reference needs a valid record key.',
+				'a bounded record key',
+				$rkey,
+			);
+		}
+		if ($recordUri !== AtprotoIdentifiers::uri($did, $collection, $rkey)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'record_uri',
+				'The blob reference record URI must match its repository identifiers.',
+				AtprotoIdentifiers::uri($did, $collection, $rkey),
+				$recordUri,
+			);
+		}
+
+		if ($blobKeys !== null && !array_key_exists($did . "\0" . $cid, $blobKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'cid',
+				'Blob reference points at a blob that is not in the exported blobs.',
+				'an exported blob CID for this DID',
+				$cid,
+			);
+		}
+
+		$recordKey = $did . "\0" . $collection . "\0" . $rkey;
+		if (array_key_exists($recordKey, $recordCids) && $recordCids[$recordKey] !== $recordCid) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'record_cid',
+				'Blob reference record CID does not match the exported record.',
+				'the CID of the referenced record',
+				$recordCid,
+			);
+		}
+
+		$key = $did . "\0" . $cid . "\0" . $collection . "\0" . $rkey;
+		if (array_key_exists($key, $blobRefKeys)) {
+			$violations[] = new MigrationViolation(
+				$record,
+				'cid',
+				'Duplicate PDS blob reference in the export.',
+				'one reference per DID, CID, collection and record key',
+				$did . ' ' . $cid,
+			);
+		}
+		$blobRefKeys[$key] = true;
 	}
 
 	/**
