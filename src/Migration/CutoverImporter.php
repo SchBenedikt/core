@@ -11,12 +11,15 @@ namespace AlohaSocial\Core\Migration;
 
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsBlob;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsCommit;
+use AlohaSocial\Core\Domain\Atproto\Pds\PdsEvent;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsIdentity;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsKey;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsPlcOperation;
+use AlohaSocial\Core\Domain\Atproto\Pds\PdsRecord;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRepository;
 use AlohaSocial\Core\Platform\Db\TransactionRunner;
 use AlohaSocial\Core\Protocol\Atproto\Repository\Cid;
+use AlohaSocial\Core\Protocol\Atproto\Repository\DagCbor;
 use JsonException;
 use Throwable;
 
@@ -28,6 +31,7 @@ use function array_map;
 use function array_values;
 use function base64_decode;
 use function count;
+use function explode;
 use function in_array;
 use function is_array;
 use function is_string;
@@ -52,15 +56,19 @@ use const JSON_THROW_ON_ERROR;
  *
  * PLC operations and blobs are single-record writes. Identities
  * import through the repository's atomic `createIdentity` when the
- * export carries the complete genesis: both keys, a genesis commit
- * the identity head points at, and the repository blocks. Exports
- * whose identities cannot be recreated whole are left deferred —
- * never partially created — and named in the report. Records,
- * commits after genesis, events and sequences still need their
- * replay composition and are reported as deferred rather than
- * silently skipped: every section present in the export is either
- * imported or named in the report. Accounts are host-owned
- * (ADR 0006) and never written by the core importer.
+ * export carries the complete genesis (both keys, the genesis
+ * commit, the repository blocks) and post-genesis commits replay
+ * in sequence order through `applyCommit` — puts/deletes derived
+ * from each commit's exported firehose event, record bytes from
+ * the exported blocks, blob references re-derived from the
+ * replayed records — advancing the head to the exported one.
+ * Anything the export does not carry whole (a genesis, a commit
+ * event, a record block) stops that DID's import at a consistent
+ * boundary and is reported deferred, never silently skipped:
+ * every section present in the export is either imported or named
+ * in the report. Account-deletion events and firehose sequences
+ * are not replayed yet. Accounts are host-owned (ADR 0006) and
+ * never written by the core importer.
  */
 final class CutoverImporter
 {
@@ -70,6 +78,8 @@ final class CutoverImporter
 		'atproto_pds_keys',
 		'atproto_pds_commits',
 		'atproto_pds_blocks',
+		'atproto_pds_records',
+		'atproto_pds_events',
 		'atproto_pds_plc_operations',
 		'atproto_pds_blobs',
 	];
@@ -127,6 +137,8 @@ final class CutoverImporter
 			'atproto_pds_keys',
 			'atproto_pds_commits',
 			'atproto_pds_blocks',
+			'atproto_pds_records',
+			'atproto_pds_events',
 			'atproto_pds_plc_operations',
 			'atproto_pds_blobs',
 		];
@@ -138,6 +150,7 @@ final class CutoverImporter
 		// (in-memory implementations reset per-DID state), so PLC
 		// operations imported afterwards must not be wiped by it.
 		$identityDeferred = $this->importIdentities($dataset, $imported, $skipped, $conflicts);
+		$replayDeferred = $this->replayCommits($dataset, $imported, $skipped, $conflicts);
 
 		$operations = [];
 		foreach ($this->rows($dataset, 'atproto_pds_plc_operations') as $row) {
@@ -207,6 +220,13 @@ final class CutoverImporter
 		if ($identityDeferred) {
 			foreach (['atproto_pds_identities', 'atproto_pds_keys', 'atproto_pds_commits', 'atproto_pds_blocks'] as $section) {
 				if (array_key_exists($section, $dataset)) {
+					$extraDeferred[] = $section;
+				}
+			}
+		}
+		if ($replayDeferred) {
+			foreach (['atproto_pds_commits', 'atproto_pds_records', 'atproto_pds_events', 'atproto_pds_blocks'] as $section) {
+				if (array_key_exists($section, $dataset) && !in_array($section, $extraDeferred, true)) {
 					$extraDeferred[] = $section;
 				}
 			}
@@ -341,14 +361,14 @@ final class CutoverImporter
 				|| $genesis === null
 				|| $blocks === []
 				|| $commitBytes === false || $commitBytes === ''
-				|| $headCid === null
-				|| $headCid !== (string) ($genesis['cid'] ?? '')
 			) {
 				$deferred = true;
 
 				continue;
 			}
 
+			// The identity is created at its genesis head; the commit
+			// replay below advances it to the exported head.
 			$this->pds->createIdentity(
 				new PdsIdentity(
 					(string) $row['local_user_id'],
@@ -356,11 +376,11 @@ final class CutoverImporter
 					(string) $row['handle'],
 					(string) $row['signing_key_id'],
 					(string) $row['rotation_key_id'],
-					Cid::fromString($headCid),
-					isset($row['head_rev']) && is_string($row['head_rev']) ? $row['head_rev'] : null,
-					(int) $row['seq'],
+					Cid::fromString((string) $genesis['cid']),
+					(string) $genesis['rev'],
+					(int) $genesis['seq'],
 					(string) $row['created_at'],
-					(string) $row['updated_at'],
+					(string) $genesis['created_at'],
 				),
 				$this->keyFromRow($signingRow),
 				$this->keyFromRow($rotationRow),
@@ -385,6 +405,318 @@ final class CutoverImporter
 		}
 
 		return $deferred;
+	}
+
+	/**
+	 * Replay post-genesis commits in sequence order through the
+	 * repository's atomic `applyCommit`, deriving puts/deletes from
+	 * the exported firehose event for each commit and record bytes
+	 * from the exported blocks (falling back to the final record
+	 * snapshot when its CID still matches). Blob references are
+	 * re-derived from the replayed record bytes exactly as the
+	 * native service derives them. A commit whose event or record
+	 * bytes are not in the export stops the replay for that DID:
+	 * the remainder stays deferred instead of skipping ahead in a
+	 * chain that must link. Already-applied commits are skipped, so
+	 * re-runs converge. Account-deletion events are not replayed.
+	 *
+	 * @param array<string, mixed> $dataset
+	 * @param array<string, int> $imported
+	 * @param array<string, int> $skipped
+	 * @param list<string> $conflicts
+	 * @return bool true when any replayable section remains deferred
+	 */
+	private function replayCommits(array $dataset, array &$imported, array &$skipped, array &$conflicts): bool
+	{
+		$commitRows = $this->rows($dataset, 'atproto_pds_commits');
+		$eventRows = $this->rows($dataset, 'atproto_pds_events');
+		$recordRows = $this->rows($dataset, 'atproto_pds_records');
+		if ($commitRows === []) {
+			return $eventRows !== [] || $recordRows !== [];
+		}
+
+		$deferred = false;
+		foreach ($eventRows as $eventRow) {
+			if ((string) ($eventRow['rev'] ?? '') === '') {
+				$deferred = true;
+				break;
+			}
+		}
+
+		$blocksByDid = [];
+		foreach ($this->rows($dataset, 'atproto_pds_blocks') as $blockRow) {
+			$bytes = base64_decode((string) ($blockRow['block_cbor'] ?? ''), true);
+			if ($bytes !== false && $bytes !== '') {
+				$blocksByDid[(string) ($blockRow['did'] ?? '')][(string) ($blockRow['cid'] ?? '')] = $bytes;
+			}
+		}
+
+		$eventsByCommit = [];
+		foreach ($eventRows as $eventRow) {
+			$commitCid = (string) ($eventRow['commit_cid'] ?? '');
+			if ($commitCid !== '') {
+				$eventsByCommit[$commitCid] = $eventRow;
+			}
+		}
+
+		$finalRecords = [];
+		foreach ($recordRows as $recordRow) {
+			$key = (string) ($recordRow['did'] ?? '') . "\0" . (string) ($recordRow['collection'] ?? '') . "\0" . (string) ($recordRow['rkey'] ?? '');
+			$finalRecords[$key] = $recordRow;
+		}
+
+		$identityHeadsByDid = [];
+		foreach ($this->rows($dataset, 'atproto_pds_identities') as $identityRow) {
+			if (isset($identityRow['head_cid']) && is_string($identityRow['head_cid'])) {
+				$identityHeadsByDid[(string) ($identityRow['did'] ?? '')] = $identityRow['head_cid'];
+			}
+		}
+
+		$commitsByDid = [];
+		foreach ($commitRows as $commitRow) {
+			$commitsByDid[(string) ($commitRow['did'] ?? '')][] = $commitRow;
+		}
+		foreach ($commitsByDid as &$commitsForDid) {
+			usort(
+				$commitsForDid,
+				static fn (array $a, array $b): int => ((int) ($a['seq'] ?? 0)) <=> ((int) ($b['seq'] ?? 0)),
+			);
+		}
+		unset($commitsForDid);
+
+		foreach ($commitsByDid as $did => $commitsForDid) {
+			$identity = $this->pds->identityByDid($did);
+			if ($identity === null) {
+				$deferred = true;
+
+				continue;
+			}
+			$existingCids = [];
+			foreach ($this->pds->commits($did) as $storedCommit) {
+				$existingCids[$storedCommit->cid->toString()] = true;
+			}
+			$expectedPrev = $identity->head?->toString();
+
+			foreach ($commitsForDid as $commitRow) {
+				$cid = (string) $commitRow['cid'];
+				$prevCid = $commitRow['prev_cid'];
+				if ($prevCid === null || $prevCid === '') {
+					// Genesis: counted by the identity step.
+					continue;
+				}
+				$prevCidString = (string) $prevCid;
+				$eventRow = $eventsByCommit[$cid] ?? null;
+				if (isset($existingCids[$cid])) {
+					$skipped['atproto_pds_commits']++;
+					if ($eventRow !== null && is_array($eventRow['ops'] ?? null)) {
+						foreach ($eventRow['ops'] as $op) {
+							if (is_array($op) && (($op['action'] ?? null) === 'create' || ($op['action'] ?? null) === 'update')) {
+								$skipped['atproto_pds_records']++;
+							}
+					}
+					}
+					$expectedPrev = $cid;
+
+					continue;
+				}
+				if ($prevCidString !== $expectedPrev) {
+					$conflicts[] = 'Commit chain for ' . $did . ' diverges at commit ' . $cid
+						.' (export prev ' . $prevCidString . ', repository head ' . ($expectedPrev ?? '(none)') . ').';
+					$deferred = true;
+
+					break;
+			}
+			if ($eventRow === null) {
+				$deferred = true;
+
+				break;
+			}
+			$replay = $this->replayableCommit($did, $commitRow, $eventRow, $blocksByDid[$did] ?? [], $finalRecords);
+			if ($replay === null) {
+				$deferred = true;
+
+				break;
+			}
+			[$puts, $deletes, $event, $commitObject, $blocks] = $replay;
+			$updated = $identity->withHead(Cid::fromString($cid), (string) $commitRow['rev'], (int) $commitRow['seq'], (string) $commitRow['created_at']);
+			$this->pds->applyCommit($updated, $commitObject, $blocks, $puts, $deletes, $event, $this->blobReferencesOfPuts($puts));
+			$imported['atproto_pds_commits']++;
+			$imported['atproto_pds_records'] += count($puts);
+			$identity = $this->pds->identityByDid($did) ?? $updated;
+			$expectedPrev = $cid;
+			$existingCids[$cid] = true;
+		}
+			$exportedHead = $identityHeadsByDid[$did] ?? null;
+			if ($exportedHead !== null && $exportedHead !== '' && $exportedHead !== $expectedPrev) {
+				// The exported head is a later commit the replay did not
+				// reach (missing from the export, or stopped early).
+				$deferred = true;
+			}
+		}
+
+		return $deferred;
+	}
+
+	/**
+	 * Build the applyCommit arguments for one commit from its exported
+	 * event, or null when the export does not carry everything the
+	 * replay needs (record bytes, decodable commit bytes).
+	 *
+	 * @param array<string, mixed> $commitRow
+	 * @param array<string, mixed> $eventRow
+	 * @param array<string, string> $blocksByDid CID => block bytes for this DID
+	 * @param array<string, array<string, mixed>> $finalRecords
+	 * @return ?array{list<PdsRecord>, list<array{0: string, 1: string}>, PdsEvent, PdsCommit, array<string, string>}
+	 */
+	private function replayableCommit(string $did, array $commitRow, array $eventRow, array $blocksByDid, array $finalRecords): ?array
+	{
+		$commitBytes = base64_decode((string) ($commitRow['commit_cbor'] ?? ''), true);
+		if ($commitBytes === false || $commitBytes === '') {
+			return null;
+		}
+		$ops = $eventRow['ops'] ?? null;
+		if (!is_array($ops)) {
+			return null;
+		}
+
+		$puts = [];
+		$deletes = [];
+		$eventOps = [];
+		foreach ($ops as $op) {
+			if (!is_array($op)) {
+				return null;
+			}
+			$action = (string) ($op['action'] ?? '');
+			$path = (string) ($op['path'] ?? '');
+			$parts = explode('/', $path);
+			if (count($parts) !== 2) {
+				return null;
+			}
+			[$collection, $rkey] = $parts;
+			$eventOp = ['action' => $action, 'path' => $path];
+			if (isset($op['cid']) && is_string($op['cid'])) {
+				$eventOp['cid'] = $op['cid'];
+			}
+			$eventOps[] = $eventOp;
+			if ($action === 'delete') {
+				$deletes[] = [$collection, $rkey];
+
+				continue;
+			}
+			if ($action !== 'create' && $action !== 'update') {
+				return null;
+			}
+			$recordCid = isset($op['cid']) && is_string($op['cid']) ? $op['cid'] : '';
+			$createdAt = (string) ($commitRow['created_at'] ?? '');
+			$updatedAt = $createdAt;
+			$bytes = $blocksByDid[$recordCid] ?? null;
+			$finalRow = $finalRecords[$did . "\0" . $collection . "\0" . $rkey] ?? null;
+			if ($finalRow !== null && (string) ($finalRow['cid'] ?? '') === $recordCid) {
+				$bytes ??= base64_decode((string) ($finalRow['record_cbor'] ?? ''), true) ?: null;
+				$createdAt = (string) ($finalRow['created_at'] ?? $createdAt);
+				$updatedAt = (string) ($finalRow['updated_at'] ?? $updatedAt);
+			}
+			if ($bytes === null || $bytes === '' || $recordCid === '') {
+				return null;
+			}
+			$puts[] = new PdsRecord($did, $collection, $rkey, Cid::fromString($recordCid), $bytes, $createdAt, $updatedAt);
+		}
+
+		$blocks = [];
+		foreach ($puts as $put) {
+			$blocks[$put->cid->toString()] = $put->cbor;
+		}
+		$dataCid = (string) ($commitRow['data_cid'] ?? '');
+		if (isset($blocksByDid[$dataCid])) {
+			$blocks[$dataCid] = $blocksByDid[$dataCid];
+		}
+		$blocks[(string) ($commitRow['cid'] ?? '')] = $commitBytes;
+
+		$eventBlocks = base64_decode((string) ($eventRow['blocks'] ?? ''), true);
+		$blobs = [];
+		if (is_array($eventRow['blobs'] ?? null)) {
+			foreach ($eventRow['blobs'] as $blobCid) {
+				if (is_string($blobCid)) {
+					$blobs[] = $blobCid;
+				}
+			}
+		}
+		$event = new PdsEvent(
+			0,
+			$did,
+			(string) ($commitRow['cid'] ?? ''),
+			(string) ($commitRow['rev'] ?? ''),
+			(string) ($eventRow['since_rev'] ?? ''),
+			$eventOps,
+			$eventBlocks === false ? '' : $eventBlocks,
+			$blobs,
+			(string) ($eventRow['created_at'] ?? ''),
+		);
+
+		$commit = new PdsCommit(
+			$did,
+			Cid::fromString((string) ($commitRow['cid'] ?? '')),
+			(int) ($commitRow['seq'] ?? 0),
+			(string) ($commitRow['rev'] ?? ''),
+			Cid::fromString($dataCid),
+			isset($commitRow['prev_cid']) && is_string($commitRow['prev_cid']) && $commitRow['prev_cid'] !== '' ? Cid::fromString($commitRow['prev_cid']) : null,
+			(string) ($commitRow['signing_key_id'] ?? ''),
+			$commitBytes,
+			(string) ($commitRow['created_at'] ?? ''),
+		);
+
+		return [$puts, $deletes, $event, $commit, $blocks];
+	}
+
+	/**
+	 * @param list<PdsRecord> $puts
+	 * @return list<array{collection: string, rkey: string, recordCid: string, cids: list<string>}>
+	 */
+	private function blobReferencesOfPuts(array $puts): array
+	{
+		$references = [];
+		foreach ($puts as $put) {
+			try {
+				$value = DagCbor::decode($put->cbor);
+			} catch (Throwable) {
+				continue;
+			}
+			if (!is_array($value)) {
+				continue;
+			}
+			$cids = $this->blobCidsOf($value);
+			if ($cids !== []) {
+				$references[] = [
+					'collection' => $put->collection,
+					'rkey' => $put->rkey,
+					'recordCid' => $put->cid->toString(),
+					'cids' => $cids,
+				];
+			}
+		}
+
+		return $references;
+	}
+
+	/**
+	 * @param array<mixed> $value
+	 * @return list<string>
+	 */
+	private function blobCidsOf(array $value): array
+	{
+		if (($value['$type'] ?? null) === 'blob' && ($value['ref'] ?? null) instanceof Cid) {
+			return [$value['ref']->toString()];
+		}
+		$cids = [];
+		foreach ($value as $child) {
+			if (is_array($child)) {
+				foreach ($this->blobCidsOf($child) as $cid) {
+					$cids[$cid] = true;
+				}
+			}
+		}
+
+		return array_keys($cids);
 	}
 
 	/**
