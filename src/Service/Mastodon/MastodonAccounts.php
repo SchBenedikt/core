@@ -512,17 +512,21 @@ final class MastodonAccounts
 
 		$limit = max(1, min($limit, 80));
 
-		$entities = [];
+		$targetIds = [];
 		foreach ($endorsements->list($userId, $limit, $offset) as $endorsement) {
 			$targetId = $endorsement->targetId;
 			if ($this->localActors?->has($targetId) !== true && !$this->support->isRemoteActorId($targetId)) {
 				continue;
 			}
 
-			$entities[] = $this->presenter->actorAccount($targetId);
+			$targetIds[] = $targetId;
 		}
+		$accounts = $this->presenter->actorAccountsFor($targetIds);
 
-		return $entities;
+		return array_map(
+			fn (string $targetId): array => $accounts[$targetId] ?? $this->presenter->actorAccount($targetId),
+			$targetIds,
+		);
 	}
 
 	/**
@@ -539,19 +543,31 @@ final class MastodonAccounts
 		$this->support->requireLocalAccount($userId);
 		$familiar = $this->requireFamiliarFollowers();
 
-		$results = [];
+		$byTarget = [];
+		$allAccountIds = [];
 		foreach (array_slice($targetIds, 0, FamiliarFollowersService::MAX_TARGETS_PER_CALL) as $targetId) {
 			$targetId = trim($targetId);
 			if ($targetId === '') {
 				continue;
 			}
 
-			$accounts = [];
-			foreach ($familiar->familiarFor($userId, $targetId) as $accountId) {
-				$accounts[] = $this->presenter->actorAccount($accountId);
+			$accountIds = $familiar->familiarFor($userId, $targetId);
+			$byTarget[] = [$targetId, $accountIds];
+			foreach ($accountIds as $accountId) {
+				$allAccountIds[$accountId] = true;
 			}
+		}
+		$accounts = $this->presenter->actorAccountsFor(array_keys($allAccountIds));
 
-			$results[] = ['id' => $targetId, 'accounts' => $accounts];
+		$results = [];
+		foreach ($byTarget as [$targetId, $accountIds]) {
+			$results[] = [
+				'id' => $targetId,
+				'accounts' => array_map(
+					fn (string $accountId): array => $accounts[$accountId] ?? $this->presenter->actorAccount($accountId),
+					$accountIds,
+				),
+			];
 		}
 
 		return $results;

@@ -201,15 +201,17 @@ final class MastodonSearch
 				);
 			}
 
-			$localAccounts = $this->searchActors === null
+			$foundIds = $this->searchActors === null
 				? []
-				: array_map(
-					fn (string $accountId): array => $this->presenter->account($accountId),
-					array_values(array_filter(
-						$this->searchActors->search($query, $limit, $offset, $allowedAuthors),
-						static fn (string $id): bool => !isset($hidden['blocked'][$id]),
-					)),
-				);
+				: array_values(array_filter(
+					$this->searchActors->search($query, $limit, $offset, $allowedAuthors),
+					static fn (string $id): bool => !isset($hidden['blocked'][$id]),
+				));
+			$projected = $this->presenter->accountsForUsers($foundIds);
+			$localAccounts = array_map(
+				fn (string $accountId): array => $projected[$accountId] ?? $this->presenter->account($accountId),
+				$foundIds,
+			);
 			$accounts = $resolvedRemoteAccount !== null && $offset === 0
 				? array_slice([$resolvedRemoteAccount, ...$localAccounts], 0, $limit)
 				: array_slice($localAccounts, 0, $limit);
