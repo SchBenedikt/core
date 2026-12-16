@@ -182,6 +182,16 @@ fflush(STDOUT);
 $clients = [];
 
 while (true) {
+	// A peer that never finishes its handshake must not hold a client
+	// slot: the header-size cap bounds memory, this bounds the time.
+	$now = microtime(true);
+	foreach ($clients as $id => $client) {
+		if (($client['open'] ?? false) !== true && $now - ((float) ($client['connectedAt'] ?? $now)) > 10.0) {
+			@fclose($client['stream']);
+			unset($clients[$id]);
+		}
+	}
+
 	$read = [$server];
 	foreach ($clients as $client) {
 		if (is_resource($client['stream'])) {
@@ -213,6 +223,7 @@ while (true) {
 					'buffer' => '',
 					'open' => false,
 					'cursor' => 0,
+					'connectedAt' => microtime(true),
 				];
 			}
 
