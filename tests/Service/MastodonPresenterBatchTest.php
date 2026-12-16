@@ -16,8 +16,12 @@ use AlohaSocial\Core\Domain\Media\MediaProcessingState;
 use AlohaSocial\Core\Domain\LinkCard\InMemoryLinkCardRepository;
 use AlohaSocial\Core\Domain\LinkCard\LinkCard;
 use AlohaSocial\Core\Domain\Media\RemoteMediaSource;
+use AlohaSocial\Core\Domain\Federation\InMemoryLocalActorProfileProvider;
+use AlohaSocial\Core\Domain\Federation\LocalActorProfile;
+use AlohaSocial\Core\Domain\Federation\LocalActorProfileProvider;
 use AlohaSocial\Core\Domain\Post\Boost;
 use AlohaSocial\Core\Domain\Post\InMemoryPostRepository;
+use AlohaSocial\Core\Domain\Post\QuoteState;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\Visibility;
 use AlohaSocial\Core\Platform\Clock\FrozenClock;
@@ -209,6 +213,93 @@ final class MastodonPresenterBatchTest extends TestCase
 		self::assertSame(0, $attachments->findCalls, 'statuses() must not resolve card images one by one');
 	}
 
+	public function testQuoteCycleTerminatesAtTheDepthBound(): void
+	{
+		['presenter' => $presenter, 'posts' => $posts] = $this->batchWorld();
+		$now = Time::parse('2026-11-11T10:00:00Z');
+		$config = new ArrayConfig([
+			InstanceInfo::CONFIG_APP => ['instance.url' => 'https://social.example'],
+		]);
+		$activities = new ActivityFactory($config);
+		$a = new Post(
+			id: 'pa',
+			authorId: 'alice',
+			content: 'a quotes b',
+			visibility: Visibility::Public,
+			publishedAt: $now,
+			quotedObjectId: $activities->noteIdFor('pb'),
+			quoteState: QuoteState::Accepted,
+		);
+		$b = new Post(
+			id: 'pb',
+			authorId: 'bob',
+			content: 'b quotes a',
+			visibility: Visibility::Public,
+			publishedAt: $now,
+			quotedObjectId: $activities->noteIdFor('pa'),
+			quoteState: QuoteState::Accepted,
+		);
+		$posts->insert($a);
+		$posts->insert($b);
+
+		// Without the depth bound this recurses forever (a quotes b quotes
+		// a ...); the presentation must stop at the same bound the remote
+		// quote path uses.
+		$statuses = $presenter->statuses([$a]);
+		self::assertCount(1, $statuses);
+		$level1 = $statuses[0]['quote']['quoted_status'] ?? null;
+		self::assertNotNull($level1, 'the first quote level embeds');
+		$level2 = $level1['quote']['quoted_status'] ?? null;
+		self::assertNotNull($level2, 'the second quote level embeds');
+		self::assertNull($level2['quote'], 'nesting stops at the depth bound so cycles terminate');
+
+		$singular = $presenter->status($a);
+		self::assertNull($singular['quote']['quoted_status']['quote']['quoted_status']['quote']);
+	}
+
+	public function testStatusesProjectsMentionAccountsOncePerUser(): void
+	{
+		$profiles = new CountingProfileProvider(new InMemoryLocalActorProfileProvider());
+		$clock = new FrozenClock(Time::parse('2026-11-11T10:00:00Z'));
+		$config = new ArrayConfig([
+			InstanceInfo::CONFIG_APP => [
+				'instance.url' => 'https://social.example',
+				'instance.name' => 'Aloha Social',
+			],
+		]);
+		$posts = new InMemoryPostRepository();
+		$presenter = new MastodonPresenter(
+			new InstanceInfo($config),
+			new ActivityFactory($config),
+			posts: $posts,
+			profiles: $profiles,
+		);
+		$now = Time::parse('2026-11-11T10:00:00Z');
+		$page = [];
+		foreach ([['bob', 'carol'], ['bob', 'carol'], ['bob']] as $index => $recipients) {
+			$post = new Post(
+				id: 'pm' . $index,
+				authorId: 'alice',
+				content: 'direct note',
+				visibility: Visibility::Direct,
+				publishedAt: $now,
+				recipientIds: $recipients,
+			);
+			$posts->insert($post);
+			$page[] = $post;
+		}
+
+		$profiles->resetCounts();
+		$statuses = $presenter->statuses($page);
+
+		self::assertSame('bob', $statuses[0]['mentions'][0]['id']);
+		self::assertSame('carol', $statuses[0]['mentions'][1]['id']);
+		self::assertSame('bob', $statuses[2]['mentions'][0]['id']);
+		// Authors and mention recipients resolve once per unique user:
+		// alice (author) + bob + carol, instead of per status/mention.
+		self::assertSame(3, $profiles->calls);
+	}
+
 	public function testBoostStatusesMatchesSingularBoostStatus(): void
 	{
 		['presenter' => $presenter, 'posts' => $posts] = $this->batchWorld();
@@ -342,5 +433,27 @@ final class CountingAttachmentRepository implements AttachmentRepository
 		++$this->findManyCalls;
 
 		return $this->inner->findMany($ids);
+	}
+}
+
+/** @internal Profile provider that counts account projections. */
+final class CountingProfileProvider implements LocalActorProfileProvider
+{
+	public int $calls = 0;
+
+	public function __construct(private readonly InMemoryLocalActorProfileProvider $inner)
+	{
+	}
+
+	public function resetCounts(): void
+	{
+		$this->calls = 0;
+	}
+
+	public function profile(string $userId): ?LocalActorProfile
+	{
+		++$this->calls;
+
+		return $this->inner->profile($userId);
 	}
 }
