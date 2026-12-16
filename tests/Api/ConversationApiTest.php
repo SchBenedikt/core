@@ -18,6 +18,7 @@ use AlohaSocial\Core\Platform\Config\ArrayConfig;
 use AlohaSocial\Core\Service\InstanceInfo;
 use AlohaSocial\Core\Service\Mastodon\MastodonApiConfig;
 use AlohaSocial\Core\Support\Time;
+use AlohaSocial\Core\Tests\Support\CountingFavouriteRepository;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -340,6 +341,48 @@ final class ConversationApiTest extends TestCase
 
 		$list = $this->app->handle(new Request('GET', '/api/v1/conversations', userId: 'alice'))->decodedBody();
 		self::assertTrue($list['conversations'][0]['muted']);
+	}
+
+	public function testMastodonConversationsPresentLastStatusesInOneBatch(): void
+	{
+		$favourites = new CountingFavouriteRepository();
+		$this->app = Application::inMemory(
+			clock: $this->clock,
+			config: new ArrayConfig([
+				InstanceInfo::CONFIG_APP => [
+					'instance.url' => 'https://social.example',
+					'mastodon.api' => 'true',
+				],
+			]),
+			localActors: new InMemoryActorDirectory(['alice', 'bob', 'carol']),
+			favouriteRepository: $favourites,
+		);
+
+		$rootB = $this->post('hello bob', 'direct', recipientIds: ['bob'])->decodedBody()['post'];
+		$this->clock->advance(1);
+		$replyB = $this->post('hi alice', 'direct', authorId: 'bob', recipientIds: ['alice'], inReplyToId: $rootB['id'])->decodedBody()['post'];
+		$this->clock->advance(1);
+		$rootC = $this->post('hello carol', 'direct', recipientIds: ['carol'])->decodedBody()['post'];
+		$this->clock->advance(1);
+		$replyC = $this->post('hi alice too', 'direct', authorId: 'carol', recipientIds: ['alice'], inReplyToId: $rootC['id'])->decodedBody()['post'];
+
+		$favourites->resetCounts();
+		$list = $this->app->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/conversations',
+			userId: 'alice',
+			scopes: ['read:conversations'],
+		));
+		self::assertSame(200, $list->status, $list->body);
+		$entities = $list->decodedBody();
+		self::assertCount(2, $entities);
+		$lastIds = array_column(array_column($entities, 'last_status'), 'id');
+		sort($lastIds);
+		$expected = [$replyB['id'], $replyC['id']];
+		sort($expected);
+		self::assertSame($expected, $lastIds);
+		self::assertSame(0, $favourites->countForPostCalls, 'conversation presentation must not count favourites per thread');
+		self::assertSame(1, $favourites->countsForPostsCalls, 'conversation last statuses must present in one batch');
 	}
 
 	private function post(

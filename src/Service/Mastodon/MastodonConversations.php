@@ -89,9 +89,32 @@ final class MastodonConversations
 			$afterId,
 		);
 
+		// Last messages and participant accounts present once for the page
+		// instead of through the singular projections per conversation.
+		$lastMessages = [];
+		$participantIds = [];
+		foreach ($page->conversations as $conversation) {
+			$lastMessages[$conversation->lastMessage->id] = $conversation->lastMessage;
+			foreach ($conversation->participants as $participantId) {
+				$participantIds[$participantId] = true;
+			}
+		}
+		$presentedLast = [];
+		if ($lastMessages !== []) {
+			foreach ($this->presenter->statuses(array_values($lastMessages), $userId, filterAiHidden: false) as $presented) {
+				$presentedLast[(string) $presented['id']] = $presented;
+			}
+		}
+		$accounts = $this->presenter->accountsForUsers(array_keys($participantIds));
+
 		$conversations = [];
 		foreach ($page->conversations as $conversation) {
-			$conversations[] = $this->conversationEntity($conversation, $userId);
+			$conversations[] = $this->conversationEntity(
+				$conversation,
+				$userId,
+				$presentedLast[$conversation->lastMessage->id] ?? null,
+				$accounts,
+			);
 		}
 
 		return [
@@ -119,18 +142,20 @@ final class MastodonConversations
 	}
 
 	/**
+	 * @param array<string, mixed>|null $presentedStatus precomputed presenter projection of the last message
+	 * @param array<string, array<string, mixed>>|null $accounts precomputed account projections keyed by user id
 	 * @return array<string, mixed>
 	 */
-	public function conversationEntity(Conversation $conversation, string $userId): array
+	public function conversationEntity(Conversation $conversation, string $userId, ?array $presentedStatus = null, ?array $accounts = null): array
 	{
 		return [
 			'id' => $conversation->id,
 			'unread' => $conversation->unread,
 			'accounts' => array_map(
-				fn (string $participantId): array => $this->presenter->account($participantId),
+				fn (string $participantId): array => $accounts[$participantId] ?? $this->presenter->account($participantId),
 				$conversation->participants,
 			),
-			'last_status' => $this->presenter->status($conversation->lastMessage, $userId),
+			'last_status' => $presentedStatus ?? $this->presenter->status($conversation->lastMessage, $userId),
 		];
 	}
 

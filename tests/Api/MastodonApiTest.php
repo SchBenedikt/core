@@ -55,7 +55,6 @@ use AlohaSocial\Core\Domain\Post\Boost;
 use AlohaSocial\Core\Domain\Post\BoostRepository;
 use AlohaSocial\Core\Domain\Post\TimelineCursor;
 use DateTimeImmutable;
-use AlohaSocial\Core\Domain\Post\Favourite;
 use AlohaSocial\Core\Domain\Post\FavouriteRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryBookmarkRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryBoostRepository;
@@ -78,6 +77,7 @@ use AlohaSocial\Core\Service\InstanceInfo;
 use AlohaSocial\Core\Service\Mastodon\MastodonApiConfig;
 use AlohaSocial\Core\Service\MuteService;
 use AlohaSocial\Core\Support\Time;
+use AlohaSocial\Core\Tests\Support\CountingFavouriteRepository;
 use AlohaSocial\Core\Tests\Support\FailingNotificationRepository;
 use AlohaSocial\Core\Tests\Support\FakeHttpClient;
 use PHPUnit\Framework\TestCase;
@@ -6694,65 +6694,5 @@ final class CountingBoostRepository implements BoostRepository, BatchBoostLookup
 	public function timelineForUsers(array $userIds, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
 	{
 		return $this->inner->timelineForUsers($userIds, $limit, $before);
-	}
-}
-
-/** @internal Delegating favourite repository that counts per-post vs batch counts. */
-final class CountingFavouriteRepository implements FavouriteRepository
-{
-	public int $countForPostCalls = 0;
-
-	public int $countsForPostsCalls = 0;
-
-	private readonly InMemoryFavouriteRepository $inner;
-
-	public function __construct()
-	{
-		$this->inner = new InMemoryFavouriteRepository();
-	}
-
-	public function resetCounts(): void
-	{
-		$this->countForPostCalls = 0;
-		$this->countsForPostsCalls = 0;
-	}
-
-	public function insert(Favourite $favourite): void
-	{
-		$this->inner->insert($favourite);
-	}
-
-	public function remove(string $userId, string $postId): bool
-	{
-		return $this->inner->remove($userId, $postId);
-	}
-
-	public function exists(string $userId, string $postId): bool
-	{
-		return $this->inner->exists($userId, $postId);
-	}
-
-	public function countForPost(string $postId): int
-	{
-		++$this->countForPostCalls;
-
-		return $this->inner->countForPost($postId);
-	}
-
-	public function countsForPosts(array $postIds): array
-	{
-		++$this->countsForPostsCalls;
-
-		return $this->inner->countsForPosts($postIds);
-	}
-
-	public function existsForPosts(string $userId, array $postIds): array
-	{
-		return $this->inner->existsForPosts($userId, $postIds);
-	}
-
-	public function forPost(string $postId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
-	{
-		return $this->inner->forPost($postId, $limit, $before);
 	}
 }
