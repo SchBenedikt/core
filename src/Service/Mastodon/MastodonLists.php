@@ -19,6 +19,7 @@ use AlohaSocial\Core\Domain\Federation\BlockRepository;
 use AlohaSocial\Core\Domain\Federation\InboundBlockRepository;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostRepository;
+use AlohaSocial\Core\Domain\Post\BatchBoostLookup;
 use AlohaSocial\Core\Domain\Post\BoostRepository;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\PostRepository;
@@ -614,9 +615,24 @@ final class MastodonLists
 			? []
 			: $remotePosts->findPostsByObjectIds($remoteBoostObjectIds);
 
+		// Boost rows for the page load in one batch when the repository
+		// supports it (see {@see BatchBoostLookup}); hosts without the
+		// capability keep the per-id fallback in the loop below.
+		$boostIds = [];
+		foreach ($entries as $boostEntry) {
+			if ($boostEntry->isBoost()) {
+				$boostIds[] = $boostEntry->id;
+			}
+		}
+		$boostsById = $this->boosts instanceof BatchBoostLookup
+			? $this->boosts->findManyByIds($boostIds)
+			: null;
+
 		foreach ($entries as $entry) {
 			if ($entry->isBoost()) {
-				$boost = $this->boosts?->find($entry->id);
+				$boost = $boostsById !== null
+					? ($boostsById[$entry->id] ?? null)
+					: $this->boosts?->find($entry->id);
 				if ($boost !== null) {
 					$post = $localById[$entry->objectId] ?? null;
 					if ($post !== null && !$post->isDeleted()) {

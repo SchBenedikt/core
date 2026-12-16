@@ -49,8 +49,12 @@ use AlohaSocial\Core\Domain\Notification\Notification;
 use AlohaSocial\Core\Domain\Notification\NotificationRecordStatus;
 use AlohaSocial\Core\Domain\Notification\NotificationType;
 use AlohaSocial\Core\Domain\Notification\NotificationRepository;
+use AlohaSocial\Core\Domain\Post\BatchBoostLookup;
 use AlohaSocial\Core\Domain\Post\BookmarkRepository;
+use AlohaSocial\Core\Domain\Post\Boost;
 use AlohaSocial\Core\Domain\Post\BoostRepository;
+use AlohaSocial\Core\Domain\Post\TimelineCursor;
+use DateTimeImmutable;
 use AlohaSocial\Core\Domain\Post\FavouriteRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryBookmarkRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryBoostRepository;
@@ -4171,6 +4175,38 @@ final class MastodonApiTest extends TestCase
 		self::assertSame([], $home->decodedBody()['posts']);
 	}
 
+	public function testHomeTimelineLoadsBoostsInOneBatch(): void
+	{
+		$boosts = new CountingBoostRepository();
+		$app = $this->app(boosts: $boosts, actors: ['alice', 'bob', 'dave']);
+
+		for ($index = 0; $index < 3; ++$index) {
+			$this->clock->advance(1);
+			$status = $this->createStatus($app, ['status' => 'boost target ' . $index], userId: 'dave')->decodedBody();
+			$boost = $app->handle(new Request(
+				method: 'POST',
+				path: '/api/v1/posts/' . rawurlencode((string) $status['id']) . '/boost',
+				userId: 'bob',
+			));
+			self::assertSame(201, $boost->status, $boost->body);
+		}
+		$this->followAccount($app, 'bob', userId: 'alice');
+
+		$boosts->resetCounts();
+		$home = $app->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/timelines/home',
+			query: ['limit' => '3'],
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+		self::assertSame(200, $home->status, $home->body);
+		$body = $home->decodedBody();
+		self::assertCount(3, $body['posts'] ?? $body);
+		self::assertSame(0, $boosts->findCalls, 'home classification must not probe boosts per entry');
+		self::assertSame(1, $boosts->batchCalls, 'home classification must load the page boosts in one batch');
+	}
+
 	public function testHomeTimelineFillsPastRecentBoostsOfBlockedLocalAuthors(): void
 	{
 		$app = $this->app(actors: ['alice', 'bob', 'carol', 'dave']);
@@ -6478,5 +6514,90 @@ final class FakeMastodonRemotePostImporter implements RemotePostImporter
 		$this->posts->insert($post);
 
 		return $post;
+	}
+}
+
+/** @internal Delegating boost repository that counts per-id vs batch lookups. */
+final class CountingBoostRepository implements BoostRepository, BatchBoostLookup
+{
+	public int $findCalls = 0;
+
+	public int $batchCalls = 0;
+
+	private readonly InMemoryBoostRepository $inner;
+
+	public function __construct()
+	{
+		$this->inner = new InMemoryBoostRepository();
+	}
+
+	public function resetCounts(): void
+	{
+		$this->findCalls = 0;
+		$this->batchCalls = 0;
+	}
+
+	public function insert(Boost $boost): void
+	{
+		$this->inner->insert($boost);
+	}
+
+	public function find(string $id): ?Boost
+	{
+		++$this->findCalls;
+
+		return $this->inner->find($id);
+	}
+
+	public function findManyByIds(array $ids): array
+	{
+		++$this->batchCalls;
+
+		return $this->inner->findManyByIds($ids);
+	}
+
+	public function findByUserAndPost(string $userId, string $postId): ?Boost
+	{
+		return $this->inner->findByUserAndPost($userId, $postId);
+	}
+
+	public function remove(string $userId, string $postId): bool
+	{
+		return $this->inner->remove($userId, $postId);
+	}
+
+	public function exists(string $userId, string $postId): bool
+	{
+		return $this->inner->exists($userId, $postId);
+	}
+
+	public function countForPost(string $postId): int
+	{
+		return $this->inner->countForPost($postId);
+	}
+
+	public function forPost(string $postId): array
+	{
+		return $this->inner->forPost($postId);
+	}
+
+	public function forPostPage(string $postId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
+	{
+		return $this->inner->forPostPage($postId, $limit, $before);
+	}
+
+	public function countsForPosts(array $postIds): array
+	{
+		return $this->inner->countsForPosts($postIds);
+	}
+
+	public function existsForPosts(string $userId, array $postIds): array
+	{
+		return $this->inner->existsForPosts($userId, $postIds);
+	}
+
+	public function timelineForUsers(array $userIds, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
+	{
+		return $this->inner->timelineForUsers($userIds, $limit, $before);
 	}
 }
