@@ -22,7 +22,7 @@ use function usort;
 /**
  * Local boosts in memory, for tests, the demo and tools.
  */
-final class InMemoryBoostRepository implements BoostRepository
+final class InMemoryBoostRepository implements BoostRepository, BatchBoostLookup
 {
 	/**
 	 * @var array<string, Boost>
@@ -47,6 +47,18 @@ final class InMemoryBoostRepository implements BoostRepository
 	public function find(string $id): ?Boost
 	{
 		return $this->boosts[$id] ?? null;
+	}
+
+	public function findManyByIds(array $ids): array
+	{
+		$boosts = [];
+		foreach ($ids as $id) {
+			if (isset($this->boosts[$id])) {
+				$boosts[$id] = $this->boosts[$id];
+			}
+		}
+
+		return $boosts;
 	}
 
 	public function findByUserAndPost(string $userId, string $postId): ?Boost

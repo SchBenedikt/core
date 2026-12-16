@@ -26,7 +26,7 @@ use function implode;
  * The composite unique index is the authority on idempotence; timestamps use
  * the canonical fixed-width form so ordering matches the in-memory adapter.
  */
-final class PdoBoostRepository implements BoostRepository
+final class PdoBoostRepository implements BoostRepository, BatchBoostLookup
 {
 	public function __construct(
 		private readonly Connection $db,
@@ -60,6 +60,28 @@ final class PdoBoostRepository implements BoostRepository
 		);
 
 		return $row === null ? null : $this->hydrate($row);
+	}
+
+	public function findManyByIds(array $ids): array
+	{
+		if ($ids === []) {
+			return [];
+		}
+
+		[$placeholders, $parameters] = $this->placeholders($ids);
+		$rows = $this->db->fetchAll(
+			'SELECT id, user_id, post_id, created_at FROM ' . BoostSchema::TABLE
+			. ' WHERE id IN (' . implode(', ', $placeholders) . ')',
+			$parameters,
+		);
+
+		$boosts = [];
+		foreach ($rows as $row) {
+			$boost = $this->hydrate($row);
+			$boosts[$boost->id] = $boost;
+		}
+
+		return $boosts;
 	}
 
 	public function findByUserAndPost(string $userId, string $postId): ?Boost

@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Tests\Domain;
 
+use AlohaSocial\Core\Domain\Post\BatchBoostLookup;
 use AlohaSocial\Core\Domain\Post\Boost;
 use AlohaSocial\Core\Domain\Post\BoostRepository;
 use AlohaSocial\Core\Domain\Post\TimelineCursor;
@@ -137,6 +138,24 @@ abstract class BoostRepositoryTestCase extends TestCase
 		);
 		self::assertSame(['alice'], array_column($next, 'userId'));
 		self::assertSame([], $repository->forPostPage('missing', 2));
+	}
+
+	public function testBatchLookupByIdsReturnsFoundBoostsKeyedById(): void
+	{
+		$repository = $this->repository();
+		if (!$repository instanceof BatchBoostLookup) {
+			self::markTestSkipped('This repository does not implement the optional BatchBoostLookup capability.');
+		}
+		$repository->insert($this->boost('b1', 'alice', 'p1'));
+		$repository->insert($this->boost('b2', 'bob', 'p1'));
+
+		$found = $repository->findManyByIds(['b2', 'missing', 'b1', 'b2']);
+
+		$foundIds = array_keys($found);
+		sort($foundIds);
+		self::assertSame(['b1', 'b2'], $foundIds);
+		self::assertSame('bob', $found['b2']->userId);
+		self::assertSame([], $repository->findManyByIds([]));
 	}
 
 	private function boost(
