@@ -54,6 +54,14 @@ final readonly class PdsFirehose
 			throw new InvalidArgumentException('The firehose cursor must be a non-negative integer.');
 		}
 
-		return (int) $cursor;
+		$cursor = (int) $cursor;
+		if ($cursor > $this->latestSeq()) {
+			// A cursor ahead of the log (foreign instance, restored backup,
+			// client bug) would otherwise wait forever for events that
+			// cannot exist yet; fail the handshake so the client resyncs.
+			throw new InvalidArgumentException('The firehose cursor is ahead of the event log.');
+		}
+
+		return $cursor;
 	}
 }
