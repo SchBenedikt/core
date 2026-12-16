@@ -174,6 +174,7 @@ final class MastodonPresenter
 	 * @param array<string, mixed>|null $precomputedAccount precomputed account() projection for the author
 	 * @param array<string, Post>|null $quoteTargets preloaded quote-target posts keyed by post id
 	 * @param array<string, array<string, mixed>>|null $mentionAccounts precomputed account() projections keyed by user id
+	 * @param list<array<string, mixed>>|null $presentedEmojis precomputed forContents() entries for this post
 	 * @return array<string, mixed>
 	 */
 	public function status(
@@ -200,6 +201,7 @@ final class MastodonPresenter
 		int $quoteDepth = 0,
 		?array $quoteTargets = null,
 		?array $mentionAccounts = null,
+		?array $presentedEmojis = null,
 	): array {
 		$attachments = [];
 		$presented = $presentedAttachments ?? ($this->media === null ? [] : ($this->media->presentPost($post)['attachments'] ?? []));
@@ -239,7 +241,7 @@ final class MastodonPresenter
 			'media_attachments' => $attachments,
 			'mentions' => $this->mentions($post, $mentionAccounts),
 			'tags' => $this->tags($post->content),
-			'emojis' => $this->emojis?->forContent($post->content) ?? [],
+			'emojis' => $presentedEmojis ?? ($this->emojis?->forContent($post->content) ?? []),
 			'card' => $this->statusCard($post, $linkCard, $linkCardLoaded, $linkCardImageUrl, $linkCardImageLoaded),
 			'poll' => $this->poll($post, $viewerId, $viewerVote, $viewerVoteLoaded),
 			'quote' => $this->quote($post, $viewerId, $quoteDepth, $quoteTargets),
@@ -520,6 +522,13 @@ final class MastodonPresenter
 		$quoteTargets = $this->posts === null
 			? null
 			: $this->posts->findMany(array_keys($quoteTargetIds));
+		$emojisByPost = [];
+		if ($this->emojis !== null && $posts !== []) {
+			$contents = array_map(static fn (Post $post): string => $post->content, $posts);
+			foreach ($this->emojis->forContents($contents) as $index => $entries) {
+				$emojisByPost[$posts[$index]->id] = $entries;
+			}
+		}
 		$pinnedByAuthor = [];
 		foreach (array_keys($accounts) as $authorId) {
 			foreach ($this->pins?->forOwner($authorId) ?? [] as $pin) {
@@ -564,6 +573,7 @@ final class MastodonPresenter
 				0,
 				$quoteTargets,
 				$accounts,
+				$this->emojis === null ? null : ($emojisByPost[$post->id] ?? []),
 			);
 		}
 

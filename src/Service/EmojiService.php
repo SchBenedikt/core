@@ -16,6 +16,7 @@ use AlohaSocial\Core\Domain\Federation\RemoteEmojiTag;
 use AlohaSocial\Core\Platform\Config\Config;
 
 use function array_keys;
+use function array_map;
 use function is_string;
 use function rawurlencode;
 use function rtrim;
@@ -104,6 +105,57 @@ final class EmojiService
 		}
 
 		return $entries;
+	}
+
+	/**
+	 * Batched {@see forContent()} for a page of contents: the catalog
+	 * loads once and every content resolves its tokens from the shared
+	 * index, instead of one catalog find per token per post. Results are
+	 * identical to calling forContent() per content.
+	 *
+	 * @param list<string> $contents
+	 * @return list<list<array<string, mixed>>> aligned with $contents
+	 */
+	public function forContents(array $contents): array
+	{
+		$tokensByIndex = [];
+		$needed = [];
+		foreach ($contents as $content) {
+			$tokens = [];
+			foreach (EmojiShortcodes::extract($content) as $token) {
+				if (!CustomEmoji::matchesContentToken($token)) {
+					continue;
+				}
+				$tokens[] = $token;
+				$needed[$token] = true;
+			}
+			$tokensByIndex[] = $tokens;
+		}
+
+		if ($needed === []) {
+			return array_map(static fn (): array => [], $tokensByIndex);
+		}
+
+		$byShortcode = [];
+		foreach ($this->catalog->all() as $emoji) {
+			if (isset($needed[$emoji->shortcode])) {
+				$byShortcode[$emoji->shortcode] = $emoji;
+			}
+		}
+
+		$result = [];
+		foreach ($tokensByIndex as $tokens) {
+			$entries = [];
+			foreach ($tokens as $token) {
+				$emoji = $byShortcode[$token] ?? null;
+				if ($emoji !== null) {
+					$entries[] = $this->entry($emoji);
+				}
+			}
+			$result[] = $entries;
+		}
+
+		return $result;
 	}
 
 	/**
