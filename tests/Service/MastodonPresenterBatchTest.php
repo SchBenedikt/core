@@ -13,7 +13,10 @@ use AlohaSocial\Core\Domain\Media\Attachment;
 use AlohaSocial\Core\Domain\Media\AttachmentRepository;
 use AlohaSocial\Core\Domain\Media\InMemoryAttachmentRepository;
 use AlohaSocial\Core\Domain\Media\MediaProcessingState;
+use AlohaSocial\Core\Domain\LinkCard\InMemoryLinkCardRepository;
+use AlohaSocial\Core\Domain\LinkCard\LinkCard;
 use AlohaSocial\Core\Domain\Media\RemoteMediaSource;
+use AlohaSocial\Core\Domain\Post\Boost;
 use AlohaSocial\Core\Domain\Post\InMemoryPostRepository;
 use AlohaSocial\Core\Domain\Post\Post;
 use AlohaSocial\Core\Domain\Post\Visibility;
@@ -21,7 +24,10 @@ use AlohaSocial\Core\Platform\Clock\FrozenClock;
 use AlohaSocial\Core\Platform\Config\ArrayConfig;
 use AlohaSocial\Core\Platform\Storage\InMemoryBlobStore;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
+use AlohaSocial\Core\Jobs\InMemoryJobQueue;
+use AlohaSocial\Core\Tests\Support\SequenceIdGenerator;
 use AlohaSocial\Core\Service\InstanceInfo;
+use AlohaSocial\Core\Service\LinkCard\LinkCardService;
 use AlohaSocial\Core\Service\Mastodon\MastodonPresenter;
 use AlohaSocial\Core\Service\MediaService;
 use AlohaSocial\Core\Support\RandomIdGenerator;
@@ -107,6 +113,123 @@ final class MastodonPresenterBatchTest extends TestCase
 		self::assertSame(0, $attachments->findCalls, 'statuses() must not resolve attachments one by one');
 		self::assertGreaterThanOrEqual(1, $attachments->findManyCalls, 'statuses() must batch-load the page attachments');
 		self::assertLessThanOrEqual(2, $attachments->findManyCalls, 'statuses() must not pay one attachment lookup per post (presentPosts batches cards + media)');
+	}
+
+	/**
+	 * @return array{presenter: MastodonPresenter, attachments: CountingAttachmentRepository, inner: InMemoryAttachmentRepository, posts: InMemoryPostRepository, cards: InMemoryLinkCardRepository}
+	 */
+	private function batchWorld(): array
+	{
+		$clock = new FrozenClock(Time::parse('2026-11-11T10:00:00Z'));
+		$config = new ArrayConfig([
+			InstanceInfo::CONFIG_APP => [
+				'instance.url' => 'https://social.example',
+				'instance.name' => 'Aloha Social',
+			],
+		]);
+		$inner = new InMemoryAttachmentRepository();
+		$attachments = new CountingAttachmentRepository($inner);
+		$posts = new InMemoryPostRepository();
+		$cards = new InMemoryLinkCardRepository();
+		$linkCards = new LinkCardService(
+			$cards,
+			new InMemoryJobQueue($clock, new SequenceIdGenerator()),
+			$config,
+		);
+		$media = new MediaService(
+			attachments: $attachments,
+			posts: $posts,
+			blobs: new InMemoryBlobStore(),
+			images: new GdImageProcessor(),
+			config: $config,
+			clock: $clock,
+			ids: new RandomIdGenerator(),
+			linkCards: $linkCards,
+		);
+		$presenter = new MastodonPresenter(
+			new InstanceInfo($config),
+			new ActivityFactory($config),
+			media: $media,
+			posts: $posts,
+			linkCards: $linkCards,
+		);
+
+		return [
+			'presenter' => $presenter,
+			'attachments' => $attachments,
+			'inner' => $inner,
+			'posts' => $posts,
+			'cards' => $cards,
+		];
+	}
+
+	private function attachment(string $id, string $ownerId, DateTimeImmutable $now): Attachment
+	{
+		return new Attachment(
+			id: $id,
+			ownerId: $ownerId,
+			storageKey: 'media/' . $id . '/original.png',
+			thumbnailKey: 'media/' . $id . '/thumbnail.png',
+			mimeType: 'image/png',
+			width: 1,
+			height: 1,
+			byteSize: 8,
+			altText: null,
+			createdAt: $now,
+		);
+	}
+
+	public function testStatusesLoadsLinkCardImagesInBatch(): void
+	{
+		['presenter' => $presenter, 'attachments' => $attachments, 'inner' => $inner, 'posts' => $posts, 'cards' => $cards] = $this->batchWorld();
+		$now = Time::parse('2026-11-11T10:00:00Z');
+		$inner->insert($this->attachment('card-att', 'alice', $now));
+		$cards->put(new LinkCard(
+			postId: 'p1',
+			revision: 1,
+			url: 'https://example.com/a',
+			fetchedAt: $now,
+			title: 'A title',
+			imageAttachmentId: 'card-att',
+		));
+		$post = new Post(
+			id: 'p1',
+			authorId: 'alice',
+			content: 'see https://example.com/a',
+			visibility: Visibility::Public,
+			publishedAt: $now,
+		);
+		$posts->insert($post);
+
+		$attachments->resetCounts();
+		$statuses = $presenter->statuses([$post]);
+
+		self::assertCount(1, $statuses);
+		self::assertNotNull($statuses[0]['card']['image'] ?? null, 'the card image must come from the batched preload');
+		self::assertSame(0, $attachments->findCalls, 'statuses() must not resolve card images one by one');
+	}
+
+	public function testBoostStatusesMatchesSingularBoostStatus(): void
+	{
+		['presenter' => $presenter, 'posts' => $posts] = $this->batchWorld();
+		$now = Time::parse('2026-11-11T10:00:00Z');
+		$post = new Post(
+			id: 'p1',
+			authorId: 'alice',
+			content: 'boost me',
+			visibility: Visibility::Public,
+			publishedAt: $now,
+		);
+		$posts->insert($post);
+		$boost = new Boost('boost-1', 'bob', 'p1', $now);
+
+		$batched = $presenter->boostStatuses([[$boost, $post]], 'carol');
+
+		self::assertSame(
+			$presenter->boostStatus($boost, $post, 'carol'),
+			$batched['boost-1'] ?? null,
+			'the batched boost projection must equal the singular one',
+		);
 	}
 }
 
