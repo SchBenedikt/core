@@ -446,7 +446,17 @@ final class AtprotoSyncService
 				continue;
 			}
 
-			$outcome = $this->applyEvent($event, $notBefore);
+			try {
+				$outcome = $this->applyEvent($event, $notBefore);
+			} catch (\InvalidArgumentException) {
+				// Malformed relay data (an over-long CID, an invalid rkey,
+				// a record the domain rejects) is poison for this event
+				// only. Counting it conflicted keeps the checkpoint moving
+				// instead of wedging the source on the same page forever;
+				// infrastructure failures still abort and retry.
+				++$conflicted;
+				continue;
+			}
 			$applied += $outcome['applied'];
 			$skipped += $outcome['skipped'];
 			$conflicted += $outcome['conflicted'];
