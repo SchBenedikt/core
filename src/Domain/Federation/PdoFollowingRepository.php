@@ -23,7 +23,7 @@ use function is_string;
  * Timestamps use the canonical fixed-width form, so `followed_at` compares
  * chronologically as text and the collection query is one indexed scan.
  */
-final class PdoFollowingRepository implements FollowingRepository
+final class PdoFollowingRepository implements FollowingRepository, BatchFollowingCounts
 {
 	private const COLUMNS = 'id, local_user_id, actor_id, inbox_url, followed_at, state, follow_activity_id,'
 		. ' delivery_state, delivery_attempts, delivery_last_error, delivery_updated_at';
@@ -193,6 +193,36 @@ final class PdoFollowingRepository implements FollowingRepository
 		);
 
 		return (int) $value;
+	}
+
+	public function acceptedCountsForLocalUsers(array $userIds): array
+	{
+		$counts = array_fill_keys($userIds, 0);
+		if ($userIds === []) {
+			return $counts;
+		}
+
+		$placeholders = [];
+		$parameters = ['accepted' => FollowState::Accepted->value];
+		foreach ($userIds as $index => $userId) {
+			$name = 'id_' . $index;
+			$placeholders[] = ':' . $name;
+			$parameters[$name] = $userId;
+		}
+		$rows = $this->db->fetchAll(
+			'SELECT local_user_id, COUNT(*) AS total FROM ' . FollowingSchema::TABLE
+			. ' WHERE local_user_id IN (' . implode(', ', $placeholders) . ') AND state = :accepted'
+			. ' GROUP BY local_user_id',
+			$parameters,
+		);
+		foreach ($rows as $row) {
+			$userId = (string) $row['local_user_id'];
+			if (isset($counts[$userId])) {
+				$counts[$userId] = (int) $row['total'];
+			}
+		}
+
+		return $counts;
 	}
 
 	public function followedActorsForActor(string $actorId, int $limit, int $offset): array

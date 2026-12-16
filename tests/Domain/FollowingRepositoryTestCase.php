@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Tests\Domain;
 
+use AlohaSocial\Core\Domain\Federation\BatchFollowingCounts;
 use AlohaSocial\Core\Domain\Federation\FollowDelivery;
 use AlohaSocial\Core\Domain\Federation\FollowDeliveryState;
 use AlohaSocial\Core\Domain\Federation\FollowedActor;
@@ -314,6 +315,24 @@ abstract class FollowingRepositoryTestCase extends TestCase
 		$repository->updateDelivery('missing', FollowDeliveryState::Abandoned, null, null, $at);
 		$repository->insert($this->followed('plain', 'alice', 'https://plain.example/users/bob'));
 		self::assertNull($repository->findById('plain')?->delivery);
+	}
+
+	public function testBatchCountsCoverEveryRequestedIdWhenCapable(): void
+	{
+		$repository = $this->repository();
+		if (!$repository instanceof BatchFollowingCounts) {
+			self::markTestSkipped('This repository does not implement the optional BatchFollowingCounts capability.');
+		}
+		$repository->insert($this->followed('f1', 'alice', 'https://remote.example/users/bob'));
+		$repository->insert($this->followed('f2', 'alice', 'https://remote.example/users/carol'));
+		$repository->insert($this->followed('f3', 'alice', 'https://remote.example/users/dave', state: FollowState::Pending));
+		$repository->insert($this->followed('f4', 'bob', 'https://remote.example/users/carol'));
+
+		self::assertSame(
+			['alice' => 2, 'bob' => 1, 'missing' => 0],
+			$repository->acceptedCountsForLocalUsers(['alice', 'bob', 'missing']),
+		);
+		self::assertSame([], $repository->acceptedCountsForLocalUsers([]));
 	}
 
 	protected function followed(

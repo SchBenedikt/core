@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Tests\Domain;
 
+use AlohaSocial\Core\Domain\Federation\BatchFollowerCounts;
 use AlohaSocial\Core\Domain\Federation\Follower;
 use AlohaSocial\Core\Domain\Federation\FollowerRepository;
 use AlohaSocial\Core\Domain\Federation\FollowState;
@@ -438,5 +439,37 @@ abstract class FollowerRepositoryTestCase extends TestCase
 	protected function inboxFor(string $actorId): string
 	{
 		return $actorId . '/inbox';
+	}
+
+	public function testBatchCountsCoverEveryRequestedIdWhenCapable(): void
+	{
+		$repository = $this->repository();
+		if (!$repository instanceof BatchFollowerCounts) {
+			self::markTestSkipped('This repository does not implement the optional BatchFollowerCounts capability.');
+		}
+		$repository->insert($this->follower('f1', 'alice', 'https://remote.example/users/bob'));
+		$repository->insert($this->follower('f2', 'alice', 'https://social.example/@carol', local: true));
+		$repository->insert($this->follower('f3', 'bob', 'https://social.example/@carol', local: true));
+		$repository->insert(new Follower(
+			'f4',
+			'alice',
+			'https://remote.example/users/dave',
+			'https://remote.example/users/dave/inbox',
+			Time::parse('2026-11-11T10:00:00Z'),
+			null,
+			false,
+			FollowState::Pending,
+		));
+
+		self::assertSame(
+			['alice' => 2, 'bob' => 1, 'missing' => 0],
+			$repository->acceptedFollowersCountsForLocalUsers(['alice', 'bob', 'missing']),
+		);
+		self::assertSame(
+			['https://social.example/@carol' => 2, 'missing' => 0],
+			$repository->localFollowingCountsForActors(['https://social.example/@carol', 'missing']),
+		);
+		self::assertSame([], $repository->acceptedFollowersCountsForLocalUsers([]));
+		self::assertSame([], $repository->localFollowingCountsForActors([]));
 	}
 }

@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Service;
 
+use AlohaSocial\Core\Domain\Federation\BatchFollowingCounts;
 use AlohaSocial\Core\Domain\Federation\FollowDelivery;
 use AlohaSocial\Core\Domain\Federation\FollowDeliveryState;
 use AlohaSocial\Core\Domain\Federation\FollowedActor;
@@ -375,6 +376,24 @@ final class FollowingService
 	public function count(string $localUserId): int
 	{
 		return $this->following->count($localUserId);
+	}
+
+	/**
+	 * @param list<string> $userIds
+	 * @return array<string, int> accepted-following counts keyed by user id
+	 */
+	public function countsForUsers(array $userIds): array
+	{
+		if ($this->following instanceof BatchFollowingCounts) {
+			return $this->following->acceptedCountsForLocalUsers($userIds);
+		}
+
+		$counts = [];
+		foreach ($userIds as $userId) {
+			$counts[$userId] = $this->following->count($userId);
+		}
+
+		return $counts;
 	}
 
 	/**
