@@ -151,6 +151,40 @@ final class LocalRelationshipService
 	}
 
 	/**
+	 * Follower/following counts for a page of accounts in a constant
+	 * number of storage reads when the repositories batch (see
+	 * BatchFollowerCounts/BatchFollowingCounts); values are identical to
+	 * calling followersCount()/followingCount() per user.
+	 *
+	 * @param list<string> $userIds
+	 * @return array<string, array{followers: int, following: int}> keyed by user id
+	 */
+	public function countsForUsers(array $userIds): array
+	{
+		if ($userIds === []) {
+			return [];
+		}
+
+		$followers = $this->followerService->countsForUsers($userIds);
+		$following = $this->following->countsForUsers($userIds);
+		$actorIds = [];
+		foreach ($userIds as $userId) {
+			$actorIds[$userId] = $this->activities->actorId($userId);
+		}
+		$localFollowing = $this->followerService->localFollowingCountsForActors(array_values($actorIds));
+
+		$counts = [];
+		foreach ($userIds as $userId) {
+			$counts[$userId] = [
+				'followers' => $followers[$userId] ?? 0,
+				'following' => ($following[$userId] ?? 0) + ($localFollowing[$actorIds[$userId]] ?? 0),
+			];
+		}
+
+		return $counts;
+	}
+
+	/**
 	 * The accounts following one local account, for the public profile view.
 	 *
 	 * A local follower is stored as its absolute actor URL; the profile list

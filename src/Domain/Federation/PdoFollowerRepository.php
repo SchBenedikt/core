@@ -19,7 +19,7 @@ use DateTimeImmutable;
  * Timestamps use the canonical fixed-width form, so `followed_at` compares
  * chronologically as text and the cursor query is one indexed range scan.
  */
-final class PdoFollowerRepository implements FollowerRepository, PendingFollowerCursorRepository
+final class PdoFollowerRepository implements FollowerRepository, PendingFollowerCursorRepository, BatchFollowerCounts
 {
 	private const COLUMNS = 'id, local_user_id, actor_id, inbox_url, shared_inbox_url, followed_at, is_local, state, follow_activity';
 
@@ -320,6 +320,73 @@ final class PdoFollowerRepository implements FollowerRepository, PendingFollower
 		);
 
 		return (int) $value;
+	}
+
+	public function acceptedFollowersCountsForLocalUsers(array $userIds): array
+	{
+		$counts = array_fill_keys($userIds, 0);
+		if ($userIds === []) {
+			return $counts;
+		}
+
+		[$placeholders, $parameters] = $this->placeholders($userIds);
+		$parameters['state'] = FollowState::Accepted->value;
+		$rows = $this->db->fetchAll(
+			'SELECT local_user_id, COUNT(*) AS total FROM ' . FollowerSchema::TABLE
+			. ' WHERE local_user_id IN (' . implode(', ', $placeholders) . ') AND state = :state'
+			. ' GROUP BY local_user_id',
+			$parameters,
+		);
+		foreach ($rows as $row) {
+			$userId = (string) $row['local_user_id'];
+			if (isset($counts[$userId])) {
+				$counts[$userId] = (int) $row['total'];
+			}
+		}
+
+		return $counts;
+	}
+
+	public function localFollowingCountsForActors(array $actorIds): array
+	{
+		$counts = array_fill_keys($actorIds, 0);
+		if ($actorIds === []) {
+			return $counts;
+		}
+
+		[$placeholders, $parameters] = $this->placeholders($actorIds);
+		$parameters['state'] = FollowState::Accepted->value;
+		$rows = $this->db->fetchAll(
+			'SELECT actor_id, COUNT(*) AS total FROM ' . FollowerSchema::TABLE
+			. ' WHERE actor_id IN (' . implode(', ', $placeholders) . ') AND is_local = 1 AND state = :state'
+			. ' GROUP BY actor_id',
+			$parameters,
+		);
+		foreach ($rows as $row) {
+			$actorId = (string) $row['actor_id'];
+			if (isset($counts[$actorId])) {
+				$counts[$actorId] = (int) $row['total'];
+			}
+		}
+
+		return $counts;
+	}
+
+	/**
+	 * @param list<string> $ids
+	 * @return array{0: list<string>, 1: array<string, string>}
+	 */
+	private function placeholders(array $ids): array
+	{
+		$placeholders = [];
+		$parameters = [];
+		foreach ($ids as $index => $id) {
+			$name = 'id_' . $index;
+			$placeholders[] = ':' . $name;
+			$parameters[$name] = $id;
+		}
+
+		return [$placeholders, $parameters];
 	}
 
 	/**

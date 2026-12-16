@@ -18,7 +18,7 @@ use DateTimeImmutable;
  * It mirrors the SQL implementation's ordering, uniqueness and ownership
  * rules, so the two cannot drift without a contract test failing.
  */
-final class InMemoryFollowingRepository implements FollowingRepository
+final class InMemoryFollowingRepository implements FollowingRepository, BatchFollowingCounts
 {
 	/**
 	 * @var array<string, FollowedActor>
@@ -167,6 +167,18 @@ final class InMemoryFollowingRepository implements FollowingRepository
 		}
 
 		return $count;
+	}
+
+	public function acceptedCountsForLocalUsers(array $userIds): array
+	{
+		$counts = array_fill_keys($userIds, 0);
+		foreach ($this->following as $followed) {
+			if ($followed->state->isAccepted() && isset($counts[$followed->localUserId])) {
+				$counts[$followed->localUserId]++;
+			}
+		}
+
+		return $counts;
 	}
 
 	public function followedActorsForActor(string $actorId, int $limit, int $offset): array

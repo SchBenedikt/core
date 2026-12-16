@@ -97,7 +97,7 @@ final class MastodonPresenter
 	/**
 	 * @return array<string, mixed>
 	 */
-	public function account(string $userId): array
+	public function account(string $userId, ?int $followersCount = null, ?int $followingCount = null): array
 	{
 		$url = $this->baseUrl() . '/@' . rawurlencode($userId);
 		$profile = $this->profiles?->profile($userId);
@@ -107,10 +107,69 @@ final class MastodonPresenter
 			$userId,
 			$userId,
 			$url,
-			$this->relationships?->followersCount($userId) ?? 0,
-			$this->relationships?->followingCount($userId) ?? 0,
+			$followersCount ?? ($this->relationships?->followersCount($userId) ?? 0),
+			$followingCount ?? ($this->relationships?->followingCount($userId) ?? 0),
 			$profile,
 		);
+	}
+
+	/**
+	 * Account projections for a page of local user ids, with follower and
+	 * following counts loaded in one batch when the relationship service
+	 * supports it; identical to calling account() per id.
+	 *
+	 * @param list<string> $userIds
+	 * @return array<string, array<string, mixed>> keyed by user id
+	 */
+	private function localAccounts(array $userIds): array
+	{
+		$userIds = array_values(array_unique($userIds));
+		$counts = $userIds === [] ? [] : ($this->relationships?->countsForUsers($userIds) ?? []);
+
+		$accounts = [];
+		foreach ($userIds as $userId) {
+			$accounts[$userId] = $this->account(
+				$userId,
+				$counts[$userId]['followers'] ?? null,
+				$counts[$userId]['following'] ?? null,
+			);
+		}
+
+		return $accounts;
+	}
+
+	/**
+	 * Account projections keyed by actor id/href for a page: local actors
+	 * resolve through account() with batched counts, remote actors keep
+	 * the actorAccount() projection — identical to calling actorAccount()
+	 * per id.
+	 *
+	 * @param list<string> $actorIds
+	 * @return array<string, array<string, mixed>> keyed by actor id/href
+	 */
+	private function accountsByActorId(array $actorIds): array
+	{
+		$actorIds = array_values(array_unique($actorIds));
+		$localIdByActorId = [];
+		$localIds = [];
+		foreach ($actorIds as $actorId) {
+			$localId = $this->localActors?->has($actorId) === true ? $actorId : $this->localActorId($actorId);
+			$localIdByActorId[$actorId] = $localId;
+			if ($localId !== null) {
+				$localIds[$localId] = true;
+			}
+		}
+		$counts = $localIds === [] ? [] : ($this->relationships?->countsForUsers(array_keys($localIds)) ?? []);
+
+		$accounts = [];
+		foreach ($actorIds as $actorId) {
+			$localId = $localIdByActorId[$actorId];
+			$accounts[$actorId] = $localId !== null
+				? $this->account($localId, $counts[$localId]['followers'] ?? null, $counts[$localId]['following'] ?? null)
+				: $this->actorAccount($actorId);
+		}
+
+		return $accounts;
 	}
 
 	/** @return array<string, mixed> */
@@ -503,13 +562,14 @@ final class MastodonPresenter
 			}
 		}
 		$parents = $parentIds === [] ? [] : ($this->posts?->findMany(array_keys($parentIds)) ?? []);
-		$accounts = [];
+		$accountUserIds = [];
 		foreach ($posts as $post) {
-			$accounts[$post->authorId] ??= $this->account($post->authorId);
+			$accountUserIds[$post->authorId] = true;
 			foreach ($post->recipientIds as $recipientId) {
-				$accounts[$recipientId] ??= $this->account($recipientId);
+				$accountUserIds[$recipientId] = true;
 			}
 		}
+		$accounts = $this->localAccounts(array_keys($accountUserIds));
 		$quoteTargetIds = [];
 		foreach ($posts as $post) {
 			if ($post->quotedObjectId !== null) {
@@ -878,10 +938,7 @@ final class MastodonPresenter
 				$accountIds[$href] = true;
 			}
 		}
-		$accounts = [];
-		foreach (array_keys($accountIds) as $accountId) {
-			$accounts[$accountId] = $this->actorAccount($accountId);
-		}
+		$accounts = $this->accountsByActorId(array_keys($accountIds));
 
 		return [
 			'attachments' => $attachments,

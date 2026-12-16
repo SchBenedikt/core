@@ -17,7 +17,7 @@ use DateTimeImmutable;
  * It mirrors the SQL implementation's ordering, cursor and uniqueness rules,
  * so the two cannot drift without a contract test failing.
  */
-final class InMemoryFollowerRepository implements FollowerRepository, PendingFollowerCursorRepository
+final class InMemoryFollowerRepository implements FollowerRepository, PendingFollowerCursorRepository, BatchFollowerCounts
 {
 	/**
 	 * @var array<string, Follower>
@@ -306,5 +306,29 @@ final class InMemoryFollowerRepository implements FollowerRepository, PendingFol
 		}
 
 		return $count;
+	}
+
+	public function acceptedFollowersCountsForLocalUsers(array $userIds): array
+	{
+		$counts = array_fill_keys($userIds, 0);
+		foreach ($this->followers as $follower) {
+			if ($follower->state === FollowState::Accepted && isset($counts[$follower->localUserId])) {
+				$counts[$follower->localUserId]++;
+			}
+		}
+
+		return $counts;
+	}
+
+	public function localFollowingCountsForActors(array $actorIds): array
+	{
+		$counts = array_fill_keys($actorIds, 0);
+		foreach ($this->followers as $follower) {
+			if ($follower->local && $follower->state === FollowState::Accepted && isset($counts[$follower->actorId])) {
+				$counts[$follower->actorId]++;
+			}
+		}
+
+		return $counts;
 	}
 }

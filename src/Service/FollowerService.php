@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace AlohaSocial\Core\Service;
 
+use AlohaSocial\Core\Domain\Federation\BatchFollowerCounts;
 use AlohaSocial\Core\Domain\Federation\Follower;
 use AlohaSocial\Core\Domain\Federation\FollowerRepository;
 use AlohaSocial\Core\Domain\Federation\FollowState;
@@ -220,6 +221,42 @@ final class FollowerService
 	public function count(string $localUserId): int
 	{
 		return $this->followers->count($localUserId);
+	}
+
+	/**
+	 * @param list<string> $userIds
+	 * @return array<string, int> accepted-follower counts keyed by user id
+	 */
+	public function countsForUsers(array $userIds): array
+	{
+		if ($this->followers instanceof BatchFollowerCounts) {
+			return $this->followers->acceptedFollowersCountsForLocalUsers($userIds);
+		}
+
+		$counts = [];
+		foreach ($userIds as $userId) {
+			$counts[$userId] = $this->followers->count($userId);
+		}
+
+		return $counts;
+	}
+
+	/**
+	 * @param list<string> $actorIds
+	 * @return array<string, int> local accepted-follower counts keyed by actor id
+	 */
+	public function localFollowingCountsForActors(array $actorIds): array
+	{
+		if ($this->followers instanceof BatchFollowerCounts) {
+			return $this->followers->localFollowingCountsForActors($actorIds);
+		}
+
+		$counts = [];
+		foreach ($actorIds as $actorId) {
+			$counts[$actorId] = $this->followers->localFollowingCount($actorId);
+		}
+
+		return $counts;
 	}
 
 	/**
