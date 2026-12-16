@@ -14,7 +14,7 @@ use function array_key_exists;
 /**
  * A fixed profile map for tests, the demo and tools.
  */
-final class InMemoryLocalActorProfileProvider implements LocalActorProfileProvider, LocalActorProfileWriter
+final class InMemoryLocalActorProfileProvider implements LocalActorProfileProvider, LocalActorProfileWriter, BatchLocalActorProfiles
 {
 	/**
 	 * @param array<string, LocalActorProfile> $profiles
@@ -27,6 +27,18 @@ final class InMemoryLocalActorProfileProvider implements LocalActorProfileProvid
 	public function profile(string $userId): ?LocalActorProfile
 	{
 		return $this->profiles[$userId] ?? null;
+	}
+
+	public function profilesForUsers(array $userIds): array
+	{
+		$profiles = [];
+		foreach ($userIds as $userId) {
+			if (isset($this->profiles[$userId])) {
+				$profiles[$userId] = $this->profiles[$userId];
+			}
+		}
+
+		return $profiles;
 	}
 
 	public function put(LocalActorProfile $profile): void
