@@ -210,6 +210,11 @@ final class MastodonAccounts
 			? []
 			: $this->presenter->remoteStatuses(array_values($toProject), $viewerId);
 
+		$boostAccounts = $this->presenter->actorAccountsFor(array_map(
+			static fn (array $job): string => $job['boost'][0]->actorId,
+			array_values(array_filter($jobs, static fn (array $job): bool => isset($job['boost']))),
+		));
+
 		$result = [];
 		foreach ($jobs as $job) {
 			if (isset($job['boost'])) {
@@ -219,6 +224,7 @@ final class MastodonAccounts
 					$result[] = $this->presenter->remoteBoostStatus(
 						$remote,
 						$this->support->withRemotePoll($original, $object, $viewerId),
+						$boostAccounts[$remote->actorId] ?? null,
 					);
 				}
 				continue;

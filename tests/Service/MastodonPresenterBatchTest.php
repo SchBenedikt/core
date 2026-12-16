@@ -36,6 +36,8 @@ use AlohaSocial\Core\Platform\Config\ArrayConfig;
 use AlohaSocial\Core\Platform\Storage\InMemoryBlobStore;
 use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
 use AlohaSocial\Core\Jobs\InMemoryJobQueue;
+use AlohaSocial\Core\Tests\Support\CountingBatchProfileProvider;
+use AlohaSocial\Core\Tests\Support\CountingProfileProvider;
 use AlohaSocial\Core\Tests\Support\SequenceIdGenerator;
 use AlohaSocial\Core\Service\InstanceInfo;
 use AlohaSocial\Core\Service\LinkCard\LinkCardService;
@@ -579,59 +581,7 @@ final class CountingAttachmentRepository implements AttachmentRepository
 	}
 }
 
-/** @internal Profile provider that counts account projections. */
-final class CountingProfileProvider implements LocalActorProfileProvider
-{
-	public int $calls = 0;
 
-	public function __construct(private readonly InMemoryLocalActorProfileProvider $inner)
-	{
-	}
-
-	public function resetCounts(): void
-	{
-		$this->calls = 0;
-	}
-
-	public function profile(string $userId): ?LocalActorProfile
-	{
-		++$this->calls;
-
-		return $this->inner->profile($userId);
-	}
-}
-
-/** @internal Batch-capable profile provider that counts singular vs batch profile reads. */
-final class CountingBatchProfileProvider implements LocalActorProfileProvider, BatchLocalActorProfiles
-{
-	public int $profileCalls = 0;
-
-	public int $batchCalls = 0;
-
-	public function __construct(private readonly InMemoryLocalActorProfileProvider $inner)
-	{
-	}
-
-	public function resetCounts(): void
-	{
-		$this->profileCalls = 0;
-		$this->batchCalls = 0;
-	}
-
-	public function profile(string $userId): ?LocalActorProfile
-	{
-		++$this->profileCalls;
-
-		return $this->inner->profile($userId);
-	}
-
-	public function profilesForUsers(array $userIds): array
-	{
-		++$this->batchCalls;
-
-		return $this->inner->profilesForUsers($userIds);
-	}
-}
 
 /** @internal Emoji catalog that counts singular finds vs whole-catalog loads. */
 final class CountingEmojiCatalog implements EmojiCatalog

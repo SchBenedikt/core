@@ -164,6 +164,15 @@ final class MastodonPresenter
 	 * @param list<string> $actorIds
 	 * @return array<string, array<string, mixed>> keyed by actor id/href
 	 */
+	public function actorAccountsFor(array $actorIds): array
+	{
+		return $this->accountsByActorId($actorIds);
+	}
+
+	/**
+	 * @param list<string> $actorIds
+	 * @return array<string, array<string, mixed>> keyed by actor id/href
+	 */
 	private function accountsByActorId(array $actorIds): array
 	{
 		$actorIds = array_values(array_unique($actorIds));
