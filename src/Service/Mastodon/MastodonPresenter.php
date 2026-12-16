@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Service\Mastodon;
 
 use AlohaSocial\Core\Domain\Account\FeaturedTag;
 use AlohaSocial\Core\Domain\Federation\LocalActorDirectory;
+use AlohaSocial\Core\Domain\Federation\BatchLocalActorProfiles;
 use AlohaSocial\Core\Domain\Federation\LocalActorProfile;
 use AlohaSocial\Core\Domain\Federation\LocalActorProfileProvider;
 use AlohaSocial\Core\Domain\Federation\RemoteEmojiRepository;
@@ -97,10 +98,12 @@ final class MastodonPresenter
 	/**
 	 * @return array<string, mixed>
 	 */
-	public function account(string $userId, ?int $followersCount = null, ?int $followingCount = null): array
+	public function account(string $userId, ?int $followersCount = null, ?int $followingCount = null, ?LocalActorProfile $profile = null, bool $profileLoaded = false): array
 	{
 		$url = $this->baseUrl() . '/@' . rawurlencode($userId);
-		$profile = $this->profiles?->profile($userId);
+		if (!$profileLoaded) {
+			$profile = $this->profiles?->profile($userId);
+		}
 
 		return $this->accountShape(
 			$userId,
@@ -134,6 +137,9 @@ final class MastodonPresenter
 	{
 		$userIds = array_values(array_unique($userIds));
 		$counts = $userIds === [] ? [] : ($this->relationships?->countsForUsers($userIds) ?? []);
+		$profiles = $this->profiles instanceof BatchLocalActorProfiles
+			? $this->profiles->profilesForUsers($userIds)
+			: null;
 
 		$accounts = [];
 		foreach ($userIds as $userId) {
@@ -141,6 +147,8 @@ final class MastodonPresenter
 				$userId,
 				$counts[$userId]['followers'] ?? null,
 				$counts[$userId]['following'] ?? null,
+				$profiles[$userId] ?? null,
+				$profiles !== null,
 			);
 		}
 
@@ -169,12 +177,15 @@ final class MastodonPresenter
 			}
 		}
 		$counts = $localIds === [] ? [] : ($this->relationships?->countsForUsers(array_keys($localIds)) ?? []);
+		$profiles = $this->profiles instanceof BatchLocalActorProfiles && $localIds !== []
+			? $this->profiles->profilesForUsers(array_keys($localIds))
+			: null;
 
 		$accounts = [];
 		foreach ($actorIds as $actorId) {
 			$localId = $localIdByActorId[$actorId];
 			$accounts[$actorId] = $localId !== null
-				? $this->account($localId, $counts[$localId]['followers'] ?? null, $counts[$localId]['following'] ?? null)
+				? $this->account($localId, $counts[$localId]['followers'] ?? null, $counts[$localId]['following'] ?? null, $profiles[$localId] ?? null, $profiles !== null)
 				: $this->actorAccount($actorId);
 		}
 

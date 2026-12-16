@@ -20,6 +20,7 @@ use AlohaSocial\Core\Domain\Emoji\CustomEmoji;
 use AlohaSocial\Core\Domain\Emoji\EmojiCatalog;
 use AlohaSocial\Core\Domain\Emoji\InMemoryEmojiCatalog;
 use AlohaSocial\Core\Domain\Federation\InMemoryActorDirectory;
+use AlohaSocial\Core\Domain\Federation\BatchLocalActorProfiles;
 use AlohaSocial\Core\Domain\Federation\InMemoryLocalActorProfileProvider;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
 use AlohaSocial\Core\Domain\Federation\RemotePostKind;
@@ -389,6 +390,59 @@ final class MastodonPresenterBatchTest extends TestCase
 		self::assertSame(1, $catalog->allCalls, 'statuses() must load the emoji catalog once for the page');
 	}
 
+	public function testStatusesLoadsProfilesInOneBatchWhenProviderSupportsIt(): void
+	{
+		$inner = new InMemoryLocalActorProfileProvider();
+		$now = Time::parse('2026-11-11T10:00:00Z');
+		$inner->put(new LocalActorProfile(
+			userId: 'alice',
+			displayName: 'Alice A.',
+			summary: '',
+			avatarUrl: null,
+			headerUrl: null,
+			attachmentUrls: [],
+			fields: [],
+			locked: false,
+			hideCollections: false,
+			updatedAt: $now,
+			createdAt: $now,
+		));
+		$profiles = new CountingBatchProfileProvider($inner);
+		$config = new ArrayConfig([
+			InstanceInfo::CONFIG_APP => [
+				'instance.url' => 'https://social.example',
+				'instance.name' => 'Aloha Social',
+			],
+		]);
+		$posts = new InMemoryPostRepository();
+		$presenter = new MastodonPresenter(
+			new InstanceInfo($config),
+			new ActivityFactory($config),
+			posts: $posts,
+			profiles: $profiles,
+		);
+		$page = [];
+		foreach ([['p1', 'alice'], ['p2', 'alice'], ['p3', 'bob']] as [$postId, $authorId]) {
+			$post = new Post(
+				id: $postId,
+				authorId: $authorId,
+				content: 'post ' . $postId,
+				visibility: Visibility::Public,
+				publishedAt: $now,
+			);
+			$posts->insert($post);
+			$page[] = $post;
+		}
+
+		$profiles->resetCounts();
+		$statuses = $presenter->statuses($page);
+
+		self::assertSame('Alice A.', $statuses[0]['account']['display_name']);
+		self::assertSame('bob', $statuses[2]['account']['display_name']);
+		self::assertSame(0, $profiles->profileCalls, 'statuses() must not resolve profiles per author when the provider batches');
+		self::assertSame(1, $profiles->batchCalls, 'statuses() must load the page profiles in one batch');
+	}
+
 	public function testBoostStatusesMatchesSingularBoostStatus(): void
 	{
 		['presenter' => $presenter, 'posts' => $posts] = $this->batchWorld();
@@ -544,6 +598,38 @@ final class CountingProfileProvider implements LocalActorProfileProvider
 		++$this->calls;
 
 		return $this->inner->profile($userId);
+	}
+}
+
+/** @internal Batch-capable profile provider that counts singular vs batch profile reads. */
+final class CountingBatchProfileProvider implements LocalActorProfileProvider, BatchLocalActorProfiles
+{
+	public int $profileCalls = 0;
+
+	public int $batchCalls = 0;
+
+	public function __construct(private readonly InMemoryLocalActorProfileProvider $inner)
+	{
+	}
+
+	public function resetCounts(): void
+	{
+		$this->profileCalls = 0;
+		$this->batchCalls = 0;
+	}
+
+	public function profile(string $userId): ?LocalActorProfile
+	{
+		++$this->profileCalls;
+
+		return $this->inner->profile($userId);
+	}
+
+	public function profilesForUsers(array $userIds): array
+	{
+		++$this->batchCalls;
+
+		return $this->inner->profilesForUsers($userIds);
 	}
 }
 
