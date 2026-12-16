@@ -87,11 +87,27 @@ final class MastodonNotifications
 		}
 		$localById = $postIds === [] ? [] : $this->posts->findMany(array_keys($postIds));
 
+		// Local targets present once for the whole page instead of through
+		// the singular projection per notification. Deleted locals stay on
+		// the Post path so the remote fallback below still runs for them.
+		$presentable = [];
+		foreach ($localById as $post) {
+			if (!$post->isDeleted()) {
+				$presentable[$post->id] = $post;
+			}
+		}
+		$presentedById = [];
+		if ($presentable !== []) {
+			foreach ($this->presenter->statuses(array_values($presentable), $userId, filterAiHidden: false) as $presented) {
+				$presentedById[(string) $presented['id']] = $presented;
+			}
+		}
+
 		return array_map(
 			fn (Notification $notification): array => $this->presentNotification(
 				$notification,
 				$userId,
-				$localById[$notification->postId ?? ''] ?? null,
+				$presentedById[$notification->postId ?? ''] ?? ($localById[$notification->postId ?? ''] ?? null),
 				true,
 			),
 			$notifications,
@@ -171,6 +187,34 @@ final class MastodonNotifications
 
 		$statusEntities = [];
 		$sampleActorIds = [];
+
+		// Group target statuses present once for the envelope instead of
+		// through the singular projection per group; misses (remote or
+		// deleted targets) keep the per-group resolution below.
+		$targetPostIds = [];
+		foreach ($groups as $members) {
+			$newest = $members[0];
+			if ($newest->postId !== null
+				&& in_array($newest->type, [NotificationType::Favourite, NotificationType::Reblog, NotificationType::Mention], true)
+			) {
+				$targetPostIds[$newest->postId] = true;
+			}
+		}
+		$presentedTargets = [];
+		if ($targetPostIds !== []) {
+			$presentable = [];
+			foreach ($this->posts->findMany(array_keys($targetPostIds)) as $post) {
+				if (!$post->isDeleted()) {
+					$presentable[$post->id] = $post;
+				}
+			}
+			if ($presentable !== []) {
+				foreach ($this->presenter->statuses(array_values($presentable), $userId, filterAiHidden: false) as $presented) {
+					$presentedTargets[(string) $presented['id']] = $presented;
+				}
+			}
+		}
+
 		foreach ($groups as $key => $members) {
 			$newest = $members[0];
 			$sampleIds = [];
@@ -201,7 +245,7 @@ final class MastodonNotifications
 				&& in_array($newest->type, [NotificationType::Favourite, NotificationType::Reblog, NotificationType::Mention], true)
 			) {
 				$group['status_id'] = $newest->postId;
-				$status = $this->notificationStatusEntity($newest, $userId);
+				$status = $presentedTargets[$newest->postId] ?? $this->notificationStatusEntity($newest, $userId);
 				if ($status !== null) {
 					$statusEntities[$status['id'] ?? $newest->postId] = $status;
 				}
@@ -451,8 +495,11 @@ final class MastodonNotifications
 		return $this->presentNotification($notification, $userId);
 	}
 
-	/** @return array<string, mixed> */
-	private function presentNotification(Notification $notification, string $userId, ?Post $localStatus = null, bool $localResolved = false): array
+	/**
+	 * @param Post|array<string, mixed>|null $localStatus local post or its precomputed presenter projection
+	 * @return array<string, mixed>
+	 */
+	private function presentNotification(Notification $notification, string $userId, Post|array|null $localStatus = null, bool $localResolved = false): array
 	{
 		return $this->presenter->notification(
 			$notification,
@@ -464,10 +511,14 @@ final class MastodonNotifications
 	 * The status projection attached to a notification, or null when the
 	 * target is gone or not visible to the recipient.
 	 *
+	 * @param Post|array<string, mixed>|null $localStatus local post or its precomputed presenter projection
 	 * @return Post|array<string, mixed>|null
 	 */
-	private function notificationStatus(Notification $notification, string $userId, ?Post $localStatus = null, bool $localResolved = false): Post|array|null
+	private function notificationStatus(Notification $notification, string $userId, Post|array|null $localStatus = null, bool $localResolved = false): Post|array|null
 	{
+		if (is_array($localStatus)) {
+			return $localStatus;
+		}
 		$status = $localResolved
 			? $localStatus
 			: ($notification->postId === null ? null : $this->posts->find($notification->postId));
