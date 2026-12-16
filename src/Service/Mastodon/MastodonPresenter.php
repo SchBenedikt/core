@@ -193,6 +193,8 @@ final class MastodonPresenter
 		bool $parentAuthorLoaded = false,
 		?array $precomputedAccount = null,
 		?bool $pinned = null,
+		?string $linkCardImageUrl = null,
+		bool $linkCardImageLoaded = false,
 	): array {
 		$attachments = [];
 		$presented = $presentedAttachments ?? ($this->media === null ? [] : ($this->media->presentPost($post)['attachments'] ?? []));
@@ -233,7 +235,7 @@ final class MastodonPresenter
 			'mentions' => $this->mentions($post),
 			'tags' => $this->tags($post->content),
 			'emojis' => $this->emojis?->forContent($post->content) ?? [],
-			'card' => $this->statusCard($post, $linkCard, $linkCardLoaded),
+			'card' => $this->statusCard($post, $linkCard, $linkCardLoaded, $linkCardImageUrl, $linkCardImageLoaded),
 			'poll' => $this->poll($post, $viewerId, $viewerVote, $viewerVoteLoaded),
 			'quote' => $this->quote($post, $viewerId),
 			'favourited' => $favourited
@@ -488,6 +490,15 @@ final class MastodonPresenter
 				$pinnedByAuthor[$authorId][$pin->postId] = true;
 			}
 		}
+		$cardImageIds = [];
+		foreach ($linkCards as $card) {
+			if ($card->imageAttachmentId !== null) {
+				$cardImageIds[$card->imageAttachmentId] = true;
+			}
+		}
+		$cardImages = $this->media === null || $cardImageIds === []
+			? []
+			: $this->media->presentAttachments(array_keys($cardImageIds));
 
 		$result = [];
 		foreach ($posts as $post) {
@@ -510,6 +521,10 @@ final class MastodonPresenter
 				$this->posts !== null,
 				$accounts[$post->authorId] ?? null,
 				isset($pinnedByAuthor[$post->authorId][$post->id]),
+				isset($linkCards[$post->id]) && $linkCards[$post->id]->imageAttachmentId !== null
+					? ($cardImages[$linkCards[$post->id]->imageAttachmentId]['url'] ?? null)
+					: null,
+				$this->media !== null,
 			);
 		}
 
@@ -570,7 +585,7 @@ final class MastodonPresenter
 	 *
 	 * @return array<string, mixed>|null
 	 */
-	private function statusCard(Post $post, ?LinkCard $linkCard, bool $loaded): ?array
+	private function statusCard(Post $post, ?LinkCard $linkCard, bool $loaded, ?string $linkCardImageUrl = null, bool $linkCardImageLoaded = false): ?array
 	{
 		$card = $loaded ? $linkCard : $this->linkCards?->cardForPost($post);
 		if ($card === null) {
@@ -578,7 +593,9 @@ final class MastodonPresenter
 		}
 
 		$image = null;
-		if ($card->imageAttachmentId !== null && $this->media !== null) {
+		if ($linkCardImageLoaded) {
+			$image = $linkCardImageUrl;
+		} elseif ($card->imageAttachmentId !== null && $this->media !== null) {
 			$attachment = $this->media->find($card->imageAttachmentId);
 			if ($attachment !== null) {
 				$image = $this->media->present($attachment)['url'] ?? null;
@@ -1176,9 +1193,10 @@ final class MastodonPresenter
 	 * own projection reports them.
 	 *
 	 * @param array<string, mixed>|null $originalStatus precomputed status() projection for the boosted post
+	 * @param array<string, mixed>|null $precomputedAccount precomputed account() projection for the booster
 	 * @return array<string, mixed>
 	 */
-	public function boostStatus(Boost $boost, Post $post, ?string $viewerId = null, ?array $originalStatus = null): array
+	public function boostStatus(Boost $boost, Post $post, ?string $viewerId = null, ?array $originalStatus = null, ?array $precomputedAccount = null, ?bool $muted = null): array
 	{
 		$original = $originalStatus ?? $this->status($post, $viewerId);
 
@@ -1197,16 +1215,63 @@ final class MastodonPresenter
 			'favourites_count' => 0,
 			'content' => '',
 			'reblog' => $original,
-			'account' => $this->account($boost->userId),
+			'account' => $precomputedAccount ?? $this->account($boost->userId),
 			'media_attachments' => [],
 			'mentions' => [],
 			'poll' => null,
 			'favourited' => false,
 			'reblogged' => false,
 			'bookmarked' => false,
-			'muted' => $viewerId !== null
-				&& ($this->mutes?->isMuted($viewerId, $boost->userId) ?? false),
+			'muted' => $muted ?? ($viewerId !== null
+				&& ($this->mutes?->isMuted($viewerId, $boost->userId) ?? false)),
 		]);
+	}
+
+	/**
+	 * Batched {@see boostStatus()} for a page of boost entries: boosted
+	 * originals present once through statuses(), booster accounts once per
+	 * unique booster, and the viewer's mute set loads once instead of per
+	 * boost.
+	 *
+	 * @param list<array{0: Boost, 1: Post}> $pairs
+	 * @return array<string, array<string, mixed>> keyed by boost id
+	 */
+	public function boostStatuses(array $pairs, ?string $viewerId = null): array
+	{
+		if ($pairs === []) {
+			return [];
+		}
+
+		$targets = [];
+		foreach ($pairs as [$boost, $post]) {
+			$targets[$post->id] = $post;
+		}
+		$presented = [];
+		foreach ($this->statuses(array_values($targets), $viewerId, filterAiHidden: false) as $status) {
+			$presented[(string) $status['id']] = $status;
+		}
+
+		$accounts = [];
+		foreach ($pairs as [$boost, $post]) {
+			$accounts[$boost->userId] ??= $this->account($boost->userId);
+		}
+		$muted = $viewerId === null
+			? []
+			: array_fill_keys($this->mutes?->actorIds($viewerId) ?? [], true);
+
+		$result = [];
+		foreach ($pairs as [$boost, $post]) {
+			$result[$boost->id] = $this->boostStatus(
+				$boost,
+				$post,
+				$viewerId,
+				$presented[$post->id] ?? null,
+				$accounts[$boost->userId],
+				isset($muted[$boost->userId]),
+			);
+		}
+
+		return $result;
 	}
 
 	/**
