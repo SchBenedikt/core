@@ -178,18 +178,29 @@ final class MastodonStatuses
 		$this->support->requireEnabled();
 		$post = $this->support->visiblePost($postId, $viewerId);
 
+		$boosts = $this->boosts?->forPost($post->id) ?? [];
+		$localAccounts = $this->presenter->accountsForUsers(array_map(
+			static fn ($boost): string => $boost->userId,
+			$boosts,
+		));
+
 		$entries = [];
-		foreach ($this->boosts?->forPost($post->id) ?? [] as $boost) {
+		foreach ($boosts as $boost) {
 			$entries[] = [
-				'account' => $this->presenter->account($boost->userId),
+				'account' => $localAccounts[$boost->userId] ?? $this->presenter->account($boost->userId),
 				'at' => $boost->createdAt,
 			];
 		}
 
 		$objectId = $this->support->baseUrl() . '/api/v1/posts/' . $post->id;
-		foreach ($this->remotePosts?->boostsForObject($objectId) ?? [] as $remote) {
+		$remotes = $this->remotePosts?->boostsForObject($objectId) ?? [];
+		$remoteAccounts = $this->presenter->actorAccountsFor(array_map(
+			static fn ($remote): string => $remote->actorId,
+			$remotes,
+		));
+		foreach ($remotes as $remote) {
 			$entries[] = [
-				'account' => $this->presenter->actorAccount($remote->actorId),
+				'account' => $remoteAccounts[$remote->actorId] ?? $this->presenter->actorAccount($remote->actorId),
 				'at' => $remote->publishedAt,
 			];
 		}
@@ -230,17 +241,28 @@ final class MastodonStatuses
 		// entries past the first merged chunk when a cursor skips ahead.
 		$cap = max(100, $this->support->clamp($limit) * 4);
 
+		$favourites = $this->favourites?->forPost($post->id, $cap) ?? [];
+		$localAccounts = $this->presenter->accountsForUsers(array_map(
+			static fn ($favourite): string => $favourite->userId,
+			$favourites,
+		));
+
 		$entries = [];
-		foreach ($this->favourites?->forPost($post->id, $cap) ?? [] as $favourite) {
+		foreach ($favourites as $favourite) {
 			$entries[] = [
-				'account' => $this->presenter->account($favourite->userId),
+				'account' => $localAccounts[$favourite->userId] ?? $this->presenter->account($favourite->userId),
 				'at' => $favourite->createdAt,
 			];
 		}
 
-		foreach ($this->reactionStore?->likesForPost($post->id, $cap) ?? [] as $reaction) {
+		$reactions = $this->reactionStore?->likesForPost($post->id, $cap) ?? [];
+		$remoteAccounts = $this->presenter->actorAccountsFor(array_map(
+			static fn ($reaction): string => $reaction->subjectId,
+			$reactions,
+		));
+		foreach ($reactions as $reaction) {
 			$entries[] = [
-				'account' => $this->presenter->actorAccount($reaction->subjectId),
+				'account' => $remoteAccounts[$reaction->subjectId] ?? $this->presenter->actorAccount($reaction->subjectId),
 				'at' => $reaction->createdAt,
 			];
 		}

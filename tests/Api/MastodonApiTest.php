@@ -77,6 +77,7 @@ use AlohaSocial\Core\Service\InstanceInfo;
 use AlohaSocial\Core\Service\Mastodon\MastodonApiConfig;
 use AlohaSocial\Core\Service\MuteService;
 use AlohaSocial\Core\Support\Time;
+use AlohaSocial\Core\Tests\Support\CountingBatchProfileProvider;
 use AlohaSocial\Core\Tests\Support\CountingFavouriteRepository;
 use AlohaSocial\Core\Tests\Support\FailingNotificationRepository;
 use AlohaSocial\Core\Tests\Support\FakeHttpClient;
@@ -2038,6 +2039,35 @@ final class MastodonApiTest extends TestCase
 		}
 		self::assertSame(0, $favourites->countForPostCalls, 'notification presentation must not count favourites per notification');
 		self::assertSame(1, $favourites->countsForPostsCalls, 'notification presentation must count favourites in one batch');
+	}
+
+	public function testFavouritedByProjectsAccountsInOneBatch(): void
+	{
+		$profiles = new CountingBatchProfileProvider(new InMemoryLocalActorProfileProvider());
+		$app = $this->app(
+			actors: ['alice', 'bob', 'carol', 'dave'],
+			localProfiles: $profiles,
+		);
+		$status = $this->createStatus($app, ['status' => 'favourite batch'], userId: 'bob')->decodedBody();
+		foreach (['alice', 'carol', 'dave'] as $actor) {
+			self::assertSame(200, $this->favourite($app, $status['id'], userId: $actor)->status);
+		}
+
+		$profiles->resetCounts();
+		$response = $app->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/statuses/' . rawurlencode((string) $status['id']) . '/favourited_by',
+			userId: 'bob',
+			scopes: ['read:statuses'],
+		));
+		self::assertSame(200, $response->status, $response->body);
+		$accounts = $response->decodedBody();
+		self::assertCount(3, $accounts);
+		$ids = array_column($accounts, 'id');
+		sort($ids);
+		self::assertSame(['alice', 'carol', 'dave'], $ids);
+		self::assertSame(0, $profiles->profileCalls, 'favourited_by must not resolve profiles per account');
+		self::assertSame(1, $profiles->batchCalls, 'favourited_by must load profiles in one batch');
 	}
 
 	public function testFavouriteCreatesOneNotificationForTheAuthorAndSurvivesUnfavourite(): void
