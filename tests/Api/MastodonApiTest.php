@@ -55,6 +55,7 @@ use AlohaSocial\Core\Domain\Post\Boost;
 use AlohaSocial\Core\Domain\Post\BoostRepository;
 use AlohaSocial\Core\Domain\Post\TimelineCursor;
 use DateTimeImmutable;
+use AlohaSocial\Core\Domain\Post\Favourite;
 use AlohaSocial\Core\Domain\Post\FavouriteRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryBookmarkRepository;
 use AlohaSocial\Core\Domain\Post\InMemoryBoostRepository;
@@ -4207,6 +4208,75 @@ final class MastodonApiTest extends TestCase
 		self::assertSame(1, $boosts->batchCalls, 'home classification must load the page boosts in one batch');
 	}
 
+	public function testHomeTimelineCountsFavouritesInOneBatch(): void
+	{
+		$favourites = new CountingFavouriteRepository();
+		$app = $this->app(favourites: $favourites, actors: ['alice', 'bob']);
+
+		for ($index = 0; $index < 3; ++$index) {
+			$this->clock->advance(1);
+			$this->createStatus($app, ['status' => 'counted ' . $index], userId: 'bob');
+		}
+		$this->followAccount($app, 'bob', userId: 'alice');
+
+		$favourites->resetCounts();
+		$home = $app->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/timelines/home',
+			query: ['limit' => '3'],
+			userId: 'alice',
+			scopes: ['read:statuses'],
+		));
+		self::assertSame(200, $home->status, $home->body);
+		$body = $home->decodedBody();
+		self::assertCount(3, $body['posts'] ?? $body);
+		self::assertSame(0, $favourites->countForPostCalls, 'home presentation must not count favourites per entry');
+		self::assertSame(1, $favourites->countsForPostsCalls, 'home presentation must count favourites in one batch');
+	}
+
+	public function testPublicTimelineFavouritesCountIncludesInboundRemoteLikes(): void
+	{
+		$app = $this->app(actors: ['alice', 'bob']);
+		$status = $this->createStatus($app, ['status' => 'liked remotely'], userId: 'alice')->decodedBody();
+		self::assertNotNull($app->reactions);
+
+		$actor = new RemoteActor(
+			actorId: 'https://remote.example/users/carol',
+			keyId: 'https://remote.example/users/carol#main-key',
+			inboxUrl: 'https://remote.example/users/carol/inbox',
+			publicKeyPem: 'test-public-key',
+		);
+		$app->reactions->receiveLike($actor, [
+			'id' => 'https://remote.example/activities/like-batch-1',
+			'type' => 'Like',
+			'actor' => $actor->actorId,
+			'object' => $status['uri'],
+		]);
+
+		// Anonymous reads: a signed-in reader without an explicit opt-in
+		// gets zeroed counts by design (hide_counts defaults to true).
+		$detail = $app->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/statuses/' . rawurlencode((string) $status['id']),
+		));
+		self::assertSame(200, $detail->status, $detail->body);
+		self::assertSame(1, $detail->decodedBody()['favourites_count'], 'the detail projection counts inbound remote likes');
+
+		$public = $app->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/timelines/public',
+		));
+		self::assertSame(200, $public->status, $public->body);
+		$row = null;
+		foreach ($public->decodedBody() as $candidate) {
+			if (($candidate['id'] ?? null) === $status['id']) {
+				$row = $candidate;
+			}
+		}
+		self::assertNotNull($row);
+		self::assertSame(1, $row['favourites_count'], 'the list projection must count inbound remote likes exactly like the detail projection');
+	}
+
 	public function testHomeTimelineFillsPastRecentBoostsOfBlockedLocalAuthors(): void
 	{
 		$app = $this->app(actors: ['alice', 'bob', 'carol', 'dave']);
@@ -6599,5 +6669,65 @@ final class CountingBoostRepository implements BoostRepository, BatchBoostLookup
 	public function timelineForUsers(array $userIds, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
 	{
 		return $this->inner->timelineForUsers($userIds, $limit, $before);
+	}
+}
+
+/** @internal Delegating favourite repository that counts per-post vs batch counts. */
+final class CountingFavouriteRepository implements FavouriteRepository
+{
+	public int $countForPostCalls = 0;
+
+	public int $countsForPostsCalls = 0;
+
+	private readonly InMemoryFavouriteRepository $inner;
+
+	public function __construct()
+	{
+		$this->inner = new InMemoryFavouriteRepository();
+	}
+
+	public function resetCounts(): void
+	{
+		$this->countForPostCalls = 0;
+		$this->countsForPostsCalls = 0;
+	}
+
+	public function insert(Favourite $favourite): void
+	{
+		$this->inner->insert($favourite);
+	}
+
+	public function remove(string $userId, string $postId): bool
+	{
+		return $this->inner->remove($userId, $postId);
+	}
+
+	public function exists(string $userId, string $postId): bool
+	{
+		return $this->inner->exists($userId, $postId);
+	}
+
+	public function countForPost(string $postId): int
+	{
+		++$this->countForPostCalls;
+
+		return $this->inner->countForPost($postId);
+	}
+
+	public function countsForPosts(array $postIds): array
+	{
+		++$this->countsForPostsCalls;
+
+		return $this->inner->countsForPosts($postIds);
+	}
+
+	public function existsForPosts(string $userId, array $postIds): array
+	{
+		return $this->inner->existsForPosts($userId, $postIds);
+	}
+
+	public function forPost(string $postId, int $limit, DateTimeImmutable|TimelineCursor|null $before = null): array
+	{
+		return $this->inner->forPost($postId, $limit, $before);
 	}
 }

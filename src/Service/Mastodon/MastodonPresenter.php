@@ -410,9 +410,9 @@ final class MastodonPresenter
 	 *
 	 * @return list<array<string, mixed>>
 	 */
-	public function statuses(array $posts, ?string $viewerId = null): array
+	public function statuses(array $posts, ?string $viewerId = null, bool $filterAiHidden = true): array
 	{
-		if ($this->hidesAi($viewerId) && $this->aiContent !== null) {
+		if ($filterAiHidden && $this->hidesAi($viewerId) && $this->aiContent !== null) {
 			$posts = array_values(array_filter(
 				$posts,
 				fn (Post $post): bool => !$this->aiContent->isAiGenerated($post->content),
@@ -420,7 +420,12 @@ final class MastodonPresenter
 		}
 
 		$postIds = array_map(static fn (Post $post): string => $post->id, $posts);
-		$counts = $this->favourites?->countsForPosts($postIds) ?? [];
+		// The count mirrors status(): local favourites plus inbound remote
+		// likes when the reaction service is wired, so list and detail
+		// projections cannot disagree.
+		$counts = $this->reactions !== null
+			? $this->reactions->favouritesCountsForPosts($postIds)
+			: ($this->favourites?->countsForPosts($postIds) ?? []);
 		$favourited = $viewerId === null
 			? []
 			: ($this->favourites?->existsForPosts($viewerId, $postIds) ?? []);
@@ -1128,11 +1133,12 @@ final class MastodonPresenter
 	 * under `reblog`. Counts on the wrapper are zero, exactly as Mastodon's
 	 * own projection reports them.
 	 *
+	 * @param array<string, mixed>|null $originalStatus precomputed status() projection for the boosted post
 	 * @return array<string, mixed>
 	 */
-	public function boostStatus(Boost $boost, Post $post, ?string $viewerId = null): array
+	public function boostStatus(Boost $boost, Post $post, ?string $viewerId = null, ?array $originalStatus = null): array
 	{
-		$original = $this->status($post, $viewerId);
+		$original = $originalStatus ?? $this->status($post, $viewerId);
 
 		return array_merge($original, [
 			'id' => $boost->id,

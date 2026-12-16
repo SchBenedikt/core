@@ -294,16 +294,39 @@ final class MastodonTimelines
 			? []
 			: $this->presenter->remoteStatuses(array_values($remoteToProject), $userId);
 
+		// Local posts (direct entries and boost targets) present in one
+		// batched pass so counts and viewer flags load per page, not per
+		// entry. The AI-hide filter stays off here: this loop historically
+		// presented through the singular projection, which never filtered
+		// list entries by that preference.
+		$localToPresent = [];
+		foreach ($jobs as $job) {
+			if (isset($job['local'])) {
+				$localToPresent[$job['local']->id] = $job['local'];
+			} elseif (isset($job['boost'])) {
+				$localToPresent[$job['boost'][1]->id] = $job['boost'][1];
+			}
+		}
+		$localStatuses = [];
+		if ($localToPresent !== []) {
+			foreach ($this->presenter->statuses(array_values($localToPresent), $userId, filterAiHidden: false) as $presented) {
+				$localStatuses[(string) $presented['id']] = $presented;
+			}
+		}
+
 		$statuses = [];
 		foreach ($jobs as $job) {
 			if (isset($job['boost'])) {
 				[$boost, $post] = $job['boost'];
-				$statuses[] = $this->presenter->boostStatus($boost, $post, $userId);
+				$statuses[] = $this->presenter->boostStatus($boost, $post, $userId, $localStatuses[$post->id] ?? null);
 				continue;
 			}
 
 			if (isset($job['local'])) {
-				$statuses[] = $this->presenter->status($job['local'], $userId);
+				$status = $localStatuses[$job['local']->id] ?? null;
+				if ($status !== null) {
+					$statuses[] = $status;
+				}
 				continue;
 			}
 
