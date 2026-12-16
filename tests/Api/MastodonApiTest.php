@@ -2015,6 +2015,31 @@ final class MastodonApiTest extends TestCase
 		self::assertSame(0, $againUnfavourite->decodedBody()['favourites_count']);
 	}
 
+	public function testNotificationsPresentLocalStatusesInOneBatch(): void
+	{
+		$favourites = new CountingFavouriteRepository();
+		$app = $this->app(favourites: $favourites, actors: ['alice', 'bob', 'carol', 'dave']);
+		$this->showCounts($app, 'bob');
+		$status = $this->createStatus($app, ['status' => 'notify batch'], userId: 'bob')->decodedBody();
+
+		foreach (['alice', 'carol', 'dave'] as $actor) {
+			$favourited = $this->favourite($app, $status['id'], userId: $actor);
+			self::assertSame(200, $favourited->status, $favourited->body);
+		}
+
+		$favourites->resetCounts();
+		$notifications = $this->notifications($app, userId: 'bob');
+		self::assertSame(200, $notifications->status, $notifications->body);
+		$body = $notifications->decodedBody();
+		self::assertCount(3, $body);
+		foreach ($body as $notification) {
+			self::assertSame($status['id'], $notification['status']['id']);
+			self::assertSame(3, $notification['status']['favourites_count']);
+		}
+		self::assertSame(0, $favourites->countForPostCalls, 'notification presentation must not count favourites per notification');
+		self::assertSame(1, $favourites->countsForPostsCalls, 'notification presentation must count favourites in one batch');
+	}
+
 	public function testFavouriteCreatesOneNotificationForTheAuthorAndSurvivesUnfavourite(): void
 	{
 		$app = $this->app(actors: ['alice', 'bob']);
