@@ -408,6 +408,49 @@ final class AtprotoSyncServiceTest extends TestCase
 		self::assertSame(3, $checkpoint?->lastSequence);
 	}
 
+	public function testAMalformedRecordDoesNotBlockThePageOrTheCheckpoint(): void
+	{
+		// A collaborator rejecting one event with InvalidArgumentException
+		// must count that event conflicted, not abort the whole page.
+		$policy = new class () implements \AlohaSocial\Core\Domain\Atproto\AtprotoModerationPolicy {
+			public function allowsAuthor(string $did): bool
+			{
+				return true;
+			}
+
+			public function allowsLabel(AtprotoLabel $label): bool
+			{
+				throw new \InvalidArgumentException('label value rejected');
+			}
+		};
+		$service = $this->service($policy);
+		$labelled = new AtprotoEvent(
+			'relay',
+			AtprotoEventKind::Record,
+			self::DID,
+			$this->at('2026-11-15T10:00:00Z'),
+			operation: AtprotoRecordOperation::Create,
+			collection: 'app.bsky.feed.post',
+			rkey: 'labelled',
+			cid: 'cid-labelled',
+			rev: '3klabelled',
+			sequence: 2,
+			record: $this->post('labelled post', '2026-11-15T10:00:00Z'),
+			labels: [new AtprotoLabel('spam', 'did:plc:labeler')],
+		);
+		$this->source->append([new AtprotoEventPage([
+			$this->accountEvent(1, 'alice.test'),
+			$labelled,
+			$this->postEvent('after', 3, $this->post('still applied', '2026-11-15T10:00:00Z')),
+		], 'cursor-3')]);
+
+		$result = $service->sync();
+
+		self::assertSame(1, $result->conflicted);
+		self::assertNotNull($this->store->record('relay', $this->uri('after')));
+		self::assertSame('cursor-3', $this->store->checkpoint('relay')?->cursor);
+	}
+
 	public function testASourceFailureMarksCachedPostsStaleWithoutHidingThem(): void
 	{
 		$service = $this->service();
