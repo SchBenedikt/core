@@ -16,7 +16,10 @@ use AlohaSocial\Core\Domain\Media\MediaProcessingState;
 use AlohaSocial\Core\Domain\LinkCard\InMemoryLinkCardRepository;
 use AlohaSocial\Core\Domain\LinkCard\LinkCard;
 use AlohaSocial\Core\Domain\Media\RemoteMediaSource;
+use AlohaSocial\Core\Domain\Federation\InMemoryActorDirectory;
 use AlohaSocial\Core\Domain\Federation\InMemoryLocalActorProfileProvider;
+use AlohaSocial\Core\Domain\Federation\RemotePost;
+use AlohaSocial\Core\Domain\Federation\RemotePostKind;
 use AlohaSocial\Core\Domain\Federation\LocalActorProfile;
 use AlohaSocial\Core\Domain\Federation\LocalActorProfileProvider;
 use AlohaSocial\Core\Domain\Post\Boost;
@@ -298,6 +301,50 @@ final class MastodonPresenterBatchTest extends TestCase
 		// Authors and mention recipients resolve once per unique user:
 		// alice (author) + bob + carol, instead of per status/mention.
 		self::assertSame(3, $profiles->calls);
+	}
+
+	public function testRemoteStatusesProjectsAccountsOncePerUniqueActor(): void
+	{
+		$profiles = new CountingProfileProvider(new InMemoryLocalActorProfileProvider());
+		$config = new ArrayConfig([
+			InstanceInfo::CONFIG_APP => [
+				'instance.url' => 'https://social.example',
+				'instance.name' => 'Aloha Social',
+			],
+		]);
+		$presenter = new MastodonPresenter(
+			new InstanceInfo($config),
+			new ActivityFactory($config),
+			localActors: new InMemoryActorDirectory(['alice', 'bob']),
+			profiles: $profiles,
+		);
+		$now = Time::parse('2026-11-11T10:00:00Z');
+		$mention = '<a href="https://social.example/@bob" class="mention">@bob</a>';
+		$page = [];
+		for ($index = 0; $index < 3; ++$index) {
+			$page[] = new RemotePost(
+				activityId: 'https://remote.example/activities/r' . $index,
+				objectId: 'https://remote.example/notes/r' . $index,
+				actorId: 'https://remote.example/users/alice-remote',
+				kind: RemotePostKind::Post,
+				content: 'hello ' . $mention,
+				contentWarning: null,
+				publishedAt: $now,
+				objectAuthorId: 'alice',
+				audience: Visibility::Public,
+			);
+		}
+
+		$profiles->resetCounts();
+		$statuses = array_values($presenter->remoteStatuses($page));
+
+		self::assertCount(3, $statuses);
+		self::assertSame('alice', $statuses[0]['account']['id']);
+		self::assertSame('bob', $statuses[0]['mentions'][0]['id']);
+		self::assertSame('bob', $statuses[2]['mentions'][0]['id']);
+		// One author projection + one mention projection for the page,
+		// instead of one per status and per mention occurrence.
+		self::assertSame(2, $profiles->calls);
 	}
 
 	public function testBoostStatusesMatchesSingularBoostStatus(): void
