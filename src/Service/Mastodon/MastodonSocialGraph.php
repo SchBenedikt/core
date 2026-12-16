@@ -226,16 +226,22 @@ final class MastodonSocialGraph
 			$sinceId ?? $minId,
 		);
 
+		$muteList = $mutes->forUser(
+			$userId,
+			$this->support->clampAccountList($limit),
+			$before,
+			$beforeActorId,
+			$after,
+			$afterActorId,
+		);
+		$accounts = $this->presenter->actorAccountsFor(array_map(
+			static fn (Mute $mute): string => $mute->actorId,
+			$muteList,
+		));
+
 		return array_map(
-			fn (Mute $mute): array => $this->presenter->actorAccount($mute->actorId),
-			$mutes->forUser(
-				$userId,
-				$this->support->clampAccountList($limit),
-				$before,
-				$beforeActorId,
-				$after,
-				$afterActorId,
-			),
+			fn (Mute $mute): array => $accounts[$mute->actorId] ?? $this->presenter->actorAccount($mute->actorId),
+			$muteList,
 		);
 	}
 
@@ -344,17 +350,23 @@ final class MastodonSocialGraph
 			[$after, $afterActor] = $this->blockCursor($userId, $since);
 		}
 
+		$blockList = $this->requireBlocks()->blocks(
+			$userId,
+			$this->support->clampAccountList($limit),
+			$before,
+			$beforeActor,
+			$after,
+			$afterActor,
+		);
+		$accounts = $this->presenter->actorAccountsFor(array_map(
+			static fn (\AlohaSocial\Core\Domain\Federation\Block $block): string => $block->actorId,
+			$blockList,
+		));
+
 		return array_map(
 			fn (\AlohaSocial\Core\Domain\Federation\Block $block): array
-				=> $this->presenter->actorAccount($block->actorId),
-			$this->requireBlocks()->blocks(
-				$userId,
-				$this->support->clampAccountList($limit),
-				$before,
-				$beforeActor,
-				$after,
-				$afterActor,
-			),
+				=> $accounts[$block->actorId] ?? $this->presenter->actorAccount($block->actorId),
+			$blockList,
 		);
 	}
 
@@ -405,8 +417,13 @@ final class MastodonSocialGraph
 			);
 		}
 
+		$accounts = $this->presenter->actorAccountsFor(array_map(
+			static fn (Follower $follower): string => $follower->actorId,
+			$pending,
+		));
+
 		return array_map(
-			fn (Follower $follower): array => $this->presenter->actorAccount($follower->actorId),
+			fn (Follower $follower): array => $accounts[$follower->actorId] ?? $this->presenter->actorAccount($follower->actorId),
 			$pending,
 		);
 	}

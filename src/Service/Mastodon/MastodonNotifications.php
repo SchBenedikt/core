@@ -267,17 +267,22 @@ final class MastodonNotifications
 					$secondary[$actorId] = true;
 				}
 			}
+			$accounts = $this->presenter->actorAccountsFor([
+				...array_keys($primary),
+				...array_keys($secondary),
+			]);
 			foreach (array_keys($primary) as $actorId) {
-				$envelope['accounts'][] = $this->partialAccount($this->presenter->actorAccount($actorId));
+				$envelope['accounts'][] = $this->partialAccount($accounts[$actorId] ?? $this->presenter->actorAccount($actorId));
 			}
 			foreach (array_keys($secondary) as $actorId) {
 				if (!isset($primary[$actorId])) {
-					$envelope['partial_accounts'][] = $this->partialAccount($this->presenter->actorAccount($actorId));
+					$envelope['partial_accounts'][] = $this->partialAccount($accounts[$actorId] ?? $this->presenter->actorAccount($actorId));
 				}
 			}
 		} else {
+			$accounts = $this->presenter->actorAccountsFor(array_keys($sampleActorIds));
 			foreach (array_keys($sampleActorIds) as $actorId) {
-				$envelope['accounts'][] = $this->presenter->actorAccount($actorId);
+				$envelope['accounts'][] = $accounts[$actorId] ?? $this->presenter->actorAccount($actorId);
 			}
 		}
 

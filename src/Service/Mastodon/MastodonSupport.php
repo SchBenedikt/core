@@ -347,9 +347,10 @@ final class MastodonSupport
 		}
 
 		$page = array_slice($accountIds, 0, $this->clampAccountList($limit));
+		$accounts = $this->presenter->actorAccountsFor($page);
 
 		return array_map(
-			fn (string $accountId): array => $this->presenter->actorAccount($accountId),
+			fn (string $accountId): array => $accounts[$accountId] ?? $this->presenter->actorAccount($accountId),
 			$page,
 		);
 	}

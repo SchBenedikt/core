@@ -2070,6 +2070,34 @@ final class MastodonApiTest extends TestCase
 		self::assertSame(1, $profiles->batchCalls, 'favourited_by must load profiles in one batch');
 	}
 
+	public function testMutesListProjectsAccountsInOneBatch(): void
+	{
+		$profiles = new CountingBatchProfileProvider(new InMemoryLocalActorProfileProvider());
+		$app = $this->app(
+			actors: ['alice', 'bob', 'carol'],
+			localProfiles: $profiles,
+		);
+		foreach (['bob', 'carol'] as $target) {
+			self::assertSame(200, $this->muteAccount($app, $target)->status);
+		}
+
+		$profiles->resetCounts();
+		$response = $app->handle(new Request(
+			'GET',
+			MastodonApiConfig::DEFAULT_PREFIX . '/mutes',
+			userId: 'alice',
+			scopes: ['read:mutes'],
+		));
+		self::assertSame(200, $response->status, $response->body);
+		$accounts = $response->decodedBody();
+		self::assertCount(2, $accounts);
+		$ids = array_column($accounts, 'id');
+		sort($ids);
+		self::assertSame(['bob', 'carol'], $ids);
+		self::assertSame(0, $profiles->profileCalls, 'the mutes list must not resolve profiles per account');
+		self::assertSame(1, $profiles->batchCalls, 'the mutes list must load profiles in one batch');
+	}
+
 	public function testFavouriteCreatesOneNotificationForTheAuthorAndSurvivesUnfavourite(): void
 	{
 		$app = $this->app(actors: ['alice', 'bob']);
