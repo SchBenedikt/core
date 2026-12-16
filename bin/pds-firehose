@@ -32,6 +32,26 @@ function firehose_accept_key(string $key): string
 }
 
 /**
+ * Writes every byte or reports failure: client sockets are non-blocking,
+ * so a single fwrite may legitimately write only part of the payload.
+ *
+ * @param resource $stream
+ */
+function firehose_write_all($stream, string $data): bool
+{
+	while ($data !== '') {
+		$written = @fwrite($stream, $data);
+		if ($written === false || $written === 0) {
+			return false;
+		}
+
+		$data = substr($data, $written);
+	}
+
+	return true;
+}
+
+/**
  * @param resource $stream
  */
 function firehose_write($stream, string $payload, int $opcode = 0x2): bool
@@ -45,17 +65,7 @@ function firehose_write($stream, string $payload, int $opcode = 0x2): bool
 		$header = chr(0x80 | $opcode) . chr(127) . pack('J', $length);
 	}
 
-	$data = $header . $payload;
-	while ($data !== '') {
-		$written = @fwrite($stream, $data);
-		if ($written === false || $written === 0) {
-			return false;
-		}
-
-		$data = substr($data, $written);
-	}
-
-	return true;
+	return firehose_write_all($stream, $header . $payload);
 }
 
 /**
@@ -70,7 +80,7 @@ function firehose_reject(array $client, int $status, string $message): void
 	};
 	$response = "HTTP/1.1 {$status} {$reason}\r\nConnection: close\r\nContent-Type: text/plain\r\nContent-Length: "
 		. strlen($message) . "\r\n\r\n" . $message;
-	@fwrite($client['stream'], $response);
+	firehose_write_all($client['stream'], $response);
 }
 
 /**
@@ -312,13 +322,23 @@ while (true) {
 				unset($clients[$id]);
 
 				continue;
+			} catch (Throwable $e) {
+				// A store failure here (e.g. the event table is briefly
+				// unavailable) must not kill the process for every other
+				// subscriber: refuse this handshake and keep serving.
+				fwrite(STDERR, 'pds-firehose: starting cursor read failed: ' . ErrorRedactor::text($e->getMessage(), 300) . "\n");
+				firehose_reject($client, 503, 'The firehose is temporarily unavailable.');
+				@fclose($stream);
+				unset($clients[$id]);
+
+				continue;
 			}
 
 			$response = "HTTP/1.1 101 Switching Protocols\r\n"
 				. "Upgrade: websocket\r\n"
 				. "Connection: Upgrade\r\n"
 				. 'Sec-WebSocket-Accept: ' . firehose_accept_key($key) . "\r\n\r\n";
-			if (@fwrite($stream, $response) === false) {
+			if (!firehose_write_all($stream, $response)) {
 				@fclose($stream);
 				unset($clients[$id]);
 

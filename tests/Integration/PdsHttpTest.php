@@ -11,6 +11,7 @@ namespace AlohaSocial\Core\Tests\Integration;
 
 use AlohaSocial\Core\Domain\Atproto\Pds\PdoPdsRepository;
 use AlohaSocial\Core\Domain\Atproto\Pds\PdsRev;
+use AlohaSocial\Core\Domain\Atproto\Pds\PdsSchema;
 use AlohaSocial\Core\Platform\Db\PdoConnection;
 use AlohaSocial\Core\Protocol\Atproto\Repository\Bytes;
 use AlohaSocial\Core\Protocol\Atproto\Repository\Car;
@@ -758,6 +759,42 @@ final class PdsHttpTest extends TestCase
 		}
 
 		$this->startFirehose(false, false, $packageScript);
+		$client = $this->openFirehose();
+		$this->closeFirehose($client);
+	}
+
+	public function testFirehoseHandshakeSurvivesStoreFailure(): void
+	{
+		$this->startFirehose();
+
+		// Simulate the event store becoming unavailable under the running
+		// process: the starting-cursor read behind the handshake fails.
+		$pdo = new PDO('sqlite:' . $this->databasePath);
+		$pdo->exec('DROP TABLE ' . PdsSchema::EVENT_TABLE);
+
+		$stream = @stream_socket_client('tcp://127.0.0.1:' . $this->firehosePort, $errorCode, $errorMessage, 5.0);
+		self::assertIsResource($stream);
+		stream_set_timeout($stream, 5);
+		$key = base64_encode(random_bytes(16));
+		fwrite($stream, "GET /xrpc/com.atproto.sync.subscribeRepos HTTP/1.1\r\n"
+			. "Host: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+			. "Sec-WebSocket-Key: {$key}\r\nSec-WebSocket-Version: 13\r\n\r\n");
+		$response = '';
+		while (!str_contains($response, "\r\n\r\n")) {
+			$chunk = fread($stream, 4096);
+			if (!is_string($chunk) || $chunk === '') {
+				break;
+			}
+			$response .= $chunk;
+		}
+		fclose($stream);
+
+		self::assertStringContainsString('503', strtok($response, "\r\n") ?: '', 'a failed starting-cursor read must refuse the handshake, not kill the process: ' . $response);
+		$status = proc_get_status($this->firehoseProcess);
+		self::assertTrue($status['running'], 'the firehose process must survive a handshake store failure');
+
+		// Once the store is back, new subscribers are served again.
+		PdsSchema::upgrade(new PdoConnection($pdo));
 		$client = $this->openFirehose();
 		$this->closeFirehose($client);
 	}
