@@ -172,6 +172,8 @@ final class MastodonPresenter
 	/**
 	 * @param list<array<string, mixed>>|null $presentedAttachments precomputed presentPost() attachments for this post
 	 * @param array<string, mixed>|null $precomputedAccount precomputed account() projection for the author
+	 * @param array<string, Post>|null $quoteTargets preloaded quote-target posts keyed by post id
+	 * @param array<string, array<string, mixed>>|null $mentionAccounts precomputed account() projections keyed by user id
 	 * @return array<string, mixed>
 	 */
 	public function status(
@@ -195,6 +197,9 @@ final class MastodonPresenter
 		?bool $pinned = null,
 		?string $linkCardImageUrl = null,
 		bool $linkCardImageLoaded = false,
+		int $quoteDepth = 0,
+		?array $quoteTargets = null,
+		?array $mentionAccounts = null,
 	): array {
 		$attachments = [];
 		$presented = $presentedAttachments ?? ($this->media === null ? [] : ($this->media->presentPost($post)['attachments'] ?? []));
@@ -232,12 +237,12 @@ final class MastodonPresenter
 			'application' => null,
 			'account' => $precomputedAccount ?? $this->account($post->authorId),
 			'media_attachments' => $attachments,
-			'mentions' => $this->mentions($post),
+			'mentions' => $this->mentions($post, $mentionAccounts),
 			'tags' => $this->tags($post->content),
 			'emojis' => $this->emojis?->forContent($post->content) ?? [],
 			'card' => $this->statusCard($post, $linkCard, $linkCardLoaded, $linkCardImageUrl, $linkCardImageLoaded),
 			'poll' => $this->poll($post, $viewerId, $viewerVote, $viewerVoteLoaded),
-			'quote' => $this->quote($post, $viewerId),
+			'quote' => $this->quote($post, $viewerId, $quoteDepth, $quoteTargets),
 			'favourited' => $favourited
 				?? ($viewerId !== null && ($this->favourites?->exists($viewerId, $post->id) ?? false)),
 			'reblogged' => $reblogged
@@ -389,15 +394,31 @@ final class MastodonPresenter
 	 *
 	 * @return array<string, mixed>|null
 	 */
-	private function quote(Post $post, ?string $viewerId): ?array
+	/**
+	 * @param array<string, Post>|null $quoteTargets
+	 * @return array<string, mixed>|null
+	 */
+	private function quote(Post $post, ?string $viewerId, int $depth, ?array $quoteTargets): ?array
 	{
 		if ($post->quotedObjectId === null || $post->quoteState === null) {
 			return null;
 		}
 
+		// Nesting is bounded exactly like the remote quote path: without a
+		// cap, two posts quoting each other (or a post quoting itself)
+		// recurse forever and exhaust the stack on a plain status read.
+		if ($depth >= 2) {
+			return null;
+		}
+
 		$state = $post->quoteState->value;
 		$quotedPostId = $this->activities->postIdFromUrl($post->quotedObjectId);
-		$target = $quotedPostId === null ? null : $this->posts?->find($quotedPostId);
+		// The preload map covers the page's own quote targets; a nested
+		// quote beyond the page falls back to a direct find (bounded by
+		// the depth cap) instead of reporting a live post as deleted.
+		$target = $quotedPostId === null
+			? null
+			: ($quoteTargets[$quotedPostId] ?? $this->posts?->find($quotedPostId));
 
 		if ($target === null || $target->isDeleted()) {
 			return ['state' => 'deleted', 'quoted_status' => null];
@@ -411,7 +432,7 @@ final class MastodonPresenter
 			return ['state' => 'unauthorized', 'quoted_status' => null];
 		}
 
-		return ['state' => $state, 'quoted_status' => $this->status($target, $viewerId)];
+		return ['state' => $state, 'quoted_status' => $this->status($target, $viewerId, quoteDepth: $depth + 1, quoteTargets: $quoteTargets)];
 	}
 
 	/**
@@ -483,7 +504,22 @@ final class MastodonPresenter
 		$accounts = [];
 		foreach ($posts as $post) {
 			$accounts[$post->authorId] ??= $this->account($post->authorId);
+			foreach ($post->recipientIds as $recipientId) {
+				$accounts[$recipientId] ??= $this->account($recipientId);
+			}
 		}
+		$quoteTargetIds = [];
+		foreach ($posts as $post) {
+			if ($post->quotedObjectId !== null) {
+				$quotedId = $this->activities->postIdFromUrl($post->quotedObjectId);
+				if ($quotedId !== null) {
+					$quoteTargetIds[$quotedId] = true;
+				}
+			}
+		}
+		$quoteTargets = $this->posts === null
+			? null
+			: $this->posts->findMany(array_keys($quoteTargetIds));
 		$pinnedByAuthor = [];
 		foreach (array_keys($accounts) as $authorId) {
 			foreach ($this->pins?->forOwner($authorId) ?? [] as $pin) {
@@ -525,6 +561,9 @@ final class MastodonPresenter
 					? ($cardImages[$linkCards[$post->id]->imageAttachmentId]['url'] ?? null)
 					: null,
 				$this->media !== null,
+				0,
+				$quoteTargets,
+				$accounts,
 			);
 		}
 
@@ -1569,10 +1608,14 @@ final class MastodonPresenter
 	 *
 	 * @return list<array<string, mixed>>
 	 */
-	private function mentions(Post $post): array
+	/**
+	 * @param array<string, array<string, mixed>>|null $accounts precomputed account() projections by user id
+	 * @return list<array<string, mixed>>
+	 */
+	private function mentions(Post $post, ?array $accounts = null): array
 	{
-		return array_map(function (string $userId): array {
-			$account = $this->account($userId);
+		return array_map(function (string $userId) use ($accounts): array {
+			$account = $accounts[$userId] ?? $this->account($userId);
 
 			return [
 				'id' => $userId,
@@ -1638,7 +1681,7 @@ final class MastodonPresenter
 				return ['state' => 'unauthorized', 'quoted_status' => null];
 			}
 
-			return ['state' => 'accepted', 'quoted_status' => $this->status($local, $viewerId)];
+			return ['state' => 'accepted', 'quoted_status' => $this->status($local, $viewerId, quoteDepth: $depth)];
 		}
 
 		if ($depth >= 2 || $this->remotePosts === null) {
