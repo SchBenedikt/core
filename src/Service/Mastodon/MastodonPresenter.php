@@ -121,6 +121,15 @@ final class MastodonPresenter
 	 * @param list<string> $userIds
 	 * @return array<string, array<string, mixed>> keyed by user id
 	 */
+	public function accountsForUsers(array $userIds): array
+	{
+		return $this->localAccounts($userIds);
+	}
+
+	/**
+	 * @param list<string> $userIds
+	 * @return array<string, array<string, mixed>> keyed by user id
+	 */
 	private function localAccounts(array $userIds): array
 	{
 		$userIds = array_values(array_unique($userIds));
