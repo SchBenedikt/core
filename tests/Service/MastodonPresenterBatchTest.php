@@ -1,0 +1,223 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Aloha Social contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace AlohaSocial\Core\Tests\Service;
+
+use AlohaSocial\Core\Domain\Media\Attachment;
+use AlohaSocial\Core\Domain\Media\AttachmentRepository;
+use AlohaSocial\Core\Domain\Media\InMemoryAttachmentRepository;
+use AlohaSocial\Core\Domain\Media\MediaProcessingState;
+use AlohaSocial\Core\Domain\Media\RemoteMediaSource;
+use AlohaSocial\Core\Domain\Post\InMemoryPostRepository;
+use AlohaSocial\Core\Domain\Post\Post;
+use AlohaSocial\Core\Domain\Post\Visibility;
+use AlohaSocial\Core\Platform\Clock\FrozenClock;
+use AlohaSocial\Core\Platform\Config\ArrayConfig;
+use AlohaSocial\Core\Platform\Storage\InMemoryBlobStore;
+use AlohaSocial\Core\Protocol\ActivityPub\ActivityFactory;
+use AlohaSocial\Core\Service\InstanceInfo;
+use AlohaSocial\Core\Service\Mastodon\MastodonPresenter;
+use AlohaSocial\Core\Service\MediaService;
+use AlohaSocial\Core\Support\RandomIdGenerator;
+use AlohaSocial\Core\Support\Time;
+use DateTimeImmutable;
+use AlohaSocial\Core\Platform\Image\GdImageProcessor;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * statuses() must present a page's media, parents, accounts and pins in
+ * bounded batches instead of re-resolving them per entry through the
+ * singular projection. The attachment counter pins the media half: three
+ * posts with one attachment each cost at most the page-level lookups of
+ * MediaService::presentPosts(), never one findMany per post.
+ */
+final class MastodonPresenterBatchTest extends TestCase
+{
+	public function testStatusesPreloadsPageAttachmentsParentsAccountsAndPins(): void
+	{
+		$clock = new FrozenClock(Time::parse('2026-11-11T10:00:00Z'));
+		$config = new ArrayConfig([
+			InstanceInfo::CONFIG_APP => [
+				'instance.url' => 'https://social.example',
+				'instance.name' => 'Aloha Social',
+			],
+		]);
+		$inner = new InMemoryAttachmentRepository();
+		$attachments = new CountingAttachmentRepository($inner);
+		$posts = new InMemoryPostRepository();
+		$media = new MediaService(
+			attachments: $attachments,
+			posts: $posts,
+			blobs: new InMemoryBlobStore(),
+			images: new GdImageProcessor(),
+			config: $config,
+			clock: $clock,
+			ids: new RandomIdGenerator(),
+		);
+		$presenter = new MastodonPresenter(
+			new InstanceInfo($config),
+			new ActivityFactory($config),
+			media: $media,
+			posts: $posts,
+		);
+
+		$now = Time::parse('2026-11-11T10:00:00Z');
+		$page = [];
+		foreach (['p1', 'p2', 'p3'] as $index => $postId) {
+			$inner->insert(new Attachment(
+				id: 'att-' . ($index + 1),
+				ownerId: $index === 2 ? 'bob' : 'alice',
+				storageKey: 'media/att-' . ($index + 1) . '/original.png',
+				thumbnailKey: 'media/att-' . ($index + 1) . '/thumbnail.png',
+				mimeType: 'image/png',
+				width: 1,
+				height: 1,
+				byteSize: 8,
+				altText: null,
+				createdAt: $now,
+			));
+			$post = new Post(
+				id: $postId,
+				authorId: $index === 2 ? 'bob' : 'alice',
+				content: 'post ' . $postId,
+				visibility: Visibility::Public,
+				publishedAt: $now,
+				attachmentIds: ['att-' . ($index + 1)],
+				inReplyToId: $index === 2 ? 'p1' : null,
+			);
+			$posts->insert($post);
+			$page[] = $post;
+		}
+
+		$attachments->resetCounts();
+		$statuses = $presenter->statuses($page);
+
+		self::assertCount(3, $statuses);
+		foreach ($statuses as $index => $status) {
+			self::assertCount(1, $status['media_attachments'], 'post ' . $page[$index]->id . ' keeps its attachment');
+			self::assertSame('att-' . ($index + 1), $status['media_attachments'][0]['id']);
+		}
+		self::assertSame('alice', $statuses[2]['in_reply_to_account_id'], 'the reply parent author resolves from the batched preload');
+		self::assertSame(0, $attachments->findCalls, 'statuses() must not resolve attachments one by one');
+		self::assertGreaterThanOrEqual(1, $attachments->findManyCalls, 'statuses() must batch-load the page attachments');
+		self::assertLessThanOrEqual(2, $attachments->findManyCalls, 'statuses() must not pay one attachment lookup per post (presentPosts batches cards + media)');
+	}
+}
+
+/** @internal Delegating attachment repository that counts singular vs batch lookups. */
+final class CountingAttachmentRepository implements AttachmentRepository
+{
+	public int $findCalls = 0;
+
+	public int $findManyCalls = 0;
+
+	public function __construct(private readonly InMemoryAttachmentRepository $inner)
+	{
+	}
+
+	public function resetCounts(): void
+	{
+		$this->findCalls = 0;
+		$this->findManyCalls = 0;
+	}
+
+	public function insert(Attachment $attachment): void
+	{
+		$this->inner->insert($attachment);
+	}
+
+	public function find(string $id): ?Attachment
+	{
+		++$this->findCalls;
+
+		return $this->inner->find($id);
+	}
+
+	public function updateAltText(string $id, ?string $altText): void
+	{
+		$this->inner->updateAltText($id, $altText);
+	}
+
+	public function updateFocus(string $id, ?float $focusX, ?float $focusY): void
+	{
+		$this->inner->updateFocus($id, $focusX, $focusY);
+	}
+
+	public function updateProcessing(string $id, MediaProcessingState $state, ?string $error, int $attempts): void
+	{
+		$this->inner->updateProcessing($id, $state, $error, $attempts);
+	}
+
+	public function updateThumbnailKey(string $id, string $thumbnailKey): void
+	{
+		$this->inner->updateThumbnailKey($id, $thumbnailKey);
+	}
+
+	public function updateCaptions(string $id, ?string $captionsKey, ?string $captionLanguage): void
+	{
+		$this->inner->updateCaptions($id, $captionsKey, $captionLanguage);
+	}
+
+	public function videoBytesForOwner(string $ownerId): int
+	{
+		return $this->inner->videoBytesForOwner($ownerId);
+	}
+
+	public function findBySourceUrl(string $sourceUrl): ?Attachment
+	{
+		return $this->inner->findBySourceUrl($sourceUrl);
+	}
+
+	public function update(Attachment $attachment): void
+	{
+		$this->inner->update($attachment);
+	}
+
+	public function recordRemoteSource(string $sourceUrl, ?string $etag, ?string $lastModified, string $fingerprint): void
+	{
+		$this->inner->recordRemoteSource($sourceUrl, $etag, $lastModified, $fingerprint);
+	}
+
+	public function remoteSourceFor(string $sourceUrl): ?RemoteMediaSource
+	{
+		return $this->inner->remoteSourceFor($sourceUrl);
+	}
+
+	public function delete(string $id): void
+	{
+		$this->inner->delete($id);
+	}
+
+	public function unattachedBefore(DateTimeImmutable $before, int $limit): array
+	{
+		return $this->inner->unattachedBefore($before, $limit);
+	}
+
+	public function countUnattachedBefore(DateTimeImmutable $before): int
+	{
+		return $this->inner->countUnattachedBefore($before);
+	}
+
+	public function deleteIfUnattached(string $id): bool
+	{
+		return $this->inner->deleteIfUnattached($id);
+	}
+
+	public function count(): int
+	{
+		return $this->inner->count();
+	}
+
+	public function findMany(array $ids): array
+	{
+		++$this->findManyCalls;
+
+		return $this->inner->findMany($ids);
+	}
+}

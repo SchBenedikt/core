@@ -170,6 +170,8 @@ final class MastodonPresenter
 	}
 
 	/**
+	 * @param list<array<string, mixed>>|null $presentedAttachments precomputed presentPost() attachments for this post
+	 * @param array<string, mixed>|null $precomputedAccount precomputed account() projection for the author
 	 * @return array<string, mixed>
 	 */
 	public function status(
@@ -186,9 +188,14 @@ final class MastodonPresenter
 		?bool $muted = null,
 		?LinkCard $linkCard = null,
 		bool $linkCardLoaded = false,
+		?array $presentedAttachments = null,
+		?string $parentAuthorId = null,
+		bool $parentAuthorLoaded = false,
+		?array $precomputedAccount = null,
+		?bool $pinned = null,
 	): array {
 		$attachments = [];
-		$presented = $this->media === null ? [] : ($this->media->presentPost($post)['attachments'] ?? []);
+		$presented = $presentedAttachments ?? ($this->media === null ? [] : ($this->media->presentPost($post)['attachments'] ?? []));
 		foreach ($presented as $attachment) {
 			if (!is_array($attachment)) {
 				continue;
@@ -206,7 +213,7 @@ final class MastodonPresenter
 			// A remote parent keeps its canonical object id so Mastodon
 			// clients can resolve the thread context like any remote reply.
 			'in_reply_to_id' => $post->replyParentRef(),
-			'in_reply_to_account_id' => $parent?->authorId ?? $post->remoteParentAuthorId,
+			'in_reply_to_account_id' => $parentAuthorLoaded ? ($parentAuthorId ?? $post->remoteParentAuthorId) : ($parent?->authorId ?? $post->remoteParentAuthorId),
 			'sensitive' => $post->contentWarning !== null,
 			'spoiler_text' => $post->contentWarning ?? '',
 			'visibility' => $this->visibility($post->visibility),
@@ -221,7 +228,7 @@ final class MastodonPresenter
 			'content' => $this->html($post->content),
 			'reblog' => null,
 			'application' => null,
-			'account' => $this->account($post->authorId),
+			'account' => $precomputedAccount ?? $this->account($post->authorId),
 			'media_attachments' => $attachments,
 			'mentions' => $this->mentions($post),
 			'tags' => $this->tags($post->content),
@@ -237,7 +244,7 @@ final class MastodonPresenter
 				?? ($viewerId !== null && ($this->mutes?->isMuted($viewerId, $post->authorId) ?? false)),
 			'bookmarked' => $bookmarked
 				?? ($viewerId !== null && ($this->bookmarks?->exists($viewerId, $post->id) ?? false)),
-			'pinned' => $this->pins?->find($post->authorId, $post->id) !== null,
+			'pinned' => $pinned ?? ($this->pins?->find($post->authorId, $post->id) !== null),
 		];
 
 		return $this->viewerPolicy($status, $post->content, $viewerId);
@@ -452,6 +459,36 @@ final class MastodonPresenter
 		}
 		$linkCards = $this->linkCards?->cardsForPosts($postIds) ?? [];
 
+		// Attachments, reply parents, author accounts and pins preload once
+		// per page: the singular projection otherwise re-resolves each of
+		// them per entry (one findMany per post with media, one parent find
+		// per reply, one account projection per status, one pin probe per
+		// status). presentPosts() applies the same viewer policy the
+		// singular presentPost() call did, so projections cannot drift.
+		$presentedByPost = [];
+		if ($this->media !== null && $posts !== []) {
+			foreach ($this->media->presentPosts($posts) as $presentedPost) {
+				$presentedByPost[(string) $presentedPost['id']] = $presentedPost['attachments'] ?? [];
+			}
+		}
+		$parentIds = [];
+		foreach ($posts as $post) {
+			if ($post->inReplyToId !== null) {
+				$parentIds[$post->inReplyToId] = true;
+			}
+		}
+		$parents = $parentIds === [] ? [] : ($this->posts?->findMany(array_keys($parentIds)) ?? []);
+		$accounts = [];
+		foreach ($posts as $post) {
+			$accounts[$post->authorId] ??= $this->account($post->authorId);
+		}
+		$pinnedByAuthor = [];
+		foreach (array_keys($accounts) as $authorId) {
+			foreach ($this->pins?->forOwner($authorId) ?? [] as $pin) {
+				$pinnedByAuthor[$authorId][$pin->postId] = true;
+			}
+		}
+
 		$result = [];
 		foreach ($posts as $post) {
 			$result[] = $this->status(
@@ -468,6 +505,11 @@ final class MastodonPresenter
 				isset($muted[$post->authorId]),
 				$linkCards[$post->id] ?? null,
 				true,
+				$this->media === null ? null : ($presentedByPost[$post->id] ?? []),
+				$post->inReplyToId !== null && isset($parents[$post->inReplyToId]) ? $parents[$post->inReplyToId]->authorId : null,
+				$this->posts !== null,
+				$accounts[$post->authorId] ?? null,
+				isset($pinnedByAuthor[$post->authorId][$post->id]),
 			);
 		}
 
