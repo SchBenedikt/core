@@ -16,6 +16,9 @@ use AlohaSocial\Core\Domain\Media\MediaProcessingState;
 use AlohaSocial\Core\Domain\LinkCard\InMemoryLinkCardRepository;
 use AlohaSocial\Core\Domain\LinkCard\LinkCard;
 use AlohaSocial\Core\Domain\Media\RemoteMediaSource;
+use AlohaSocial\Core\Domain\Emoji\CustomEmoji;
+use AlohaSocial\Core\Domain\Emoji\EmojiCatalog;
+use AlohaSocial\Core\Domain\Emoji\InMemoryEmojiCatalog;
 use AlohaSocial\Core\Domain\Federation\InMemoryActorDirectory;
 use AlohaSocial\Core\Domain\Federation\InMemoryLocalActorProfileProvider;
 use AlohaSocial\Core\Domain\Federation\RemotePost;
@@ -347,6 +350,45 @@ final class MastodonPresenterBatchTest extends TestCase
 		self::assertSame(2, $profiles->calls);
 	}
 
+	public function testStatusesLoadsEmojiCatalogOncePerPage(): void
+	{
+		$catalog = new CountingEmojiCatalog(new InMemoryEmojiCatalog());
+		$catalog->inner()->put(new CustomEmoji('wave', null, true, 'att-1'));
+		$config = new ArrayConfig([
+			InstanceInfo::CONFIG_APP => [
+				'instance.url' => 'https://social.example',
+				'instance.name' => 'Aloha Social',
+			],
+		]);
+		$posts = new InMemoryPostRepository();
+		$presenter = new MastodonPresenter(
+			new InstanceInfo($config),
+			new ActivityFactory($config),
+			posts: $posts,
+			emojis: new \AlohaSocial\Core\Service\EmojiService($config, $catalog),
+		);
+		$now = Time::parse('2026-11-11T10:00:00Z');
+		$page = [];
+		for ($index = 0; $index < 3; ++$index) {
+			$post = new Post(
+				id: 'pe' . $index,
+				authorId: 'alice',
+				content: 'wave :wave: twice :wave:',
+				visibility: Visibility::Public,
+				publishedAt: $now,
+			);
+			$posts->insert($post);
+			$page[] = $post;
+		}
+
+		$catalog->resetCounts();
+		$statuses = $presenter->statuses($page);
+
+		self::assertSame('wave', $statuses[0]['emojis'][0]['shortcode']);
+		self::assertSame(0, $catalog->findCalls, 'statuses() must not probe the emoji catalog per token');
+		self::assertSame(1, $catalog->allCalls, 'statuses() must load the emoji catalog once for the page');
+	}
+
 	public function testBoostStatusesMatchesSingularBoostStatus(): void
 	{
 		['presenter' => $presenter, 'posts' => $posts] = $this->batchWorld();
@@ -502,5 +544,42 @@ final class CountingProfileProvider implements LocalActorProfileProvider
 		++$this->calls;
 
 		return $this->inner->profile($userId);
+	}
+}
+
+/** @internal Emoji catalog that counts singular finds vs whole-catalog loads. */
+final class CountingEmojiCatalog implements EmojiCatalog
+{
+	public int $findCalls = 0;
+
+	public int $allCalls = 0;
+
+	public function __construct(private readonly InMemoryEmojiCatalog $inner)
+	{
+	}
+
+	public function inner(): InMemoryEmojiCatalog
+	{
+		return $this->inner;
+	}
+
+	public function resetCounts(): void
+	{
+		$this->findCalls = 0;
+		$this->allCalls = 0;
+	}
+
+	public function all(): array
+	{
+		++$this->allCalls;
+
+		return $this->inner->all();
+	}
+
+	public function find(string $shortcode): ?CustomEmoji
+	{
+		++$this->findCalls;
+
+		return $this->inner->find($shortcode);
 	}
 }

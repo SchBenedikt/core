@@ -104,6 +104,27 @@ final class EmojiServiceTest extends TestCase
 		self::assertTrue($entries[1]['visible_in_picker'] === false);
 	}
 
+	public function testForContentsMatchesForContentPerPost(): void
+	{
+		$this->catalog->put(new CustomEmoji('wave', null, true, 'att-1'));
+		$this->catalog->put(new CustomEmoji('secret', null, false, 'att-2'));
+		$service = $this->service();
+		$contents = [
+			':wave: hi :secret: and :wave@remote.example: plus :unknown:',
+			'no emoji here',
+			':wave: again :wave:',
+		];
+
+		$batched = $service->forContents($contents);
+
+		self::assertSame(
+			array_map(static fn (string $content): array => $service->forContent($content), $contents),
+			$batched,
+			'the batched projection must be identical to per-post forContent()',
+		);
+		self::assertSame([], $service->forContents([]));
+	}
+
 	public function testActivityTagsOnlyAdvertiseVerifiedCatalogEmoji(): void
 	{
 		$this->catalog->put(new CustomEmoji('wave', null, true, 'att-1'));
