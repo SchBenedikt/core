@@ -81,6 +81,16 @@ final class AiContentService
 	}
 
 	/**
+	 * Memoised tag set: the configuration is immutable for the lifetime of
+	 * this service instance, while isAiGenerated() runs per presented
+	 * status — rebuilding the set (config read, JSON decode, normalize)
+	 * per call would repeat that work for every row of every page.
+	 *
+	 * @var array<string, true>|null
+	 */
+	private ?array $tagSetCache = null;
+
+	/**
 	 * The normalized tag set: default labels plus the administrator's, with
 	 * the deliberately ambiguous `ai` tag removed whatever the source.
 	 *
@@ -88,6 +98,10 @@ final class AiContentService
 	 */
 	private function tagSet(): array
 	{
+		if ($this->tagSetCache !== null) {
+			return $this->tagSetCache;
+		}
+
 		$set = [];
 		foreach ($this->tags() as $tag) {
 			$set[$tag] = true;
@@ -95,7 +109,7 @@ final class AiContentService
 
 		unset($set['ai']);
 
-		return $set;
+		return $this->tagSetCache = $set;
 	}
 
 	/**

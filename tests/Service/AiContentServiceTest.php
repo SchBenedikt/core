@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace AlohaSocial\Core\Tests\Service;
 
 use AlohaSocial\Core\Platform\Config\ArrayConfig;
+use AlohaSocial\Core\Platform\Config\Config;
 use AlohaSocial\Core\Service\AiContentService;
 use PHPUnit\Framework\TestCase;
 
@@ -103,6 +104,21 @@ final class AiContentServiceTest extends TestCase
 		}
 	}
 
+	public function testTagSetIsReadFromConfigOncePerService(): void
+	{
+		$config = new CountingConfig(new ArrayConfig([
+			AiContentService::CONFIG_APP => [AiContentService::CONFIG_TAGS => 'mytag'],
+		]));
+		$service = new AiContentService($config);
+
+		for ($index = 0; $index < 5; ++$index) {
+			self::assertTrue($service->isAiGenerated('a #mytag piece ' . $index));
+			self::assertFalse($service->isAiGenerated('plain ' . $index));
+		}
+
+		self::assertSame(1, $config->tagReads, 'the tag configuration must be read once, not per presented status');
+	}
+
 	public function testTagsAreNormalizedAndDeduplicated(): void
 	{
 		$service = $this->service('AIART, #aiart, AiArt');
@@ -112,5 +128,54 @@ final class AiContentServiceTest extends TestCase
 
 		self::assertCount(1, $aiArt);
 		self::assertNotContains('ai', $tags);
+	}
+}
+
+/** @internal Config decorator counting ai_tags reads. */
+final class CountingConfig implements Config
+{
+	public int $tagReads = 0;
+
+	public function __construct(private readonly ArrayConfig $inner)
+	{
+	}
+
+	public function get(string $app, string $key, ?string $default = null): ?string
+	{
+		if ($key === AiContentService::CONFIG_TAGS) {
+			++$this->tagReads;
+		}
+
+		return $this->inner->get($app, $key, $default);
+	}
+
+	public function getBool(string $app, string $key, bool $default = false): bool
+	{
+		return $this->inner->getBool($app, $key, $default);
+	}
+
+	public function getInt(string $app, string $key, int $default = 0): int
+	{
+		return $this->inner->getInt($app, $key, $default);
+	}
+
+	public function set(string $app, string $key, string $value): void
+	{
+		$this->inner->set($app, $key, $value);
+	}
+
+	public function delete(string $app, string $key): void
+	{
+		$this->inner->delete($app, $key);
+	}
+
+	public function has(string $app, string $key): bool
+	{
+		return $this->inner->has($app, $key);
+	}
+
+	public function all(string $app): array
+	{
+		return $this->inner->all($app);
 	}
 }
