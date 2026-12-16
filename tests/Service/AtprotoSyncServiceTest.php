@@ -230,8 +230,13 @@ final class AtprotoSyncServiceTest extends TestCase
 			),
 		], null)]);
 
-		$this->expectException(AtprotoSyncException::class);
-		$this->service()->sync();
+		$result = $this->service()->sync();
+
+		// The conflicting identity event is counted, not fatal: the handle
+		// stays bound to the first DID and the page still completes.
+		self::assertSame(1, $result->conflicted);
+		self::assertSame(self::DID, $this->store->accountByHandle('relay', 'alice.test')?->did);
+		self::assertNull($this->store->account('relay', 'did:plc:bob'));
 	}
 
 	public function testABlockedLabelerAndBlockedAuthorAreSkipped(): void
@@ -341,6 +346,66 @@ final class AtprotoSyncServiceTest extends TestCase
 
 		self::assertSame(1, $result->skipped);
 		self::assertNull($this->store->record('relay', $this->uri('a')));
+	}
+
+	public function testAHandleConflictDoesNotBlockThePageOrTheCheckpoint(): void
+	{
+		$service = $this->service();
+		$conflicting = new AtprotoEvent(
+			'relay',
+			AtprotoEventKind::Account,
+			'did:plc:other',
+			$this->at('2026-11-15T10:00:00Z'),
+			sequence: 2,
+			active: true,
+			accountStatus: AtprotoAccountStatus::Active,
+			handle: 'alice.test',
+		);
+		$this->source->append([new AtprotoEventPage([
+			$this->accountEvent(1, 'alice.test'),
+			$conflicting,
+			$this->postEvent('after', 3, $this->post('still applied', '2026-11-15T10:00:00Z')),
+		], 'cursor-3')]);
+
+		$result = $service->sync();
+
+		self::assertSame(1, $result->conflicted);
+		self::assertNotNull($this->store->record('relay', $this->uri('after')));
+		self::assertSame('cursor-3', $this->store->checkpoint('relay')?->cursor);
+		self::assertSame(self::DID, $this->store->accountByHandle('relay', 'alice.test')?->did);
+	}
+
+	public function testAForeignSourceEventDoesNotBlockThePageOrTheCheckpoint(): void
+	{
+		$service = $this->service();
+		$foreign = new AtprotoEvent(
+			'other-source',
+			AtprotoEventKind::Record,
+			self::DID,
+			$this->at('2026-11-15T10:00:00Z'),
+			operation: AtprotoRecordOperation::Create,
+			collection: 'app.bsky.feed.post',
+			rkey: 'foreign',
+			cid: 'cid-foreign',
+			rev: '3kforeign',
+			sequence: 99,
+			record: $this->post('foreign post', '2026-11-15T10:00:00Z'),
+		);
+		$this->source->append([new AtprotoEventPage([
+			$this->accountEvent(1, 'alice.test'),
+			$foreign,
+			$this->postEvent('after', 3, $this->post('still applied', '2026-11-15T10:00:00Z')),
+		], 'cursor-3')]);
+
+		$result = $service->sync();
+
+		self::assertSame(1, $result->conflicted);
+		self::assertNotNull($this->store->record('relay', $this->uri('after')));
+		$checkpoint = $this->store->checkpoint('relay');
+		self::assertSame('cursor-3', $checkpoint?->cursor);
+		// The foreign sequence (99) belongs to another source's numbering
+		// and must not become this source's high-water mark.
+		self::assertSame(3, $checkpoint?->lastSequence);
 	}
 
 	public function testASourceFailureMarksCachedPostsStaleWithoutHidingThem(): void
@@ -466,7 +531,7 @@ final class AtprotoSyncServiceTest extends TestCase
 		self::assertSame('one', $this->store->record('relay', $this->uri('a'))?->record['text']);
 	}
 
-	public function testAnEventFromAnotherSourceIsRefused(): void
+	public function testAnEventFromAnotherSourceIsSkippedAsConflicted(): void
 	{
 		$this->source->append([new AtprotoEventPage([
 			new AtprotoEvent(
@@ -483,8 +548,13 @@ final class AtprotoSyncServiceTest extends TestCase
 			),
 		], null)]);
 
-		$this->expectException(AtprotoSyncException::class);
-		$this->service()->sync();
+		// Previously this threw and wedged the checkpoint on the poison
+		// page forever; now it counts conflicted and the page completes.
+		$result = $this->service()->sync();
+
+		self::assertSame(1, $result->conflicted);
+		self::assertSame(0, $result->applied);
+		self::assertNull($this->store->record('relay', $this->uri('a')));
 	}
 
 	public function testTheProfileProjectionResolvesLinksInThePinnedOrder(): void

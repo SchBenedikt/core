@@ -425,10 +425,14 @@ final class AtprotoSyncService
 
 		foreach ($page->events as $event) {
 			if ($event->source !== $name) {
-				throw new AtprotoSyncException(
-					AtprotoSyncException::SOURCE_MISMATCH,
-					'An event claims a different AT Protocol source.',
-				);
+				// A foreign-source event is poison for this page only:
+				// count it conflicted and move on. Throwing here would
+				// roll the whole page back and re-pull it forever, since
+				// the checkpoint never advances past a poison event. Its
+				// sequence belongs to another source's numbering, so it
+				// must not move lastSequence either.
+				++$conflicted;
+				continue;
 			}
 
 			if ($event->sequence !== null
@@ -517,10 +521,10 @@ final class AtprotoSyncService
 		if ($handle !== null) {
 			$existingHandle = $this->store->accountByHandle($event->source, $handle);
 			if ($existingHandle !== null && $existingHandle->did !== $event->did) {
-				throw new AtprotoSyncException(
-					AtprotoSyncException::IDENTITY_CONFLICT,
-					'A handle is already bound to another AT Protocol DID.',
-				);
+				// One conflicting identity event must not poison the page:
+				// count it conflicted and let the checkpoint advance, or
+				// sync stalls on this event forever.
+				return ['applied' => 0, 'skipped' => 0, 'conflicted' => 1, 'deleted' => 0];
 			}
 		}
 
