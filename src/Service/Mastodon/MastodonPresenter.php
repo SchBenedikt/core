@@ -762,7 +762,8 @@ final class MastodonPresenter
 	 *     local_posts: array<string, Post>,
 	 *     remote_posts: array<string, RemotePost>,
 	 *     emoji_tags: array<string, list<RemoteEmojiTag>>,
-	 *     engagement: array<string, array{likes: int, boosts: int, viewer_favourited: bool, viewer_reblogged: bool}>
+	 *     engagement: array<string, array{likes: int, boosts: int, viewer_favourited: bool, viewer_reblogged: bool}>,
+	 *     accounts: array<string, array<string, mixed>>
 	 * }
 	 */
 	private function remoteContext(array $posts, ?string $viewerId, bool $withViewerInteractions): array
@@ -858,6 +859,20 @@ final class MastodonPresenter
 			$localPosts[$localPost->id] = $localPost;
 		}
 
+		// Author and mention accounts project once per unique actor for the
+		// whole page instead of once per status/mention occurrence.
+		$accountIds = [];
+		foreach ($posts as $post) {
+			$accountIds[$post->objectAuthorId ?? $post->actorId] = true;
+			foreach ($this->mentionHrefs($post->content) as $href) {
+				$accountIds[$href] = true;
+			}
+		}
+		$accounts = [];
+		foreach (array_keys($accountIds) as $accountId) {
+			$accounts[$accountId] = $this->actorAccount($accountId);
+		}
+
 		return [
 			'attachments' => $attachments,
 			'reply_counts' => $this->remotePosts?->replyCountsForObjects($objectIdList) ?? [],
@@ -865,6 +880,7 @@ final class MastodonPresenter
 			'remote_posts' => $this->remotePosts?->findPostsByObjectIds(array_keys($remoteReferenceIds)) ?? [],
 			'emoji_tags' => $this->remoteEmojiTags?->forActivities(array_keys($activityIds)) ?? [],
 			'engagement' => $engagement,
+			'accounts' => $accounts,
 		];
 	}
 
@@ -911,12 +927,12 @@ final class MastodonPresenter
 			'content' => $this->html($post->content),
 			'reblog' => null,
 			'application' => null,
-			'account' => $this->actorAccount($post->objectAuthorId ?? $post->actorId),
+			'account' => $context['accounts'][$post->objectAuthorId ?? $post->actorId] ?? $this->actorAccount($post->objectAuthorId ?? $post->actorId),
 			'media_attachments' => [
 				...($context['attachments'][$post->activityId] ?? []),
 				...$this->remoteMediaAttachments($post),
 			],
-			'mentions' => $this->remoteMentions($post->content),
+			'mentions' => $this->remoteMentions($post->content, $context['accounts'] ?? null),
 			'tags' => $this->tags($post->content),
 			'emojis' => $this->remoteStatusEmojis(
 				$post,
@@ -998,7 +1014,10 @@ final class MastodonPresenter
 	 *
 	 * @return list<array<string, mixed>>
 	 */
-	private function remoteMentions(string $content): array
+	/**
+	 * @return list<string> mention hrefs in first-seen order, capped like the projection
+	 */
+	private function mentionHrefs(string $content): array
 	{
 		if (!str_contains($content, '<a')) {
 			return [];
@@ -1009,10 +1028,10 @@ final class MastodonPresenter
 			return [];
 		}
 
-		$mentions = [];
+		$hrefs = [];
 		$seen = [];
 		foreach ($tags[0] as $tag) {
-			if (count($mentions) >= self::MAX_REMOTE_MENTIONS) {
+			if (count($hrefs) >= self::MAX_REMOTE_MENTIONS) {
 				break;
 			}
 
@@ -1031,7 +1050,21 @@ final class MastodonPresenter
 			}
 
 			$seen[$href] = true;
-			$account = $this->actorAccount($href);
+			$hrefs[] = $href;
+		}
+
+		return $hrefs;
+	}
+
+	/**
+	 * @param array<string, array<string, mixed>>|null $accounts precomputed actorAccount() projections by actor id/href
+	 * @return list<array<string, mixed>>
+	 */
+	private function remoteMentions(string $content, ?array $accounts = null): array
+	{
+		$mentions = [];
+		foreach ($this->mentionHrefs($content) as $href) {
+			$account = $accounts[$href] ?? $this->actorAccount($href);
 			$mentions[] = [
 				'id' => $account['id'],
 				'username' => $account['username'],
@@ -1194,9 +1227,10 @@ final class MastodonPresenter
 	 * Projects a remote Announce as the outer status in a home timeline.
 	 *
 	 * @param array<string, mixed> $original
+	 * @param array<string, mixed>|null $precomputedAccount precomputed actorAccount() projection for the booster
 	 * @return array<string, mixed>
 	 */
-	public function remoteBoostStatus(RemotePost $boost, array $original): array
+	public function remoteBoostStatus(RemotePost $boost, array $original, ?array $precomputedAccount = null): array
 	{
 		return array_merge($original, [
 			'id' => $boost->activityId,
@@ -1210,7 +1244,7 @@ final class MastodonPresenter
 			'favourites_count' => 0,
 			'content' => '',
 			'reblog' => $original,
-			'account' => $this->actorAccount($boost->actorId),
+			'account' => $precomputedAccount ?? $this->actorAccount($boost->actorId),
 			'media_attachments' => [],
 			'mentions' => [],
 			'tags' => [],

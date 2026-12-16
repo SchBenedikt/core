@@ -694,6 +694,13 @@ final class MastodonLists
 			}
 		}
 		$boostStatuses = $boostPairs === [] ? [] : $this->presenter->boostStatuses($boostPairs, $viewerId);
+		$remoteBoostAccounts = [];
+		foreach ($jobs as $job) {
+			if (isset($job['remote_boost'])) {
+				$actorId = $job['remote_boost'][0]->actorId;
+				$remoteBoostAccounts[$actorId] ??= $this->presenter->actorAccount($actorId);
+			}
+		}
 
 		$statuses = [];
 		foreach ($jobs as $job) {
@@ -718,6 +725,7 @@ final class MastodonLists
 					$statuses[] = $this->presenter->remoteBoostStatus(
 						$remote,
 						$this->support->withRemotePoll($original, $object, $viewerId),
+						$remoteBoostAccounts[$remote->actorId] ?? null,
 					);
 				}
 				continue;
