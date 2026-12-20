@@ -516,6 +516,10 @@ final class ActivityFactory
 	public function updateNote(Post $post, DateTimeImmutable $at, bool $asVideo = false, ?string $discriminator = null): array
 	{
 		$audience = $this->audience($post);
+		$object = $this->note($post, $asVideo);
+		// Mastodon only treats an Update as an edit when the object carries a
+		// newer `updated` timestamp; without it the content change is ignored.
+		$object['updated'] = Time::format($at);
 
 		return [
 			'@context' => self::CONTEXT,
@@ -526,7 +530,7 @@ final class ActivityFactory
 			'published' => Time::format($at),
 			'to' => $audience['to'],
 			'cc' => $audience['cc'],
-			'object' => $this->note($post, $asVideo),
+			'object' => $object,
 		];
 	}
 
