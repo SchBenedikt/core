@@ -86,6 +86,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Edited notes reach Mastodon:** an outbound `Update` now includes the
+  `updated` timestamp on its Note object (the edit time). Mastodon ignores a
+  remote content update that lacks this field, so edits stayed unchanged on
+  Mastodon even though the Update was delivered. Found by the real Mastodon
+  interoperability run and covered in `ActivityFactoryTest`.
 - Job leases are now renewable and fenced: a queue may implement the new
   `LeaseRenewableJobQueue` capability, and `JobWorker` renews a batch
   waiter's reservation (after `RENEW_AFTER_SECONDS`) before handling it, so

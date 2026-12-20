@@ -310,6 +310,18 @@ final class ActivityFactoryTest extends TestCase
 		], $object['url']);
 	}
 
+	public function testTheUpdateNoteCarriesTheUpdatedTimestampForPeers(): void
+	{
+		$post = $this->post('p1', Visibility::Public);
+		$at = Time::parse('2026-11-11T11:00:00Z');
+
+		$activity = $this->factory->updateNote($post, $at);
+
+		self::assertSame('2026-11-11T11:00:00Z', $activity['published']);
+		self::assertSame('2026-11-11T11:00:00Z', $activity['object']['updated']);
+		self::assertArrayNotHasKey('updated', $this->factory->createNote($post)['object']);
+	}
+
 	public function testTheVideoUuidIsStableAcrossBuilds(): void
 	{
 		$factory = new ActivityFactory(
