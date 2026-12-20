@@ -380,8 +380,11 @@ final class PostEditTest extends TestCase
 		$created = $this->activities->createNote($edited);
 
 		// Delivery and outbox share one serializer, so the object an Update
-		// carries is byte-for-byte the note a Create would carry.
-		self::assertSame($created['object'], $update['object']);
+		// carries is the note a Create would carry plus the edit timestamp
+		// peers (Mastodon) need to apply the change.
+		$expected = $created['object'];
+		$expected['updated'] = Time::format($edited->editedAt);
+		self::assertSame($expected, $update['object']);
 		self::assertSame('Update', $update['type']);
 		self::assertSame(Time::format($edited->editedAt), $update['published']);
 		self::assertStringEndsWith('/update/' . $edited->revision, $update['id']);
