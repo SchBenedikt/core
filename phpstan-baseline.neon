@@ -1174,12 +1174,6 @@ parameters:
 			path: src/Domain/Timeline/PdoFeedMarkerRepository.php
 
 		-
-			message: '#^Strict comparison using \=\=\= between null and null will always evaluate to true\.$#'
-			identifier: identical.alwaysTrue
-			count: 1
-			path: src/Domain/Timeline/PdoFeedMarkerRepository.php
-
-		-
 			message: '#^Dead catch \- PDOException is never thrown in the try block\.$#'
 			identifier: catch.neverThrown
 			count: 3
