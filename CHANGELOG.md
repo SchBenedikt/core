@@ -86,6 +86,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **SQLite write transactions under concurrency:** `PdoConnection::transaction()`
+  now opens SQLite transactions with `BEGIN IMMEDIATE`, so a read-then-write
+  transaction takes the write lock up front. Before, a concurrent commit (the
+  host rate limiter writes on every request) made the later write fail
+  immediately with SQLite's `database is locked` despite `busy_timeout`, so
+  endpoints such as `PUT /api/v1/markers/{feed}` returned 500 on the first
+  app load. `PdoFeedMarkerRepository::save()` also upserts atomically with
+  `ON CONFLICT (id) DO NOTHING` instead of read-then-insert, so two first
+  writers for one feed cannot trip the unique index (and abort a PostgreSQL
+  transaction).
 - **Edited notes reach Mastodon:** an outbound `Update` now includes the
   `updated` timestamp on its Note object (the edit time). Mastodon ignores a
   remote content update that lacks this field, so edits stayed unchanged on

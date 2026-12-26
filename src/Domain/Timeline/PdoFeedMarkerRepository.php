@@ -59,26 +59,26 @@ final class PdoFeedMarkerRepository implements FeedMarkerRepository
 
 	public function save(FeedMarker $marker): void
 	{
-		if ($this->find($marker->userId, $marker->feed) === null) {
-			try {
-				$this->db->execute(
-					'INSERT INTO ' . FeedMarkerSchema::TABLE
-					. ' (id, user_id, feed, anchor_post_id, anchor_at, updated_at)'
-					. ' VALUES (?, ?, ?, ?, ?, ?)',
-					[
-						$marker->id,
-						$marker->userId,
-						$marker->feed,
-						$marker->anchorPostId,
-						Time::format($marker->anchorAt),
-						Time::format($marker->updatedAt),
-					],
-				);
-			} catch (PDOException $exception) {
-				if ($this->find($marker->userId, $marker->feed) === null) {
-					throw new DatabaseException('Feed marker could not be saved.', 0, $exception);
-				}
-			}
+		// Insert-or-ignore first. The atomic upsert removes the read-then-insert
+		// race between two first writers for one feed: a plain INSERT would hit
+		// the unique index and, inside a PostgreSQL transaction, abort it.
+		try {
+			$this->db->execute(
+				'INSERT INTO ' . FeedMarkerSchema::TABLE
+				. ' (id, user_id, feed, anchor_post_id, anchor_at, updated_at)'
+				. ' VALUES (?, ?, ?, ?, ?, ?)'
+				. ' ON CONFLICT (id) DO NOTHING',
+				[
+					$marker->id,
+					$marker->userId,
+					$marker->feed,
+					$marker->anchorPostId,
+					Time::format($marker->anchorAt),
+					Time::format($marker->updatedAt),
+				],
+			);
+		} catch (PDOException $exception) {
+			throw new DatabaseException('Feed marker could not be saved.', 0, $exception);
 		}
 
 		// The anchor is monotonic: only a strictly newer position (or the same

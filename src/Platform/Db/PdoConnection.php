@@ -87,7 +87,7 @@ final class PdoConnection implements Connection, TransactionRunner
 	public function transaction(callable $work): mixed
 	{
 		if ($this->transactionDepth === 0) {
-			$this->pdo->beginTransaction();
+			$this->begin();
 			$this->rollbackOnly = false;
 		}
 
@@ -120,18 +120,51 @@ final class PdoConnection implements Connection, TransactionRunner
 				);
 			}
 
-			if ($this->pdo->inTransaction()) {
-				$this->pdo->commit();
-			}
+			$this->commit();
 		}
 
 		return $result;
 	}
 
+	private function begin(): void
+	{
+		if ($this->driver() === 'sqlite') {
+			// Take SQLite's write lock up front. A deferred transaction that
+			// reads before it writes cannot upgrade its snapshot once another
+			// connection committed in between: SQLite answers SQLITE_BUSY
+			// immediately, even with busy_timeout set, and the request fails.
+			// BEGIN IMMEDIATE makes busy_timeout wait for the other writer.
+			$this->pdo->exec('BEGIN IMMEDIATE');
+
+			return;
+		}
+
+		$this->pdo->beginTransaction();
+	}
+
+	private function commit(): void
+	{
+		if (!$this->pdo->inTransaction()) {
+			return;
+		}
+
+		if ($this->driver() === 'sqlite') {
+			$this->pdo->exec('COMMIT');
+
+			return;
+		}
+
+		$this->pdo->commit();
+	}
+
 	private function rollBack(): void
 	{
 		if ($this->pdo->inTransaction()) {
-			$this->pdo->rollBack();
+			if ($this->driver() === 'sqlite') {
+				$this->pdo->exec('ROLLBACK');
+			} else {
+				$this->pdo->rollBack();
+			}
 		}
 
 		$this->rollbackOnly = false;
