@@ -15,9 +15,9 @@ use AlohaSocial\Core\Domain\Post\Hashtags;
 final readonly class StreamSubscription
 {
 	/**
- * @param list<string> $channels Mastodon channel names, optionally with a validated suffix.
+	 * @param list<string> $channels Supported Mastodon channel names.
 	 * @param list<string> $hashtags Normalized hashtag filters.
- * @param string|null $listId Opaque owner-scoped list id required by the `list` channel.
+	 * @param string|null $listId Opaque owner-scoped list id required by the `list` channel.
 	 */
 	public function __construct(
 		public string $userId,
@@ -32,14 +32,15 @@ final readonly class StreamSubscription
 			throw new \InvalidArgumentException('Stream channels must be unique.');
 		}
 		foreach ($channels as $channel) {
-			if (!in_array($channel, ['user', 'user:notification', 'home', 'public', 'public:local', 'hashtag', 'list', 'direct'], true)) {
+			if (!in_array($channel, ['user', 'user:notification', 'home', 'public', 'public:local', 'public:remote', 'hashtag', 'hashtag:local', 'list', 'direct'], true)) {
 				throw new \InvalidArgumentException('Unsupported Mastodon stream channel.');
 			}
 		}
 		if (in_array('list', $channels, true) !== ($listId !== null && $listId !== '')) {
 			throw new \InvalidArgumentException('List stream subscriptions require exactly one list id.');
 		}
-		if (in_array('hashtag', $channels, true) !== ($hashtags !== [])) {
+		$hashtagChannels = array_filter($channels, static fn (string $channel): bool => str_starts_with($channel, 'hashtag'));
+		if (($hashtagChannels !== []) !== ($hashtags !== [])) {
 			throw new \InvalidArgumentException('Hashtag stream subscriptions require hashtag filters.');
 		}
 		foreach ($hashtags as $hashtag) {
