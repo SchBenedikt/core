@@ -33,6 +33,8 @@ final class PdoConnection implements Connection, TransactionRunner
 {
 	private int $transactionDepth = 0;
 
+	private bool $transactionActive = false;
+
 	private bool $rollbackOnly = false;
 
 	public function __construct(
@@ -135,36 +137,37 @@ final class PdoConnection implements Connection, TransactionRunner
 			// immediately, even with busy_timeout set, and the request fails.
 			// BEGIN IMMEDIATE makes busy_timeout wait for the other writer.
 			$this->pdo->exec('BEGIN IMMEDIATE');
-
-			return;
+		} else {
+			$this->pdo->beginTransaction();
 		}
 
-		$this->pdo->beginTransaction();
+		$this->transactionActive = true;
 	}
 
 	private function commit(): void
 	{
-		if (!$this->pdo->inTransaction()) {
+		if (!$this->transactionActive) {
 			return;
 		}
 
 		if ($this->driver() === 'sqlite') {
 			$this->pdo->exec('COMMIT');
-
-			return;
+		} else {
+			$this->pdo->commit();
 		}
 
-		$this->pdo->commit();
+		$this->transactionActive = false;
 	}
 
 	private function rollBack(): void
 	{
-		if ($this->pdo->inTransaction()) {
+		if ($this->transactionActive) {
 			if ($this->driver() === 'sqlite') {
 				$this->pdo->exec('ROLLBACK');
 			} else {
 				$this->pdo->rollBack();
 			}
+			$this->transactionActive = false;
 		}
 
 		$this->rollbackOnly = false;

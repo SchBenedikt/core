@@ -26,6 +26,16 @@ final class StreamSubscriptionTest extends TestCase
 		self::assertSame(['home', 'user:notification'], $subscription->channels);
 	}
 
+	public function testAcceptsOriginSpecificPublicAndHashtagStreams(): void
+	{
+		$remote = new StreamSubscription('alice', ['public:remote']);
+		$localHashtag = new StreamSubscription('alice', ['hashtag:local'], hashtags: ['cats']);
+
+		self::assertSame(['public:remote'], $remote->channels);
+		self::assertSame(['hashtag:local'], $localHashtag->channels);
+		self::assertSame(['cats'], $localHashtag->hashtags);
+	}
+
 	public function testRejectsUnauthenticatedOrUnsupportedSubscriptions(): void
 	{
 		$this->expectException(InvalidArgumentException::class);
@@ -43,6 +53,12 @@ final class StreamSubscriptionTest extends TestCase
 		try {
 			new StreamSubscription('alice', ['hashtag']);
 			self::fail('A hashtag stream without filters must be rejected.');
+		} catch (InvalidArgumentException) {
+		}
+
+		try {
+			new StreamSubscription('alice', ['hashtag:local']);
+			self::fail('A local hashtag stream without filters must be rejected.');
 		} catch (InvalidArgumentException) {
 		}
 

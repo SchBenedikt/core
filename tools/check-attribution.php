@@ -61,6 +61,8 @@ const ATTRIBUTION_TOOL_IDENTITIES = [
 	'sweep',
 ];
 
+require_once __DIR__ . '/attribution-policy.php';
+
 $root = dirname(__DIR__);
 
 /**
@@ -127,9 +129,21 @@ function findAttribution(string $hash, string $field, string $value, int &$lineO
 {
 	$found = [];
 	$lines = preg_split('/\R/', $value) ?: [];
+	$hasAllowedJunieCoauthor = false;
+	foreach ($lines as $line) {
+		if (isAllowedJunieCoauthor($line)) {
+			$hasAllowedJunieCoauthor = true;
+			break;
+		}
+	}
+	$messageTerms = attributionTermsForMessage(ATTRIBUTION_MESSAGE_TERMS, $hasAllowedJunieCoauthor);
 
 	foreach ($lines as $index => $line) {
-		$term = firstTerm($line, ATTRIBUTION_MESSAGE_TERMS);
+		if (isAllowedJunieCoauthor($line)) {
+			$lineOffset++;
+			continue;
+		}
+		$term = firstTerm($line, $messageTerms);
 		$term ??= toolTrailer($line);
 		$lineOffset++;
 

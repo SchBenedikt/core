@@ -92,6 +92,17 @@ final class PdoConnectionTest extends TestCase
 		self::assertSame(1, (int) $this->db->fetchValue('SELECT COUNT(*) FROM item'));
 	}
 
+	public function testSqliteTransactionsCanBeCommittedAndReused(): void
+	{
+		foreach (['first', 'second'] as $name) {
+			$this->db->transaction(static function (Connection $db) use ($name): void {
+				$db->execute('INSERT INTO item (name) VALUES (:name)', ['name' => $name]);
+			});
+		}
+
+		self::assertSame(2, (int) $this->db->fetchValue('SELECT COUNT(*) FROM item'));
+	}
+
 	public function testATransactionRollsBackOnAnException(): void
 	{
 		try {
