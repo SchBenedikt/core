@@ -20,6 +20,10 @@ The broker returns events strictly after the supplied cursor, in a stable
 order, and must filter each result for the authenticated account and channel
 visibility before returning it. A host may use its shared database or another
 durable broker; an in-memory singleton is not a supported implementation.
+Mastodon subscriptions may partition public events into `public:local` and
+`public:remote`, and hashtag subscriptions into `hashtag` and `hashtag:local`;
+hosts must apply the origin and verified-audience checks for those channels in
+addition to the normalized hashtag filter.
 
 The first HTTP transport is Server-Sent Events (SSE) over the configured
 Mastodon API prefix at `/streaming`, using the `stream` query parameter and
