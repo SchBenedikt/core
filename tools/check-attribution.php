@@ -129,13 +129,21 @@ function findAttribution(string $hash, string $field, string $value, int &$lineO
 {
 	$found = [];
 	$lines = preg_split('/\R/', $value) ?: [];
+	$hasAllowedJunieCoauthor = false;
+	foreach ($lines as $line) {
+		if (isAllowedJunieCoauthor($line)) {
+			$hasAllowedJunieCoauthor = true;
+			break;
+		}
+	}
+	$messageTerms = attributionTermsForMessage(ATTRIBUTION_MESSAGE_TERMS, $hasAllowedJunieCoauthor);
 
 	foreach ($lines as $index => $line) {
 		if (isAllowedJunieCoauthor($line)) {
 			$lineOffset++;
 			continue;
 		}
-		$term = firstTerm($line, ATTRIBUTION_MESSAGE_TERMS);
+		$term = firstTerm($line, $messageTerms);
 		$term ??= toolTrailer($line);
 		$lineOffset++;
 
