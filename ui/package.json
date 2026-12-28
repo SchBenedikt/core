@@ -44,7 +44,7 @@
 		"vite": "^6.0.0",
 		"vitest": "^3.2.0",
 		"vue": "^3.5.0",
-		"vue-tsc": "^2.2.0"
+		"vue-tsc": "^3.4.1"
 	},
 	"scripts": {
 		"build": "vite build && vue-tsc -p tsconfig.build.json",
