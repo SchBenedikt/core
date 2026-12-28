@@ -27,5 +27,9 @@ final class AttributionPolicyTest extends TestCase
 		] as $attribution) {
 			self::assertFalse(isAllowedJunieCoauthor($attribution), $attribution);
 		}
+
+		$terms = ['co-author', 'co-authored-by', 'cursor'];
+		self::assertSame($terms, attributionTermsForMessage($terms, false));
+		self::assertSame(['co-authored-by', 'cursor'], attributionTermsForMessage($terms, true));
 	}
 }

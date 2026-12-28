@@ -15,3 +15,17 @@ function isAllowedJunieCoauthor(string $line): bool
 {
 	return preg_match('/^\s*Co-authored-by:\s*Junie <junie@jetbrains\.com>\s*$/i', $line) === 1;
 }
+
+/**
+ * @param list<string> $terms
+ *
+ * @return list<string>
+ */
+function attributionTermsForMessage(array $terms, bool $hasAllowedJunieCoauthor): array
+{
+	if (!$hasAllowedJunieCoauthor) {
+		return $terms;
+	}
+
+	return array_values(array_filter($terms, static fn (string $term): bool => $term !== 'co-author'));
+}
